@@ -859,7 +859,9 @@ internal sealed class IntakeMcpTools(
                 type,
                 principal,
                 new CaseCompleteness(
-                    InstructionComplete: InstructionDraftCompleteness.IsComplete(draft),
+                    // The operation key records whether the address was settled.
+                    // Allocation checks the draft and acceptance checks the Case.
+                    InstructionComplete: InspectionAddressResolutionPolicy.SatisfiesCaseCreation(resolution.State, principalIsImageBased),
                     ImagesComplete: IntakeCaseCreation.ImagesComplete(receipt)),
                 auditEvidenceId,
                 draft.InspectionDate),

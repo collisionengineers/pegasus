@@ -416,7 +416,8 @@ internal static partial class AutomationMcpTestSupport
         WebApplicationFactory<Program> factory,
         CaseCompleteness? completeness = null,
         CaseType caseType = CaseType.Inspection,
-        string? principalAuditWorkflowCode = null)
+        string? principalAuditWorkflowCode = null,
+        long? vehicleMileage = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -426,7 +427,8 @@ internal static partial class AutomationMcpTestSupport
             services,
             caseType,
             QdosPrincipal.Code,
-            includeVehicleAndIncident: true);
+            includeVehicleAndIncident: true,
+            vehicleMileage: vehicleMileage);
         Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
         await SeedPrincipalAsync(services);
         if (principalAuditWorkflowCode is not null)

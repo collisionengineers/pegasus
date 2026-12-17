@@ -471,7 +471,10 @@ public sealed class AllocateDefinitiveIntakeTests
             principalCode,
             new(InstructionComplete: true, ImagesComplete: false)));
 
-        Assert.Equal(created, Assert.Single(accept.Requests).CaseType);
+        var request = Assert.Single(accept.Requests);
+        Assert.Equal(created, request.CaseType);
+        // A reviewed request still leaves this registration-only draft incomplete.
+        Assert.False(request.Completeness.InstructionComplete);
     }
 
     // "Keep PCH's declared type": the Principal API states its own.

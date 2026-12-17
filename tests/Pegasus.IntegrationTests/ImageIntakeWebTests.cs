@@ -1645,7 +1645,8 @@ internal static class ImageIntakeTestData
         HttpClient client,
         string registration,
         string claimNumber,
-        bool imagesComplete = true)
+        bool imagesComplete = true,
+        IEnumerable<string>? additionalLines = null)
     {
         var email = IntakeTestEvidence.CreateEmail(
             $"case-{claimNumber.ToLowerInvariant()}.eml",
@@ -1654,7 +1655,8 @@ internal static class ImageIntakeTestData
             [
                 ("instruction.pdf", "application/pdf",
                     IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
-                        claimantName: "Fixture Claimant", claimNumber: claimNumber, registration: registration))
+                        claimantName: "Fixture Claimant", claimNumber: claimNumber, registration: registration,
+                        additionalLines: additionalLines))
             ]);
         var upload = await IntakeWebDriver.UploadAndProcessAsync(
             factory, client, email.FileName, email.MediaType, email.Content);
