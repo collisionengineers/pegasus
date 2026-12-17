@@ -934,7 +934,7 @@ public sealed class EfUnidentifiedStore(
                     : EfIntakeReceiptStore.ReadSubject(row.EvidenceJson);
                 emailSender = row.EffectiveSenderAddress;
             }
-            else if (sourceChannel is not null)
+            else
             {
                 fileName = row.SourceFileName;
             }

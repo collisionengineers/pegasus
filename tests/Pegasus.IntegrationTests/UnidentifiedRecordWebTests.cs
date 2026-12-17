@@ -70,7 +70,7 @@ public sealed class UnidentifiedRecordWebTests
         Assert.Contains("E-mail", details, StringComparison.Ordinal);
         Assert.Contains("data-cases-detail=\"Unidentified\"", openList, StringComparison.Ordinal);
         Assert.True(Regex.IsMatch(openList, "<dt>Source</dt><dd[^>]*>E-mail</dd>"));
-        Assert.True(Regex.IsMatch(openList, "<dt>Source</dt><dd[^>]*>Claim photographs</dd>"));
+        Assert.True(Regex.IsMatch(openList, "<dt>Subject</dt><dd[^>]*>Claim photographs</dd>"));
 
         await using (var scope = factory.Services.CreateAsyncScope())
         {
@@ -102,7 +102,7 @@ public sealed class UnidentifiedRecordWebTests
             $"/Cases?tab=unassigned&show=unidentified&selected={uploadItemId:D}");
         Assert.Contains("<dt>Source</dt><dd>Manual upload</dd>", uploadDetails, StringComparison.Ordinal);
         Assert.True(Regex.IsMatch(uploadList, "<dt>Source</dt><dd[^>]*>Manual upload</dd>"));
-        Assert.True(Regex.IsMatch(uploadList, "<dt>Source</dt><dd[^>]*>vehicle\\.png</dd>"));
+        Assert.True(Regex.IsMatch(uploadList, "<dt>File</dt><dd[^>]*>vehicle\\.png</dd>"));
 
         var groupId = Guid.NewGuid();
         var groupItemId = await SeedGroupItemAsync(factory, groupId, IntakeSourceChannel.WhatsApp);

@@ -1316,10 +1316,12 @@ public sealed class IndexModel(
     private static (string Label, string Value)[] HandleFacts(UnidentifiedQueueRow row) => row.MediaKind switch
     {
         UnidentifiedMediaKind.Email when !string.IsNullOrWhiteSpace(row.EmailSubject) =>
-            [(OperatorLabels.CaseWorkspace.Source, OperatorLabels.EmailHandle(row.EmailSubject, row.EmailSender))],
+            [(OperatorLabels.CaseWorkspace.Subject, OperatorLabels.EmailHandle(row.EmailSubject, row.EmailSender))],
+        UnidentifiedMediaKind.Email when !string.IsNullOrWhiteSpace(row.EmailSender) =>
+            [(OperatorLabels.CaseWorkspace.Sender, row.EmailSender)],
         UnidentifiedMediaKind.Email => [],
         _ when !string.IsNullOrWhiteSpace(row.FileName) =>
-            [(OperatorLabels.CaseWorkspace.Source, row.FileName)],
+            [(OperatorLabels.PrincipalAdministration.FileField, row.FileName)],
         _ => []
     };
 }
