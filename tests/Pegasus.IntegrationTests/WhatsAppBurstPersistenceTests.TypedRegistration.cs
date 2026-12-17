@@ -33,6 +33,128 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     [Fact]
+    public async Task TheFourteenDecemberRunsAreClaimedAsThreeSetsAndOnlyTheMiddleRegistersTheCasesRegistration()
+    {
+        var firstPictureAt = new DateTimeOffset(2031, 5, 6, 19, 5, 15, TimeSpan.Zero);
+        var firstPassAt = firstPictureAt.AddSeconds(45);
+        const string middleCaseRegistration = "EF34GHI";
+        (string Registration, string Vehicle, int Start, int Count)[] vehicles =
+        [
+            ("AB12CDE", "a", 0, 11),
+            ("EF34GHI", "b", 22, 7),
+            ("JK56LMN", "c", 93, 11)
+        ];
+        var messages = new List<WhatsAppMessageInput>();
+        var pictureNumber = 0;
+        foreach (var (registration, vehicle, start, count) in vehicles)
+        {
+            for (var index = 0; index < count; index++)
+            {
+                var seconds = start + ((index * 2) / (count - 1));
+                messages.Add(Image($"pic-{vehicle}-{index}", firstPictureAt.AddSeconds(seconds)));
+            }
+
+            messages.Add(Typed($"text-{vehicle}", firstPictureAt.AddSeconds(start + 2), registration));
+        }
+
+        using var host = new IntakeWebApplicationFactory("Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        await CreateDestinationAsync(services, middleCaseRegistration);
+        var staging = new InMemoryStaging();
+        var bursts = services.GetRequiredService<IWhatsAppBurstStore>();
+        var submission = services.GetRequiredService<IGroupedIntakeSubmission>();
+        var applied = 0;
+        var summaries = new List<WhatsAppBurstSummary>();
+        for (var minute = 0; minute < 4; minute++)
+        {
+            var passAt = firstPassAt.AddMinutes(minute);
+            var arriving = new List<WhatsAppMessageInput>();
+            while (applied < messages.Count && messages[applied].TimestampUtc <= passAt)
+            {
+                arriving.Add(messages[applied++]);
+            }
+
+            if (arriving.Count > 0)
+            {
+                await ApplyAtAsync(database, passAt, [.. arriving]);
+                await EnableChatMediaAsync(database);
+                foreach (var picture in arriving.Where(message => message.MimeType is not null))
+                {
+                    await StageContentAsync(
+                        database,
+                        staging,
+                        "default",
+                        picture.ProviderMessageId!,
+                        MultiFormatFixture.Photograph((byte)++pictureNumber),
+                        passAt);
+                }
+            }
+
+            var settle = new SettleWhatsAppMediaBursts(bursts, staging, submission, new FixedTimeProvider(passAt));
+            summaries.Add(await settle.ExecuteAsync(10, CancellationToken.None));
+        }
+
+        Assert.Equal(messages.Count, applied);
+        Assert.Collection(
+            summaries,
+            summary => Assert.Equal(0, summary.Bursts),
+            summary => Assert.Equal(1, summary.Bursts),
+            summary => Assert.Equal(1, summary.Bursts),
+            summary => Assert.Equal(1, summary.Bursts));
+        await using var db = await database.CreateContextAsync();
+        var claims = await db.Set<WhatsAppBurstClaimEntity>().AsNoTracking()
+            .OrderBy(claim => claim.FirstTimestampUtc)
+            .ToListAsync();
+        Assert.Equal(3, claims.Count);
+        Assert.Collection(
+            claims,
+            claim => Assert.Equal("AB12CDE", claim.TypedRegistration),
+            claim => Assert.Equal(middleCaseRegistration, claim.TypedRegistration),
+            claim => Assert.Equal("JK56LMN", claim.TypedRegistration));
+
+        var claimMembers = await db.Set<WhatsAppBurstClaimMemberEntity>().AsNoTracking().ToListAsync();
+        var providerIds = await db.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
+            .ToDictionaryAsync(message => message.Id, message => message.ProviderMessageId);
+        var groups = await db.IntakeSubmissionGroups.AsNoTracking()
+            .Where(group => group.SourceChannel == "whatsapp")
+            .ToListAsync();
+        Assert.Equal(3, groups.Count);
+        foreach (var claim in claims)
+        {
+            var group = Assert.Single(groups, item => string.Equals(
+                item.SubmissionToken, claim.SubmissionToken, StringComparison.Ordinal));
+            Assert.Equal(claim.TypedRegistration, group.DeclaredRegistration);
+
+            var memberIds = claimMembers.Where(member => member.FirstMessageId == claim.FirstMessageId)
+                .OrderBy(member => member.Ordinal)
+                .Select(member => member.MessageId)
+                .ToArray();
+            var expectedCount = claim.TypedRegistration switch
+            {
+                "AB12CDE" => 11,
+                "EF34GHI" => 7,
+                "JK56LMN" => 11,
+                _ => 0
+            };
+            Assert.Equal(expectedCount, memberIds.Length);
+            var memberProviderIds = memberIds.Select(id => providerIds[id]!).ToArray();
+            Assert.All(memberProviderIds, id => Assert.StartsWith("pic-", id, StringComparison.Ordinal));
+            var run = memberProviderIds[0].Split('-')[1];
+            Assert.All(memberProviderIds, id => Assert.StartsWith($"pic-{run}-", id, StringComparison.Ordinal));
+            if (claim.TypedRegistration == middleCaseRegistration)
+            {
+                Assert.Equal(middleCaseRegistration, group.DeclaredRegistration);
+            }
+            else
+            {
+                Assert.NotEqual(middleCaseRegistration, group.DeclaredRegistration);
+            }
+        }
+    }
+
+    [Fact]
     public async Task AStaffLinkAddedAfterListingStopsTheClaimAndTheTypedRegistrationIsKeptOnTheClaim()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
