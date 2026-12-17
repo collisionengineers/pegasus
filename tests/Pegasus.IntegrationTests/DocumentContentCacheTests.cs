@@ -2207,6 +2207,34 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// A publisher that finds the pass's lease lapsed records its access by
+    /// moving the expiry and keeps the token, so the delete reads the expiry too.
+    /// </summary>
+    [Fact]
+    public async Task ARowRenewedUnderTheSameTokenDuringTheBatchIsRetained()
+    {
+        var estate = await Estate.CreateDocumentAsync("first pinned image"u8.ToArray());
+        await using (estate)
+        {
+            var cache = await ExpiredCacheAsync(estate, 3);
+            var renewed = cache.Images[0].Request.VersionId!.Value;
+            cache.Container.BlobOf(renewed).OnDelete = async () =>
+            {
+                await using var db = await estate.Database.CreateContextAsync();
+                await db.Set<DocumentContentCacheEntryEntity>()
+                    .Where(entry => entry.DocumentVersionId == renewed)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(
+                        entry => entry.ExpiresAtUtc, estate.Clock.GetUtcNow().AddDays(14)));
+            };
+
+            var result = await cache.Store.ExecuteAsync(50, CancellationToken.None);
+
+            Assert.Equal(new DocumentContentCacheCleanupResult(3, 2, 1, 0), result);
+            Assert.Equal(renewed, Assert.Single(await EntriesAsync(estate)).DocumentVersionId);
+        }
+    }
+
     private sealed record ExpiredCache(
         List<(ReadLogicalDocumentVersionRequest Request, byte[] Bytes)> Images,
         NamedCacheContainer Container,

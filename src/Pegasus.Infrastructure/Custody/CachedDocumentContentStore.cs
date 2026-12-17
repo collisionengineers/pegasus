@@ -466,7 +466,8 @@ internal sealed partial class CachedDocumentContentStore(
                     CancellationToken.None);
                 var removed = await missingDb.Set<DocumentContentCacheEntryEntity>()
                     .Where(value => value.Id == candidate.Id
-                        && value.ConcurrencyToken == cleanupToken)
+                        && value.ConcurrencyToken == cleanupToken
+                        && value.ExpiresAtUtc <= now)
                     .ExecuteDeleteAsync(CancellationToken.None);
                 if (removed == 1) Interlocked.Increment(ref deleted); else Interlocked.Increment(ref retained);
             }
@@ -541,12 +542,14 @@ internal sealed partial class CachedDocumentContentStore(
                 Interlocked.Increment(ref failures);
             }
         });
-        // Every row whose object is gone leaves under the batch's own token; a
-        // row a publisher changed in the meantime has a new token and stays.
+        // Every row whose object is gone leaves under the batch's own token. A
+        // row a publisher changed in the meantime has a new token, or, once the
+        // batch's lease has lapsed, the same token and a new expiry; both stay.
         var removableIds = objectGone.ToArray();
         var rowsRemoved = await db.Set<DocumentContentCacheEntryEntity>()
             .Where(value => removableIds.Contains(value.Id)
-                && value.ConcurrencyToken == cleanupToken)
+                && value.ConcurrencyToken == cleanupToken
+                && value.ExpiresAtUtc <= now)
             .ExecuteDeleteAsync(cancellationToken);
         return new(
             candidates.Length,
