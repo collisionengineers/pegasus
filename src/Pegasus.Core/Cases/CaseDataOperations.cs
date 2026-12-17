@@ -17,7 +17,13 @@ public static class CaseCompletenessPolicy
         return EvaluateAcceptanceCommand(completeness, configuration, vehicleGate, missingInstructionItems);
     }
 
-    /// <summary>The vehicle and garage facts are required only on entry to Review.</summary>
+    /// <summary>
+    /// Every route into Review needs registration, make, model and mileage.
+    /// Clearing any of them after the Case has passed the gate leaves it past the gate.
+    /// A Garage authorisation and invoice Audit also needs a confirmed External estimate on entry.
+    /// </summary>
+    /// <param name="state">The Case's state, or null for a Case being created.</param>
+    /// <param name="garage">The Case's garage facts, <see cref="CaseGarageFacts.None"/> for any other Case.</param>
     public static CaseVehicleGate VehicleGate(
         CaseLifecycleState? state,
         string? registration,
@@ -28,6 +34,7 @@ public static class CaseCompletenessPolicy
         VehicleGate(state, !string.IsNullOrWhiteSpace(registration), !string.IsNullOrWhiteSpace(make),
             !string.IsNullOrWhiteSpace(model), mileage is not null, garage);
 
+    /// <summary>The same gate for a reader that holds whether each vehicle fact is recorded.</summary>
     public static CaseVehicleGate VehicleGate(
         CaseLifecycleState? state,
         bool registrationRecorded,

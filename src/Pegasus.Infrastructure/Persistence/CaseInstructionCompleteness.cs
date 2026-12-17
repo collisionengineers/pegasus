@@ -16,12 +16,17 @@ namespace Pegasus.Infrastructure.Persistence;
 internal static class CaseInstructionCompleteness
 {
     /// <summary>The required instruction items the snapshot's accepted data does not answer.</summary>
+    /// <param name="principal">The Principal at acceptance. A registration-referenced one-off needs no claim reference.</param>
     internal static IReadOnlyList<string> Missing(CaseDataSnapshotEntity snapshot, PrincipalEntity? principal = null) =>
         InstructionDraftCompleteness.MissingCaseFieldNames(
             CaseDataFieldWriter.ReadEditable(snapshot),
             (principal ?? snapshot.Work.Case.Principal).ReferenceScheme == PrincipalReferenceSchemes.Registration);
 
-    /// <summary>All four vehicle facts are required on the way into Review.</summary>
+    /// <summary>
+    /// The gate from the Case's accepted data. A new Case and one still Not ready need
+    /// all four vehicle facts. A Case past Not ready has passed the gate.
+    /// </summary>
+    /// <param name="state">The workflow state, or null at creation.</param>
     /// <param name="garage">The Case's garage facts (<see cref="CaseGarage"/>).</param>
     internal static CaseVehicleGate VehicleGate(
         CaseDataSnapshotEntity snapshot, CaseLifecycleState? state, CaseGarageFacts garage)
@@ -61,6 +66,32 @@ internal static class CaseInstructionCompleteness
 
         caseEntity.InstructionComplete = true;
         return true;
+    }
+
+    /// <summary>
+    /// A system fill can supply the last missing item on the Case's own work.
+    /// Read the tracked fields, including those added in this transaction.
+    /// An Audit has its own data and a Case past Not ready has passed the gate.
+    /// </summary>
+    internal static async Task RecheckAfterFillAsync(
+        PegasusDbContext db,
+        CaseWorkflowEntity workflow,
+        Guid workId,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        if (workId != workflow.CaseId || workflow.State != nameof(CaseLifecycleState.NotReady))
+        {
+            return;
+        }
+
+        var snapshot = await EfCaseDataStore.SnapshotQuery(db, tracking: true)
+            .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
+        if (snapshot is not null)
+        {
+            CompleteIfPresent(snapshot);
+            await ApplyReadinessAsync(db, workflow, snapshot, nowUtc, cancellationToken);
+        }
     }
 
     /// <summary>

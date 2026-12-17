@@ -193,6 +193,12 @@ public sealed class EfPhotoCaptureCaseWriter(
 
         var beforeVersion = workflow.Version;
         CaseMutationGuard.Advance(workflow);
+        var matchFactsFilled = filled.Contains(CaseDataFieldNames.ClaimantName)
+            || filled.Contains(CaseDataFieldNames.IncidentDate);
+        if (matchFactsFilled || mileageApplied)
+        {
+            await CaseInstructionCompleteness.RecheckAfterFillAsync(context, workflow, workId, now, cancellationToken);
+        }
         var mileageAfter = CaseDataFieldValues.Accepted(caseDataFields, CaseDataFieldNames.VehicleMileage);
         var mileageChange = !mileageApplied ? null : mileageAfter is null ? "Cleared" : beforeMileage is null ? "Filled" : "Replaced";
         var resultJson = JsonSerializer.Serialize(new { Facts = filled, MileageChange = mileageChange }, JsonOptions);
@@ -238,8 +244,7 @@ public sealed class EfPhotoCaptureCaseWriter(
 
         // The claimant's name and the incident date are case-match keys,
         // so the index follows the filled facts as a staff edit's does.
-        if (caseMatchPolicies is not null
-            && (filled.Contains(CaseDataFieldNames.ClaimantName) || filled.Contains(CaseDataFieldNames.IncidentDate)))
+        if (caseMatchPolicies is not null && matchFactsFilled)
         {
             CaseMatchIndexProjector.Apply(
                 context,

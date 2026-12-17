@@ -1022,6 +1022,52 @@ public sealed partial class DocumentCustodyDurabilityTests
         }
     }
 
+    [Fact]
+    public async Task CorrectingOneOfTwoConflictingEstimatesSuppliesTheLastMissingMileage()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: null);
+        // The Case still needs images when the first reading arrives.
+        await using (var seed = await database.CreateContextAsync())
+        {
+            await seed.Cases.Where(item => item.Id == caseId).ExecuteUpdateAsync(
+                updates => updates.SetProperty(item => item.ImagesComplete, false));
+        }
+        var outside = await SeedCurrentDocumentAsync(database, caseId, 0, "outside.pdf",
+            role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
+        var ours = await SeedCurrentDocumentAsync(database, caseId, 1, "ours.pdf",
+            role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
+        var candidate = await EstimateCandidateAsync(database, ours);
+        await RecordReadingAsync(database, await EstimateCandidateAsync(database, outside),
+            new FiledEstimateReading(DocumentSemanticRole.ExternalEstimate, null, 24000, "miles"));
+        await RecordReadingAsync(database, candidate,
+            new FiledEstimateReading(DocumentSemanticRole.ExternalEstimate, null, 96194, "miles"));
+        await using (var read = await database.CreateContextAsync())
+        {
+            var fields = await read.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            Assert.Null(CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+            await read.Cases.Where(item => item.Id == caseId).ExecuteUpdateAsync(
+                updates => updates.SetProperty(item => item.ImagesComplete, true));
+            Assert.Equal(nameof(CaseLifecycleState.NotReady),
+                (await read.CaseWorkflows.SingleAsync(item => item.CaseId == caseId)).State);
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var lease = await ClaimLeaseAsync(database, scope.ServiceProvider, caseId, actor);
+        await scope.ServiceProvider.GetRequiredService<ISetDocumentType>().ExecuteAsync(
+            new SetDocumentTypeCommand(caseId, ours, candidate.VersionId, DocumentSemanticRole.CeEstimate, actor,
+                "This is our own estimate.", $"document-type:{Guid.NewGuid():N}", lease.Version, lease.Token),
+            CancellationToken.None);
+
+        await using var verification = await database.CreateContextAsync();
+        var after = await verification.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Equal("24000", CaseDataFieldValues.Accepted(after, CaseDataFieldNames.VehicleMileage));
+        Assert.Equal(nameof(CaseLifecycleState.Review),
+            (await verification.CaseWorkflows.SingleAsync(item => item.CaseId == caseId)).State);
+    }
+
     /// <summary>
     /// Our own estimate, typed later as an outside firm's estimate, is one:
     /// its figure moves to the documents rung and replaces the lookup's, as

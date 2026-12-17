@@ -562,6 +562,31 @@ public sealed class QdosAllocationRecoveryTests
         Assert.Equal(1, await AllocationTestData.AllocationEventCountAsync(factory.Services));
     }
 
+    [Fact]
+    public async Task AutomaticMailAllocationCountsTheExtractedInspectionAddressWithoutStaffSettlement()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var principal = $"T{Guid.NewGuid():N}"[..12].ToUpperInvariant();
+        await AllocationTestData.SeedPrincipalAsync(factory.Services, principal);
+        const string address = "1 Test Street, London";
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
+            factory.Services, CaseType.Inspection, principal, suggestedAddress: address);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        await context.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE Principals SET InspectionMode = {PrincipalInspectionModePolicy.PhysicalAddressCode} WHERE Code = {principal}");
+
+        var result = await scope.ServiceProvider.GetRequiredService<IAllocateIntake>()
+            .AttemptAutomaticAsync(scope.ServiceProvider, receipt.Id, Guid.NewGuid());
+
+        Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, result?.State.Status);
+        var caseId = Assert.IsType<Guid>(result?.State.CaseId);
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: false)
+            .SingleAsync(item => item.WorkId == caseId);
+        Assert.Equal(address, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.InspectionAddress));
+        Assert.DoesNotContain("Inspection address", CaseInstructionCompleteness.Missing(snapshot));
+    }
+
     [Theory]
     [InlineData(CaseType.Inspection, "inspection")]
     [InlineData(CaseType.InspectionAndAudit, "inspection_and_audit")]
@@ -3371,8 +3396,12 @@ internal static class AllocationTestData
         string claimantName = "Allocation Claimant",
         string claimNumber = "ALLOC-1",
         DateOnly? defaultedInspectionDate = null,
-        bool includeVehicleAndIncident = false)
+        bool includeVehicleAndIncident = false,
+        string? suggestedAddress = null)
     {
+        InstructionReviewField[] address = suggestedAddress is null
+            ? []
+            : [new("Inspection address", suggestedAddress, [new(suggestedAddress, IntakeEvidenceSource.DocumentContent, "instruction")], false, false)];
         InstructionReviewField[] details = includeVehicleAndIncident
             ?
             [
@@ -3431,11 +3460,12 @@ internal static class AllocationTestData
                         false,
                         false),
                     .. details,
+                    .. address,
                     .. defaulted
                 ],
                 new(principalCode, claimantName, claimNumber, "AB12CDE",
                     includeVehicleAndIncident ? "Renault" : null, includeVehicleAndIncident ? "Captur" : null,
-                    null, null, includeVehicleAndIncident ? new DateOnly(2026, 2, 1) : null, null, defaultedInspectionDate),
+                    null, null, includeVehicleAndIncident ? new DateOnly(2026, 2, 1) : null, suggestedAddress, defaultedInspectionDate),
                 [],
                 null,
                 null,

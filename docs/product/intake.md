@@ -165,10 +165,12 @@ Case's accepted fields and names each missing item separately.
 **Inspection address.** Create case on a received item asks staff to settle
 the inspection address (accept the suggestion or type one) unless the
 Principal inspects by images. The Automation `accept` is never refused for an
-unsettled address. The Case starts `Not ready` with “Inspection address missing”, and
-the classifier takes Pegasus's own suggestion when there is one and supplies
-none itself. Nobody may type "Image Based Assessment" as an address; that
-mode comes only from an exact extracted instruction.
+unsettled address. It leaves that address blank and the Case starts
+`Not ready` with “Inspection address missing”. The classifier takes Pegasus's
+own suggestion when there is one and supplies none itself. Automatic e-mail
+allocation counts an extracted inspection address. Nobody may type
+"Image Based Assessment" as an address. That mode comes only from an exact
+extracted instruction.
 
 **Case type.** An e-mail instruction's type comes from its Principal's tells
 ([principals](principals.md#work-type)). Every PCH inspection request is

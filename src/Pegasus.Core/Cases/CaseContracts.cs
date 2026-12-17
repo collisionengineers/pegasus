@@ -156,9 +156,16 @@ public sealed record CaseCompleteness(
 /// <summary>
 /// The four vehicle facts needed on entry to Review, whatever the configuration.
 /// </summary>
+/// <param name="RegistrationRecorded">The Case has a registration or has passed the gate.</param>
+/// <param name="MakeRecorded">The Case has a make or has passed the gate.</param>
+/// <param name="ModelRecorded">The Case has a model or has passed the gate.</param>
+/// <param name="MileageRecorded">The Case has a mileage or has passed the gate.</param>
 public readonly record struct CaseVehicleGate(
     bool RegistrationRecorded, bool MakeRecorded, bool ModelRecorded, bool MileageRecorded)
 {
+    /// <summary>
+    /// The gate of a Case past Not ready, or of a command whose store reads the vehicle facts.
+    /// </summary>
     public static CaseVehicleGate Open => new(true, true, true, true);
 
     /// <summary>

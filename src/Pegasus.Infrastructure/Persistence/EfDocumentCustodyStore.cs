@@ -1392,7 +1392,7 @@ internal sealed partial class EfDocumentCustodyStore(
         {
             // A figure first read from it as an outside estimate's becomes
             // our own estimate's, and no longer stands over the Case's own.
-            await WorkMileageOwnEstimate.RetypeAsync(context, command.CaseId, version.Id, ours: true, now, cancellationToken);
+            await WorkMileageOwnEstimate.RetypeAsync(context, workflow, version.Id, ours: true, now, cancellationToken);
         }
         else if (command.NewRole == DocumentSemanticRole.ExternalEstimate)
         {
@@ -1400,7 +1400,7 @@ internal sealed partial class EfDocumentCustodyStore(
             // a figure read from it as ours stands on the documents rung. A
             // change to a type that is not an estimate leaves the figure
             // where it is.
-            await WorkMileageOwnEstimate.RetypeAsync(context, command.CaseId, version.Id, ours: false, now, cancellationToken);
+            await WorkMileageOwnEstimate.RetypeAsync(context, workflow, version.Id, ours: false, now, cancellationToken);
         }
         if (command.NewRole == DocumentSemanticRole.Image
             && version.CustodyStatus == DocumentCustodyStatus.Confirmed
@@ -1552,7 +1552,7 @@ internal sealed partial class EfDocumentCustodyStore(
         {
             // Any figure read from this version before, as an outside
             // estimate's, moves to our own estimate's too.
-            await WorkMileageOwnEstimate.RetypeAsync(context, workflow.CaseId, version.Id, ours: true, now, cancellationToken);
+            await WorkMileageOwnEstimate.RetypeAsync(context, workflow, version.Id, ours: true, now, cancellationToken);
         }
         var filled = await FillMileageAsync(
             context, workflow, workId, version, reading.Mileage, reading.MileageUnit, registration: null, reportDate: null, readerVersion: null, rawText: null, notReading: false,

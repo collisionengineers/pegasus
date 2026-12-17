@@ -251,6 +251,10 @@ public sealed class AllocateIntake(
     private const string SystemActor = "system-worker:intake-processing";
     private const string StaffCreationReason = "Case created from reviewed received item.";
 
+    /// <summary>
+    /// A definitive instruction supplies its draft and the photographs retained on the receipt.
+    /// Acceptance checks completeness against the Case's own accepted fields.
+    /// </summary>
     public async Task<IntakeAllocationResult?> AttemptAutomaticAsync(
         IntakeReceipt receipt,
         Guid evaluationId,
