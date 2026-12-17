@@ -198,7 +198,8 @@ internal static class CaseDataSnapshotFactory
         AddResolvedInspection(
             snapshot,
             receipt,
-            request.PrincipalInspectionMode == CaseInspectionMode.ImageBasedAssessment);
+            request.PrincipalInspectionMode == CaseInspectionMode.ImageBasedAssessment,
+            inspectionContactAddress);
         if (request.PrincipalInspectionMode == CaseInspectionMode.ImageBasedAssessment)
         {
             AddPrincipalInspectionMode(
@@ -910,10 +911,12 @@ internal static class CaseDataSnapshotFactory
         AddExtractedValue(snapshot, receipt, skipUnclear, field, fieldName, CaseDataCodes.Text, field?.SuggestedValue);
     }
 
+    /// <param name="inspectionContactAddress">The address of the contact the instruction's location names (<see cref="EstablishInspectionContactAddressAsync"/>): accepting the suggestion accepts it; a corrected or supplied address stays the settler's own.</param>
     private static void AddResolvedInspection(
         CaseDataSnapshotEntity snapshot,
         IntakeReceiptEntity receipt,
-        bool principalIsImageBased)
+        bool principalIsImageBased,
+        string? inspectionContactAddress)
     {
         if (receipt.InstructionDraft is null)
         {
@@ -937,6 +940,10 @@ internal static class CaseDataSnapshotFactory
         }
 
         var actor = resolution.ResolvedBy;
+        var resolvedValue = resolution.State == InspectionAddressResolutionState.Accepted
+            && inspectionContactAddress is not null
+                ? inspectionContactAddress
+                : resolution.ResolvedValue;
         // Where the value came from, in the terms the case record keeps: an
         // accepted suggestion is the extraction the acceptance confirmed, and
         // both a correction and a supplied address are keyed values, as any
@@ -967,7 +974,7 @@ internal static class CaseDataSnapshotFactory
             snapshot,
             CaseDataFieldNames.InspectionAddress,
             CaseDataCodes.Text,
-            resolution.ResolvedValue,
+            resolvedValue,
             actor,
             resolvedAtUtc,
             Ext18InspectionAddressPolicy.PolicyKey,
@@ -980,7 +987,7 @@ internal static class CaseDataSnapshotFactory
             CaseDataFieldNames.InspectionMode,
             CaseDataCodes.InspectionMode,
             string.Equals(
-                resolution.ResolvedValue,
+                resolvedValue,
                 Ext18InspectionAddressPolicy.ImageBasedAssessment,
                 StringComparison.Ordinal)
                 ? "image_based_assessment"

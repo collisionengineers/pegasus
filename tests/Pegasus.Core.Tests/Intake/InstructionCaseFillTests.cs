@@ -92,6 +92,165 @@ public sealed class InstructionCaseFillTests
             InstructionCaseFill.History(filled));
     }
 
+    [Fact]
+    public void ASavePreparedBeforeTheFillKeepsTheInstructionsDetails()
+    {
+        var persisted = new CaseEditableData(
+            ClaimNumber: "RJP/00000", AccidentCircumstances: "Example circumstances", ClaimantAddress: "1 Home Road",
+            VatStatus: false, InspectionAddress: "1 Example Road, AB1 2CD", InspectionMode: CaseInspectionMode.PhysicalAddress,
+            RepairerName: "Named Garage", RepairerAddress: "2 Garage Road");
+        var filled = new HashSet<string>(StringComparer.Ordinal)
+        {
+            CaseDataFieldNames.ClaimNumber, CaseDataFieldNames.AccidentCircumstances, CaseDataFieldNames.ClaimantAddress,
+            CaseDataFieldNames.VatStatus, CaseDataFieldNames.InspectionAddress, CaseDataFieldNames.InspectionMode,
+            CaseDataFieldNames.RepairerName, CaseDataFieldNames.RepairerAddress
+        };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(new CaseEditableData(), persisted, filled);
+
+        Assert.Equal(persisted, kept);
+    }
+
+    [Fact]
+    public void AValueStaffTypedOverAnInstructionFillIsTheirs()
+    {
+        var persisted = new CaseEditableData(ClaimNumber: "RJP/00000");
+        var filled = new HashSet<string>(StringComparer.Ordinal) { CaseDataFieldNames.ClaimNumber };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(new CaseEditableData(ClaimNumber: "TYPED/1"), persisted, filled);
+
+        Assert.Equal("TYPED/1", kept.ClaimNumber);
+    }
+
+    private static readonly Guid FilledGarage = new("00000000-0000-0000-0000-0000000000a1");
+    private static readonly Guid ChosenGarage = new("00000000-0000-0000-0000-0000000000b1");
+
+    private static readonly CaseEditableData FilledRepairer = new(
+        RepairerId: FilledGarage, RepairerVersion: 2, RepairerName: "Filled Garage", RepairerAddress: "1 Filled Road");
+
+    private static readonly HashSet<string> RepairerFilled = new(StringComparer.Ordinal)
+    {
+        CaseDataFieldNames.RepairerId, CaseDataFieldNames.RepairerName, CaseDataFieldNames.RepairerAddress
+    };
+
+    [Fact]
+    public void AGarageStaffChoseWithNoAddressDoesNotTakeTheFilledGaragesAddress()
+    {
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(
+            new CaseEditableData(RepairerId: ChosenGarage, RepairerVersion: 5, RepairerName: "Chosen Garage"),
+            FilledRepairer,
+            RepairerFilled);
+
+        Assert.Equal(ChosenGarage, kept.RepairerId);
+        Assert.Equal(5, kept.RepairerVersion);
+        Assert.Equal("Chosen Garage", kept.RepairerName);
+        Assert.Null(kept.RepairerAddress);
+    }
+
+    [Fact]
+    public void AGarageNameStaffTypedDoesNotTakeTheFilledGaragesRecordOrAddress()
+    {
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(
+            new CaseEditableData(RepairerName: "Typed Garage"), FilledRepairer, RepairerFilled);
+
+        Assert.Null(kept.RepairerId);
+        Assert.Equal("Typed Garage", kept.RepairerName);
+        Assert.Null(kept.RepairerAddress);
+    }
+
+    [Fact]
+    public void AGarageAddressStaffTypedDoesNotBringBackTheFilledGaragesName()
+    {
+        var persisted = FilledRepairer with { RepairerAddress = null };
+        var filled = new HashSet<string>(StringComparer.Ordinal) { CaseDataFieldNames.RepairerId, CaseDataFieldNames.RepairerName };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(
+            new CaseEditableData(RepairerAddress: "9 Typed Road"), persisted, filled);
+
+        Assert.Null(kept.RepairerId);
+        Assert.Null(kept.RepairerName);
+        Assert.Equal("9 Typed Road", kept.RepairerAddress);
+    }
+
+    [Fact]
+    public void ARepairerLeftAsThePageShowedItKeepsTheWholeFilledGarage()
+    {
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(new CaseEditableData(), FilledRepairer, RepairerFilled);
+
+        Assert.Equal(FilledRepairer, kept);
+    }
+
+    [Fact]
+    public void AModeStaffChoseDoesNotTakeTheFilledAddress()
+    {
+        var persisted = new CaseEditableData(InspectionAddress: "1 Example Road, AB1 2CD", InspectionMode: CaseInspectionMode.PhysicalAddress);
+        var filled = new HashSet<string>(StringComparer.Ordinal) { CaseDataFieldNames.InspectionAddress, CaseDataFieldNames.InspectionMode };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(
+            new CaseEditableData(InspectionMode: CaseInspectionMode.ImageBasedAssessment), persisted, filled);
+
+        Assert.Null(kept.InspectionAddress);
+        Assert.Equal(CaseInspectionMode.ImageBasedAssessment, kept.InspectionMode);
+    }
+
+    [Fact]
+    public void TheFilledAddressComesBackUnderTheModeItWasFilledWith()
+    {
+        var persisted = new CaseEditableData(InspectionAddress: "1 Example Road, AB1 2CD", InspectionMode: CaseInspectionMode.PhysicalAddress);
+        var filled = new HashSet<string>(StringComparer.Ordinal) { CaseDataFieldNames.InspectionAddress, CaseDataFieldNames.InspectionMode };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(
+            new CaseEditableData(InspectionMode: CaseInspectionMode.PhysicalAddress), persisted, filled);
+
+        Assert.Equal("1 Example Road, AB1 2CD", kept.InspectionAddress);
+        Assert.Equal(CaseInspectionMode.PhysicalAddress, kept.InspectionMode);
+    }
+
+    [Fact]
+    public void AGarageAddressStaffClearedComesBackOnlyIfAFillWroteIt()
+    {
+        // The page showed the address alone; a fill wrote the record and name.
+        var persisted = FilledRepairer;
+        var filled = new HashSet<string>(StringComparer.Ordinal)
+        {
+            CaseDataFieldNames.RepairerId, CaseDataFieldNames.RepairerVersion, CaseDataFieldNames.RepairerName
+        };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(new CaseEditableData(), persisted, filled);
+
+        Assert.Equal(FilledGarage, kept.RepairerId);
+        Assert.Equal(2, kept.RepairerVersion);
+        Assert.Equal("Filled Garage", kept.RepairerName);
+        Assert.Null(kept.RepairerAddress);
+    }
+
+    [Fact]
+    public void AnInspectionAddressStaffClearedComesBackOnlyIfAFillWroteIt()
+    {
+        // The page showed the address alone; a fill wrote the mode.
+        var persisted = new CaseEditableData(InspectionAddress: "1 Example Road, AB1 2CD", InspectionMode: CaseInspectionMode.PhysicalAddress);
+        var filled = new HashSet<string>(StringComparer.Ordinal) { CaseDataFieldNames.InspectionMode };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(new CaseEditableData(), persisted, filled);
+
+        Assert.Null(kept.InspectionAddress);
+        Assert.Equal(CaseInspectionMode.PhysicalAddress, kept.InspectionMode);
+    }
+
+    [Theory]
+    [InlineData("ZZ99ZZZ", "AB12CDE", "DFD", "DFD", true)]
+    [InlineData("AB12CDE", "AB12CDE", "DFD", "QDOS", true)]
+    [InlineData("AB12CDE", null, "DFD", "DFD", false)]
+    [InlineData(null, "AB12CDE", "DFD", "DFD", false)]
+    [InlineData("AB12 CDE", "ab12cde", "DFD", "DFD", false)]
+    [InlineData("AB12CDE", "AB12CDE", null, "DFD", false)]
+    [InlineData("AB12CDE", "AB12CDE", " dfd ", "DFD", false)]
+    public void AnInstructionForAnotherVehicleOrPrincipalIsForAnotherCase(
+        string? instructionRegistration, string? caseRegistration, string? instructionPrincipal, string? casePrincipal, bool another) =>
+        Assert.Equal(
+            another,
+            InstructionCaseFill.IsForAnotherCase(instructionRegistration, caseRegistration, instructionPrincipal, casePrincipal));
+
     [Theory]
     [InlineData("SMC", "Tarren Way South, Moreton, CH46 4TP")]
     [InlineData("Car2Go", "220 Price Street, Birkenhead, Merseyside, CH41 3PS")]

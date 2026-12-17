@@ -32,6 +32,9 @@ internal sealed class EfInstructionCaseFill(
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    /// <summary>The stored disposition of an accepted mail route.</summary>
+    private const string AcceptedRoute = "accepted";
+
     public async Task FillAsync(Guid caseId, Guid receiptId, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -59,11 +62,16 @@ internal sealed class EfInstructionCaseFill(
         var receipt = await context.IntakeReceipts.AsNoTracking()
             .Include(item => item.InstructionDraft)
             .Include(item => item.MailRouteDecision)
+            .Include(item => item.ManualAssociation)
             .SingleOrDefaultAsync(item => item.Id == receiptId, cancellationToken);
         var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
             .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
+        // The link as it stands under the lock: an instruction unlinked or
+        // moved to another Case since it was filed here fills nothing here.
         if (receipt is null
             || snapshot is null
+            || receipt.ManualAssociation is not { IsActive: true } link
+            || link.CaseId != caseId
             || snapshot.Work.Case.OriginIntakeReceiptId == receipt.Id
             || !InstructionCaseFill.IsDefinitive(
                 EfIntakeReceiptStore.ParseDecision(receipt.Decision),
@@ -90,17 +98,33 @@ internal sealed class EfInstructionCaseFill(
             repairer,
             await CaseDataSnapshotFactory.EstablishInspectionContactAddressAsync(context, receipt, cancellationToken));
 
-        var beforeVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(fields);
         var registrationBefore = CaseDataFieldWriter.Registration(snapshot);
+        // An instruction for another vehicle or another Principal fills
+        // nothing: no detail, no mileage, no version, no History line. The
+        // link and the filed files stand.
+        if (InstructionCaseFill.IsForAnotherCase(
+                receipt.InstructionDraft?.VehicleRegistration
+                    ?? rows.FirstOrDefault(row => row.FieldName == CaseDataFieldNames.VehicleRegistration)?.Value,
+                registrationBefore,
+                EstablishedIntakePrincipal.CodeFor(
+                    receipt.InstructionDraft?.SuggestedPrincipalCode,
+                    receipt.MailRouteDecision is { Disposition: AcceptedRoute } route ? route.PrincipalCode : null,
+                    EfIntakeReceiptStore.DeserializeEvidence(receipt.EvidenceJson)),
+                principalCode))
+        {
+            return;
+        }
+
+        var beforeVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(fields);
         var filled = new List<string>();
         var filledGroups = new List<string>();
         foreach (var group in rows
                      .Where(row => InstructionCaseFill.IsFilled(row.FieldName))
                      .GroupBy(row => InstructionCaseFill.GroupOf(row.FieldName)))
         {
-            var members = group.Select(row => row.FieldName).ToHashSet(StringComparer.Ordinal);
-            members.Add(group.Key);
-            var held = fields.Any(field => (field.FieldName == group.Key || members.Contains(field.FieldName))
+            // Any detail of the group the Case holds keeps the whole group,
+            // whichever of its details this instruction gives.
+            var held = fields.Any(field => InstructionCaseFill.GroupOf(field.FieldName) == group.Key
                 && !InstructionCaseFill.Fills(
                     field.ValueKind == CaseDataCodes.Fact,
                     field.ValueKind == CaseDataCodes.Confirmed));
@@ -113,7 +137,7 @@ internal sealed class EfInstructionCaseFill(
             {
                 row.WorkId = workId;
                 row.Snapshot = snapshot;
-                context.CaseDataFields.Add(row);
+                // Joining the tracked snapshot's list is the insert.
                 fields.Add(row);
                 filled.Add(row.FieldName);
             }
@@ -130,7 +154,11 @@ internal sealed class EfInstructionCaseFill(
         }
 
         var mileageApplied = await OfferMileageAsync(context, caseId, workId, snapshot, receipt, rows, now, cancellationToken);
-        if (mileageApplied)
+        // The ladder may answer a reading by clearing the mileage (conflicting
+        // document readings): that is its decision, but nothing was filled.
+        var mileageFilled = mileageApplied
+            && CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage) is not null;
+        if (mileageFilled)
         {
             filled.Add(CaseDataFieldNames.VehicleMileage);
             filled.Add(CaseDataFieldNames.VehicleMileageUnit);
@@ -139,6 +167,14 @@ internal sealed class EfInstructionCaseFill(
 
         if (filled.Count == 0)
         {
+            // Nothing filled. A mileage the ladder left empty is its own
+            // decision, recorded on its ledger: the Case moves on a version
+            // so a page read before it catches up, and gains no History line.
+            if (mileageApplied)
+            {
+                CaseMutationGuard.Advance(workflow);
+            }
+
             await context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return;
@@ -161,8 +197,11 @@ internal sealed class EfInstructionCaseFill(
                 CaseMatchIndexProjector.Project(snapshot.Work.Case, fields, caseMatchPolicies, now));
         }
 
+        var mileageCleared = mileageApplied && !mileageFilled;
         var reason = InstructionCaseFill.History(filledGroups);
-        var resultJson = JsonSerializer.Serialize(new { Facts = filled, ReceiptId = receipt.Id }, JsonOptions);
+        var resultJson = JsonSerializer.Serialize(
+            new { Facts = filled, ReceiptId = receipt.Id, MileageChange = mileageCleared ? "Cleared" : null },
+            JsonOptions);
         var operationKey = $"instruction-fill:{receipt.Id:N}:{caseId:N}";
         context.CaseWorkflowEvents.Add(new()
         {

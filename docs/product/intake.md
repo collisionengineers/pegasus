@@ -344,20 +344,37 @@ extracted.”
   and the vehicle's details, the Claim Source, the Repairer and the third
   party insurer. The Inspection date, the Principal and the Case type are not
   filled.
-- A detail the Case holds is never replaced, whether extracted, typed, or
-  emptied by staff. A Claim Source, a Repairer, and an inspection address
-  with its mode fill whole or not at all.
+- An instruction whose registration or Principal differs from the Case's
+  fills nothing on it: no detail, no mileage, and no History line. Operator,
+  17 December 2026: “yes, fill nothing if reg or principal is different”. The
+  registration compared is the Case's current one, a confirmed value before
+  an extracted one, by its letters and digits, so "AB12 CDE" is "AB12CDE".
+  The instruction's Principal is the one its receipt established (its draft's,
+  else its accepted mail route's). A side that is blank is no difference, so
+  a Case with no registration yet still fills. The link and the filed files
+  stand.
+- A detail the Case holds is never replaced, whether extracted or typed. A
+  cleared detail stays empty where the Case recorded the clearing (staff
+  emptying an extracted value); a value staff typed and then cleared, with
+  nothing extracted behind it, leaves no record, so that detail fills. A
+  Claim Source, a Repairer, and an inspection address with its mode fill
+  whole or not at all: a Case holding any of a group's details keeps the
+  group.
 - The mileage is offered to the [mileage ladder](vehicle-checks-and-valuations.md)
-  as a document's reading.
+  as a document's reading. A mileage the ladder leaves empty is not named as
+  filled, and with nothing else filled the Case gains no History line.
 - It applies while the report has not been sent: `Not ready`, `Held`,
   `Review` or `Report preparation`, no report-sent evidence, not archived
   ([CaseAssociationEligibility](../../src/Pegasus.Core/Intake/CaseAssociationEligibility.cs)),
   for a staff link as well. A Case with an Audit work fills that work.
-- It runs when the instruction's files are filed on the Case. Running it
-  again changes nothing. A failed fill is retried with the receipt's
+- It runs when the instruction's files are filed on the Case, while the
+  instruction is still linked to that Case. Running it again changes nothing. A failed fill is retried with the receipt's
   processing; the link and the filed files stand.
 - It is system work: an open edit keeps its lease, and a Save prepared before
-  it keeps what it filled. The Case's History shows one line naming only the
+  it keeps what it filled, except a detail that Save changed. A Repairer, and
+  an inspection address with its mode, are kept whole or not at all: a Save
+  that chose or typed another garage, or set another mode, keeps none of the
+  filled one. The Case's History shows one line naming only the
   details filled on that Case, each once by its Case page name (a Claim
   Source, a Repairer, an inspection address and a mileage are one detail
   each): “Details filled from the instruction: Claim reference, Incident

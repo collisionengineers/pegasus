@@ -228,6 +228,8 @@ address when the name matches exactly one contact: “yes”.
   text.
 - The value is still the form's (tagged Extracted); its record names the
   contact rule as what supplied the address.
+- On Create case, accepting the form's suggested location accepts the
+  contact's address; a corrected or supplied address stays as staff gave it.
 - It applies when the form makes the Case and when it fills a Case that
   already exists ([intake](intake.md#details-from-a-later-instruction)).
 

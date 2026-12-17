@@ -1,4 +1,5 @@
 using Pegasus.Core.Cases;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.Intake;
@@ -10,7 +11,8 @@ namespace Pegasus.Core.Intake;
 /// instruction states and the Case has empty, by the mapping Case creation
 /// uses, while the Case's report has not been sent
 /// (see [intake](../../../docs/product/intake.md)). A detail the Case holds,
-/// extracted, typed or emptied by staff, is never replaced.
+/// extracted or typed, is never replaced, nor one whose clearing the Case
+/// recorded (<see cref="Fills"/>).
 /// </summary>
 public static class InstructionCaseFill
 {
@@ -68,6 +70,31 @@ public static class InstructionCaseFill
     }
 
     /// <summary>
+    /// An instruction naming another registration or another Principal than
+    /// the Case's fills nothing on it (operator, 17 December 2026: "yes, fill
+    /// nothing if reg or principal is different"). A side
+    /// that is blank is no difference, so a Case with no registration yet
+    /// still fills. Registrations compare by their letters and digits.
+    /// </summary>
+    public static bool IsForAnotherCase(
+        string? instructionRegistration,
+        string? caseRegistration,
+        string? instructionPrincipalCode,
+        string? casePrincipalCode)
+    {
+        var instructionVehicle = WorkMileagePolicy.NormalizeRegistration(instructionRegistration);
+        var caseVehicle = WorkMileagePolicy.NormalizeRegistration(caseRegistration);
+        var instructionPrincipal = EstablishedIntakePrincipal.Normalize(instructionPrincipalCode);
+        var casePrincipal = EstablishedIntakePrincipal.Normalize(casePrincipalCode);
+        return Differs(instructionVehicle, caseVehicle) || Differs(instructionPrincipal, casePrincipal);
+
+        static bool Differs(string? instruction, string? held) =>
+            !string.IsNullOrEmpty(instruction)
+            && !string.IsNullOrEmpty(held)
+            && !string.Equals(instruction, held, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// An instruction an extraction policy read in full: it was identified as
     /// a definitive instruction and holds the draft that policy read.
     /// </summary>
@@ -84,7 +111,10 @@ public static class InstructionCaseFill
 
     /// <summary>
     /// A detail fills where the Case holds neither an extracted value nor a
-    /// confirmed one; a detail staff emptied is a confirmed empty value.
+    /// confirmed one. A clearing the Case recorded (a confirmed empty value,
+    /// as when staff empty an extracted value) keeps the detail empty; a value
+    /// staff typed and then cleared with nothing behind it leaves no record,
+    /// so that detail is empty and fills.
     /// </summary>
     public static bool Fills(bool hasFact, bool hasConfirmed) => !hasFact && !hasConfirmed;
 
