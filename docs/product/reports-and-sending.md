@@ -40,11 +40,16 @@ names and sending rules.
   that cannot be read is shown as **The scheduled email could not be read.**
   A definite failure is shown as **The email was not sent.**
   A definite provider refusal is shown as **The email was refused.**
-- **Files → Correspondence → Scheduled emails** lists the reviewed message,
-  recipients, file names and time. Staff with casework rights can cancel
-  or reschedule before dispatch when the original booking can still be sent.
-  Otherwise **Cancel and compose again.** is shown beside **Cancel**. To change
-  content, cancel and compose again.
+- **Files → Correspondence → Scheduled emails** renders as an expandable
+  **Scheduled emails (n)** panel above the correspondence table: each row
+  summarises the UK time, subject, recipient preview, attachment count and
+  status chip (amber with a left rule when needing review or unknown), and
+  expands to show any hold/failure warning notice (with inline **Check Sent
+  Items** for unknown outcomes), From/To/Cc, the message body and attachment
+  file names. Staff with casework rights can cancel or reschedule before
+  dispatch using the **Send at** input and **Reschedule** when the original
+  booking can still be sent; otherwise **Cancel and compose again.** is shown
+  beside danger **Cancel**. To change content, cancel and compose again.
 - A Case with outstanding bookings has a **Scheduled emails** link and count
   to Correspondence. The Work Centre's **Scheduled emails** tab shows all
   outstanding bookings to casework staff, including the owner, due time,

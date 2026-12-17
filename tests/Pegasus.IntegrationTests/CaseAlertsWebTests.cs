@@ -89,6 +89,7 @@ public sealed partial class CaseAlertsWebTests
         AssertMenuButtonIcon(raiserInitial, "data-dialog-open=\"case-correct-principal-dialog\"", "icon-arrow-left-right", "Correct principal");
         AssertMenuButtonIcon(raiserInitial, "data-dialog-open=\"case-close-dialog\"", "icon-circle-x", "Close case");
         Assert.DoesNotContain("data-case-urgent", raiserInitial, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-alerts-tool", raiserInitial, StringComparison.Ordinal);
         using (var markRes = await raiserClient.PostAsync(
             $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
             Form(AntiforgeryValue(raiserInitial), ("operationKey", markUrgentKey),
@@ -98,9 +99,12 @@ public sealed partial class CaseAlertsWebTests
             Assert.Equal(HttpStatusCode.Redirect, markRes.StatusCode);
         }
         var urgentPage = await GetHtmlAsync(readerClient, $"/Cases/{openCaseId:D}");
-        var urgentBanner = Regex.Match(urgentPage, "<div[^>]*data-case-urgent[^>]*>.*?</div>", RegexOptions.Singleline);
-        Assert.True(urgentBanner.Success);
-        Assert.Contains("#icon-zap\"", urgentBanner.Value, StringComparison.Ordinal);
+        Assert.Matches("<article[^>]*class=\"[^\"]*\\bis-urgent\\b[^\"]*\"[^>]*data-case-record", urgentPage);
+        var urgentChip = Regex.Match(urgentPage, "<span[^>]*data-case-urgent[^>]*>.*?</span>", RegexOptions.Singleline);
+        Assert.True(urgentChip.Success);
+        Assert.Contains("status--urgent", urgentChip.Value, StringComparison.Ordinal);
+        Assert.Contains("#icon-zap\"", urgentChip.Value, StringComparison.Ordinal);
+        Assert.Contains("Urgent", urgentChip.Value, StringComparison.Ordinal);
         AssertMenuButtonIcon(urgentPage, "data-case-urgency", "icon-zap", "Clear urgent mark");
         var raiserMarked = await GetHtmlAsync(raiserClient, $"/Cases/{openCaseId:D}");
         var markedVersion = Regex.Match(raiserMarked, "data-case-version=\"([^\"]+)\"").Groups[1].Value;
@@ -162,11 +166,12 @@ public sealed partial class CaseAlertsWebTests
         }
 
         // The raiser is owed their own alert: it pops up on their next load, and
-        // Actions shows Case alerts (1).
+        // Actions and the section row show Case alerts (1).
         var raiserAfterRaise = await GetHtmlAsync(raiserClient, $"/Cases/{openCaseId:D}");
         Assert.Contains("data-dialog=\"case-alert-dialog\" data-dialog-open-on-load=\"true\"", raiserAfterRaise, StringComparison.Ordinal);
         Assert.Contains("data-dialog=\"case-alert-check-dialog\" hidden", raiserAfterRaise, StringComparison.Ordinal);
         Assert.Contains("data-case-alerts-menu-item", raiserAfterRaise, StringComparison.Ordinal);
+        Assert.Contains("data-case-alerts-tool", raiserAfterRaise, StringComparison.Ordinal);
         Assert.Contains("Case alerts (1)", raiserAfterRaise, StringComparison.Ordinal);
 
         // ?dialog=alerts renders inline body with NO data-dialog-fragment attribute on #case-alerts-dialog.
@@ -210,6 +215,7 @@ public sealed partial class CaseAlertsWebTests
         Assert.Contains("data-popup-ack-alert=", readerColleagueEditing, StringComparison.Ordinal);
         Assert.DoesNotContain("data-popup-cancel-alert=", readerColleagueEditing, StringComparison.Ordinal);
         Assert.DoesNotContain("data-case-alerts-menu-item", readerColleagueEditing, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-alerts-tool", readerColleagueEditing, StringComparison.Ordinal);
 
         // Reader acknowledges the alert; pop-up is gone on the next GET.
         var alertIdMatch = Regex.Match(readerColleagueEditing, """data-popup-ack-alert="([^"]+)""");
@@ -317,6 +323,7 @@ public sealed partial class CaseAlertsWebTests
         var closedHtml = await GetHtmlAsync(readerClient, $"/Cases/{closedCaseId:D}?section=notes");
         Assert.DoesNotContain("id=\"case-alert-dialog\"", closedHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("data-case-alerts-menu-item", closedHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-alerts-tool", closedHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("case-alert-check-dialog", closedHtml, StringComparison.Ordinal);
         var closedCheck = await GetHtmlAsync(readerClient, $"/Cases/{closedCaseId:D}/Section?section=alert-check");
         Assert.DoesNotContain("data-check-alert=", closedCheck, StringComparison.Ordinal);

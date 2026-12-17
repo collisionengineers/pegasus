@@ -266,6 +266,7 @@ tbody tr:hover{background:#f3f6f7}
 .status--red{color:var(--danger);background:var(--danger-bg)}
 .status--blue{color:var(--blue);background:var(--blue-bg)}
 .status--purple{color:var(--purple);background:var(--purple-bg)}
+.status--urgent{color:#fff;background:var(--red);border-color:var(--red);box-shadow:none}
 .status--neutral{color:#57534e;background:#f3f2f0}
 .priority{font-size:10px;font-weight:850;text-transform:uppercase;letter-spacing:.06em}
 .notice{position:relative;padding:10px 12px;border:1px solid var(--line);border-left:3px solid var(--navy);border-radius:var(--radius);background:var(--navy-bg);display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.45}
@@ -1294,10 +1295,10 @@ html[data-send-timing-enhanced] .dialog--send .mail-compose-timing:not(:has(inpu
   .nav-link[aria-current="page"],.tab[aria-selected="true"],.section-link[aria-current="true"]{outline:2px solid CanvasText}
   .btn--primary,.btn--dark{border:2px solid ButtonText}
   .app-rail::before,.brand::after,.record-head::after,.page-title h1::after{display:none}
-  .env-banner,.app-rail,.brand,.utility-bar,.record-head,.toast,.utility-search input,.utility-bar .btn,.btn--primary,.btn--dark,.nav-link,.nav-link[aria-current="page"],.rail-health,.avatar,.shortcut-hint{background:Canvas;color:CanvasText;text-shadow:none}
+  .env-banner,.app-rail,.brand,.utility-bar,.record-head,.toast,.utility-search input,.utility-bar .btn,.btn--primary,.btn--dark,.status--urgent,.nav-link,.nav-link[aria-current="page"],.rail-health,.avatar,.shortcut-hint{background:Canvas;color:CanvasText;text-shadow:none}
   .env-banner{border-bottom:1px solid CanvasText}
   .brand-copy span,.nav-label,.rail-health,.rail-user small,.shortcut-hint,.record-identity,.record-identity b{color:CanvasText}
-  .app-rail,.utility-bar,.nav-link[aria-current="page"],.rail-health,.utility-search input,.utility-search .case-picker-options{border-color:CanvasText}
+  .app-rail,.utility-bar,.status--urgent,.nav-link[aria-current="page"],.rail-health,.utility-search input,.utility-search .case-picker-options{border-color:CanvasText}
   .utility-search .case-picker-options{background:Canvas;color:CanvasText}
   .command-result[aria-selected="true"],.utility-search .case-picker-options .command-result[aria-selected="true"]{background:Highlight;color:HighlightText;outline:2px solid CanvasText;outline-offset:-2px}
   .utility-search:focus-within>.icon{color:CanvasText}
