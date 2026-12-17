@@ -1020,10 +1020,14 @@ public sealed partial class DocumentCustodyDurabilityTests
     /// Our own estimate, typed later as an outside firm's estimate, is one:
     /// its figure moves to the documents rung and replaces the lookup's, as
     /// an outside estimate's does, and the report it puts out of date is
-    /// marked so (the lead's reading of the operator's answer).
+    /// marked so (the lead's reading of the operator's answer). A type that
+    /// is not an estimate on the way leaves the figure where it is and does
+    /// not change the outcome.
     /// </summary>
-    [Fact]
-    public async Task OurOwnEstimateTypedAnOutsideEstimateLaterTakesTheDocumentsRung()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OurOwnEstimateTypedAnOutsideEstimateLaterTakesTheDocumentsRung(bool throughOther)
     {
         var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
         try
@@ -1047,8 +1051,26 @@ public sealed partial class DocumentCustodyDurabilityTests
 
             await using var scope = database.CreateAsyncScope();
             var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+            var setType = scope.ServiceProvider.GetRequiredService<ISetDocumentType>();
+            if (throughOther)
+            {
+                var otherLease = await ClaimLeaseAsync(database, scope.ServiceProvider, caseId, actor);
+                await setType.ExecuteAsync(
+                    new SetDocumentTypeCommand(
+                        caseId, occurrenceId, candidate.VersionId, DocumentSemanticRole.Other, actor,
+                        "Not sure whose estimate this is.", $"document-type:{Guid.NewGuid():N}",
+                        otherLease.Version, otherLease.Token),
+                    CancellationToken.None);
+                await using var between = await database.CreateContextAsync();
+                Assert.Equal("30000", await between.CaseDataFields
+                    .Where(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileage)
+                    .Select(item => item.Value).SingleAsync());
+                Assert.Equal(nameof(MileageCandidateSource.OwnEstimate), await between.WorkMileageCandidates
+                    .Where(item => item.WorkId == caseId && item.SourceIdentity == candidate.VersionId.ToString("D"))
+                    .Select(item => item.SourceKind).SingleAsync());
+            }
             var lease = await ClaimLeaseAsync(database, scope.ServiceProvider, caseId, actor);
-            await scope.ServiceProvider.GetRequiredService<ISetDocumentType>().ExecuteAsync(
+            await setType.ExecuteAsync(
                 new SetDocumentTypeCommand(
                     caseId, occurrenceId, candidate.VersionId, DocumentSemanticRole.ExternalEstimate, actor,
                     "This is the repairer's estimate.", $"document-type:{Guid.NewGuid():N}", lease.Version, lease.Token),

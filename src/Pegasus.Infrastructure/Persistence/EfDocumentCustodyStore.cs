@@ -1394,11 +1394,12 @@ internal sealed partial class EfDocumentCustodyStore(
             // our own estimate's, and no longer stands over the Case's own.
             await WorkMileageOwnEstimate.RetypeAsync(context, command.CaseId, version.Id, ours: true, now, cancellationToken);
         }
-        else if (beforeRole == DocumentSemanticRole.CeEstimate && command.NewRole == DocumentSemanticRole.ExternalEstimate)
+        else if (command.NewRole == DocumentSemanticRole.ExternalEstimate)
         {
-            // An outside firm's estimate: its figure stands on the documents
-            // rung as before. A change to a type that is not an estimate
-            // leaves the figure where it is.
+            // An outside firm's estimate, whatever the file was typed before:
+            // a figure read from it as ours stands on the documents rung. A
+            // change to a type that is not an estimate leaves the figure
+            // where it is.
             await WorkMileageOwnEstimate.RetypeAsync(context, command.CaseId, version.Id, ours: false, now, cancellationToken);
         }
         if (command.NewRole == DocumentSemanticRole.Image
