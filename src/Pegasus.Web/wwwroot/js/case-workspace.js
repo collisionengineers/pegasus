@@ -2046,6 +2046,11 @@
             if (value === null) { record.removeAttribute(name); } else { record.setAttribute(name, value); }
         });
         main = document.getElementById('case-main');
+        // The record's class is the server's, which reads now that a
+        // colleague took the Case over; the sections kept still show their
+        // controls, so what the operator typed stays in view to copy. Nothing
+        // saves it: the session has ended.
+        if (lostLease && main) { main.classList.add('is-editing'); }
         // Dialogs first so the openers in the swapped roots find them.
         ['[data-case-dialogs]', '[data-case-viewer-host]', '[data-case-notices]', '[data-case-ribbon-facts]', '[data-case-ribbon-actions]', '#case-main', '[data-case-aside]'].forEach(function (selector) {
             var root = document.querySelector(selector);

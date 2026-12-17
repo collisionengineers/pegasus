@@ -111,6 +111,25 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.DoesNotContain("throw new Error('editing ended')", script, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// After a takeover the record's class is copied from the server and drops
+    /// <c>is-editing</c>; the kept sections stay in edit geometry on their own
+    /// root, so the typing is shown and can be copied (case-workspace.md,
+    /// Catching up), while the ended session saves nothing.
+    /// </summary>
+    [Fact]
+    public void ALostLeaseKeepsTheKeptSectionsTypingInView()
+    {
+        var swap = FunctionBody(WorkspaceScript(), "function swap(html, command, preferred, options) {", "    ");
+        var copied = swap.IndexOf("(commitRefused ? [] : ['class', 'data-case-version', 'data-case-editing'", StringComparison.Ordinal);
+        var main = swap.IndexOf("main = document.getElementById('case-main');", copied, StringComparison.Ordinal);
+        var kept = swap.IndexOf("if (lostLease && main) { main.classList.add('is-editing'); }", StringComparison.Ordinal);
+        Assert.True(copied >= 0 && main > copied && kept > main,
+            "The kept sections take is-editing after the record's class is copied from the server.");
+        Assert.True(swap.IndexOf("endSaveSession('read', lostLease);", StringComparison.Ordinal) > kept,
+            "The session still ends in read, so nothing saves the kept typing.");
+    }
+
     [Fact]
     public void TheRequestLimitIncludesReadingTheBody()
     {

@@ -133,7 +133,8 @@ function fixture() {
             + '<input name="expectedVersion" type="hidden" value="' + state.version + '" data-carry-forward>'
             + '<input name="editLeaseToken" type="hidden" value="' + state.lease + '" data-carry-forward>'
             + '<input name="operationKey" type="hidden" value="save-' + state.version + '" data-carry-forward>'
-            + '<input id="reference" name="reference" value="' + state.reference + '"></form>';
+            + '<div class="fc"><div class="fv">' + state.reference + '</div>'
+            + '<input id="reference" class="fi" name="reference" value="' + state.reference + '"></div></form>';
     }
     // The Vehicle section's mileage while editing, as _CaseVehicle draws it: the box with the opened
     // pair and the typed flag, the unit, and the Mileage source list standing on the looked-up figure.
@@ -403,7 +404,7 @@ function fixture() {
             + '<div class="tall"></div></div>';
     }
     function record(commit) {
-        return '<article data-case-record data-case-version="' + state.version + '" data-case-editing="' + (editing ? 'true' : 'false') + '"'
+        return '<article' + (editing ? ' class="is-editing"' : '') + ' data-case-record data-case-version="' + state.version + '" data-case-editing="' + (editing ? 'true' : 'false') + '"'
             + ' data-section-current="' + (addressed || 'overview') + '"' + (commit ? " data-editor-commit='" + JSON.stringify(commit) + "'" : '') + '>';
     }
     function page() {
@@ -2091,6 +2092,7 @@ try {
         await waitFor("document.querySelector('[data-case-record]').getAttribute('data-case-editing') === 'false'");
         assert.equal(await evaluate('at().status'), null);
         assert.equal(await evaluate("document.querySelector('#reference').value"), 'keep to copy');
+        assert.notEqual(await evaluate("getComputedStyle(document.querySelector('#reference')).display"), 'none');
         await evaluate("beatNow(); edit('no lease')");
         assert.equal(await evaluate("trace.filter(function (e) { return e.beatStatus || e.url && e.url.includes('handler=ReleaseLease'); }).length"), 1);
         assert.deepEqual(await saveTrace(), ['save', 'page', 'page']);
@@ -2246,6 +2248,7 @@ try {
         await waitFor("document.querySelector('[data-case-record]').getAttribute('data-case-editing') === 'false'");
         assert.equal(await evaluate("at().status"), null);
         assert.equal(await evaluate("document.querySelector('#reference').value"), 'keep for copying');
+        assert.notEqual(await evaluate("getComputedStyle(document.querySelector('#reference')).display"), 'none');
         assert.deepEqual(await saveTrace(), ['save', 'page', 'page']);
         assert.equal(await evaluate("trace.some(function (e) { return e.url && e.url.includes('handler=ReleaseLease'); })"), false);
         await evaluate("press('[data-case-edit]')");
