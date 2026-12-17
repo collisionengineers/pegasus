@@ -1987,11 +1987,6 @@
                 saveState = { phase: 'idle' };
             }
         });
-        if (!commitRefused) {
-            var currentTools = document.querySelector('[data-case-section-tools]');
-            var nextTools = parsed.querySelector('[data-case-section-tools]');
-            if (currentTools && nextTools) { currentTools.replaceWith(nextTools); }
-        }
         if (commitLanded) {
             // The ribbon's status word says it; the notice would say it again.
             var confirmation = document.querySelector('[data-case-notices] [data-confirmation]');
@@ -2057,7 +2052,7 @@
         // saves it: the session has ended.
         if (lostLease && main) { main.classList.add('is-editing'); }
         // Dialogs first so the openers in the swapped roots find them.
-        ['[data-case-dialogs]', '[data-case-viewer-host]', '[data-case-notices]', '[data-case-ribbon-facts]', '[data-case-ribbon-actions]', '[data-case-section-tools]', '#case-main', '[data-case-aside]'].forEach(function (selector) {
+        ['[data-case-dialogs]', '[data-case-viewer-host]', '[data-case-notices]', '[data-case-ribbon-facts]', '[data-case-ribbon-actions]', '#case-main', '[data-case-aside]'].forEach(function (selector) {
             var root = document.querySelector(selector);
             if (root) { bindMounted(root); }
         });
@@ -2712,8 +2707,7 @@
                 }
                 if (nextUrgency.isConnected) { bindMounted(nextUrgency); }
             }
-            record.classList.toggle('is-urgent', incoming.classList.contains('is-urgent'));
-            ['[data-case-notices]', '[data-case-ribbon-facts]', '[data-case-section-tools]', '[data-case-aside]'].forEach(function (selector) {
+            ['[data-case-notices]', '[data-case-aside]'].forEach(function (selector) {
                 var current = document.querySelector(selector);
                 var next = parsed.querySelector(selector);
                 if (current && next) { current.replaceWith(next); bindMounted(next); }

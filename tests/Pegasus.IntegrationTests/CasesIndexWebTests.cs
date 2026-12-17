@@ -1131,7 +1131,7 @@ public sealed class CasesIndexWebTests
         var page = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}");
         var next = Regex.Match(
             page,
-            "<div class=\"next-step next-step--item\" data-next-step data-next-held>.*?</div>",
+            "<div class=\"next-step\" data-next-step data-next-held>.*?</div>",
             RegexOptions.Singleline).Value;
         Assert.Contains(
             AsideStep(Pegasus.Web.Presentation.OperatorLabels.CaseStage(CaseLifecycleState.Held)),
