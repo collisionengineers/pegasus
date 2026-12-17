@@ -3,6 +3,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Vehicle;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -28,12 +29,13 @@ internal static class WorkMileageOwnEstimate
     /// </summary>
     internal static async Task RetypeAsync(
         PegasusDbContext context,
-        Guid caseId,
+        CaseWorkflowEntity workflow,
         Guid versionId,
         bool ours,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
+        var caseId = workflow.CaseId;
         var (fromSource, fromKey) = ours
             ? (MileageCandidateSource.Document, FiledEstimateReading.MileagePolicyKey)
             : (MileageCandidateSource.OwnEstimate, CaseVehicleMileageSourcePolicy.OwnEstimatePolicyKey);
@@ -76,6 +78,8 @@ internal static class WorkMileageOwnEstimate
             }
 
             var before = EfVehicleLookupWorkStore.ReportVehicleDependencies(snapshot.Fields);
+            var awaitsMileage = workId == caseId && workflow.State == nameof(CaseLifecycleState.NotReady)
+                && CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage) is null;
             foreach (var field in snapshot.Fields.Where(item =>
                          item.FieldName is CaseDataFieldNames.VehicleMileage or CaseDataFieldNames.VehicleMileageUnit
                          && item.SourceKind == CaseDataCodes.IntakeEvidence
@@ -89,6 +93,12 @@ internal static class WorkMileageOwnEstimate
             // Typed ours, the figure gives way to the one that stood before it.
             var restore = ours ? await StandingBeforeAsync(context, workId, movedIds, cancellationToken) : null;
             await WorkMileageRejudge.AgainstStoredHistoryAsync(context, snapshot, now, cancellationToken, restore);
+            // Correcting one of two conflicting readings can leave a single usable mileage.
+            if (awaitsMileage && CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage) is not null)
+            {
+                CaseInstructionCompleteness.CompleteIfPresent(snapshot);
+                await CaseInstructionCompleteness.ApplyReadinessAsync(context, workflow, snapshot, now, cancellationToken);
+            }
             var freshness = CaseReportFreshness.ClassifyVehicle(
                 before, EfVehicleLookupWorkStore.ReportVehicleDependencies(snapshot.Fields));
             if (freshness.IsStale)

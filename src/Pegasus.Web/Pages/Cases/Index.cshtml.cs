@@ -919,9 +919,8 @@ public sealed class IndexModel(
         if (CaseNextAction.ReadsTheRequirements(workflow))
         {
             var listed = _notReadyBlockers.GetValueOrDefault(caseId);
-            var configurationRead = _workflowConfiguration.GetCurrentAsync(cancellationToken);
+            var configuration = _notReadyConfiguration ?? await _workflowConfiguration.GetCurrentAsync(cancellationToken);
             listed ??= (await _notReadyCases.GetBlockersAsync([caseId], cancellationToken)).GetValueOrDefault(caseId);
-            var configuration = await configurationRead;
             missingRequirements = configuration.MissingRequirements(
                 new(summary.InstructionComplete ?? false, summary.ImagesComplete ?? false),
                 listed?.VehicleGate ?? CaseVehicleGate.Open,

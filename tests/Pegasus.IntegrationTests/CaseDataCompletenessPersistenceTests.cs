@@ -82,8 +82,10 @@ public sealed class CaseDataCompletenessPersistenceTests
         Assert.True(reloaded.Completeness.Evaluation.PolicyVersion > 1);
     }
 
-    [Fact]
-    public async Task AnAutomaticCaseWithAllVehicleFactsWaitsForItsIncidentDate()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnAutomaticCaseMovesOnWhenAPhotoLinkOrCaptureSuppliesItsIncidentDate(bool photoLink)
     {
         await using var harness = await CaseDataHarness.CreateAsync(
             automatic: true,
@@ -96,6 +98,27 @@ public sealed class CaseDataCompletenessPersistenceTests
         Assert.Equal(CaseLifecycleState.NotReady, initial.State);
         Assert.False(initial.Completeness.Values.InstructionComplete);
         Assert.Equal(["Incident date"], initial.Completeness.Evaluation.MissingRequirements);
+
+        if (photoLink)
+        {
+            var writer = new EfPhotoCaptureCaseWriter(harness.Factory, harness.TimeProvider);
+            await writer.FillEmptyFieldsAsync(harness.CaseId,
+                new Dictionary<string, string>(StringComparer.Ordinal) { [CaseDataFieldNames.IncidentDate] = "2031-04-01" },
+                Guid.NewGuid(), "Photo link", CancellationToken.None);
+        }
+        else
+        {
+            var writer = new EfVehicleCaptureFill(harness.Factory, harness.TimeProvider,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<EfVehicleCaptureFill>.Instance);
+            await writer.FillAsync(harness.CaseId,
+                new(harness.ReceiptId, Guid.NewGuid(), "capture.pdf", "AB12CDE", null, null, null, null, new DateOnly(2031, 4, 1)),
+                CancellationToken.None);
+        }
+
+        var after = await harness.GetRequiredDataAsync();
+        Assert.True(after.Completeness.Values.InstructionComplete);
+        Assert.Equal(CaseLifecycleState.Review, after.State);
+        Assert.Empty(after.Completeness.Evaluation.MissingRequirements);
     }
 
     [Theory]

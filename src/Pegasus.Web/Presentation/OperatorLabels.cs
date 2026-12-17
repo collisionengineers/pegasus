@@ -391,8 +391,10 @@ public static partial class OperatorLabels
                 ?? throw new InvalidOperationException("A Case destination has no lifecycle state."));
     }
 
+    /// <summary>A missing item on a Not ready Case and the action that resolves it.</summary>
     public sealed record CaseRequirement(string Requirement, string Resolve);
 
+    /// <summary>A missing requirement as the Next action names it.</summary>
     public static string RequirementMissing(string requirement) => $"{requirement} missing";
 
     public static string RequirementSection(string requirement) =>
@@ -401,7 +403,10 @@ public static partial class OperatorLabels
                 ? CaseWorkspaceLabels.Editors.SectionOf(field) ?? "overview"
                 : "overview";
 
-    /// <summary>The same outstanding items on the Cases list and Search.</summary>
+    /// <summary>
+    /// Maps the workflow policy's outstanding items to the actions on the Cases list and Search.
+    /// The evaluation already accounts for the persisted workflow configuration.
+    /// </summary>
     public static IReadOnlyList<CaseRequirement> CaseRequirements(IReadOnlyList<string> missingRequirements) =>
         missingRequirements.Select(requirement => new CaseRequirement(
             RequirementMissing(requirement),

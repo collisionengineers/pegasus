@@ -251,14 +251,16 @@ received item; creation from a received item is [intake](intake.md)'s.
   an automatically accepted instruction count towards this requirement.
 - A Garage authorisation & invoice Audit needs a confirmed External estimate.
 
-**Cleared once.** A save or lookup that supplies the last required field
-completes the instruction. Clearing a field later does not reopen it.
-Complete images stay complete.
+**Cleared once.** Supplying the last required field completes the
+instruction, including when it comes from a photo link, a vehicle capture
+or a registration supplied by linking images. Clearing a field later does
+not reopen it. Complete images stay complete.
 
 **The vehicle gate.** A Case entering Review needs its registration, make,
 model and mileage whatever the switches say, even if it has already met
 its instruction requirements. A vehicle lookup, staff edit or recognised
 original report that supplies the last missing item moves the Case on.
+So does correcting an estimate's type when that resolves a mileage conflict.
 Clearing a vehicle field after Review never sends it back to Not ready.
 
 **Inspection address.** An empty Inspect at leaves Inspection address

@@ -159,9 +159,13 @@ public sealed record CaseWorkflowConfiguration(
     public const string VehicleMileageRequirement = "Vehicle mileage";
     public const string IncidentDateRequirement = "Incident date";
     public const string InspectionAddressRequirement = "Inspection address";
+    /// <summary>A Garage authorisation and invoice Audit needs a confirmed External estimate on entry to Review.</summary>
     public const string ExternalEstimateRequirement = "External estimate";
 
     /// <summary>Each missing Case item once, in asking order, followed by images and the garage estimate.</summary>
+    /// <param name="facts">The Case's stored instruction and image facts.</param>
+    /// <param name="vehicleGate">The four vehicle facts required whatever the switches, plus the garage estimate where applicable.</param>
+    /// <param name="missingInstructionItems">Unanswered fields from the Case's accepted data, when available.</param>
     public IReadOnlyList<string> MissingRequirements(
         CaseCompleteness facts, CaseVehicleGate vehicleGate, IReadOnlyList<string>? missingInstructionItems = null)
     {
