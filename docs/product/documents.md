@@ -712,11 +712,18 @@ A `.doc` or `.docx` file is previewed as a PDF rendering of its confirmed
 version, made by Box from its own copy. A file is Word by its media type, or
 by its name where it arrived as `application/octet-stream`.
 
-- A Case document's rendering is made at the first Preview, behind the busy
-  state, and kept in the rebuildable cache for 30 days after last use. A
-  request waits up to 3 seconds for a rendering still being made, then
-  answers that it is not ready yet. Background preparation is added only if
-  measured first views exceed the 3-second budget.
+- A Case document's rendering is made in the background when the file is
+  filed, so a first Preview finds it ready, and is kept in the rebuildable
+  cache for 30 days after last use. The Worker's minute sweep makes one
+  rendering per run beside the photograph thumbnails, as the system worker
+  through the viewer's own renderer: Box still making it is tried once more
+  the next run and then left for a day, and a version it could not make one
+  for, or could not keep in the cache, is left to its first view. A rendering the sweep did not make in time is
+  made at the first Preview, behind the busy state: a request waits up to 3
+  seconds for a rendering still being made, then answers that it is not ready
+  yet. That answer is an expected wait, logged as information and not as an
+  exception, and the viewer asks for it again twice at the pace the answer
+  gives.
 - The rendering is never the document: Save as and Download give the Word
   file. A view writes no history.
 - A file not yet in Box, or one Box cannot render (protected, damaged, or a
