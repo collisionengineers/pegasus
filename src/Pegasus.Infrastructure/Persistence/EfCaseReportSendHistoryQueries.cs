@@ -14,11 +14,9 @@ namespace Pegasus.Infrastructure.Persistence;
 /// sent (Outlook's Sent time, else when it was observed in the Sent folder)
 /// and the addresses it went to, To and Cc apart (v41 K5); a report-sent mark
 /// later than every e-mail is the one sent last, at its marked time. A
-/// prepared-but-unsent delivery is not a send. The accepted count also counts
-/// the sends Graph accepted whose Sent item is not yet observed: the Next
-/// action follows it rather than waiting for the Sent poll (operator, 12
-/// October 2026), while the re-send suffix keeps to observed sends, so a
-/// replayed send keeps its name. A send of an initial report is counted in
+/// prepared-but-unsent delivery is not a send. Only the Next action's
+/// accepted count starts again on Return to Engineer. A mark stands
+/// until staff remove it. A send of an initial report is counted in
 /// neither: it shows only in the Case's history and correspondence.
 /// </summary>
 internal sealed class EfCaseReportSendHistoryQueries(
@@ -62,21 +60,38 @@ internal sealed class EfCaseReportSendHistoryQueries(
             select new
             {
                 send.State,
+                AcceptedAtUtc = send.SubmittedAtUtc ?? send.ProviderSentAtUtc ?? send.ObservedSentAtUtc,
                 SentAtUtc = send.ProviderSentAtUtc ?? send.ObservedSentAtUtc,
                 send.RecipientsJson,
                 generation.SnapshotJson
             };
-        // One statement gives both counts: a work has a handful of sends, so
-        // their states are read and counted here.
-        var states = await accepted.Select(row => row.State).ToListAsync(cancellationToken).ConfigureAwait(false);
+        // Return acts on the work that was current at the time. Once an
+        // Audit exists its returns leave the first report's sends alone.
+        var returns = context.CaseWorkflowEvents.Where(item => item.CaseId == caseId
+            && item.EventType == EfCaseWorkflowStore.ReturnedToEngineerEvent);
+        if (workId == caseId)
+        {
+            returns = returns.Where(item => !context.CaseWorks.Any(audit => audit.CaseId == caseId
+                && audit.Kind == CaseWorkKinds.Audit && audit.CreatedAtUtc <= item.OccurredAtUtc));
+        }
+        // Read the cutoff with the handful of sends, in the same statement.
+        var states = await accepted.Select(row => new
+        {
+            row.State,
+            row.AcceptedAtUtc,
+            ReturnedAtUtc = returns.OrderByDescending(item => item.AfterVersion)
+                .Select(item => (DateTimeOffset?)item.OccurredAtUtc).FirstOrDefault()
+        }).ToListAsync(cancellationToken).ConfigureAwait(false);
         if (states.Count == 0 && declaration is null)
         {
             return CaseReportSendHistory.None;
         }
 
-        var acceptedCount = states.Count + (declaration is null ? 0 : 1);
-        var sentCount = states.Count(state => state == StaffMailState.Sent) + (declaration is null ? 0 : 1);
-        if (states.All(state => state != StaffMailState.Sent))
+        var marked = declaration is null ? 0 : 1;
+        var acceptedCount = states.Count(row =>
+            CaseReportSendHistory.CountsForNextAction(row.AcceptedAtUtc, row.ReturnedAtUtc)) + marked;
+        var sentCount = states.Count(row => row.State == StaffMailState.Sent) + marked;
+        if (states.All(row => row.State != StaffMailState.Sent))
         {
             var snapshot = declaration is null
                 ? null

@@ -15,8 +15,8 @@ Drafts.
 - Figures come only from typed lines, the deterministic Audatex and Glass's
   readers, or AI drafts. An estimate is never OCR'd, and an unreadable or
   ambiguous source refuses the whole import.
-- An import is keyed by Case and source hash; the same file replays the same
-  spec.
+- An import is keyed by Case work and source hash. The same file on that
+  work replays the same spec.
 - A Glass's estimate belongs to the spec its return landed: **Glass's** on
   that spec reopens it, and its return updates the same spec.
 - A spec with lines made outside Pegasus can be rebuilt in Glass's: **Glass's**
@@ -200,9 +200,9 @@ types; an ambiguous file is refused, never guessed.
   estimate; see [documents](documents.md)), then parses it in the same
   Import action. The stored source stays in Case Files even when the parse
   refuses it.
-- An import is keyed by Case and source hash. The same Case and hash is a
-  replay: it returns the existing live spec and leaves the spec in use as it
-  was. When the returned spec is not Current the page says "This file was
+- An import is keyed by Case work and source hash. The same file on that
+  work replays the same spec. A replay leaves the spec in use as it was.
+  When the returned spec is not Current the page says "This file was
   already imported. Its repair spec is shown; the repair spec in use is
   unchanged." An import onto the spec in view replays only to that spec's
   own source; another spec holding the same hash does not stop it. A retry

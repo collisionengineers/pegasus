@@ -146,8 +146,12 @@ report's own, a Held Case included; otherwise the first that applies:
    Create audit is not the step: Send report is, with one line beneath it,
    "Audit not produced — {Claim Source} rule (no audit on Total loss)." or
    "(no audit on any Case).".
-9. Once a send is accepted (Pegasus's own send record, not the Sent poll):
-   none.
+9. A send accepted since the Case last came back to the engineer ends the
+   send step for that work, even before the Sent poll links it. A linked
+   Sent item or an active report-sent mark also ends the step. [Return to
+   Engineer](cases.md#report-sent) clears the current work's link and leaves
+   a mark in place. With the revised report stored and no mark, the Case
+   offers Send report again.
 
 - A requirement or blocker step shows what is missing, its source and why,
   with one control to where it is cleared. A blocker naming one field
