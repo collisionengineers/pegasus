@@ -453,10 +453,10 @@ foreign or expired one is refused by the call that uses it. Intake
 submission takes no `uploadId`; a source submitted there begins custody
 only once accepted and then follows the ordinary [intake](intake.md) rules.
 
-**Repair specs.** Adding, writing or pricing a repair spec with no estimate
-document builds it line by line with `pegasus_estimate_save`;
-`pegasus_document_add` and `pegasus_estimate_import` are used only when an
-estimate document exists.
+**Repair specs.** To add, write or price a repair spec with no estimate
+document, build it line by line with `pegasus_estimate_save`. When there
+is an estimate document, file it with `pegasus_document_add` and bring it
+in with `pegasus_estimate_import`.
 
 ## Sending
 

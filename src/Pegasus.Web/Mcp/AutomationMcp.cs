@@ -173,12 +173,12 @@ public static class AutomationMcp
         + "the original bytes.";
     private const string RepairSpec =
         "To add, write or price a repair spec with no estimate document, build it line by line with "
-        + "pegasus_estimate_save; use pegasus_document_add or pegasus_estimate_import only when you "
-        + "have an estimate document.";
+        + "pegasus_estimate_save. When there is an estimate document, file it with "
+        + "pegasus_document_add and bring it in with pegasus_estimate_import.";
 
     /// <summary>
-    /// The one server's <c>ServerInstructions</c>: the five approved sentences,
-    /// restating the cross-tool rules of docs/product/automation.md and making none.
+    /// The one server's <c>ServerInstructions</c>, restating the cross-tool rules
+    /// of docs/product/automation.md and making none.
     /// </summary>
     public const string Instructions = $"{Paging} {OneCommandLease} {ExplicitLease} {NativeContent} {RepairSpec}";
 }
