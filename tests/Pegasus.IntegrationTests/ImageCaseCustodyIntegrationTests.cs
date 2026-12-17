@@ -1158,14 +1158,16 @@ public sealed class ImageCaseCustodyIntegrationTests
     /// due and publishes it, and the fold then files the photographs on its
     /// first attempt.
     /// </summary>
-    [Fact]
-    public async Task CaseCustodyConfirmationWakesAPendingFold()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CaseCustodyConfirmationWakesAPendingFold(bool staffRetry)
     {
         using var factory = new IntakeWebApplicationFactory(
             "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
         using var client = IntakeWebDriver.CreateClient(factory);
         var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
-            factory, client, "AB12 CDE", "FOLD-WAKE-01");
+            factory, client, "AB12 CDE", "FOLD-WAKE-01", imagesComplete: false);
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
@@ -1186,14 +1188,40 @@ public sealed class ImageCaseCustodyIntegrationTests
                 .SingleAsync();
         }
 
+        if (staffRetry)
+        {
+            // RJS26022-p: the Case folder failed after the merge. Deliveries
+            // kept arriving until the fold had exhausted all six attempts.
+            var outage = ProcessorWith(services, new FailingCustody(() => new IOException("Box unavailable.")));
+            await Assert.ThrowsAsync<IOException>(() => outage.ExecuteAsync(caseCustodyWorkId, default));
+            for (var i = 0; i < ImageCustodyRetryPolicy.MaximumAttempts; i++)
+            {
+                await processor.ExecuteAsync(mergeWorkId, default);
+            }
+            await AssertTheFoldWaitedAsync(
+                contextFactory, mergeWorkId, record.Id, "confirmed", now + ImageCustodyRetryPolicy.FolderWait);
+
+            var workflow = await services.GetRequiredService<ICaseWorkflowQueries>().GetAsync(caseId, default);
+            var lease = await services.GetRequiredService<ILeaseCaseForEdit>().ClaimAsync(
+                new(caseId, workflow!.Version, StaffActor(), "fold-retry-lease"), default);
+            var retry = await services.GetRequiredService<IRetryCaseCustody>().ExecuteAsync(
+                new(caseId, lease.Version, StaffActor(), "fold-retry", "Box is available again.",
+                    lease.Token, CustodyTargetKind.CaseSource), default);
+            Assert.Equal(RetryCaseCustodyOutcome.Pending, retry.Outcome);
+        }
+
         var publisher = new RecordingWorkPublisher();
         await ProcessorWith(services, services.GetRequiredService<ICaseCustody>(), publisher)
             .ExecuteAsync(caseCustodyWorkId, CancellationToken.None);
         Assert.Equal(mergeWorkId, Assert.Single(publisher.Published));
         await AssertDueAsync(contextFactory, mergeWorkId, now);
 
+        await using var db = await contextFactory.CreateDbContextAsync();
+        var imagesComplete = db.Cases.Where(row => row.Id == caseId).Select(row => row.ImagesComplete);
+        Assert.False(await imagesComplete.SingleAsync());
         await processor.ExecuteAsync(mergeWorkId, CancellationToken.None);
         await AssertTheFoldFiledOnItsFirstAttemptAsync(contextFactory, mergeWorkId, record.Id, caseId);
+        Assert.True(await imagesComplete.SingleAsync());
     }
 
     /// <summary>

@@ -640,7 +640,9 @@ below find exactly one target. Otherwise staff decide.
   the record came from (such as the source PDF) a Case document, each
   with the next document number. Crop, rotation and tags travel with the
   photograph. The fold is system work, holds no staff lease and files
-  nothing twice on replay.
+  nothing twice on replay. If storing the Case folder fails, the fold
+  waits without spending an attempt. Storing the folder on retry wakes
+  the fold as soon as both folders are ready.
 - **Interrupted moves.** If a move loses its reply, Pegasus checks the
   file's location before deciding whether the Case holds it. A
   [missing Case folder](documents.md#missing-case-folder) pauses those
