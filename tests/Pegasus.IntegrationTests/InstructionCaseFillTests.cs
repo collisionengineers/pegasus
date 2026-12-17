@@ -4,6 +4,7 @@ using Pegasus.Core.Address;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Tests.Intake.Dfd;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
@@ -298,7 +299,8 @@ public sealed class InstructionCaseFillTests
     /// <summary>
     /// A later form whose mileage cannot agree with the first form's leaves the
     /// box empty, as the ladder decides; that is no detail filled, so the Case
-    /// gains no History line for it.
+    /// gains no History line for it. The ladder's clearing marks a prepared
+    /// report out of date, as its mileage is now empty.
     /// </summary>
     [Fact]
     public async Task AMileageTheLadderLeavesEmptyIsNotNamedAsFilled()
@@ -312,17 +314,39 @@ public sealed class InstructionCaseFillTests
                 .Where(item => item.CaseId == caseId && item.EventType == InstructionCaseFill.EventType).ToListAsync());
             Assert.Contains("Mileage", first.Reason, StringComparison.Ordinal);
         }
+        var reportId = Guid.NewGuid();
+        await using (var seed = await database.CreateContextAsync())
+        {
+            seed.Add(new CaseReportGenerationEntity
+            {
+                Id = reportId,
+                CaseId = caseId,
+                WorkId = caseId,
+                CaseVersion = 1,
+                SnapshotHash = new string('2', 64),
+                SnapshotJson = ReportGenerationSnapshotFixture.Json(caseId, "instruction-fill-prepared"),
+                TemplateVersion = "assessment-report/v1",
+                RendererVersion = "renderer/v1",
+                State = nameof(CaseReportGenerationState.Confirmed),
+                GeneratedAtUtc = new DateTimeOffset(2031, 5, 6, 12, 0, 0, TimeSpan.Zero),
+                Version = 1
+            });
+            await seed.SaveChangesAsync();
+        }
         var secondId = await AddFormAsync(
             database, caseId, new DateTimeOffset(2031, 5, 7, 9, 0, 0, TimeSpan.Zero), [("Mileage", "20000")], []);
 
         await FillAsync(database, caseId, secondId);
 
         await using var after = await database.CreateContextAsync();
-        Assert.DoesNotContain(
-            await after.CaseDataFields.AsNoTracking().Where(item => item.WorkId == caseId).ToListAsync(),
-            item => item.FieldName == CaseDataFieldNames.VehicleMileage
-                && item.Value != CaseDataFieldValues.ClearedValue
-                && item.ValueKind is CaseDataCodes.Fact or CaseDataCodes.Confirmed);
+        var fields = await after.CaseDataFields.AsNoTracking().Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Null(CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+        Assert.Equal(
+            nameof(CaseReportGenerationState.Stale),
+            await after.Set<CaseReportGenerationEntity>().AsNoTracking()
+                .Where(item => item.Id == reportId).Select(item => item.State).SingleAsync());
+        Assert.Equal(nameof(CaseLifecycleState.NotReady), await after.CaseWorkflows.AsNoTracking()
+            .Where(item => item.CaseId == caseId).Select(item => item.State).SingleAsync());
         Assert.Single(await after.CaseWorkflowEvents.AsNoTracking()
             .Where(item => item.CaseId == caseId && item.EventType == InstructionCaseFill.EventType).ToListAsync());
     }

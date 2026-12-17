@@ -361,7 +361,10 @@ extracted.”
   instruction is still linked to that Case. Running it again changes nothing. A failed fill is retried with the receipt's
   processing; the link and the filed files stand.
 - It is system work: an open edit keeps its lease, and a Save prepared before
-  it keeps what it filled. The Case's History shows one line naming only the
+  it keeps what it filled, except a detail that Save changed. A Repairer, and
+  an inspection address with its mode, are kept whole or not at all: a Save
+  that chose or typed another garage, or set another mode, keeps none of the
+  filled one. The Case's History shows one line naming only the
   details filled on that Case, each once by its Case page name (a Claim
   Source, a Repairer, an inspection address and a mileage are one detail
   each): “Details filled from the instruction: Claim reference, Incident

@@ -122,6 +122,90 @@ public sealed class InstructionCaseFillTests
         Assert.Equal("TYPED/1", kept.ClaimNumber);
     }
 
+    private static readonly Guid FilledGarage = new("00000000-0000-0000-0000-0000000000a1");
+    private static readonly Guid ChosenGarage = new("00000000-0000-0000-0000-0000000000b1");
+
+    private static readonly CaseEditableData FilledRepairer = new(
+        RepairerId: FilledGarage, RepairerVersion: 2, RepairerName: "Filled Garage", RepairerAddress: "1 Filled Road");
+
+    private static readonly HashSet<string> RepairerFilled = new(StringComparer.Ordinal)
+    {
+        CaseDataFieldNames.RepairerId, CaseDataFieldNames.RepairerName, CaseDataFieldNames.RepairerAddress
+    };
+
+    [Fact]
+    public void AGarageStaffChoseWithNoAddressDoesNotTakeTheFilledGaragesAddress()
+    {
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(
+            new CaseEditableData(RepairerId: ChosenGarage, RepairerVersion: 5, RepairerName: "Chosen Garage"),
+            FilledRepairer,
+            RepairerFilled);
+
+        Assert.Equal(ChosenGarage, kept.RepairerId);
+        Assert.Equal(5, kept.RepairerVersion);
+        Assert.Equal("Chosen Garage", kept.RepairerName);
+        Assert.Null(kept.RepairerAddress);
+    }
+
+    [Fact]
+    public void AGarageNameStaffTypedDoesNotTakeTheFilledGaragesRecordOrAddress()
+    {
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(
+            new CaseEditableData(RepairerName: "Typed Garage"), FilledRepairer, RepairerFilled);
+
+        Assert.Null(kept.RepairerId);
+        Assert.Equal("Typed Garage", kept.RepairerName);
+        Assert.Null(kept.RepairerAddress);
+    }
+
+    [Fact]
+    public void AGarageAddressStaffTypedDoesNotBringBackTheFilledGaragesName()
+    {
+        var persisted = FilledRepairer with { RepairerAddress = null };
+        var filled = new HashSet<string>(StringComparer.Ordinal) { CaseDataFieldNames.RepairerId, CaseDataFieldNames.RepairerName };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(
+            new CaseEditableData(RepairerAddress: "9 Typed Road"), persisted, filled);
+
+        Assert.Null(kept.RepairerId);
+        Assert.Null(kept.RepairerName);
+        Assert.Equal("9 Typed Road", kept.RepairerAddress);
+    }
+
+    [Fact]
+    public void ARepairerLeftAsThePageShowedItKeepsTheWholeFilledGarage()
+    {
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(new CaseEditableData(), FilledRepairer, RepairerFilled);
+
+        Assert.Equal(FilledRepairer, kept);
+    }
+
+    [Fact]
+    public void AModeStaffChoseDoesNotTakeTheFilledAddress()
+    {
+        var persisted = new CaseEditableData(InspectionAddress: "1 Example Road, AB1 2CD", InspectionMode: CaseInspectionMode.PhysicalAddress);
+        var filled = new HashSet<string>(StringComparer.Ordinal) { CaseDataFieldNames.InspectionAddress, CaseDataFieldNames.InspectionMode };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(
+            new CaseEditableData(InspectionMode: CaseInspectionMode.ImageBasedAssessment), persisted, filled);
+
+        Assert.Null(kept.InspectionAddress);
+        Assert.Equal(CaseInspectionMode.ImageBasedAssessment, kept.InspectionMode);
+    }
+
+    [Fact]
+    public void TheFilledAddressComesBackUnderTheModeItWasFilledWith()
+    {
+        var persisted = new CaseEditableData(InspectionAddress: "1 Example Road, AB1 2CD", InspectionMode: CaseInspectionMode.PhysicalAddress);
+        var filled = new HashSet<string>(StringComparer.Ordinal) { CaseDataFieldNames.InspectionAddress, CaseDataFieldNames.InspectionMode };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(
+            new CaseEditableData(InspectionMode: CaseInspectionMode.PhysicalAddress), persisted, filled);
+
+        Assert.Equal("1 Example Road, AB1 2CD", kept.InspectionAddress);
+        Assert.Equal(CaseInspectionMode.PhysicalAddress, kept.InspectionMode);
+    }
+
     [Theory]
     [InlineData("SMC", "Tarren Way South, Moreton, CH46 4TP")]
     [InlineData("Car2Go", "220 Price Street, Birkenhead, Merseyside, CH41 3PS")]

@@ -1142,12 +1142,16 @@ public static class CaseWorkspacePolicy
         {
             kept = kept with { VatStatus = persisted.VatStatus };
         }
-        // The address was filled with its mode.
-        if (Kept(CaseDataFieldNames.InspectionAddress, kept.InspectionAddress))
+        // The address was filled with its mode, and the two come back
+        // together or not at all: a mode staff chose keeps its own address.
+        if (GroupKept(
+                InspectionGroup,
+                Same(kept.InspectionAddress, persisted.InspectionAddress)
+                && Same(kept.InspectionMode, persisted.InspectionMode)))
         {
             kept = kept with
             {
-                InspectionAddress = persisted.InspectionAddress,
+                InspectionAddress = Or(kept.InspectionAddress, persisted.InspectionAddress),
                 InspectionMode = kept.InspectionMode ?? persisted.InspectionMode
             };
         }
@@ -1164,27 +1168,50 @@ public static class CaseWorkspacePolicy
                 ClaimSourceContactEmailAddress = kept.ClaimSourceContactEmailAddress ?? persisted.ClaimSourceContactEmailAddress
             };
         }
-        if (Kept(CaseDataFieldNames.RepairerId, kept.RepairerId) && kept.RepairerName is null)
+        // The Repairer is one garage: its record, name and address come back
+        // together, and only when the Save left the Repairer as the page
+        // showed it. A garage staff chose or typed keeps none of the filled one.
+        if (GroupKept(
+                RepairerGroup,
+                Same(kept.RepairerId, persisted.RepairerId)
+                && Same(kept.RepairerName, persisted.RepairerName)
+                && Same(kept.RepairerAddress, persisted.RepairerAddress)))
         {
+            var record = kept.RepairerId is null && persisted.RepairerId is not null;
             kept = kept with
             {
-                RepairerId = persisted.RepairerId,
-                RepairerVersion = persisted.RepairerVersion,
-                RepairerName = persisted.RepairerName
+                RepairerId = kept.RepairerId ?? persisted.RepairerId,
+                RepairerVersion = record ? persisted.RepairerVersion : kept.RepairerVersion,
+                RepairerName = Or(kept.RepairerName, persisted.RepairerName),
+                RepairerAddress = Or(kept.RepairerAddress, persisted.RepairerAddress)
             };
-        }
-        // An instruction's repairer it names but the directory does not hold.
-        if (Kept(CaseDataFieldNames.RepairerName, kept.RepairerName) && kept.RepairerId is null)
-        {
-            kept = kept with { RepairerName = persisted.RepairerName };
-        }
-        if (Kept(CaseDataFieldNames.RepairerAddress, kept.RepairerAddress))
-        {
-            kept = kept with { RepairerAddress = persisted.RepairerAddress };
         }
 
         return kept;
+
+        // A filled group whose every posted detail is empty or the value it
+        // holds: nothing in it was staff's change.
+        bool GroupKept(string[] fieldNames, bool unchanged) =>
+            unchanged && fieldNames.Any(filledFieldNames.Contains);
     }
+
+    private static readonly string[] InspectionGroup =
+        [CaseDataFieldNames.InspectionAddress, CaseDataFieldNames.InspectionMode];
+
+    private static readonly string[] RepairerGroup =
+        [CaseDataFieldNames.RepairerId, CaseDataFieldNames.RepairerName, CaseDataFieldNames.RepairerAddress];
+
+    private static string? Or(string? posted, string? persisted) =>
+        string.IsNullOrWhiteSpace(posted) ? persisted : posted;
+
+    /// <summary>A posted detail that is empty or the value the Case holds.</summary>
+    private static bool Same(string? posted, string? persisted) =>
+        string.IsNullOrWhiteSpace(posted)
+        || string.Equals(posted.Trim(), persisted?.Trim(), StringComparison.Ordinal);
+
+    private static bool Same<T>(T? posted, T? persisted)
+        where T : struct =>
+        posted is null || EqualityComparer<T?>.Default.Equals(posted, persisted);
 
     /// <summary>
     /// Every assessment path this save writes, normalized once. A path belongs
