@@ -609,6 +609,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
     SettleWhatsAppMediaBursts settleWhatsAppMediaBursts,
     FillCasePartiesFromWhatsApp fillCasePartiesFromWhatsApp,
     PrepareDocumentThumbnails prepareDocumentThumbnails,
+    PrepareWordPreviews prepareWordPreviews,
     RecogniseFiledEstimates recogniseFiledEstimates,
     RetryDeferredOriginalReportRecognition retryDeferredOriginalReportRecognition,
     ReconcileGarageWaits reconcileGarageWaits,
@@ -1062,38 +1063,78 @@ public sealed partial class StagedArtifactReconciliationFunction(
             }
         }, failures, cancellationToken);
 
-        // Plain gallery thumbnails of newly filed photographs, made before
-        // the first view. Same existing timer trigger deliberately; this is
-        // not a new schedule. It runs last, inside its own time budget, and
-        // its failure or timeout is the thumbnail's alone: it is logged, the
-        // first view makes the thumbnail instead, and the run still succeeds.
+        // Plain gallery thumbnails of newly filed photographs, and the PDF
+        // rendering of one newly filed Word document, made before the first
+        // view. Same existing timer trigger deliberately; this is not a new
+        // schedule. It runs last, inside its own time budget, and each
+        // part's failure or timeout is that part's alone: it is logged, the
+        // first view makes the thumbnail or rendering instead, and the run
+        // still succeeds. The Word attempt runs beside the photograph loop,
+        // so a Box that is slow to render a Word file cannot keep a
+        // thumbnail waiting.
         using var thumbnailBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         thumbnailBudget.CancelAfter(ThumbnailBudget);
-        try
+        await Task.WhenAll(
+            PrepareThumbnailsAsync(thumbnailBudget.Token),
+            PrepareWordPreviewAsync(thumbnailBudget.Token));
+
+        async Task PrepareThumbnailsAsync(CancellationToken budget)
         {
-            var thumbnails = await prepareDocumentThumbnails.ExecuteAsync(ThumbnailsPerRun, thumbnailBudget.Token);
-            if (thumbnails.Candidates > 0)
+            try
             {
-                var thumbnailLevel = FailureLevel(thumbnails.Failures);
-                LogDocumentThumbnailPreparation(
-                    logger,
-                    thumbnailLevel,
-                    thumbnails.Candidates,
-                    thumbnails.Prepared,
-                    thumbnails.Unrenderable,
-                    thumbnails.Failures,
-                    thumbnails.FirstFailure);
+                var thumbnails = await prepareDocumentThumbnails.ExecuteAsync(ThumbnailsPerRun, budget);
+                if (thumbnails.Candidates > 0)
+                {
+                    var thumbnailLevel = FailureLevel(thumbnails.Failures);
+                    LogDocumentThumbnailPreparation(
+                        logger,
+                        thumbnailLevel,
+                        thumbnails.Candidates,
+                        thumbnails.Prepared,
+                        thumbnails.Unrenderable,
+                        thumbnails.Failures,
+                        thumbnails.FirstFailure);
+                }
+            }
+            catch (OperationCanceledException) when (budget.IsCancellationRequested
+                && !cancellationToken.IsCancellationRequested)
+            {
+                // The budget ended the run: the rest wait for the next minute.
+                LogDocumentThumbnailBudgetEnded(logger, (int)ThumbnailBudget.TotalSeconds);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                LogDocumentThumbnailPreparationFailed(logger, exception);
             }
         }
-        catch (OperationCanceledException) when (thumbnailBudget.IsCancellationRequested
-            && !cancellationToken.IsCancellationRequested)
+
+        async Task PrepareWordPreviewAsync(CancellationToken budget)
         {
-            // The budget ended the run: the rest wait for the next minute.
-            LogDocumentThumbnailBudgetEnded(logger, (int)ThumbnailBudget.TotalSeconds);
-        }
-        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            LogDocumentThumbnailPreparationFailed(logger, exception);
+            try
+            {
+                var word = await prepareWordPreviews.ExecuteAsync(budget);
+                if (word.Candidates > 0)
+                {
+                    var wordLevel = FailureLevel(word.Failures);
+                    LogWordPreviewPreparation(
+                        logger,
+                        wordLevel,
+                        word.Prepared,
+                        word.Pending,
+                        word.Unrenderable,
+                        word.Failures,
+                        word.FirstFailure);
+                }
+            }
+            catch (OperationCanceledException) when (budget.IsCancellationRequested
+                && !cancellationToken.IsCancellationRequested)
+            {
+                LogWordPreviewBudgetEnded(logger, (int)ThumbnailBudget.TotalSeconds);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                LogWordPreviewPreparationFailed(logger, exception);
+            }
         }
 
         // Each newly filed Case file is read once for whether it is an
@@ -1219,6 +1260,21 @@ public sealed partial class StagedArtifactReconciliationFunction(
         Level = LogLevel.Warning,
         Message = "Preparing document thumbnails failed; the next sweep tries again.")]
     private static partial void LogDocumentThumbnailPreparationFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(
+        Level = LogLevel.Debug,
+        Message = "Word preview preparation used its {BudgetSeconds} second budget; the next sweep carries on.")]
+    private static partial void LogWordPreviewBudgetEnded(ILogger logger, int budgetSeconds);
+
+    [LoggerMessage(
+        Message = "Prepared a Word preview: {Prepared} prepared, {Pending} still being made by Box, {Unrenderable} not renderable, {Failures} failures. First failure: {FirstFailure}")]
+    private static partial void LogWordPreviewPreparation(
+        ILogger logger, LogLevel level, int prepared, int pending, int unrenderable, int failures, string? firstFailure);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Preparing a Word preview failed; the next sweep tries again.")]
+    private static partial void LogWordPreviewPreparationFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(
         Level = LogLevel.Information,

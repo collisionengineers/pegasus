@@ -150,6 +150,7 @@ internal sealed record SessionToolResult(
 /// </summary>
 [McpServerToolType]
 internal sealed class CaseMcpTools(
+    IGetCaseHeader getCaseHeader,
     SearchCasesByCursor searchCases,
     IGetCaseEditBasis getCaseEditBasis,
     INotReadyCaseQueries notReadyCases,
@@ -271,6 +272,7 @@ internal sealed class CaseMcpTools(
         [Description("Opaque document cursor returned by the previous response.")] string? documentCursor = null,
         [Description("Opaque history cursor returned by the previous response.")] string? historyCursor = null,
         [Description("Maximum documents and history entries per page, 1 to 100; omit for 50.")] int? limit = null,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -279,11 +281,13 @@ internal sealed class CaseMcpTools(
             async context =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
+                var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
+                    getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 // The frame and data are the Case save's own read; the
                 // blockers are the Not ready queue's. Each opens its own
                 // context, so they run side by side.
                 var basisRead = getCaseEditBasis.ExecuteAsync(
-                    new(caseId, context.Actor), cancellationToken);
+                    new(caseId, context.Actor, selector), cancellationToken);
                 var blockersRead = notReadyCases.GetBlockersAsync([caseId], cancellationToken);
                 await Task.WhenAll(basisRead, blockersRead);
                 var header = await basisRead

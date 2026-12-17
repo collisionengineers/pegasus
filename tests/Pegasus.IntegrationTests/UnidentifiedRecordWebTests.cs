@@ -45,6 +45,93 @@ public sealed class UnidentifiedRecordWebTests
     }
 
     [Fact]
+    public async Task CasesListSourceMatchesTheOriginChannelOnOpenAndClosedUnidentifiedItems()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine("AB12CDE", confidence: 0.5));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (_, itemId, _) = await SeedOpenItemAsync(
+            factory,
+            UnidentifiedReasonCode.NoUsableIdentification,
+            channel: IntakeSourceChannel.Mailbox,
+            evidence: [new(
+                IntakeEvidenceSource.Subject,
+                IntakeEvidenceStrength.Strong,
+                IntakeEvidenceFinding.Information,
+                "subject",
+                "Claim photographs")]);
+
+        var details = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        var openList = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Cases?tab=unassigned&show=unidentified&selected={itemId:D}");
+        Assert.Contains("E-mail", details, StringComparison.Ordinal);
+        Assert.Contains("data-cases-detail=\"Unidentified\"", openList, StringComparison.Ordinal);
+        Assert.Matches("<dt>Source</dt><dd[^>]*>E-mail</dd>", openList);
+        Assert.Matches("<dt>Subject</dt><dd[^>]*>Claim photographs</dd>", openList);
+        AssertSourceCell(openList, itemId, "E-mail");
+
+        await CloseItemAsync(factory, itemId);
+
+        var closedList = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Cases?tab=unassigned&show=closed&selected={itemId:D}");
+        Assert.Matches("<dt>Source</dt><dd[^>]*>E-mail</dd>", closedList);
+        AssertSourceCell(closedList, itemId, "E-mail");
+
+        var (_, senderOnlyItemId, _) = await SeedOpenItemAsync(
+            factory,
+            UnidentifiedReasonCode.NoUsableIdentification,
+            channel: IntakeSourceChannel.Mailbox,
+            senderAddress: "sender-only@example.test");
+        var senderOnlyList = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Cases?tab=unassigned&show=unidentified&selected={senderOnlyItemId:D}");
+        Assert.Matches("<dt>Sender</dt><dd[^>]*>sender-only@example\\.test</dd>", senderOnlyList);
+        AssertSourceCell(senderOnlyList, senderOnlyItemId, "E-mail");
+
+        var (uploadItemId, _) = await UploadUnidentifiedImageAsync(factory, client);
+        var uploadDetails = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{uploadItemId:D}");
+        var uploadList = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Cases?tab=unassigned&show=unidentified&selected={uploadItemId:D}");
+        Assert.Contains("<dt>Source</dt><dd>Manual upload</dd>", uploadDetails, StringComparison.Ordinal);
+        Assert.Matches("<dt>Source</dt><dd[^>]*>Manual upload</dd>", uploadList);
+        Assert.Matches("<dt>File</dt><dd[^>]*>vehicle\\.png</dd>", uploadList);
+
+        var groupId = Guid.NewGuid();
+        var groupItemId = await SeedGroupItemAsync(factory, groupId, IntakeSourceChannel.WhatsApp);
+        var groupDetails = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{groupItemId:D}");
+        var groupList = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Cases?tab=unassigned&show=unidentified&selected={groupItemId:D}");
+        Assert.Contains("<dt>Source</dt><dd>WhatsApp</dd>", groupDetails, StringComparison.Ordinal);
+        Assert.Matches("<dt>Source</dt><dd[^>]*>WhatsApp</dd>", groupList);
+        AssertSourceCell(groupList, groupItemId, "WhatsApp");
+
+        await CloseItemAsync(factory, groupItemId);
+        var closedGroupList = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Cases?tab=unassigned&show=closed&selected={groupItemId:D}");
+        AssertSourceCell(closedGroupList, groupItemId, "WhatsApp");
+
+        var uploadGroupItemId = await SeedGroupItemAsync(
+            factory,
+            Guid.NewGuid(),
+            IntakeSourceChannel.ManualUpload);
+        var uploadGroupDetails = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Unidentified/{uploadGroupItemId:D}");
+        var uploadGroupList = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Cases?tab=unassigned&show=unidentified&selected={uploadGroupItemId:D}");
+        Assert.Contains("<dt>Source</dt><dd>Manual upload</dd>", uploadGroupDetails, StringComparison.Ordinal);
+        Assert.Matches("<dt>Source</dt><dd[^>]*>Manual upload</dd>", uploadGroupList);
+    }
+
+    [Fact]
     public async Task CloseWithReasonListsTheItemUnderClosedAndReopenBringsItBack()
     {
         using var factory = new IntakeWebApplicationFactory();
@@ -1074,7 +1161,9 @@ public sealed class UnidentifiedRecordWebTests
         IReadOnlyList<IntakeAssetRecord>? assets = null,
         Guid? sourceMessageId = null,
         IReadOnlyList<IntakeEvidence>? evidence = null,
-        InstructionDraft? draft = null)
+        InstructionDraft? draft = null,
+        IntakeSourceChannel channel = IntakeSourceChannel.ManualUpload,
+        string? senderAddress = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -1087,7 +1176,7 @@ public sealed class UnidentifiedRecordWebTests
                 IntakeAssetKind.Source, IntakeAssetDisposition.Source, 2048, sourceHash,
                 "test-source-key", null, null, null, null)
         ];
-        var identity = new IntakeSourceIdentity(IntakeSourceChannel.ManualUpload, Guid.NewGuid().ToString("N"));
+        var identity = new IntakeSourceIdentity(channel, Guid.NewGuid().ToString("N"));
         if (sourceMessageId is { } messageId)
         {
             await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
@@ -1095,6 +1184,18 @@ public sealed class UnidentifiedRecordWebTests
                 .Select(message => message.ExternalReceiptToken).SingleAsync();
             identity = new(IntakeSourceChannel.Mailbox, token!);
         }
+        var routeDecision = senderAddress is null
+            ? null
+            : new MailRouteEvaluationResult(
+                MailRouteDisposition.NeedsSorting,
+                null,
+                [],
+                "test route evaluation",
+                "test-policy",
+                1,
+                [new(senderAddress, "transport")],
+                [],
+                new(senderAddress, "transport"));
         var receipt = await services.GetRequiredService<IIntakeReceiptStore>().StoreAsync(
             new IntakeReceiptDraft(
                 "unreadable-document.pdf",
@@ -1117,7 +1218,8 @@ public sealed class UnidentifiedRecordWebTests
                 "1",
                 null,
                 null,
-                Assets: assets),
+                Assets: assets,
+                MailRouteDecision: routeDecision),
             CancellationToken.None);
         var confirmedAssetIds = assets
             .Where(asset => asset.CustodyState == IncomingArtifactCustodyState.Confirmed)
@@ -1249,6 +1351,70 @@ public sealed class UnidentifiedRecordWebTests
                 claimed.WorkItem.Id, claimed.WorkItem.LeaseToken!, receivedAt, CancellationToken.None);
             return (receipt.Id, source, photo);
         }
+    }
+
+    private static async Task<Guid> SeedGroupItemAsync(
+        IntakeWebApplicationFactory factory,
+        Guid groupId,
+        IntakeSourceChannel channel)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var receivedAt = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        await services.GetRequiredService<IIntakeSubmissionGroupStore>().GetOrCreateAsync(
+            groupId,
+            channel,
+            Guid.NewGuid().ToString("N"),
+            1,
+            "test-actor",
+            receivedAt,
+            null,
+            cancellationToken: CancellationToken.None);
+        var registered = await services.GetRequiredService<IRegisterUnidentified>().ExecuteAsync(
+            new(
+                UnidentifiedOrigin.SubmissionGroup(groupId),
+                UnidentifiedReasonCode.NoUsableIdentification,
+                "No readable registration was found.",
+                ActionActor.SystemWorker("test-worker"),
+                $"unidentified-group-page-test:{Guid.NewGuid():N}",
+                receivedAt),
+            CancellationToken.None);
+        return registered.Item.Id;
+    }
+
+    private static async Task CloseItemAsync(IntakeWebApplicationFactory factory, Guid itemId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>();
+        var item = await store.GetAsync(itemId, CancellationToken.None);
+        await store.ResolveAsync(
+            new(
+                itemId,
+                item!.Version,
+                ActionActor.Automation("test-worker"),
+                $"unidentified-close-source:{Guid.NewGuid():N}",
+                "Closed for source display test.",
+                UnidentifiedResolutionTargetKind.Closed,
+                CloseUnidentified.ClosedTargetId,
+                null,
+                IntakeWebApplicationFactory.FixedUtcNow),
+            CancellationToken.None);
+    }
+
+    private static void AssertSourceCell(string html, Guid rowId, string expectedSource)
+    {
+        var row = Regex.Match(
+            html,
+            $"<tr data-cases-row=\"{rowId:D}\"[^>]*>(?<cells>.*?)</tr>",
+            RegexOptions.Singleline);
+        Assert.True(row.Success, $"Cases row {rowId:D} was not rendered.");
+        var cells = Regex.Matches(
+            row.Groups["cells"].Value,
+            "<td(?:\\s[^>]*)?>(?<cell>.*?)</td>",
+            RegexOptions.Singleline);
+        Assert.True(cells.Count >= 5, $"Cases row {rowId:D} has no Source cell.");
+        var source = Regex.Replace(cells[4].Groups["cell"].Value, "<[^>]+>", string.Empty);
+        Assert.Equal(expectedSource, WebUtility.HtmlDecode(source).Trim());
     }
 
     /// <summary>

@@ -242,6 +242,30 @@ public sealed class AutomationMcpIngressTests
         Assert.Contains("retainedMessageId", mailGet.GetProperty("inputSchema").GetProperty("properties")
             .GetProperty("messageId").GetProperty("description").GetString(), StringComparison.Ordinal);
 
+        string[] workTools =
+        [
+            "pegasus_assessment_get", "pegasus_assessment_update", "pegasus_case_get", "pegasus_case_update_details",
+            "pegasus_estimate_act", "pegasus_estimate_get", "pegasus_estimate_import", "pegasus_estimate_list",
+            "pegasus_estimate_save", "pegasus_image_prepare", "pegasus_report_action", "pegasus_report_list",
+            "pegasus_report_send", "pegasus_report_wording_get", "pegasus_report_wording_save",
+            "pegasus_valuation_get", "pegasus_valuation_list", "pegasus_valuation_save"
+        ];
+        foreach (var tool in toolsDocument.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray())
+        {
+            var name = tool.GetProperty("name").GetString()!;
+            var input = tool.GetProperty("inputSchema");
+            if (!workTools.Contains(name, StringComparer.Ordinal))
+            {
+                continue;
+            }
+            var work = input.GetProperty("properties").GetProperty("work");
+            Assert.StartsWith(AutomationCaseWork.WorkDescription, work.GetProperty("description").GetString(), StringComparison.Ordinal);
+            if (input.TryGetProperty("required", out var requiredFields))
+            {
+                Assert.DoesNotContain(requiredFields.EnumerateArray(), field => field.GetString() == "work");
+            }
+        }
+
         var updateDetails = toolsDocument.RootElement
             .GetProperty("result")
             .GetProperty("tools")

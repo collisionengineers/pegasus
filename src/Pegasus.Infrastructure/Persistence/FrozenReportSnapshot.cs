@@ -17,6 +17,21 @@ internal static class FrozenReportSnapshot
     /// <summary>Where the snapshot freezes the agreed fee.</summary>
     public const string AgreedFeePath = "$.agreedFee";
 
+    /// <summary>Frozen report identity, outcome, printed repair-cost and total-loss paths.</summary>
+    public const string OurReferencePath = "$.report.ourReference";
+    public const string OutcomePath = "$.report.outcome";
+    public const string PrintedPanelLabourPath = "$.report.costs.totals.printed.panelLabour";
+    public const string PrintedPaintLabourPath = "$.report.costs.totals.printed.paintLabour";
+    public const string PrintedMaterialsPath = "$.report.costs.totals.printed.materials";
+    public const string PrintedPartsPath = "$.report.costs.totals.printed.parts";
+    public const string PrintedSpecialistPath = "$.report.costs.totals.printed.specialist";
+    public const string PrintedNetPath = "$.report.costs.totals.printed.net";
+    public const string PrintedVatPath = "$.report.costs.totals.printed.vat";
+    public const string PrintedGrossPath = "$.report.costs.totals.printed.gross";
+    public const string EngineerValuePath = "$.report.engineerValue";
+    public const string SalvageCategoryPath = "$.report.salvageCategory";
+    public const string SalvageValuePath = "$.report.salvageValue";
+
     /// <summary>
     /// The database's reading of <see cref="AgreedFeePath"/> as the
     /// generation's <see cref="CaseReportGenerationEntity.FrozenAgreedFee"/>:

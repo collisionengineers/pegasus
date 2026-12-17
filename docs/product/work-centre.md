@@ -505,7 +505,9 @@ the open row.
 - a Triage row: `t.` Case/PO, registration, Principal, received, assignee
   and state;
 - an Unidentified row: U-reference, received, material kind, the canonical
-  reason (or outcome when closed) and source.
+  reason (or outcome when closed) and source channel, as shown on the item's
+  page. Quick detail keeps a filename under **File**, an e-mail subject and
+  sender under **Subject**, or a sender alone under **Sender**.
 
 **Quick detail.** No row is open until one is chosen. Choosing a row, or the
 button at its end, opens its quick detail beneath it (`selected=`), headed by

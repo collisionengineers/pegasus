@@ -188,6 +188,7 @@ internal sealed record AssessmentUpdateToolResult(
 /// </summary>
 [McpServerToolType]
 internal sealed class AssessmentMcpTools(
+    IGetCaseHeader getCaseHeader,
     IGetCaseAssessment getAssessment,
     SaveAssessment saveAssessment,
     ISaveUnroadworthyReason saveUnroadworthyReason,
@@ -223,6 +224,7 @@ internal sealed class AssessmentMcpTools(
         [Description("The retained document's exact version identifier.")] Guid documentVersionId,
         [Description("The retained document's SHA-256, as pegasus_case_get and the download report it.")] string sha256,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -232,6 +234,8 @@ internal sealed class AssessmentMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
+                var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
+                    getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 AutomationMcpErrors.RequireId(occurrenceId, "document occurrence identifier");
                 AutomationMcpErrors.RequireId(documentVersionId, "document version identifier");
                 var imported = await leases.RunCaseAsync(
@@ -244,6 +248,7 @@ internal sealed class AssessmentMcpTools(
                         new(context.Actor, caseId, expectedVersion, token,
                             occurrenceId, documentVersionId, sha256, key, name)
                         {
+                            Work = selector,
                             AwaitsUse = context.EstimateAwaitsUse
                         },
                         cancellationToken),
@@ -280,6 +285,7 @@ internal sealed class AssessmentMcpTools(
         [Description("Discounts by category, each a fraction of one (0.1 is 10%).")] EstimateDiscountsToolInput? discounts = null,
         [Description("Whether the regional labour uplift applies.")] bool? regionalUplift = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -289,6 +295,8 @@ internal sealed class AssessmentMcpTools(
             async (context, normalizedKey) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
+                var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
+                    getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 ArgumentNullException.ThrowIfNull(lines);
                 var status = ParseVatStatus(repairerVatStatus);
                 var categories = ParseVatCategories(vatCategories);
@@ -302,7 +310,7 @@ internal sealed class AssessmentMcpTools(
                     async token =>
                     {
                         var existing = estimateId is { } id
-                            ? await FindEstimateAsync(caseId, id, cancellationToken)
+                            ? await FindEstimateAsync(caseId, selector, id, cancellationToken)
                             : null;
                         var recorded = existing?.Details;
                         var recordedVat = (recorded?.VatPolicy ?? EstimateVatPolicy.For(RepairerVatStatuses.Default))
@@ -337,6 +345,7 @@ internal sealed class AssessmentMcpTools(
                                     ? null
                                     : lines.Select(line => line.LineId).ToArray())
                             {
+                                Work = selector,
                                 Supplementary = existing?.Supplementary,
                             },
                             cancellationToken);
@@ -365,6 +374,7 @@ internal sealed class AssessmentMcpTools(
     public async Task<EstimateGetToolResult> GetEstimateAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("The estimate identifier (pegasus_estimate_list).")] Guid estimateId,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -373,8 +383,10 @@ internal sealed class AssessmentMcpTools(
             async context =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
+                var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
+                    getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 AutomationMcpErrors.RequireId(estimateId, "estimate identifier");
-                var estimate = await FindEstimateAsync(caseId, estimateId, cancellationToken);
+                var estimate = await FindEstimateAsync(caseId, selector, estimateId, cancellationToken);
                 var snapshots = await estimateSnapshots.ListSummariesAsync(caseId, estimateId, cancellationToken);
                 return new EstimateGetToolResult(
                     caseId,
@@ -410,6 +422,7 @@ internal sealed class AssessmentMcpTools(
         [Description("scale: the lowest percentage of a price scaling may reach; defaults to 65.")] decimal? floorPricePercent = null,
         [Description("restore: the snapshot to restore.")] Guid? snapshotId = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -419,6 +432,8 @@ internal sealed class AssessmentMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
+                var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
+                    getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 AutomationMcpErrors.RequireId(estimateId, "estimate identifier");
                 var actor = context.Actor;
                 string Reason() => string.IsNullOrWhiteSpace(reason)
@@ -428,7 +443,7 @@ internal sealed class AssessmentMcpTools(
                 async Task<RepairSpecificationVersion?> DiscardAsync(string token)
                 {
                     await discardEstimate.ExecuteAsync(
-                        new(caseId, expectedVersion, actor, key, Reason(), token, estimateId),
+                        new(caseId, expectedVersion, actor, key, Reason(), token, estimateId) { Work = selector },
                         cancellationToken);
                     return null;
                 }
@@ -441,7 +456,7 @@ internal sealed class AssessmentMcpTools(
                     async token => action?.Trim() switch
                     {
                         "duplicate" => await duplicateEstimate.ExecuteAsync(
-                            new(caseId, expectedVersion, actor, key, Reason(), token, estimateId),
+                            new(caseId, expectedVersion, actor, key, Reason(), token, estimateId) { Work = selector },
                             cancellationToken),
                         "discard" => await DiscardAsync(token),
                         "scale" => await scaleEstimate.ExecuteAsync(
@@ -449,14 +464,14 @@ internal sealed class AssessmentMcpTools(
                                 targetPercentOfValue
                                     ?? throw new McpException("Scaling needs targetPercentOfValue."),
                                 new(floorLabourRate ?? ScalingFloors.Default.LabourRatePerHour,
-                                    floorPricePercent ?? ScalingFloors.Default.PricePercent)),
+                                    floorPricePercent ?? ScalingFloors.Default.PricePercent)) { Work = selector },
                             cancellationToken),
                         "remove_scaling" => await removeEstimateScaling.ExecuteAsync(
-                            new(caseId, expectedVersion, actor, key, token, estimateId),
+                            new(caseId, expectedVersion, actor, key, token, estimateId) { Work = selector },
                             cancellationToken),
                         "restore" => await restoreEstimateSnapshot.ExecuteAsync(
                             new(caseId, expectedVersion, actor, key, token, estimateId,
-                                snapshotId ?? throw new McpException("Restoring needs snapshotId.")),
+                                snapshotId ?? throw new McpException("Restoring needs snapshotId.")) { Work = selector },
                             cancellationToken),
                         _ => throw new McpException(
                             "The action must be duplicate, discard, scale, remove_scaling or restore."),
@@ -486,6 +501,7 @@ internal sealed class AssessmentMcpTools(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.Cursor)] string? cursor = null,
         [Description(AutomationToolText.PageSize)] int? limit = null,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -494,13 +510,15 @@ internal sealed class AssessmentMcpTools(
             async context =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
+                var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
+                    getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 if (await workflowQueries.GetAsync(caseId, cancellationToken) is null)
                 {
                     throw new McpException("The case was not found.");
                 }
                 var effectiveLimit = CursorPaging.NormalizeLimit(limit);
                 var estimates = await listEstimates.ExecuteAsync(
-                    new(context.Actor, caseId, cursor, effectiveLimit), cancellationToken);
+                    new(context.Actor, caseId, cursor, effectiveLimit), selector, cancellationToken);
                 return new EstimateListToolResult(
                     caseId,
                     estimates.Items.Select(MapEstimateList).ToArray(),
@@ -522,6 +540,7 @@ internal sealed class AssessmentMcpTools(
     [Description("Returns the recorded assessment surface for one case: every recorded field value with its provenance, the ordered estimate lines, the case-owned fields the assessment reads (registration, make, model, mileage, incident, received and inspection dates, inspection mode and address; receivedDate is the Case's received date, which the report prints as the date instructions were received), and the readiness list naming what is still outstanding.")]
     public async Task<AssessmentGetToolResult> GetAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -530,7 +549,9 @@ internal sealed class AssessmentMcpTools(
             async context =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
-                var projection = await getAssessment.ExecuteAsync(caseId, cancellationToken)
+                var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
+                    getCaseHeader, caseId, context.Actor, work, cancellationToken);
+                var projection = await getAssessment.ExecuteAsync(caseId, selector, cancellationToken)
                     ?? throw new McpException("The case was not found.");
                 return new AssessmentGetToolResult(
                     projection.CaseId,
@@ -564,6 +585,7 @@ internal sealed class AssessmentMcpTools(
         [Description("Assessment values keyed by field path, each as a string, limited to fields staff can record on the Case; a null value clears the field. An enumerated field takes one of its codes; assessment.impacts (the impacts, each a severity, a location and a note) and damage.impacts (the damage markers drawn on the plan: the vehicle seen from above with its front at the top, y 0, and its left, nearside, at x 0; staff mark damage along its outline) each take a JSON array in the format pegasus_vocabulary_get gives for it.")] Dictionary<string, string?>? fields = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
         [Description("True to also save the assessment.unroadworthy_reason this call records to the unroadworthy wordings bank, as Save this wording does on the Case page; the call must name that field.")] bool saveUnroadworthyReasonToBank = false,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -573,6 +595,8 @@ internal sealed class AssessmentMcpTools(
             async (context, normalizedKey) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
+                var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
+                    getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 foreach (var path in fields?.Keys ?? Enumerable.Empty<string>())
                 {
                     RequireGenericWrite(path);
@@ -601,7 +625,7 @@ internal sealed class AssessmentMcpTools(
                             normalizedKey,
                             reason,
                             token,
-                            fields ?? new Dictionary<string, string?>(StringComparer.Ordinal)),
+                            fields ?? new Dictionary<string, string?>(StringComparer.Ordinal)) { Work = selector },
                         cancellationToken),
                     cancellationToken);
                 // The bank is not Case data: the save above stands whatever
@@ -664,8 +688,8 @@ internal sealed class AssessmentMcpTools(
                     : null;
 
     private async Task<RepairSpecificationVersion> FindEstimateAsync(
-        Guid caseId, Guid estimateId, CancellationToken cancellationToken) =>
-        await caseEstimates.FindAsync(caseId, CaseWorkSelector.Current, estimateId, cancellationToken)
+        Guid caseId, CaseWorkSelector selector, Guid estimateId, CancellationToken cancellationToken) =>
+        await caseEstimates.FindAsync(caseId, selector, estimateId, cancellationToken)
             ?? throw new McpException("The estimate was not found on this case.");
 
     private static RepairerVatStatus? ParseVatStatus(string? value) =>

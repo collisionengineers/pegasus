@@ -747,6 +747,18 @@ public static class CaseWorkspaceLabels
         public const string NoMotHistory = "No MOT history";
         /// <summary>7 December 2026: an empty mileage whose lookup made no estimate because the newest MOT reading is over 18 months old.</summary>
         public const string NoRecentMot = "No recent MOT";
+        /// <summary>
+        /// 16 December 2026: an empty mileage whose MOT readings disagree reads
+        /// "MOT readings disagree: between 50,550 and 263,115 miles", or "up to
+        /// 416,798 miles" when the lower bound is 0. Null when a bound is
+        /// missing, so the box reads as empty.
+        /// </summary>
+        public static string? MotReadingsDisagree(Pegasus.Core.Vehicle.VehicleMileageDisagreement range) =>
+            range is { Low: { } low, High: { } high }
+                ? low > 0
+                    ? string.Create(CultureInfo.InvariantCulture, $"MOT readings disagree: between {low:N0} and {high:N0} miles")
+                    : string.Create(CultureInfo.InvariantCulture, $"MOT readings disagree: up to {high:N0} miles")
+                : null;
         public const string MileageSourceLabel = "Mileage source";
         /// <summary>12 October 2026: the source of a mileage staff typed, and the Mileage source list's first line.</summary>
         public const string MileageSourceCustom = "Custom";

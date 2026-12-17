@@ -458,6 +458,9 @@ public static class DependencyInjection
         services.AddScoped<IPrincipalAttachmentAdmission, PrincipalAttachmentAdmission>();
         services.AddScoped<SubmitPrincipalInstruction>();
         services.AddScoped<GetPrincipalSubmissionResult>();
+        services.AddScoped<IPrincipalCaseReadStore, EfPrincipalCaseReadStore>();
+        services.AddScoped<ListPrincipalCases>();
+        services.AddScoped<GetPrincipalCase>();
         services.AddScoped<IGetPrincipal, GetPrincipal>();
         services.AddScoped<IReplacePrincipal, ReplacePrincipal>();
         services.AddScoped<IUpdatePrincipalReportSettings, UpdatePrincipalReportSettings>();
@@ -907,6 +910,9 @@ public static class DependencyInjection
             // The Worker's sweep makes plain thumbnails through that same
             // reader before the first view.
             services.AddScoped<PrepareDocumentThumbnails>();
+            // ...and the Word documents' PDF renderings, through the viewer's
+            // own renderer, one per run.
+            services.AddScoped<PrepareWordPreviews>();
             // The Worker reads each filed version once for whether it is an
             // estimate; the Files row offers the import only where it is.
             // One candidate list per process, because it remembers deferrals.
@@ -1697,6 +1703,8 @@ public static class DependencyInjection
     {
         AddStaffMailSendStore(services);
         services.AddScoped<IStaffMailExecutionLock, SqlStaffMailExecutionLock>();
+        services.AddSingleton<StaffMailPreSendFaultLog>(provider => StaffMailPreSendLog.Writer(
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Pegasus.Infrastructure.Email.StaffMailPreSend")));
         services.AddScoped<StaffMailSend>();
         services.AddScoped<IStaffMailSend>(provider => provider.GetRequiredService<StaffMailSend>());
         services.AddScoped<IStaffReportSend>(provider => new StaffReportSend(

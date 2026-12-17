@@ -63,10 +63,13 @@ in lieu or Contract repair outcome no copy is Current and staff press **Use
 repair spec** on the Audit; otherwise the Current choice is copied too
 ([cases](cases.md)). From then on the primary work and the created Audit
 work each have their own Current spec, feeding their own report. The Case
-page's Audit view and every MCP act work on the created Audit's specs; the
-primary work's view (Inspection view on Inspection + Audit, primary view on
-a paired standalone Audit) still reads and writes the primary work's
-([case-workspace](case-workspace.md)), and offers no Glass's.
+page's Audit view and the [connector](automation.md) with `work` omitted
+or set to `current` read and write the created Audit's specs. To read or
+write the first report's specs, use `work` set to `inspection` on an
+Inspection + Audit Case or `primary` on a paired standalone Audit, as in
+the [primary view](case-workspace.md#inspection-and-audit-views).
+That view offers no Glass's. The connector's Glass's tools stay on the
+current work.
 
 ### What a spec holds
 

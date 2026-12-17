@@ -506,8 +506,12 @@ created from it."); Created in error; archived; the Audit already exists;
 Held ("A held case cannot have an audit created from it."); closed ("A
 closed case cannot have an audit created from it."); no assigned Engineer
 ("Report preparation requires an assigned Engineer."); then, on Inspection +
-Audit Cases only, the Claim Source's rule. The Engineer's account must exist
-and be enabled.
+Audit Cases only, the Third party insurer rule (Hastings takes precedence)
+and the Claim Source's rule. The Engineer's account must exist and be enabled.
+
+On an Inspection + Audit Case, Create audit reads the read-only **Third party
+insurer** from the instruction. Hastings refuses with "Audit not produced —
+Hastings rule (no audit on any Case)."
 
 The Claim Source's rule is the **Audit reports** setting on the Claim Source
 the Case names ([contacts-and-access](contacts-and-access.md)), read when
@@ -517,8 +521,8 @@ produce an audit on Total loss refuses a Case whose Inspection outcome is
 Total loss, and not one with another or no outcome; Allow audit reports
 never refuses. The refusal reads "Audit not produced — {Claim Source} rule
 (no audit on any Case)." or "(no audit on Total loss).", for staff and the
-Automation alike. A Case with no Claim Source, or that already has its
-Audit, is not affected.
+Automation alike. A Case with no Claim Source is unaffected by this rule;
+Hastings still applies. A Case that already has its Audit is not affected.
 
 On an eligible, unpaired PCH standalone Audit Case (Original engineer
 report workflow) whose primary work records a Total loss in either the

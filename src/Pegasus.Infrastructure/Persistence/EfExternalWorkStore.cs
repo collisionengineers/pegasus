@@ -1015,6 +1015,14 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
             .Where(item => item.State == ExternalWorkStatePersistence.Pending
                 && !EfAutomaticRequestStore.WorkKinds.Contains(item.Kind)
                 && item.DueAtUtc <= nowUtc
+                // Only a retry of the failed Case custody can make progress.
+                // Leave the fold pending until its destination is recorded.
+                // A failed source folder still follows its own failure path.
+                && !(item.Kind == ExternalWorkKinds.MergeImageCaseCustody
+                    && context.Cases.Any(owner => owner.Id == item.CaseId
+                        && owner.CustodyState == "failed" && owner.CustodyRootRemoteId == null)
+                    && context.ImageIntakes.Any(image => image.Id == item.ImageIntakeId
+                        && image.CustodyRootRemoteId != null))
                 && (!(item.Kind == ExternalWorkKinds.CreateCaseCustody
                         || item.Kind == ExternalWorkKinds.CreateAuditReferenceCustody
                         || item.Kind == ExternalWorkKinds.CreateImageCaseCustody

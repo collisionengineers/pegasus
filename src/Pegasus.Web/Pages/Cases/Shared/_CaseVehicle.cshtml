@@ -55,11 +55,18 @@
     // recent MOT"); the other reasons for no estimate read as empty.
     var noRecentMot = mileageValue is null && !noMotHistory
         && Pegasus.Core.Vehicle.VehicleMileagePolicy.HasNoRecentMot(observation, registration);
-    var lookupSaysWhy = noMotHistory || noRecentMot;
+    // Readings that disagree leave a range rather than a figure, and the empty
+    // box states it (operator, 16 December 2026); No MOT history and No recent
+    // MOT come first.
+    var disagreement = mileageValue is null && !noMotHistory && !noRecentMot
+        ? Pegasus.Core.Vehicle.VehicleMileagePolicy.MotReadingsDisagree(observation, registration)
+        : null;
+    var disagreementText = disagreement is null ? null : VehicleLabels.MotReadingsDisagree(disagreement);
+    var lookupSaysWhy = noMotHistory || noRecentMot || disagreementText is not null;
     var mileageText = mileageValue is { } odometer
         ? unitWord is null ? odometer.Value.ToString("N0") : $"{odometer.Value:N0} {unitWord}"
         : noMotHistory ? VehicleLabels.NoMotHistory
-        : noRecentMot ? VehicleLabels.NoRecentMot : null;
+        : noRecentMot ? VehicleLabels.NoRecentMot : disagreementText;
     // The figure's own source: a figure staff typed is Custom (operator, 12
     // October 2026), and one the lookup estimated from the MOT history is
     // Estimated (16 October 2026). A figure staff picked from the list names

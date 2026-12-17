@@ -466,7 +466,8 @@ internal sealed partial class CachedDocumentContentStore(
                     CancellationToken.None);
                 var removed = await missingDb.Set<DocumentContentCacheEntryEntity>()
                     .Where(value => value.Id == candidate.Id
-                        && value.ConcurrencyToken == cleanupToken)
+                        && value.ConcurrencyToken == cleanupToken
+                        && value.ExpiresAtUtc <= now)
                     .ExecuteDeleteAsync(CancellationToken.None);
                 if (removed == 1) Interlocked.Increment(ref deleted); else Interlocked.Increment(ref retained);
             }
@@ -487,7 +488,11 @@ internal sealed partial class CachedDocumentContentStore(
                 }
                 catch (RequestFailedException propertiesFailure) when (propertiesFailure.Status == 404)
                 {
-                    // The next cleanup pass can remove the now-missing object and row.
+                    // The store answers a guarded delete of an object that is not
+                    // there with 412 as well. The row has nothing to describe, and
+                    // left in place it would head every later pass.
+                    objectGone.Add(candidate.Id);
+                    return;
                 }
                 await using var conflictDb = await dbContextFactory.CreateDbContextAsync(
                     CancellationToken.None);
@@ -537,12 +542,14 @@ internal sealed partial class CachedDocumentContentStore(
                 Interlocked.Increment(ref failures);
             }
         });
-        // Every row whose object is gone leaves under the batch's own token; a
-        // row a publisher changed in the meantime has a new token and stays.
+        // Every row whose object is gone leaves under the batch's own token. A
+        // row a publisher changed in the meantime has a new token, or, once the
+        // batch's lease has lapsed, the same token and a new expiry; both stay.
         var removableIds = objectGone.ToArray();
         var rowsRemoved = await db.Set<DocumentContentCacheEntryEntity>()
             .Where(value => removableIds.Contains(value.Id)
-                && value.ConcurrencyToken == cleanupToken)
+                && value.ConcurrencyToken == cleanupToken
+                && value.ExpiresAtUtc <= now)
             .ExecuteDeleteAsync(cancellationToken);
         return new(
             candidates.Length,
@@ -1786,6 +1793,22 @@ internal sealed class DocumentThumbnailCache(
         }
     }
 
+    /// <summary>
+    /// Whether a live entry of the variant stands for the version, one no
+    /// cleanup pass holds: what a rendering the Worker made must be before it
+    /// counts as made, because a refused write leaves the first view to ask
+    /// again.
+    /// </summary>
+    public async Task<bool> IsKeptAsync(Guid versionId, string variant, CancellationToken cancellationToken)
+    {
+        var now = timeProvider.GetUtcNow();
+        await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        return await Query(db, versionId, variant).AsNoTracking().AnyAsync(
+            entry => entry.ExpiresAtUtc > now
+                && (entry.ReadLeaseExpiresAtUtc == null || entry.ReadLeaseExpiresAtUtc <= now),
+            cancellationToken);
+    }
+
     private static IQueryable<DocumentContentCacheEntryEntity> Query(
         PegasusDbContext db,
         Guid versionId,
@@ -1921,8 +1944,14 @@ internal static partial class DerivedRenderings
             if (actor.Kind == ActorKind.SystemWorker)
             {
                 // The Worker's sweep exists to make the cached copy and counts
-                // what it made, so it waits for the write.
+                // what it made, so it waits for the write and counts a copy
+                // that was not kept (a refused upload, a cleanup in progress)
+                // as that version's failure; a viewer's read stays best effort.
                 await cache.WriteAsync(versionId, variant, rendered, cancellationToken);
+                if (!await cache.IsKeptAsync(versionId, variant, cancellationToken))
+                {
+                    throw new IOException("The rendering was made but could not be kept in the cache.");
+                }
             }
             else
             {

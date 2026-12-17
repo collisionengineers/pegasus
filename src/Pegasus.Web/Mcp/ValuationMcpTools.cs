@@ -71,6 +71,7 @@ internal sealed record ValuationAdoptionToolInput(
 /// </summary>
 [McpServerToolType]
 internal sealed class ValuationMcpTools(
+    IGetCaseHeader getCaseHeader,
     ISaveCaseWorkspace saveCaseWorkspace,
     IListCaseValuations listValuations,
     IListAppliedValuations listAppliedValuations,
@@ -90,6 +91,7 @@ internal sealed class ValuationMcpTools(
     [Description("Lists the valuation cards recorded on a case: each guide card, the Engineer's Value card, any AI market research card and any market research typed on the case (ManualMarketResearch), with its figures and identifier, plus suggestedPriorTotalLossPercentage (0.20 when Experian found a write-off and no valuation has been saved yet).")]
     public async Task<ValuationListToolResult> ListValuationsAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -98,9 +100,11 @@ internal sealed class ValuationMcpTools(
             async context =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
-                var valuations = await listValuations.ExecuteAsync(caseId, CaseWorkSelector.Current, cancellationToken);
+                var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
+                    getCaseHeader, caseId, context.Actor, work, cancellationToken);
+                var valuations = await listValuations.ExecuteAsync(caseId, selector, cancellationToken);
                 var suggestedPtl = await listAppliedValuations.SuggestedPriorTotalLossAsync(
-                    caseId, CaseWorkSelector.Current, cancellationToken);
+                    caseId, selector, cancellationToken);
                 return new ValuationListToolResult(
                     caseId, valuations.Select(Map).ToArray(), context.TraceIdentifier, suggestedPtl);
             },
@@ -124,6 +128,7 @@ internal sealed class ValuationMcpTools(
         [Description("The calculation to record against its basis card.")] ValuationAdoptionToolInput? adoption = null,
         [Description("Why the valuation is being recorded (case history reason).")] string? reason = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -133,6 +138,8 @@ internal sealed class ValuationMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
+                var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
+                    getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 var recordedAt = LondonCalendar.TimeAt(timeProvider.GetUtcNow());
                 var cards = (guideCards ?? [])
                     .Select(card =>
@@ -180,11 +187,12 @@ internal sealed class ValuationMcpTools(
                     token => saveCaseWorkspace.ExecuteAsync(
                         new(caseId, expectedVersion, context.Actor, key, reason, token)
                         {
+                            Work = selector,
                             Valuation = new(cards, selection),
                         },
                         cancellationToken),
                     cancellationToken);
-                var valuations = await listValuations.ExecuteAsync(caseId, CaseWorkSelector.Current, cancellationToken);
+                var valuations = await listValuations.ExecuteAsync(caseId, selector, cancellationToken);
                 return new ValuationSaveToolResult(
                     caseId,
                     saved.Version,
@@ -211,6 +219,7 @@ internal sealed class ValuationMcpTools(
         [Description("The guide month to value in, yyyy-MM; omit for the case's accident month (CAP, or a case with no accident date: the current month).")] string? guideMonth = null,
         [Description("Why the valuation is being recorded (case history reason).")] string? reason = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -220,6 +229,8 @@ internal sealed class ValuationMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
+                var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
+                    getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 var valuationSource = ParseSource(source);
                 // An omitted month is the fetch's own default: the accident month, else the current one.
                 var month = ParseGuideMonth(guideMonth);
@@ -235,7 +246,7 @@ internal sealed class ValuationMcpTools(
                         try
                         {
                             quote = await fetchGuideValuation.ExecuteAsync(
-                                new(caseId, expectedVersion, context.Actor, key, token, valuationSource, month),
+                                new(caseId, expectedVersion, context.Actor, key, token, valuationSource, month) { Work = selector },
                                 cancellationToken);
                         }
                         catch (GuideValuationProviderUnavailableException)
@@ -273,15 +284,16 @@ internal sealed class ValuationMcpTools(
                         var saved = await saveCaseWorkspace.ExecuteAsync(
                             new(caseId, expectedVersion, context.Actor, key, reason, token)
                             {
+                                Work = selector,
                                 Valuation = new([card], null),
                             },
                             cancellationToken);
                         return new FetchedValuation("Recorded", null, quote, saved.Version);
                     },
                     cancellationToken);
-                var valuations = await listValuations.ExecuteAsync(caseId, CaseWorkSelector.Current, cancellationToken);
+                var valuations = await listValuations.ExecuteAsync(caseId, selector, cancellationToken);
                 var suggestedPtl = await listAppliedValuations.SuggestedPriorTotalLossAsync(
-                    caseId, CaseWorkSelector.Current, cancellationToken);
+                    caseId, selector, cancellationToken);
                 return new ValuationGetToolResult(
                     caseId,
                     fetched.Outcome,
