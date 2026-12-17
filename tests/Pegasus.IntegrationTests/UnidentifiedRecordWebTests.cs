@@ -69,8 +69,8 @@ public sealed class UnidentifiedRecordWebTests
             $"/Cases?tab=unassigned&show=unidentified&selected={itemId:D}");
         Assert.Contains("E-mail", details, StringComparison.Ordinal);
         Assert.Contains("data-cases-detail=\"Unidentified\"", openList, StringComparison.Ordinal);
-        Assert.True(Regex.IsMatch(openList, "<dt>Source</dt><dd[^>]*>E-mail</dd>"));
-        Assert.True(Regex.IsMatch(openList, "<dt>Subject</dt><dd[^>]*>Claim photographs</dd>"));
+        Assert.Matches("<dt>Source</dt><dd[^>]*>E-mail</dd>", openList);
+        Assert.Matches("<dt>Subject</dt><dd[^>]*>Claim photographs</dd>", openList);
         AssertSourceCell(openList, itemId, "E-mail");
 
         await CloseItemAsync(factory, itemId);
@@ -78,7 +78,7 @@ public sealed class UnidentifiedRecordWebTests
         var closedList = await IntakeWebDriver.GetHtmlAsync(
             client,
             $"/Cases?tab=unassigned&show=closed&selected={itemId:D}");
-        Assert.True(Regex.IsMatch(closedList, "<dt>Source</dt><dd[^>]*>E-mail</dd>"));
+        Assert.Matches("<dt>Source</dt><dd[^>]*>E-mail</dd>", closedList);
         AssertSourceCell(closedList, itemId, "E-mail");
 
         var (_, senderOnlyItemId, _) = await SeedOpenItemAsync(
@@ -89,7 +89,7 @@ public sealed class UnidentifiedRecordWebTests
         var senderOnlyList = await IntakeWebDriver.GetHtmlAsync(
             client,
             $"/Cases?tab=unassigned&show=unidentified&selected={senderOnlyItemId:D}");
-        Assert.True(Regex.IsMatch(senderOnlyList, "<dt>Sender</dt><dd[^>]*>sender-only@example\\.test</dd>"));
+        Assert.Matches("<dt>Sender</dt><dd[^>]*>sender-only@example\\.test</dd>", senderOnlyList);
         AssertSourceCell(senderOnlyList, senderOnlyItemId, "E-mail");
 
         var (uploadItemId, _) = await UploadUnidentifiedImageAsync(factory, client);
@@ -98,8 +98,8 @@ public sealed class UnidentifiedRecordWebTests
             client,
             $"/Cases?tab=unassigned&show=unidentified&selected={uploadItemId:D}");
         Assert.Contains("<dt>Source</dt><dd>Manual upload</dd>", uploadDetails, StringComparison.Ordinal);
-        Assert.True(Regex.IsMatch(uploadList, "<dt>Source</dt><dd[^>]*>Manual upload</dd>"));
-        Assert.True(Regex.IsMatch(uploadList, "<dt>File</dt><dd[^>]*>vehicle\\.png</dd>"));
+        Assert.Matches("<dt>Source</dt><dd[^>]*>Manual upload</dd>", uploadList);
+        Assert.Matches("<dt>File</dt><dd[^>]*>vehicle\\.png</dd>", uploadList);
 
         var groupId = Guid.NewGuid();
         var groupItemId = await SeedGroupItemAsync(factory, groupId, IntakeSourceChannel.WhatsApp);
@@ -108,7 +108,7 @@ public sealed class UnidentifiedRecordWebTests
             client,
             $"/Cases?tab=unassigned&show=unidentified&selected={groupItemId:D}");
         Assert.Contains("<dt>Source</dt><dd>WhatsApp</dd>", groupDetails, StringComparison.Ordinal);
-        Assert.True(Regex.IsMatch(groupList, "<dt>Source</dt><dd[^>]*>WhatsApp</dd>"));
+        Assert.Matches("<dt>Source</dt><dd[^>]*>WhatsApp</dd>", groupList);
         AssertSourceCell(groupList, groupItemId, "WhatsApp");
 
         await CloseItemAsync(factory, groupItemId);
@@ -128,7 +128,7 @@ public sealed class UnidentifiedRecordWebTests
             client,
             $"/Cases?tab=unassigned&show=unidentified&selected={uploadGroupItemId:D}");
         Assert.Contains("<dt>Source</dt><dd>Manual upload</dd>", uploadGroupDetails, StringComparison.Ordinal);
-        Assert.True(Regex.IsMatch(uploadGroupList, "<dt>Source</dt><dd[^>]*>Manual upload</dd>"));
+        Assert.Matches("<dt>Source</dt><dd[^>]*>Manual upload</dd>", uploadGroupList);
     }
 
     [Fact]
