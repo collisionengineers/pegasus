@@ -1,3042 +1,603 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.Identity;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
-using Pegasus.Core.AiWork;
+using Microsoft.Data.SqlClient;
 using Pegasus.Core.Identity;
-using Pegasus.Core.Intake;
-using Pegasus.Core.Workflow;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
-using Pegasus.Core.Tasks;
-using Pegasus.Core.Assessment;
-using Pegasus.Infrastructure.Persistence;
-using Pegasus.Infrastructure.Email;
-using Pegasus.Infrastructure;
-using Pegasus.IntegrationTests.Reports;
+using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Workflow;
 
-namespace Pegasus.IntegrationTests;
+namespace Pegasus.Infrastructure.Persistence;
 
-[Trait("Category", "SqlServer")]
-public sealed class StaffMailSendPersistenceTests
+internal sealed class ScheduledMailEntity
 {
-    private static readonly JsonSerializerOptions ReportSnapshotJson = new(JsonSerializerDefaults.Web);
+    public Guid Id { get; set; }
+    public Guid CaseId { get; set; }
+    public required string ActorSubjectId { get; set; }
+    public Guid MailboxId { get; set; }
+    public required string OperationKey { get; set; }
+    public required string Payload { get; set; }
+    public DateTimeOffset DueUtc { get; set; }
+    public long Version { get; set; }
+    public ScheduledMailState State { get; set; }
+    public string? ReasonCode { get; set; }
+    public string? BookingEvidenceJson { get; set; }
+    public string? HoldReasonsJson { get; set; }
+    public DateTimeOffset? BookedAtUtc { get; set; }
+    public string? TidyEligibilityJson { get; set; }
+    public DateTimeOffset? CheckRequestedUtc { get; set; }
+    public DateTimeOffset? CheckNotBeforeUtc { get; set; }
+}
 
-    [Fact]
-    public async Task ScheduledMessageKeepsTheOriginalStaffAndCannotAlsoBeSentImmediately()
+internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> factory, TimeProvider? timeProvider = null) : IScheduledMailStore
+{
+    private static readonly string[] AuthorizedRoleNames = ["USER", "ENGINEER", "ADMINISTRATOR"];
+    // Persist the initiating staff identity only. The send engine verifies the
+    // enabled account and casework rights again at each provider boundary.
+    private sealed class StaffConverter : JsonConverter<ActionActor>
     {
-        var transport = new RecordingStaffMailTransport();
-        var mailbox = Guid.NewGuid();
-        await using var database = await CreateDatabaseAsync(services =>
+        public override ActionActor Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
-            services.AddSingleton<IApprovedStaffSendMailboxQueries>(new ApprovedMailboxQueries(mailbox));
-            services.AddSingleton<IReadLogicalDocumentVersion, UnusedLogicalDocumentReader>();
-            services.AddSingleton<IStaffMailTransport>(transport);
-            services.AddScoped<StaffMailSend>();
-        });
-        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
-        var actor = await SeedStaffAsync(database, "mail.scheduled.sender");
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using var db = await factory.CreateDbContextAsync();
-        await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
-            .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 1L));
-        db.ApprovedMailboxes.Add(StaffSendMailbox(mailbox, "scheduled-sender", true, "sent"));
-        await db.SaveChangesAsync();
-        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
-            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
-            [], "Reviewed subject", "Reviewed body", [], "scheduled-new");
-        var token = CancellationToken.None;
-        var store = new EfScheduledMailStore(factory);
-        var clock = new ScheduleClock();
-        await new ScheduleMail(store, clock).BookAsync(command, "2026-12-16T16:00", token);
-        var engine = scope.ServiceProvider.GetRequiredService<StaffMailSend>();
-        await Assert.ThrowsAsync<ArgumentException>(() => engine.SendAsync(command, token));
-        var worker = new DispatchScheduledMail(store, engine, null!, clock);
-        await worker.ExecuteAsync(token);
-        Assert.Equal(0, transport.CreateDraftCount);
-        clock.Now = clock.Now.AddMinutes(1);
-        await worker.ExecuteAsync(token);
-        await worker.ExecuteAsync(token);
-        Assert.Equal(1, transport.SendDraftCount);
-        var sent = await db.Set<StaffMailSendOperationEntity>().SingleAsync();
-        Assert.Equal(actor.SubjectId, sent.ActorSubjectId);
-        Assert.Equal(StaffMailState.Submitted, sent.State);
-        var awaiting = Assert.Single(await store.ListAsync(fixture.CaseId, token));
-        Assert.True(awaiting.AwaitingSent);
-        Assert.Equal(ScheduledMailState.Dispatching, awaiting.State);
-        var work = await store.ListWorkAsync("Reviewed subject", 1, token);
-        var visible = Assert.Single(work.Items);
-        Assert.Equal(fixture.CaseId, visible.CaseId);
-        Assert.Equal(ScheduledMailState.Dispatching, visible.State);
-        Assert.Equal(1, work.TotalCount);
-        Assert.Empty((await store.ListWorkAsync("no such subject", 1, token)).Items);
-        await db.Set<StaffMailSendOperationEntity>().Where(row => row.Id == sent.Id)
-            .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, StaffMailState.Sent));
-        Assert.Empty(await store.ListAsync(fixture.CaseId, token));
-        Assert.Empty((await store.ListWorkAsync(null, 1, token)).Items);
-        var original = await db.Set<ScheduledMailEntity>().SingleAsync();
-        for (var i = 0; i < 26; i++)
-        {
-            var key = $"scheduled-page-{i}";
-            db.Add(new ScheduledMailEntity { Id = Guid.NewGuid(), CaseId = original.CaseId,
-                ActorSubjectId = original.ActorSubjectId, MailboxId = original.MailboxId, OperationKey = key,
-                Payload = original.Payload.Replace("scheduled-new", key, StringComparison.Ordinal),
-                DueUtc = original.DueUtc.AddDays(-30), Version = 1, State = ScheduledMailState.Pending });
-        }
-        await db.SaveChangesAsync(token);
-        var secondPage = await store.ListWorkAsync("Reviewed", 2, token);
-        Assert.Equal(26, secondPage.TotalCount);
-        Assert.Equal(26, secondPage.FilteredCount);
-        Assert.Equal(2, secondPage.PageCount);
-        Assert.Single(secondPage.Items);
-    }
-
-    private sealed class ScheduleClock : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = new(2026, 12, 16, 15, 59, 0, TimeSpan.Zero);
-        public override DateTimeOffset GetUtcNow() => Now;
-    }
-
-    [Theory]
-    [InlineData(false, false, false, false)]
-    [InlineData(true, false, false, false)]
-    [InlineData(false, true, false, false)]
-    [InlineData(false, false, true, false)]
-    [InlineData(false, false, false, true)]
-    public async Task CheckingSentEvidenceSettlesExactlyOnceAndPreservesThePoll(bool replay, bool mismatched, bool throttled, bool stale)
-    {
-        var mailboxId = Guid.NewGuid();
-        await using var database = await CreateDatabaseAsync();
-        var fixture = await SeedReportSentCaseAsync(database, mailboxId, Guid.NewGuid(), false, false);
-        var actor = await SeedStaffAsync(database, "mail.check.exact");
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddPegasusInfrastructure((_, options) => options.UseSqlServer(database.ConnectionString));
-        services.AddSingleton<TimeProvider>(TimeProvider.System);
-        services.AddScoped<IStaffMailSendStore, EfStaffMailSendStore>();
-        services.AddLocalApprovedSent(_ => new(LocalApprovedSentOptions.RequiredRuntimeProfile,
-            "check-exact-mailbox", "check-exact@collisionengineers.co.uk", "sent", Path.GetTempPath()));
-        var transport = new RecordingStaffMailTransport();
-        services.AddSingleton<IStaffMailTransport>(transport);
-        using var provider = services.BuildServiceProvider(validateScopes: true);
-        using var scope = provider.CreateScope();
-        var scoped = scope.ServiceProvider;
-        var factory = scoped.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        var schedules = new EfScheduledMailStore(factory);
-        var journal = new EfStaffMailSendStore(factory);
-        var now = DateTimeOffset.UtcNow;
-        await using (var db = await factory.CreateDbContextAsync())
-        {
-            var mailbox = StaffSendMailbox(mailboxId, "check-exact", true, "sent");
-            mailbox.ActivatedAtUtc = now.AddMinutes(-5);
-            db.ApprovedMailboxes.Add(mailbox);
-            await db.SaveChangesAsync();
-        }
-        var command = new StaffMailSendCommand(actor, mailboxId, 1, StaffMailPurpose.GeneralCorrespondence,
-            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
-            [], "Subject", "Body", [], "check-exact-operation");
-        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, now, 1, ScheduledMailState.Pending, command);
-        await schedules.BookAsync(item, default);
-        Assert.True(await schedules.ClaimAsync(item, default));
-        var operation = await journal.PrepareAsync(command with { ScheduleId = item.Id, ScheduleVersion = 2 },
-            new string('A', 64), now, default);
-        operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, default);
-        operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, default);
-        operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null, default, new(item.Id, 2));
-        await using (var db = await factory.CreateDbContextAsync())
-            await db.Set<ScheduledMailEntity>().Where(row => row.Id == item.Id)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, ScheduledMailState.Unknown));
-        Assert.True(await schedules.RequestCheckAsync(item.CaseId, item.Id, 2, now, default));
-
-        var pollStore = scoped.GetRequiredService<ISentEvidencePollStore>();
-        var regular = Assert.IsType<ApprovedSentPollLease>(await pollStore.ClaimMailboxAsync(mailboxId, now, TimeSpan.FromMinutes(1), default));
-        var observedId = mismatched ? Guid.NewGuid() : operation.Id;
-        var sourceItem = new ApprovedSentItem("check-exact-occurrence", new string('B', 64), "sent",
-            ApprovedSentItemObservationKind.Discovered,
-            new("check-exact-mailbox", "check-exact@collisionengineers.co.uk", "sent", "immutable-check",
-                $"<{StaffMailCorrelationHeaders.MessageId(observedId)}>", "conversation", "reply-chain", [], [],
-                now, new string('C', 64), StaffMailOperationId: observedId), null, $"check:{operation.Id:D}");
-        if (replay)
-        {
-            var material = $"{regular.MailboxId}\n{sourceItem.SourceOccurrenceIdentity}\n{sourceItem.SourceSha256}\n{sourceItem.ObservationKind}\n{sourceItem.CurrentLocationIdentity}\n{sourceItem.OriginalSourceSha256}\n{sourceItem.ObservedSourceSha256}\n{sourceItem.EvidenceMarker}";
-            var key = "sent-poll:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material)));
-            var outcomeId = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(key)).AsSpan(0, 16));
-            await pollStore.RecordOutcomeAsync(regular.MailboxId, regular.LeaseToken,
-                new(outcomeId, SentEvidencePollOutcomeKind.Unmatched, sourceItem, null, null, now, key), default);
-        }
-        await pollStore.CompleteAsync(regular.MailboxId, regular.LeaseToken, "original-cursor", now, false, default);
-        DateTimeOffset dueBefore;
-        await using (var db = await factory.CreateDbContextAsync())
-        {
-            var state = await db.ApprovedSentPollStates.SingleAsync(row => row.MailboxId == regular.MailboxId);
-            state.LastFailureCode = "earlier-poll-failure";
-            dueBefore = state.DueAtUtc;
-            await db.SaveChangesAsync();
-        }
-        async Task ChangeJournalAsync(CancellationToken token)
-        {
-            await using var execution = await new SqlStaffMailExecutionLock(factory).AcquireAsync(operation.Id, token);
-            await using var changed = await factory.CreateDbContextAsync(token);
-            await changed.Set<StaffMailSendOperationEntity>().Where(row => row.Id == operation.Id)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, row => row.Version + 1), token);
-        }
-        var source = new ExactCheckSource(sourceItem, throttled, stale ? ChangeJournalAsync : null);
-        var check = new CheckScheduledMail(factory, schedules, (ISentEvidenceCheckLeaseStore)pollStore,
-            source, scoped.GetRequiredService<PollSentEvidence>(), TimeProvider.System);
-        if (mismatched)
-            await Assert.ThrowsAsync<InvalidDataException>(() => check.ExecuteAsync(default));
-        else
-            await check.ExecuteAsync(default);
-        if (!mismatched && !throttled && !stale) await check.ExecuteAsync(default);
-
-        Assert.Equal(1, source.Calls);
-        await using (var db = await factory.CreateDbContextAsync())
-        {
-            var schedule = await db.Set<ScheduledMailEntity>().AsNoTracking().SingleAsync(row => row.Id == item.Id);
-            var storedOperation = await db.Set<StaffMailSendOperationEntity>().AsNoTracking().SingleAsync(row => row.Id == operation.Id);
-            var state = await db.ApprovedSentPollStates.AsNoTracking().SingleAsync(row => row.MailboxId == regular.MailboxId);
-            Assert.Equal(mismatched || throttled || stale ? ScheduledMailState.Unknown : ScheduledMailState.Accepted, schedule.State);
-            Assert.Equal(mismatched || throttled || stale ? 3L : 4L, schedule.Version);
-            if (throttled)
-            {
-                Assert.NotNull(schedule.CheckRequestedUtc);
-                Assert.True(schedule.CheckNotBeforeUtc >= now.AddSeconds(120));
-            }
-            else Assert.Null(schedule.CheckRequestedUtc);
-            Assert.Equal(mismatched || throttled || stale ? StaffMailState.Sending : StaffMailState.Sent, storedOperation.State);
-            Assert.Equal("original-cursor", state.Cursor);
-            Assert.Equal(dueBefore, state.DueAtUtc);
-            Assert.Equal("earlier-poll-failure", state.LastFailureCode);
-            Assert.Null(state.LeaseToken);
-            Assert.Equal(mismatched || throttled || stale ? 0 : 1, await db.ActionHistory.CountAsync(row => row.AggregateId == operation.Id.ToString("D")
-                && row.EventKind == "staff-mail-sent-observed"));
-        }
-        Assert.Equal(0, transport.CreateDraftCount);
-        Assert.Equal(0, transport.SendDraftCount);
-    }
-
-    private sealed class ExactCheckSource(ApprovedSentItem item, bool throttled, Func<CancellationToken, Task>? onRead) : IApprovedSentCheckSource
-    {
-        public int Calls { get; private set; }
-        public async Task<ApprovedSentItem?> FindExactAsync(ApprovedSentPollLease lease, Guid operationId,
-            DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken)
-        {
-            Calls++;
-            if (throttled) throw new ApprovedSentSourceThrottledException(TimeSpan.FromSeconds(120));
-            if (onRead is not null) await onRead(cancellationToken);
-            return item;
-        }
-    }
-
-    [Fact]
-    public async Task CheckingUnknownBookingsCoalescesAndRejectsStaleOrWrongCases()
-    {
-        var mailbox = Guid.NewGuid();
-        await using var database = await CreateDatabaseAsync();
-        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
-        var actor = await SeedStaffAsync(database, "mail.check.sender");
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using var db = await factory.CreateDbContextAsync();
-        db.ApprovedMailboxes.Add(StaffSendMailbox(mailbox, "check-sender", true, "sent"));
-        await db.SaveChangesAsync();
-        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
-            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
-            [], "Subject", "Body", [], "check-operation");
-        var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
-        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, due, 1, ScheduledMailState.Pending, command);
-        var store = new EfScheduledMailStore(factory);
-        await store.BookAsync(item, CancellationToken.None);
-        Assert.False(await store.RequestCheckAsync(item.CaseId, item.Id, 1, due, CancellationToken.None));
-        await db.Set<ScheduledMailEntity>().Where(row => row.Id == item.Id)
-            .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, ScheduledMailState.Unknown));
-        Assert.False(await store.RequestCheckAsync(Guid.NewGuid(), item.Id, 1, due, CancellationToken.None));
-        Assert.False(await store.RequestCheckAsync(item.CaseId, item.Id, 2, due, CancellationToken.None));
-        Assert.True(await store.RequestCheckAsync(item.CaseId, item.Id, 1, due, CancellationToken.None));
-        Assert.True(await store.RequestCheckAsync(item.CaseId, item.Id, 1, due.AddSeconds(1), CancellationToken.None));
-        var queued = await db.Set<ScheduledMailEntity>().AsNoTracking().SingleAsync(row => row.Id == item.Id);
-        Assert.Equal(due, queued.CheckRequestedUtc);
-        Assert.Equal(1, queued.Version);
-        var clock = new ScheduleClock { Now = due };
-        var worker = new CheckScheduledMail(factory, store, null!, null!, null!, clock);
-        await worker.ExecuteAsync(CancellationToken.None);
-        var settled = await db.Set<ScheduledMailEntity>().AsNoTracking().SingleAsync(row => row.Id == item.Id);
-        Assert.Equal(ScheduledMailState.Review, settled.State);
-        Assert.Equal(ScheduledMailReasons.NotSent, settled.ReasonCode);
-        Assert.Null(settled.CheckRequestedUtc);
-    }
-
-    [Fact]
-    public async Task CheckingAnInterruptedPreparationSettlesWithoutConsultingGraph()
-    {
-        var mailbox = Guid.NewGuid();
-        await using var database = await CreateDatabaseAsync();
-        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
-        var actor = await SeedStaffAsync(database, "mail.check.preparation");
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        var store = new EfScheduledMailStore(factory);
-        var journal = new EfStaffMailSendStore(factory);
-        var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
-        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
-            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
-            [], "Subject", "Body", [], "check-preparation");
-        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, due, 1, ScheduledMailState.Pending, command);
-        await store.BookAsync(item, CancellationToken.None);
-        Assert.True(await store.ClaimAsync(item, CancellationToken.None));
-        var operation = await journal.PrepareAsync(command with { ScheduleId = item.Id, ScheduleVersion = 2 },
-            new string('A', 64), due, CancellationToken.None);
-        await using (var db = await factory.CreateDbContextAsync())
-            await db.Set<ScheduledMailEntity>().Where(row => row.Id == item.Id)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, ScheduledMailState.Unknown));
-        Assert.True(await store.RequestCheckAsync(item.CaseId, item.Id, 2, due, CancellationToken.None));
-        await new CheckScheduledMail(factory, store, null!, null!, null!, new ScheduleClock { Now = due })
-            .ExecuteAsync(CancellationToken.None);
-        var settled = Assert.Single(await store.ListAsync(item.CaseId, CancellationToken.None));
-        Assert.Equal(ScheduledMailState.Review, settled.State);
-        Assert.Equal(ScheduledMailReasons.NotSent, settled.ReasonCode);
-        Assert.Equal(StaffMailState.Failed, (await journal.GetAsync(actor.SubjectId, operation.Id, CancellationToken.None))!.State);
-    }
-
-    [Fact]
-    public async Task RuleChangeAfterDraftIsHeldBeforeTheProviderSend()
-    {
-        var transport = new RecordingStaffMailTransport();
-        var mailbox = Guid.NewGuid();
-        await using var database = await CreateDatabaseAsync(services =>
-        {
-            services.AddSingleton<IApprovedStaffSendMailboxQueries>(new ApprovedMailboxQueries(mailbox));
-            services.AddSingleton<IReadLogicalDocumentVersion, UnusedLogicalDocumentReader>();
-            services.AddSingleton<IStaffMailTransport>(transport);
-            services.AddScoped<StaffMailSend>();
-        });
-        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
-        var actor = await SeedStaffAsync(database, "mail.hold.final");
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using (var db = await factory.CreateDbContextAsync())
-        {
-            db.ApprovedMailboxes.Add(StaffSendMailbox(mailbox, "hold-final", true, "sent"));
-            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 1L));
-            await db.SaveChangesAsync();
-        }
-        var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
-        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
-            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
-            [], "Subject", "Body", [], "hold-final");
-        var store = new EfScheduledMailStore(factory);
-        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, due, 1, ScheduledMailState.Pending, command);
-        await store.BookAsync(item, CancellationToken.None);
-        transport.BeforeSend = async () =>
-        {
-            await using var db = await factory.CreateDbContextAsync();
-            var principal = await db.Cases.Where(row => row.Id == fixture.CaseId).Select(row => row.PrincipalId).SingleAsync();
-            var rules = PrincipalReportSendingRules.Default with
-            {
-                EveryCase = [.. PrincipalReportSendingRules.Default.EveryCase, new(ReportSendingActionKind.Hold, Text: "Changed rule")]
-            };
-            var json = EfOrganizationAdministration.ToReportSendingJson(rules);
-            await db.Principals.Where(row => row.Id == principal)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.ReportSendingRulesJson, json));
-        };
-        var engine = scope.ServiceProvider.GetRequiredService<StaffMailSend>();
-        await new DispatchScheduledMail(store, engine, null!, new ScheduleClock { Now = due })
-            .ExecuteItemAsync(item, CancellationToken.None);
-        Assert.Equal(1, transport.CreateDraftCount);
-        Assert.Equal(0, transport.SendDraftCount);
-        var held = Assert.Single(await store.ListAsync(fixture.CaseId, CancellationToken.None));
-        Assert.Equal(ScheduledMailState.Review, held.State);
-        Assert.Contains(ScheduledMailReasons.Rules, held.HoldReasons);
-    }
-
-    [Fact]
-    public async Task ScheduledHoldShowsAllApplicableReasonsAndClosedReplacesChanged()
-    {
-        var mailbox = Guid.NewGuid();
-        await using var database = await CreateDatabaseAsync();
-        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
-        var actor = await SeedStaffAsync(database, "mail.hold.reasons");
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using (var db = await factory.CreateDbContextAsync())
-        {
-            db.ApprovedMailboxes.Add(StaffSendMailbox(mailbox, "hold-reasons", true, "sent"));
-            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 1L));
-            await db.SaveChangesAsync();
-        }
-        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
-            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("typed@example.invalid", null)],
-            [], "Subject", "Body", [], "hold-reasons");
-        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, DateTimeOffset.UtcNow.AddMinutes(5), 1,
-            ScheduledMailState.Pending, command);
-        var store = new EfScheduledMailStore(factory);
-        await store.BookAsync(item, CancellationToken.None);
-        Assert.Empty(await store.HoldReasonsAsync(item, CancellationToken.None));
-        string? evidence;
-        await using (var db = await factory.CreateDbContextAsync())
-        {
-            evidence = await db.Set<ScheduledMailEntity>().Where(row => row.Id == item.Id)
-                .Select(row => row.BookingEvidenceJson).SingleAsync();
-            await db.Set<ScheduledMailEntity>().Where(row => row.Id == item.Id)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.BookingEvidenceJson, (string?)null));
-        }
-        Assert.Contains(ScheduledMailReasons.Changed, await store.HoldReasonsAsync(item, CancellationToken.None));
-        await using (var db = await factory.CreateDbContextAsync())
-            await db.Set<ScheduledMailEntity>().Where(row => row.Id == item.Id)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.BookingEvidenceJson, evidence));
-        await using (var db = await factory.CreateDbContextAsync())
-        {
-            var principal = await db.Cases.Where(row => row.Id == fixture.CaseId).Select(row => row.PrincipalId).SingleAsync();
-            var rules = PrincipalReportSendingRules.Default with
-            {
-                EveryCase = [.. PrincipalReportSendingRules.Default.EveryCase, new(ReportSendingActionKind.Hold, Text: "Changed rule")]
-            };
-            var rulesJson = EfOrganizationAdministration.ToReportSendingJson(rules);
-            await db.Principals.Where(row => row.Id == principal)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.ReportSendingRulesJson, rulesJson));
-            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, nameof(CaseLifecycleState.CollisionEngineersRejected))
-                    .SetProperty(row => row.Version, 2L));
-        }
-        var reasons = await store.HoldReasonsAsync(item, CancellationToken.None);
-        Assert.Contains(ScheduledMailReasons.Closed, reasons);
-        Assert.Contains(ScheduledMailReasons.Rules, reasons);
-        Assert.DoesNotContain(ScheduledMailReasons.Changed, reasons);
-        await using (var db = await factory.CreateDbContextAsync())
-            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, nameof(CaseLifecycleState.Held)));
-        var heldReasons = await store.HoldReasonsAsync(item, CancellationToken.None);
-        Assert.Contains(ScheduledMailReasons.Held, heldReasons);
-        Assert.Contains(ScheduledMailReasons.Rules, heldReasons);
-        Assert.DoesNotContain(ScheduledMailReasons.Changed, heldReasons);
-        await using (var db = await factory.CreateDbContextAsync())
-            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, nameof(CaseLifecycleState.CollisionEngineersRejected)));
-        var clock = new ScheduleClock { Now = item.DueUtc };
-        await new DispatchScheduledMail(store, null!, null!, clock).ExecuteItemAsync(item, CancellationToken.None);
-        var held = Assert.Single(await store.ListAsync(fixture.CaseId, CancellationToken.None));
-        Assert.Equal(ScheduledMailState.Review, held.State);
-        Assert.Contains(ScheduledMailReasons.Closed, held.HoldReasons);
-        Assert.Contains(ScheduledMailReasons.Rules, held.HoldReasons);
-    }
-
-    [Fact]
-    public async Task OnlyAPersonsChangeSinceBookingHoldsItAsChanged()
-    {
-        var mailbox = Guid.NewGuid();
-        await using var database = await CreateDatabaseAsync();
-        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
-        var actor = await SeedStaffAsync(database, "mail.hold.person");
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        long booked;
-        await using (var db = await factory.CreateDbContextAsync())
-        {
-            db.ApprovedMailboxes.Add(StaffSendMailbox(mailbox, "hold-person", true, "sent"));
-            await db.SaveChangesAsync();
-            booked = await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId).Select(row => row.Version).SingleAsync();
-        }
-        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
-            fixture.CaseId, booked, StaffMailComposeMode.New, null, [new("typed@example.invalid", null)],
-            [], "Subject", "Body", [], "hold-person");
-        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, booked, DateTimeOffset.UtcNow.AddMinutes(5), 1,
-            ScheduledMailState.Pending, command);
-        var store = new EfScheduledMailStore(factory);
-        await store.BookAsync(item, CancellationToken.None);
-        Assert.Empty(await store.HoldReasonsAsync(item, CancellationToken.None));
-
-        // An estimate read and the VIN it fills are Pegasus's own background
-        // work: the booking still sends, and can still be rescheduled.
-        await StepCaseAsync(factory, fixture.CaseId, ActorKind.SystemWorker, booked, booked + 1, "estimate_read");
-        await StepCaseAsync(factory, fixture.CaseId, ActorKind.Automation, booked + 1, booked + 2, "glass_vin_filled");
-        Assert.Empty(await store.HoldReasonsAsync(item, CancellationToken.None));
-        Assert.True(Assert.Single(await store.ListAsync(fixture.CaseId, CancellationToken.None)).CanReschedule);
-        Assert.True(await store.ChangeAsync(fixture.CaseId, item.Id, 1, item.DueUtc.AddMinutes(1), CancellationToken.None));
-        var rescheduled = Assert.Single(await store.ListAsync(fixture.CaseId, CancellationToken.None));
-        Assert.Equal(ScheduledMailState.Pending, rescheduled.State);
-
-        // A version step nothing records is not known to be background work.
-        await using (var db = await factory.CreateDbContextAsync())
-            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, booked + 3));
-        Assert.Equal(ScheduledMailReasons.Changed, Assert.Single(await store.HoldReasonsAsync(rescheduled, CancellationToken.None)));
-        Assert.False(await store.ChangeAsync(fixture.CaseId, item.Id, rescheduled.Version, item.DueUtc.AddMinutes(2), CancellationToken.None));
-
-        await StepCaseAsync(factory, fixture.CaseId, ActorKind.SystemWorker, booked + 2, booked + 3, "case_image_duplicate");
-        Assert.Empty(await store.HoldReasonsAsync(rescheduled, CancellationToken.None));
-
-        // Custody work records its step in the Case history alone.
-        await StepCaseHistoryAsync(factory, fixture.CaseId, "system", booked + 3, booked + 4, "custody_confirmed");
-        Assert.Empty(await store.HoldReasonsAsync(rescheduled, CancellationToken.None));
-
-        // A change made by a person holds it: one the Case history alone
-        // records in a member of staff's name, and one made through their
-        // connector.
-        await StepCaseHistoryAsync(factory, fixture.CaseId, actor.SubjectId, booked + 4, booked + 5, "case_note_added");
-        Assert.Equal(ScheduledMailReasons.Changed, Assert.Single(await store.HoldReasonsAsync(rescheduled, CancellationToken.None)));
-        await StepCaseHistoryAsync(factory, fixture.CaseId, "system", booked + 4, booked + 5, "custody_confirmed:again");
-        Assert.Equal(ScheduledMailReasons.Changed, Assert.Single(await store.HoldReasonsAsync(rescheduled, CancellationToken.None)));
-        await StepCaseAsync(factory, fixture.CaseId, ActorKind.Staff, booked + 5, booked + 6, "case_workspace_saved");
-        Assert.Equal(ScheduledMailReasons.Changed, Assert.Single(await store.HoldReasonsAsync(rescheduled, CancellationToken.None)));
-    }
-
-    private static async Task StepCaseHistoryAsync(IDbContextFactory<PegasusDbContext> factory, Guid caseId, string actor,
-        long beforeVersion, long afterVersion, string eventType)
-    {
-        await using var db = await factory.CreateDbContextAsync();
-        db.CaseHistory.Add(new CaseHistoryEntity
-        {
-            Id = Guid.NewGuid(), CaseId = caseId, EventType = eventType, Actor = actor, Reason = eventType,
-            OccurredAtUtc = DateTimeOffset.UtcNow, OperationKey = $"{caseId:N}:{eventType}:{afterVersion}",
-            BeforeVersion = beforeVersion, AfterVersion = afterVersion
-        });
-        await db.SaveChangesAsync();
-        await db.CaseWorkflows.Where(row => row.CaseId == caseId)
-            .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, afterVersion));
-    }
-
-    private static async Task StepCaseAsync(IDbContextFactory<PegasusDbContext> factory, Guid caseId, ActorKind actor,
-        long beforeVersion, long afterVersion, string eventType)
-    {
-        await using var db = await factory.CreateDbContextAsync();
-        db.CaseWorkflowEvents.Add(new CaseWorkflowEventEntity
-        {
-            Id = Guid.NewGuid(), CaseId = caseId, EventType = eventType,
-            OperationKey = $"{eventType}:{afterVersion}", RequestHash = new string('0', 64),
-            ActorKind = actor.ToString(), ViaConnector = actor == ActorKind.Staff, ActorSubjectId = "hold-person",
-            ActorRolesJson = "[]", OccurredAtUtc = DateTimeOffset.UtcNow,
-            BeforeVersion = beforeVersion, AfterVersion = afterVersion
-        });
-        await db.SaveChangesAsync();
-        await db.CaseWorkflows.Where(row => row.CaseId == caseId)
-            .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, afterVersion));
-    }
-
-    [Fact]
-    public async Task CorruptScheduledPayloadDoesNotHideOrBlockOtherBookings()
-    {
-        var mailbox = Guid.NewGuid();
-        await using var database = await CreateDatabaseAsync();
-        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
-        var actor = await SeedStaffAsync(database, "mail.corrupt.schedule");
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        var store = new EfScheduledMailStore(factory);
-        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
-            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
-            [], "Reviewed subject", "Reviewed body", [], "corrupt-one");
-        var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
-        var bad = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, due, 1, ScheduledMailState.Pending, command);
-        var good = bad with { Id = Guid.NewGuid(), Mail = command with { OperationKey = "healthy-one" } };
-        var badRole = bad with { Id = Guid.NewGuid(), Mail = command with { OperationKey = "bad-role" } };
-        await store.BookAsync(bad, CancellationToken.None);
-        await store.BookAsync(good, CancellationToken.None);
-        await store.BookAsync(badRole, CancellationToken.None);
-        await using (var db = await factory.CreateDbContextAsync())
-        {
-            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE ScheduledMail SET Payload = {'{'} WHERE Id = {bad.Id}");
-            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE ScheduledMail SET Payload = JSON_MODIFY(Payload, '$.Mail.Actor.Role', 99) WHERE Id = {badRole.Id}");
+            var staff = JsonSerializer.Deserialize<Sender>(ref reader, options)!;
+            return ActionActor.Staff(staff.Id, [staff.Role]);
         }
 
-        var listed = await store.ListAsync(fixture.CaseId, CancellationToken.None);
-        Assert.Equal(3, listed.Count);
-        Assert.True(Assert.Single(listed, row => row.Id == bad.Id).Unreadable);
-        Assert.True(Assert.Single(listed, row => row.Id == badRole.Id).Unreadable);
-        var dueRows = await store.DueAsync(due, null, CancellationToken.None);
-        Assert.Equal(3, dueRows.Count);
-        var afterFirst = await store.DueAsync(due, new(dueRows[0].DueUtc, dueRows[0].Id), CancellationToken.None);
-        Assert.Equal(dueRows.Skip(1).Select(row => row.Id), afterFirst.Select(row => row.Id));
-        var unreadable = Assert.Single(dueRows, row => row.Id == bad.Id);
-        var worker = new DispatchScheduledMail(store, null!, null!, new ScheduleClock { Now = due });
-        await worker.ExecuteItemAsync(unreadable, CancellationToken.None);
-        var held = Assert.Single(await store.ListAsync(fixture.CaseId, CancellationToken.None), row => row.Id == bad.Id);
-        Assert.Equal(ScheduledMailState.Review, held.State);
-        Assert.Equal(ScheduledMailReasons.Unreadable, held.ReasonCode);
-        await using (var db = await factory.CreateDbContextAsync())
-        {
-            var persisted = await db.Set<ScheduledMailEntity>().AsNoTracking().SingleAsync(row => row.Id == bad.Id);
-            Assert.Equal(ScheduledMailState.Review, persisted.State);
-            Assert.Equal(ScheduledMailReasons.Unreadable, persisted.ReasonCode);
-            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE ScheduledMail SET State = {nameof(ScheduledMailState.Unknown)} WHERE Id = {badRole.Id}");
-        }
-        Assert.DoesNotContain(await store.DueAsync(due, null, CancellationToken.None), row => row.Id == bad.Id);
-        Assert.Equal(ScheduledMailState.Unknown,
-            Assert.Single(await store.ListAsync(fixture.CaseId, CancellationToken.None), row => row.Id == badRole.Id).State);
-        await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE ScheduledMail SET State = {nameof(ScheduledMailState.Dispatching)} WHERE Id = {badRole.Id}");
-        Assert.Equal(ScheduledMailState.Dispatching,
-            Assert.Single(await store.ListAsync(fixture.CaseId, CancellationToken.None), row => row.Id == badRole.Id).State);
-        Assert.False(Assert.Single(dueRows, row => row.Id == good.Id).Unreadable);
+        public override void Write(Utf8JsonWriter writer, ActionActor value, JsonSerializerOptions options) =>
+            JsonSerializer.Serialize(writer, new Sender(Guid.Parse(value.SubjectId), value.Roles.Single()), options);
     }
 
-    [Fact]
-    public async Task RecoverySkipsAnActiveSendAndFencesTheExpiredClaim()
+    private sealed record Sender([property: JsonRequired] Guid Id, [property: JsonRequired] StaffRole Role);
+    private static readonly JsonSerializerOptions Options = new() { Converters = { new StaffConverter() } };
+
+    public async Task BookAsync(ScheduledMail item, CancellationToken cancellationToken)
     {
-        var mailbox = Guid.NewGuid();
-        await using var database = await CreateDatabaseAsync();
-        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
-        var actor = await SeedStaffAsync(database, "mail.recovery.fence");
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        var schedules = new EfScheduledMailStore(factory);
-        var journal = new EfStaffMailSendStore(factory);
-        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
-            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
-            [], "Subject", "Body", [], "recovery-fence");
-        var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
-        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, due, 1, ScheduledMailState.Pending, command);
-        await schedules.BookAsync(item, CancellationToken.None);
-        Assert.True(await schedules.ClaimAsync(item, CancellationToken.None));
-        var claimed = command with { ScheduleId = item.Id, ScheduleVersion = 2 };
-        var operation = await journal.PrepareAsync(claimed, new string('A', 64), due, CancellationToken.None);
-        await using (await new SqlStaffMailExecutionLock(factory).AcquireAsync(operation.Id, CancellationToken.None))
-        {
-            await schedules.RecoverExpiredAsync(due.AddMinutes(1), CancellationToken.None);
-            Assert.Equal(ScheduledMailState.Dispatching,
-                Assert.Single(await schedules.ListAsync(fixture.CaseId, CancellationToken.None)).State);
-        }
-
-        await schedules.RecoverExpiredAsync(due.AddMinutes(1), CancellationToken.None);
-        var held = Assert.Single(await schedules.ListAsync(fixture.CaseId, CancellationToken.None));
-        Assert.Equal(ScheduledMailState.Review, held.State);
-        Assert.Equal(ScheduledMailReasons.NotSent, held.ReasonCode);
-        Assert.Equal(StaffMailState.Failed, (await journal.GetAsync(actor.SubjectId, operation.Id, CancellationToken.None))!.State);
-        await schedules.FinishAsync(item.Id, 2, ScheduledMailState.Accepted, null, [], CancellationToken.None);
-        var afterStaleFinish = Assert.Single(await schedules.ListAsync(fixture.CaseId, CancellationToken.None));
-        Assert.Equal(ScheduledMailState.Review, afterStaleFinish.State);
-        Assert.Equal(held.Version, afterStaleFinish.Version);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => journal.PrepareAsync(claimed, new string('A', 64), due, CancellationToken.None));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => journal.TransitionAsync(actor.SubjectId, operation.Id,
-            operation.Version, StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null,
-            CancellationToken.None, new(item.Id, 2)));
-    }
-
-    [Fact]
-    public async Task InterruptedSendingRemainsUnknownUntilTheExactJournalIsSubmitted()
-    {
-        var mailbox = Guid.NewGuid();
-        await using var database = await CreateDatabaseAsync();
-        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
-        var actor = await SeedStaffAsync(database, "mail.recovery.unknown");
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        var schedules = new EfScheduledMailStore(factory);
-        var journal = new EfStaffMailSendStore(factory);
-        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
-            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
-            [], "Subject", "Body", [], "recovery-unknown");
-        var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
-        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, due, 1, ScheduledMailState.Pending, command);
-        await schedules.BookAsync(item, CancellationToken.None);
-        Assert.True(await schedules.ClaimAsync(item, CancellationToken.None));
-        var claimed = command with { ScheduleId = item.Id, ScheduleVersion = 2 };
-        var operation = await journal.PrepareAsync(claimed, new string('A', 64), due, CancellationToken.None);
-        operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, CancellationToken.None);
-        operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, CancellationToken.None);
-        operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null, CancellationToken.None, new(item.Id, 2));
-
-        await schedules.RecoverExpiredAsync(due.AddMinutes(1), CancellationToken.None);
-        var unknown = Assert.Single(await schedules.ListAsync(fixture.CaseId, CancellationToken.None));
-        Assert.Equal(ScheduledMailState.Unknown, unknown.State);
-        Assert.True(await schedules.RequestCheckAsync(fixture.CaseId, item.Id, unknown.Version, due.AddMinutes(1), CancellationToken.None));
-        await using (await new SqlStaffMailExecutionLock(factory).AcquireAsync(operation.Id, CancellationToken.None))
-        {
-            var check = new CheckScheduledMail(factory, schedules, null!, null!, null!, new ScheduleClock { Now = due.AddMinutes(1) });
-            await check.ExecuteAsync(CancellationToken.None);
-            await using var checkDb = await factory.CreateDbContextAsync();
-            var deferred = await checkDb.Set<ScheduledMailEntity>().AsNoTracking().SingleAsync(row => row.Id == item.Id);
-            Assert.NotNull(deferred.CheckRequestedUtc);
-            Assert.Equal(due.AddMinutes(2), deferred.CheckNotBeforeUtc);
-        }
-        await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.Submitted, StaffMailAttemptStage.ObserveSent, "draft", due, null, null, CancellationToken.None);
-        await schedules.RecoverExpiredAsync(due.AddMinutes(2), CancellationToken.None);
-        await using var db = await factory.CreateDbContextAsync();
-        Assert.Equal(ScheduledMailState.Accepted,
-            (await db.Set<ScheduledMailEntity>().SingleAsync(row => row.Id == item.Id)).State);
-        Assert.Null((await db.Set<ScheduledMailEntity>().SingleAsync(row => row.Id == item.Id)).CheckRequestedUtc);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task PreSendUnknownIsHeldWithoutRewritingTheJournal(bool draftStarted)
-    {
-        var mailbox = Guid.NewGuid();
-        await using var database = await CreateDatabaseAsync();
-        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
-        var actor = await SeedStaffAsync(database, "mail.recovery.presend");
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        var schedules = new EfScheduledMailStore(factory);
-        var journal = new EfStaffMailSendStore(factory);
-        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
-            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
-            [], "Subject", "Body", [], "recovery-presend");
-        var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
-        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, due, 1, ScheduledMailState.Pending, command);
-        await schedules.BookAsync(item, CancellationToken.None);
-        Assert.True(await schedules.ClaimAsync(item, CancellationToken.None));
-        var operation = await journal.PrepareAsync(command with { ScheduleId = item.Id, ScheduleVersion = 2 },
-            new string('A', 64), due, CancellationToken.None);
-        if (draftStarted)
-            operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
-                StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, CancellationToken.None);
-        await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.Unknown, draftStarted ? StaffMailAttemptStage.CreateDraft : null,
-            null, null, null, "provider_outcome_unknown", CancellationToken.None);
-        await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE ScheduledMail SET State = {nameof(ScheduledMailState.Unknown)} WHERE Id = {item.Id}");
-
-        await schedules.RecoverExpiredAsync(due.AddMinutes(1), CancellationToken.None);
-        var held = Assert.Single(await schedules.ListAsync(fixture.CaseId, CancellationToken.None));
-        Assert.Equal(ScheduledMailState.Review, held.State);
-        Assert.Equal(ScheduledMailReasons.NotSent, held.ReasonCode);
-        Assert.Equal(StaffMailState.Unknown, (await journal.GetAsync(actor.SubjectId, operation.Id, CancellationToken.None))!.State);
-    }
-
-    [Fact]
-    public async Task ScheduledMessageSurvivesReloadAndOnlyOneClaimOrCancellationWins()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailbox = Guid.NewGuid();
-        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
-        var actor = await SeedStaffAsync(database, "mail.reschedule.race");
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using (var db = await factory.CreateDbContextAsync())
-        {
-            db.ApprovedMailboxes.Add(StaffSendMailbox(mailbox, "reschedule-race", true, "sent"));
-            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 1L));
-            await db.SaveChangesAsync();
-        }
-        var store = new EfScheduledMailStore(factory);
-        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
-            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
-            [], "Subject", "Body", [], "scheduled-message");
-        var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
-        var item = new ScheduledMail(Guid.NewGuid(), command.ContextId, command.ExpectedContextVersion,
-            due, 1, ScheduledMailState.Pending, command);
-        var token = CancellationToken.None;
-        await store.BookAsync(item, token);
-        await store.BookAsync(item with { Id = Guid.NewGuid() }, token);
-        Assert.Empty(await store.DueAsync(due.AddSeconds(-1), null, token));
-        var loaded = Assert.Single(await store.DueAsync(due, null, token));
-        Assert.Equal(command.Actor.SubjectId, loaded.Mail.Actor.SubjectId);
-        Assert.Equal(command.OriginalMessage, loaded.Mail.OriginalMessage);
-        Assert.Equal(command.Body, loaded.Mail.Body);
-        Assert.Equal(command.To, loaded.Mail.To);
-        await using (var db = await factory.CreateDbContextAsync())
-            await db.Set<ScheduledMailEntity>().Where(row => row.Id == item.Id)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, ScheduledMailState.Review)
-                    .SetProperty(row => row.ReasonCode, ScheduledMailReasons.TimePassed));
-        Assert.True(Assert.Single(await store.ListAsync(item.CaseId, token)).CanReschedule);
-        await using (var db = await factory.CreateDbContextAsync())
-            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 2L));
-        Assert.False(Assert.Single(await store.ListAsync(item.CaseId, token)).CanReschedule);
-        Assert.False(await store.ChangeAsync(item.CaseId, item.Id, 1, due.AddMinutes(1), token));
-        await using (var db = await factory.CreateDbContextAsync())
-            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 1L));
-        Assert.True(await store.ChangeAsync(item.CaseId, item.Id, 1, due.AddMinutes(1), token));
-        Assert.False(await store.ClaimAsync(loaded, token));
-        var changed = Assert.Single(await store.ListAsync(item.CaseId, token));
-        Assert.Equal(due.AddMinutes(1), changed.DueUtc);
-        var results = await Task.WhenAll(store.ClaimAsync(changed, token), store.ClaimAsync(changed, token),
-            store.ChangeAsync(item.CaseId, item.Id, changed.Version, null, token));
-        Assert.Single(results, won => won);
-        Assert.Empty(await store.DueAsync(changed.DueUtc, null, token));
-
-        var second = item with { Id = Guid.NewGuid(), Mail = command with { OperationKey = "already-prepared" } };
-        await store.BookAsync(second, token);
-        Assert.True(await store.ClaimAsync(second, token));
-        var journal = new EfStaffMailSendStore(factory);
-        var operation = await journal.PrepareAsync(second.Mail with { ScheduleId = second.Id, ScheduleVersion = 2 }, new string('A', 64), due, token);
-        operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, token);
-        await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, token);
-        await store.FinishAsync(second.Id, 2, ScheduledMailState.Review, ScheduledMailReasons.NotSent, [], token);
-        var failed = Assert.Single(await store.ListAsync(item.CaseId, token), row => row.Id == second.Id);
-        Assert.False(failed.CanReschedule);
-        Assert.False(await store.ChangeAsync(item.CaseId, second.Id, failed.Version, due.AddMinutes(2), token));
-        Assert.True(await store.ChangeAsync(item.CaseId, second.Id, failed.Version, null, token));
-    }
-
-    [Fact]
-    public async Task FinalStaffSendMailboxRequiresOutgoingAndResolvedSentFolder()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var missingScopeId = Guid.NewGuid();
-        var missingFolderId = Guid.NewGuid();
-        var configuredId = Guid.NewGuid();
-        await using (var scope = database.CreateAsyncScope())
-        {
-            var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-            await using var db = await factory.CreateDbContextAsync();
-            db.ApprovedMailboxes.AddRange(
-                StaffSendMailbox(missingScopeId, "missing-scope", allowOutgoing: false, sentFolderIdentity: "sent"),
-                StaffSendMailbox(missingFolderId, "missing-folder", allowOutgoing: true, sentFolderIdentity: null),
-                StaffSendMailbox(configuredId, "configured", allowOutgoing: true, sentFolderIdentity: "sent"));
-            await db.SaveChangesAsync();
-        }
-
-        await using var queryScope = database.CreateAsyncScope();
-        var mailboxes = queryScope.ServiceProvider.GetRequiredService<EfStaffMailSendStore>();
-        Assert.Null(await mailboxes.GetAsync(missingScopeId, CancellationToken.None));
-        Assert.Null(await mailboxes.GetAsync(missingFolderId, CancellationToken.None));
-        var configured = await mailboxes.GetAsync(configuredId, CancellationToken.None);
-        Assert.NotNull(configured);
-        // Every Outgoing mailbox sends under the one fixed ceiling (operator, 12 October 2026).
-        Assert.Equal(ApprovedStaffSendMailbox.OutgoingEncodedMessageSizeLimit, configured.EncodedMessageSizeLimit);
-    }
-
-    [Fact]
-    public async Task ReportExecutionKeepsTheCaseForASelectedSubsetOfGenerationArtifacts()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var fixture = await SeedReportSentCaseAsync(
-            database, Guid.NewGuid(), Guid.NewGuid(), isQueryReceipt: false, isAssociated: false);
-        var nowUtc = new DateTimeOffset(2026, 9, 10, 8, 0, 0, TimeSpan.Zero);
-        var seeded = await SeedReportGenerationAsync(database, fixture.CaseId, nowUtc);
-        var generationId = seeded.GenerationId;
-        var frozenGeneration = seeded.Snapshot;
-        var estimate = frozenGeneration.CurrentEstimate!;
-
-        await using var sendScope = database.CreateAsyncScope();
-        var store = sendScope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
-        var command = new StaffMailSendCommand(
-            actor, Guid.NewGuid(), 1, StaffMailPurpose.CaseReport, generationId, 1,
-            StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)], [],
-            "Subject", "Body", [seeded.Report], "report-subset");
-
-        var operation = await store.PrepareAsync(
-            command, new string('A', 64), nowUtc, CancellationToken.None);
-        var execution = await store.GetExecutionAsync(
-            actor.SubjectId, operation.Id, CancellationToken.None);
-
-        Assert.NotNull(execution);
-        Assert.Equal(fixture.CaseId, execution!.CaseId);
-        Assert.Single(execution.Attachments);
-
-        // A submitted send leaves no Sent mark. The later live Draft is not
-        // the estimate the immutable report generation delivered.
-        var submitted = await MoveToSubmittedAsync(store, command, nowUtc);
-        await using (var changed = await sendScope.ServiceProvider
-            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
-        {
-            Assert.Empty(await changed.CaseRepairSpecificationSnapshots.ToListAsync());
-            var live = await changed.CaseRepairSpecifications.SingleAsync(item => item.Id == estimate.SpecificationId);
-            live.Name = "Later draft";
-            var generation = await changed.Set<CaseReportGenerationEntity>()
-                .SingleAsync(item => item.Id == generationId);
-            generation.SnapshotJson = "null";
-            await changed.SaveChangesAsync();
-        }
-
-        var observedAtUtc = nowUtc.AddMinutes(5);
-        var observer = ActionActor.SystemWorker("sent-evidence-poll");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => store.TransitionObservedSentAsync(
-            observer, submitted.Id, submitted.Version, "confirmed-report-message",
-            observedAtUtc.AddMinutes(-1), observedAtUtc, CancellationToken.None));
-        await using (var rolledBack = await sendScope.ServiceProvider
-            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
-        {
-            Assert.Empty(await rolledBack.CaseRepairSpecificationSnapshots.ToListAsync());
-            Assert.Equal(StaffMailState.Submitted,
-                (await rolledBack.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == submitted.Id)).State);
-            var generation = await rolledBack.Set<CaseReportGenerationEntity>()
-                .SingleAsync(item => item.Id == generationId);
-            generation.SnapshotJson = JsonSerializer.Serialize(frozenGeneration, ReportSnapshotJson);
-            await rolledBack.SaveChangesAsync();
-        }
-
-        await Task.WhenAll(
-            store.TransitionObservedSentAsync(observer, submitted.Id, submitted.Version,
-                "confirmed-report-message", observedAtUtc.AddMinutes(-1), observedAtUtc,
-                CancellationToken.None),
-            store.TransitionObservedSentAsync(observer, submitted.Id, submitted.Version,
-                "confirmed-report-message", observedAtUtc.AddMinutes(-1), observedAtUtc,
-                CancellationToken.None));
-        await store.TransitionObservedSentAsync(observer, submitted.Id, submitted.Version,
-            "confirmed-report-message", observedAtUtc.AddMinutes(-1), observedAtUtc,
-            CancellationToken.None);
-
-        await using var verified = await sendScope.ServiceProvider
-            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
-        var sentSnapshot = Assert.Single(await verified.CaseRepairSpecificationSnapshots.ToListAsync());
-        Assert.Equal(nameof(RepairSpecificationSnapshotKind.Sent), sentSnapshot.Kind);
-        Assert.Contains(submitted.Id.ToString("N"), sentSnapshot.Origin, StringComparison.Ordinal);
-        Assert.Equal(estimate.Details.Name,
-            EfRepairSpecificationSnapshotStore.Map(sentSnapshot).Details.Name);
-        // One management event on the Case, credited to the sender at
-        // the observation, carrying only the document the send attached. One
-        // row after the rolled-back, concurrent and replayed observations means
-        // only the observation that committed wrote it, once.
-        var managementEvent = Assert.Single(await ManagementEventsAsync(verified));
-        Assert.Equal("case", managementEvent.AggregateType);
-        Assert.Equal(fixture.CaseId.ToString("D"), managementEvent.AggregateId);
-        Assert.Equal(nameof(ActorKind.Staff), managementEvent.ActorKind);
-        Assert.Equal(actor.SubjectId, managementEvent.ActorSubjectId);
-        Assert.Equal("""["User"]""", managementEvent.ActorRolesJson);
-        Assert.Equal(observedAtUtc, managementEvent.OccurredAtUtc);
-        Assert.Equal("Succeeded", managementEvent.Outcome);
-        Assert.Equal($"management-event:{submitted.Id:N}", managementEvent.CorrelationId);
-        Assert.Equal("management_event/v1", managementEvent.PolicyVersion);
-        Assert.Equal(
-            """{"documents":["AssessmentReport"],"reports":1,"recipients":1}""",
-            managementEvent.AfterJson);
-
-        var failedCommand = command with { OperationKey = "report-subset-failed" };
-        var failed = await store.PrepareAsync(failedCommand, new string('D', 64), nowUtc, CancellationToken.None);
-        failed = await store.TransitionAsync(actor.SubjectId, failed.Id, failed.Version,
-            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft,
-            null, null, null, null, CancellationToken.None);
-        failed = await store.TransitionAsync(actor.SubjectId, failed.Id, failed.Version,
-            StaffMailState.DraftReady, StaffMailAttemptStage.Attach,
-            "failed-draft", null, null, null, CancellationToken.None);
-        failed = await store.TransitionAsync(actor.SubjectId, failed.Id, failed.Version,
-            StaffMailState.Sending, StaffMailAttemptStage.Send,
-            "failed-draft", null, null, null, CancellationToken.None);
-        _ = await store.TransitionAsync(actor.SubjectId, failed.Id, failed.Version,
-            StaffMailState.Failed, StaffMailAttemptStage.Send,
-            "failed-draft", null, null, "known failure", CancellationToken.None);
-        await using var afterFailed = await sendScope.ServiceProvider
-            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
-        Assert.Single(await afterFailed.CaseRepairSpecificationSnapshots.ToListAsync());
-        // The Failed send is never observed Sent, so the one event stays the only one.
-        Assert.Single(await ManagementEventsAsync(afterFailed));
-    }
-
-    /// <summary>
-    /// The Automation Actor's report send records its management event
-    /// in the Automation Actor's name, with no staff roles, and counts each
-    /// recipient once however often To and Cc name it.
-    /// </summary>
-    [Fact]
-    public async Task AnAutomationReportSendRecordsTheAutomationActorOnItsManagementEvent()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var fixture = await SeedReportSentCaseAsync(
-            database, Guid.NewGuid(), Guid.NewGuid(), isQueryReceipt: false, isAssociated: false);
-        var nowUtc = new DateTimeOffset(2026, 10, 7, 9, 0, 0, TimeSpan.Zero);
-        var seeded = await SeedReportGenerationAsync(database, fixture.CaseId, nowUtc);
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var command = new StaffMailSendCommand(
-            ActionActor.Automation("pegasus-automation"), Guid.NewGuid(), 1,
-            StaffMailPurpose.CaseReport, seeded.GenerationId, 1,
-            StaffMailComposeMode.New, null,
-            [new("handler@insurer.example", null), new("claims@insurer.example", null)],
-            [new("Handler@Insurer.example", null)],
-            "Subject", "Body", [seeded.Report], "mcp:automation-report");
-        var operation = await MoveToSubmittedAsync(store, command, nowUtc);
-        var observedAtUtc = nowUtc.AddMinutes(2);
-
-        await store.TransitionObservedSentAsync(
-            ActionActor.SystemWorker("sent-evidence-poll"), operation.Id, operation.Version,
-            "automation-report-item", observedAtUtc.AddMinutes(-1), observedAtUtc, CancellationToken.None);
-
-        await using var db = await scope.ServiceProvider
-            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
-        var managementEvent = Assert.Single(await ManagementEventsAsync(db));
-        Assert.Equal(fixture.CaseId.ToString("D"), managementEvent.AggregateId);
-        Assert.Equal(nameof(ActorKind.Automation), managementEvent.ActorKind);
-        Assert.Equal("pegasus-automation", managementEvent.ActorSubjectId);
-        Assert.Equal("[]", managementEvent.ActorRolesJson);
-        Assert.Equal(
-            """{"documents":["AssessmentReport"],"reports":1,"recipients":2}""",
-            managementEvent.AfterJson);
-    }
-
-    [Fact]
-    public async Task SameOperationAndPayloadReplaysButChangedPayloadConflicts()
-    {
-        await using var database = await CreateDatabaseAsync();
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var command = Command();
-        var now = new DateTimeOffset(2026, 9, 6, 10, 0, 0, TimeSpan.Zero);
-
-        var first = await store.PrepareAsync(command, new string('A', 64), now, CancellationToken.None);
-        var replay = await store.PrepareAsync(command, new string('A', 64), now, CancellationToken.None);
-
-        Assert.Equal(first.Id, replay.Id);
-        AssertOperationContext(first, command);
-        AssertOperationContext(replay, command);
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            store.PrepareAsync(command, new string('B', 64), now, CancellationToken.None));
-    }
-
-    /// <summary>
-    /// The Delete case correspondence tick is stored on the send it
-    /// was ticked on, its tidy not yet run; an unticked send stores none.
-    /// </summary>
-    [Fact]
-    public async Task ATickedReplyStoresItsCorrespondenceTidyAndAnUntickedOneDoesNot()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var now = new DateTimeOffset(2026, 11, 10, 9, 0, 0, TimeSpan.Zero);
-        var tickedCommand = ReplyCommand(mailboxId, retainedMessageId, "ticked-correspondence-reply") with
-        {
-            TidiesCaseCorrespondence = true
-        };
-        var untickedCommand = ReplyCommand(mailboxId, retainedMessageId, "unticked-correspondence-reply");
-
-        var ticked = await store.PrepareAsync(
-            tickedCommand, EnginePayloadHash(tickedCommand), now, CancellationToken.None);
-        var unticked = await store.PrepareAsync(
-            untickedCommand, EnginePayloadHash(untickedCommand), now, CancellationToken.None);
-
-        await using var db = await database.CreateContextAsync();
-        var tickedRow = await db.Set<StaffMailSendOperationEntity>().AsNoTracking()
-            .SingleAsync(item => item.Id == ticked.Id);
-        Assert.True(tickedRow.TidiesCaseCorrespondence);
-        Assert.Null(tickedRow.CorrespondenceMoveState);
-        Assert.Equal(0, tickedRow.CorrespondenceMoveAttempts);
-        Assert.Null(tickedRow.CorrespondenceMovedAtUtc);
-        Assert.Null(tickedRow.CorrespondenceMoveFailureCode);
-        var untickedRow = await db.Set<StaffMailSendOperationEntity>().AsNoTracking()
-            .SingleAsync(item => item.Id == unticked.Id);
-        Assert.False(untickedRow.TidiesCaseCorrespondence);
-        Assert.Equal(0, untickedRow.CorrespondenceMoveAttempts);
-    }
-
-    /// <summary>
-    /// The tick is part of the send's content: replaying its operation key
-    /// with the tick flipped is a different send, and is refused. An unticked
-    /// command hashes as it did before the tick existed.
-    /// </summary>
-    [Fact]
-    public async Task ReplayingAnOperationKeyWithTheCorrespondenceTickFlippedConflicts()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var now = new DateTimeOffset(2026, 11, 10, 9, 0, 0, TimeSpan.Zero);
-        var command = ReplyCommand(mailboxId, retainedMessageId, "tick-flipped-reply");
-        var ticked = command with { TidiesCaseCorrespondence = true };
-
-        var first = await store.PrepareAsync(command, EnginePayloadHash(command), now, CancellationToken.None);
-        var replay = await store.PrepareAsync(command, EnginePayloadHash(command), now, CancellationToken.None);
-
-        Assert.Equal(first.Id, replay.Id);
-        Assert.DoesNotContain(
-            "tidiesCaseCorrespondence",
-            JsonSerializer.Serialize(command, JsonSerializerOptions.Web),
-            StringComparison.OrdinalIgnoreCase);
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            store.PrepareAsync(ticked, EnginePayloadHash(ticked), now, CancellationToken.None));
-        Assert.Contains("already used for different content", refused.Message, StringComparison.Ordinal);
-    }
-
-    /// <summary>The payload hash <c>StaffMailSend</c> prepares a command under: its web JSON, SHA-256, hex.</summary>
-    private static string EnginePayloadHash(StaffMailSendCommand command) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-            JsonSerializer.Serialize(command, JsonSerializerOptions.Web))));
-
-    /// <summary>
-    /// Operator, 12 October 2026: one retained message may be answered more than
-    /// once, so two replies to it prepare two operations.
-    /// </summary>
-    [Fact]
-    public async Task ConcurrentDistinctRepliesToOneRetainedMessageBothPrepare()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        var firstCommand = ReplyCommand(mailboxId, retainedMessageId, "reply-one");
-        var secondCommand = ReplyCommand(mailboxId, retainedMessageId, "reply-two");
-        await using var firstScope = database.CreateAsyncScope();
-        await using var secondScope = database.CreateAsyncScope();
-        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        var attempts = new[]
-        {
-            PrepareAsync(firstScope, firstCommand),
-            PrepareAsync(secondScope, secondCommand)
-        };
-        start.SetResult();
-        var operations = await Task.WhenAll(attempts).WaitAsync(TimeSpan.FromSeconds(30));
-
-        Assert.Equal(2, operations.Select(operation => operation.Id).Distinct().Count());
-        Assert.All(operations, operation => Assert.Equal(StaffMailState.Prepared, operation.State));
-        Assert.Equal(2, await database.ScalarAsync<int>(
-            $"SELECT COUNT(*) FROM StaffMailSendOperations WHERE MailboxId = '{mailboxId:D}' AND OriginalRetainedMessageId = '{retainedMessageId:D}'"));
-
-        async Task<StaffMailOperation> PrepareAsync(
-            AsyncServiceScope scope, StaffMailSendCommand command)
-        {
-            await start.Task;
-            return await scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>()
-                .PrepareAsync(command, new string('A', 64), DateTimeOffset.UtcNow,
-                    CancellationToken.None);
-        }
-    }
-
-    [Fact]
-    public async Task ConcurrentRepliesToDifferentOriginalsInOneMailboxBothPrepare()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var firstRetainedMessageId = Guid.NewGuid();
-        var secondRetainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, firstRetainedMessageId);
-        await using (var seedScope = database.CreateAsyncScope())
-        {
-            var factory = seedScope.ServiceProvider
-                .GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-            await using var db = await factory.CreateDbContextAsync();
-            db.Set<RetainedMailboxMessageEntity>().Add(new()
-            {
-                Id = secondRetainedMessageId,
-                MailboxId = mailboxId,
-                MailboxAddress = "mailbox@example.invalid",
-                FolderScope = "inbox",
-                FolderIdentity = "inbox",
-                ImmutableMessageId = "immutable-message-two",
-                InternetMessageIdentity = "<message-two@example.invalid>",
-                ConversationIdentity = "conversation-two",
-                ExternalReceiptToken = $"retained:{secondRetainedMessageId:N}",
-                ToAddressesJson = "[]",
-                CcAddressesJson = "[]",
-                SourceLength = 1,
-                SourceSha256 = new string('B', 64),
-                ReceivedAtUtc = DateTimeOffset.UtcNow,
-                RetainedAtUtc = DateTimeOffset.UtcNow
-            });
-            await db.SaveChangesAsync();
-        }
-
-        var firstCommand = ReplyCommand(mailboxId, firstRetainedMessageId, "first-original");
-        var secondCommand = ReplyCommand(
-            mailboxId, secondRetainedMessageId, "second-original") with
-        {
-            OriginalMessage = new(
-                secondRetainedMessageId,
-                mailboxId,
-                "immutable-message-two",
-                "<message-two@example.invalid>",
-                "conversation-two")
-        };
-        await using var firstScope = database.CreateAsyncScope();
-        await using var secondScope = database.CreateAsyncScope();
-        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        var attempts = new[]
-        {
-            PrepareAsync(firstScope, firstCommand),
-            PrepareAsync(secondScope, secondCommand)
-        };
-        start.SetResult();
-        var operations = await Task.WhenAll(attempts).WaitAsync(TimeSpan.FromSeconds(30));
-
-        Assert.Equal(2, operations.Select(operation => operation.Id).Distinct().Count());
-        Assert.Equal(2, await database.ScalarAsync<int>(
-            $"SELECT COUNT(*) FROM StaffMailSendOperations WHERE MailboxId = '{mailboxId:D}'"));
-
-        async Task<StaffMailOperation> PrepareAsync(
-            AsyncServiceScope scope, StaffMailSendCommand command)
-        {
-            await start.Task;
-            return await scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>()
-                .PrepareAsync(command, new string('A', 64), DateTimeOffset.UtcNow,
-                    CancellationToken.None);
-        }
-    }
-
-    [Fact]
-    public async Task ConcurrentDifferentActorRepliesEachDraftAndSend()
-    {
-        var transport = new RecordingStaffMailTransport();
-        var mailboxId = Guid.NewGuid();
-        await using var database = await CreateDatabaseAsync(services =>
-        {
-            services.AddSingleton<IApprovedStaffSendMailboxQueries>(
-                new ApprovedMailboxQueries(mailboxId));
-            services.AddSingleton<IReadLogicalDocumentVersion, UnusedLogicalDocumentReader>();
-            services.AddSingleton<IStaffMailTransport>(transport);
-            services.AddScoped<StaffMailSend>();
-        });
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        var firstActor = await SeedStaffAsync(database, "mail.concurrent.one");
-        var secondActor = await SeedStaffAsync(database, "mail.concurrent.two");
-        var firstCommand = ReplyCommand(firstActor, mailboxId, retainedMessageId, "reply-one");
-        var secondCommand = ReplyCommand(secondActor, mailboxId, retainedMessageId, "reply-two");
-        await using var firstScope = database.CreateAsyncScope();
-        await using var secondScope = database.CreateAsyncScope();
-        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        var attempts = new[]
-        {
-            SendAsync(firstScope, firstCommand),
-            SendAsync(secondScope, secondCommand)
-        };
-        start.SetResult();
-        var results = await Task.WhenAll(attempts).WaitAsync(TimeSpan.FromSeconds(30));
-
-        Assert.All(results, result => Assert.Null(result.Error));
-        Assert.Equal(2, results.Select(result => result.Operation!.Id).Distinct().Count());
-        Assert.Equal(2, await database.ScalarAsync<int>(
-            $"SELECT COUNT(*) FROM StaffMailSendOperations WHERE OriginalRetainedMessageId = '{retainedMessageId:D}'"));
-        Assert.Equal(2, transport.CreateDraftCount);
-        Assert.Equal(2, transport.SendDraftCount);
-
-        async Task<(StaffMailOperation? Operation, Exception? Error)> SendAsync(
-            AsyncServiceScope scope, StaffMailSendCommand command)
-        {
-            await start.Task;
-            try
-            {
-                return (await scope.ServiceProvider.GetRequiredService<StaffMailSend>()
-                    .SendAsync(command, CancellationToken.None), null);
-            }
-            catch (InvalidOperationException exception)
-            {
-                return (null, exception);
-            }
-        }
-    }
-
-    /// <summary>
-    /// A reply composed on an AI draft completes its Query response job once
-    /// the provider accepts the send, under a key derived from the
-    /// send's so a replayed send confirms nothing twice and reports no
-    /// refusal. A refused send leaves the job Draft ready, and a job that is
-    /// not this message's draft is left as it is.
-    /// </summary>
-    [Theory]
-    [InlineData(false, false, AiJobState.Completed)]
-    [InlineData(true, false, AiJobState.DraftReady)]
-    [InlineData(false, true, AiJobState.DraftReady)]
-    public async Task AReplyComposedOnAnAiDraftCompletesItsJobOnlyWhenTheProviderAcceptsTheSend(
-        bool rejected, bool otherMessage, AiJobState expected)
-    {
-        var transport = new RecordingStaffMailTransport { RejectSendWith = rejected ? "graph_rejected_403" : null };
-        var mailboxId = Guid.NewGuid();
-        await using var database = await CreateDatabaseAsync(services =>
-        {
-            services.AddSingleton<IApprovedStaffSendMailboxQueries>(
-                new ApprovedMailboxQueries(mailboxId));
-            services.AddSingleton<IReadLogicalDocumentVersion, UnusedLogicalDocumentReader>();
-            services.AddSingleton<IStaffMailTransport>(transport);
-            services.AddScoped<StaffMailSend>();
-        });
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        var actor = await SeedStaffAsync(database, "mail.ai.draft");
-        var caseId = Guid.NewGuid();
-        var job = await SeedDraftReplyJobAsync(
-            database, caseId, otherMessage ? Guid.NewGuid() : retainedMessageId, actor);
-        var command = ReplyCommand(actor, mailboxId, retainedMessageId, "ai-draft-reply") with
-        {
-            ContextId = caseId,
-            AiJobId = job.JobId
-        };
-        await using var scope = database.CreateAsyncScope();
-        var send = scope.ServiceProvider.GetRequiredService<StaffMailSend>();
-
-        var operation = await send.SendAsync(command, CancellationToken.None);
-        var replay = await send.SendAsync(command, CancellationToken.None);
-
-        Assert.Equal(rejected ? StaffMailState.Failed : StaffMailState.Submitted, operation.State);
-        Assert.Equal(operation.Id, replay.Id);
-        // The replay reads back the send's own confirmation, which is no refusal.
-        Assert.Null(operation.AiJobRefusal);
-        Assert.Null(replay.AiJobRefusal);
-        var persisted = await scope.ServiceProvider.GetRequiredService<IAiJobStore>()
-            .GetAsync(job.JobId, CancellationToken.None);
-        Assert.Equal(expected, persisted!.State);
-        Assert.Equal(expected == AiJobState.Completed ? job.Version + 1 : job.Version, persisted.Version);
-    }
-
-    /// <summary>
-    /// A Draft ready Query response job for <paramref name="retainedMessageId"/>
-    /// on <paramref name="caseId"/>, written as the Automation Actor writes one.
-    /// </summary>
-    private static async Task<AiJobRecord> SeedDraftReplyJobAsync(
-        LocalDbTestDatabase database, Guid caseId, Guid retainedMessageId, ActionActor starter)
-    {
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IAiJobStore>();
-        // The lease is read against the container's clock, whatever it is set to.
-        var now = (scope.ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
-        var client = ActionActor.Automation("draft-client");
-        var queued = await store.CreateAsync(
-            new NewAiJob(
-                AiJobKind.QueryResponse, AiJobSubjectKind.Case, caseId, "QRY260001",
-                retainedMessageId.ToString("D"), null, null, starter,
-                $"query-response:{Guid.NewGuid():N}", AiJobPolicy.DefaultExpiry),
-            CancellationToken.None);
-        var taken = await store.TransitionAsync(
-            new AiJobTransition(
-                queued.JobId, queued.Version, AiJobState.Taken, client, $"mcp:{Guid.NewGuid():N}",
-                LeaseExpiresAtUtc: now + AiJobPolicy.LeaseDuration),
-            CancellationToken.None);
-        return await store.TransitionAsync(
-            new AiJobTransition(
-                taken.JobId, taken.Version, AiJobState.DraftReady, client, $"mcp:{Guid.NewGuid():N}",
-                Result: new AiJobResult(
-                    AiJobResultKind.DraftReply, retainedMessageId.ToString("D"),
-                    "Dear Ms Patel, thank you for your e-mail.")),
-            CancellationToken.None);
-    }
-
-    [Theory]
-    [InlineData(StaffMailState.Sent)]
-    [InlineData(StaffMailState.Failed)]
-    [InlineData(StaffMailState.Cancelled)]
-    public async Task TerminalReplyAllowsANewOperation(StaffMailState terminalState)
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var firstCommand = ReplyCommand(mailboxId, retainedMessageId, "first-reply");
-        var operation = await store.PrepareAsync(
-            firstCommand, new string('A', 64), DateTimeOffset.UtcNow, CancellationToken.None);
-        operation = await MoveToTerminalAsync(store, firstCommand.Actor.SubjectId, operation, terminalState);
-
-        var next = await store.PrepareAsync(
-            ReplyCommand(mailboxId, retainedMessageId, "next-reply"),
-            new string('B', 64), DateTimeOffset.UtcNow, CancellationToken.None);
-
-        Assert.NotEqual(operation.Id, next.Id);
-        Assert.Equal(StaffMailState.Prepared, next.State);
-    }
-
-    [Fact]
-    public async Task LatestOriginalQueryReturnsNewestOwnedOperationOnly()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
-        var firstCommand = ReplyCommand(actor, mailboxId, retainedMessageId, "first-reply");
-        var first = await store.PrepareAsync(
-            firstCommand, new string('A', 64),
-            new DateTimeOffset(2026, 9, 6, 10, 2, 0, TimeSpan.Zero), CancellationToken.None);
-        _ = await MoveToTerminalAsync(store, actor.SubjectId, first, StaffMailState.Failed);
-        var secondCommand = ReplyCommand(actor, mailboxId, retainedMessageId, "second-reply");
-        var second = await store.PrepareAsync(
-            secondCommand,
-            new string('B', 64),
-            new DateTimeOffset(2026, 9, 6, 10, 1, 0, TimeSpan.Zero), CancellationToken.None);
-
-        var latest = await store.GetLatestForOriginalAsync(
-            actor.SubjectId, retainedMessageId, CancellationToken.None);
-        var otherActor = await store.GetLatestForOriginalAsync(
-            Guid.NewGuid().ToString("D"), retainedMessageId, CancellationToken.None);
-
-        Assert.NotNull(latest);
-        Assert.Equal(second.Id, latest.Id);
-        Assert.Equal(StaffMailState.Prepared, latest.State);
-        AssertOperationContext(latest, secondCommand);
-        Assert.Null(otherActor);
-    }
-
-    /// <summary>
-    /// A message's latest operation is its newest send: an Unknown
-    /// send with nothing after it reads Unknown, a later send that reached
-    /// Sent reads Sent, and a send still under way comes first as before,
-    /// even when it is the older.
-    /// </summary>
-    [Fact]
-    public async Task AnUnknownSendGivesWayToANewerSendButNotToOneStillUnderWay()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
-
-        var unknown = await store.PrepareAsync(
-            ReplyCommand(actor, mailboxId, retainedMessageId, "unknown-reply"), new string('A', 64),
-            new DateTimeOffset(2026, 11, 17, 10, 0, 0, TimeSpan.Zero), CancellationToken.None);
-        unknown = await store.TransitionAsync(
-            actor.SubjectId, unknown.Id, unknown.Version,
-            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft,
-            null, null, null, null, CancellationToken.None);
-        unknown = await store.TransitionAsync(
-            actor.SubjectId, unknown.Id, unknown.Version,
-            StaffMailState.Unknown, StaffMailAttemptStage.CreateDraft,
-            null, null, null, "provider_outcome_unknown", CancellationToken.None);
-        var alone = await store.GetLatestForOriginalAsync(
-            actor.SubjectId, retainedMessageId, CancellationToken.None);
-        Assert.Equal(unknown.Id, alone!.Id);
-        Assert.Equal(StaffMailState.Unknown, alone.State);
-
-        var sent = await store.PrepareAsync(
-            ReplyCommand(actor, mailboxId, retainedMessageId, "sent-reply"), new string('B', 64),
-            new DateTimeOffset(2026, 11, 17, 10, 5, 0, TimeSpan.Zero), CancellationToken.None);
-        sent = await MoveToTerminalAsync(store, actor.SubjectId, sent, StaffMailState.Sent);
-        var newer = await store.GetLatestForOriginalAsync(
-            actor.SubjectId, retainedMessageId, CancellationToken.None);
-        Assert.Equal(sent.Id, newer!.Id);
-        Assert.Equal(StaffMailState.Sent, newer.State);
-
-        var underWay = await store.PrepareAsync(
-            ReplyCommand(actor, mailboxId, retainedMessageId, "submitted-reply"), new string('C', 64),
-            new DateTimeOffset(2026, 11, 17, 9, 0, 0, TimeSpan.Zero), CancellationToken.None);
-        underWay = await store.TransitionAsync(
-            actor.SubjectId, underWay.Id, underWay.Version, StaffMailState.DraftCreating,
-            StaffMailAttemptStage.CreateDraft, null, null, null, null, CancellationToken.None);
-        underWay = await store.TransitionAsync(
-            actor.SubjectId, underWay.Id, underWay.Version, StaffMailState.DraftReady,
-            StaffMailAttemptStage.Attach, "draft-id", null, null, null, CancellationToken.None);
-        underWay = await store.TransitionAsync(
-            actor.SubjectId, underWay.Id, underWay.Version, StaffMailState.Sending,
-            StaffMailAttemptStage.Send, "draft-id", null, null, null, CancellationToken.None);
-        underWay = await store.TransitionAsync(
-            actor.SubjectId, underWay.Id, underWay.Version, StaffMailState.Submitted,
-            StaffMailAttemptStage.ObserveSent, "draft-id", DateTimeOffset.UtcNow, null, null,
-            CancellationToken.None);
-        var first = await store.GetLatestForOriginalAsync(
-            actor.SubjectId, retainedMessageId, CancellationToken.None);
-        Assert.Equal(underWay.Id, first!.Id);
-        Assert.Equal(StaffMailState.Submitted, first.State);
-    }
-
-    [Fact]
-    public async Task ASecondReplyIsAcceptedWhileTheFirstIsUnresolved()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var firstCommand = ReplyCommand(mailboxId, retainedMessageId, "uncertain-reply");
-        var operation = await store.PrepareAsync(
-            firstCommand, new string('A', 64), DateTimeOffset.UtcNow, CancellationToken.None);
-        operation = await store.TransitionAsync(
-            firstCommand.Actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft,
-            null, null, null, null, CancellationToken.None);
-        _ = await store.TransitionAsync(
-            firstCommand.Actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.Unknown, StaffMailAttemptStage.CreateDraft,
-            null, null, null, "provider outcome unknown", CancellationToken.None);
-
-        var next = await store.PrepareAsync(
-            ReplyCommand(mailboxId, retainedMessageId, "second-reply"),
-            new string('B', 64), DateTimeOffset.UtcNow, CancellationToken.None);
-
-        Assert.NotEqual(operation.Id, next.Id);
-        Assert.Equal(StaffMailState.Prepared, next.State);
-    }
-
-    /// <summary>
-    /// A report send is never held up by another unfinished operation on the
-    /// instruction it answers (operator, 6 October 2026).
-    /// </summary>
-    [Fact]
-    public async Task AReportSendIsNotHeldUpByAnUnfinishedReplyToTheSameMessage()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        var fixture = await SeedReportSentCaseAsync(database, mailboxId, retainedMessageId, false, false);
-        var generation = await SeedReportGenerationAsync(database, fixture.CaseId, DateTimeOffset.UtcNow);
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var reply = await store.PrepareAsync(
-            ReplyCommand(mailboxId, retainedMessageId, "unfinished-reply"),
-            new string('A', 64), DateTimeOffset.UtcNow, CancellationToken.None);
-
-        var report = await store.PrepareAsync(
-            ReportReplyCommand(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), mailboxId, retainedMessageId, "report-send") with { ContextId = generation.GenerationId },
-            new string('B', 64), DateTimeOffset.UtcNow, CancellationToken.None);
-
-        Assert.Equal(StaffMailState.Prepared, reply.State);
-        Assert.NotEqual(reply.Id, report.Id);
-        Assert.Equal(StaffMailPurpose.CaseReport, report.Purpose);
-        Assert.Equal(retainedMessageId, report.OriginalRetainedMessageId);
-        Assert.Equal(2, await database.ScalarAsync<int>(
-            $"SELECT COUNT(*) FROM StaffMailSendOperations WHERE OriginalRetainedMessageId = '{retainedMessageId:D}'"));
-    }
-
-    /// <summary>
-    /// An unfinished report send never holds up a reply to the instruction
-    /// it answers.
-    /// </summary>
-    [Fact]
-    public async Task AnUnfinishedReportSendDoesNotHoldUpAReply()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        var fixture = await SeedReportSentCaseAsync(database, mailboxId, retainedMessageId, false, false);
-        var generation = await SeedReportGenerationAsync(database, fixture.CaseId, DateTimeOffset.UtcNow);
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var report = await store.PrepareAsync(
-            ReportReplyCommand(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), mailboxId, retainedMessageId, "report-send") with { ContextId = generation.GenerationId },
-            new string('A', 64), DateTimeOffset.UtcNow, CancellationToken.None);
-
-        var reply = await store.PrepareAsync(
-            ReplyCommand(mailboxId, retainedMessageId, "first-reply"),
-            new string('B', 64), DateTimeOffset.UtcNow, CancellationToken.None);
-
-        Assert.Equal(StaffMailState.Prepared, report.State);
-        Assert.Equal(StaffMailState.Prepared, reply.State);
-        Assert.Equal(2, await database.ScalarAsync<int>(
-            $"SELECT COUNT(*) FROM StaffMailSendOperations WHERE OriginalRetainedMessageId = '{retainedMessageId:D}'"));
-    }
-
-    /// <summary>
-    /// The message page's latest operation is its own correspondence: a
-    /// report reply to the same message is the Case's send and is never
-    /// returned, even when it is the newer and the unfinished one.
-    /// </summary>
-    [Fact]
-    public async Task TheLatestOperationForAMessageIsNeverAReportSend()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        var fixture = await SeedReportSentCaseAsync(database, mailboxId, retainedMessageId, false, false);
-        var generation = await SeedReportGenerationAsync(database, fixture.CaseId, DateTimeOffset.UtcNow);
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
-        var reply = await store.PrepareAsync(
-            ReplyCommand(actor, mailboxId, retainedMessageId, "earlier-reply"),
-            new string('A', 64),
-            new DateTimeOffset(2026, 10, 6, 10, 0, 0, TimeSpan.Zero), CancellationToken.None);
-        reply = await MoveToTerminalAsync(store, actor.SubjectId, reply, StaffMailState.Failed);
-        _ = await store.PrepareAsync(
-            ReportReplyCommand(actor, mailboxId, retainedMessageId, "later-report") with { ContextId = generation.GenerationId },
-            new string('B', 64),
-            new DateTimeOffset(2026, 10, 6, 11, 0, 0, TimeSpan.Zero), CancellationToken.None);
-        var reportOnly = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
-        _ = await store.PrepareAsync(
-            ReportReplyCommand(reportOnly, mailboxId, retainedMessageId, "report-only") with { ContextId = generation.GenerationId },
-            new string('C', 64),
-            new DateTimeOffset(2026, 10, 6, 11, 0, 0, TimeSpan.Zero), CancellationToken.None);
-
-        var latest = await store.GetLatestForOriginalAsync(
-            actor.SubjectId, retainedMessageId, CancellationToken.None);
-
-        Assert.NotNull(latest);
-        Assert.Equal(reply.Id, latest.Id);
-        Assert.Equal(StaffMailPurpose.GeneralCorrespondence, latest.Purpose);
-        Assert.Null(await store.GetLatestForOriginalAsync(
-            reportOnly.SubjectId, retainedMessageId, CancellationToken.None));
-    }
-
-    [Fact]
-    public async Task SubmittedOperationIsAvailableAfterAStoreRestartForReadOnlyReconciliation()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var command = Command();
-        Guid operationId;
-        await using (var scope = database.CreateAsyncScope())
-        {
-            var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-            var operation = await store.PrepareAsync(
-                command, new string('A', 64), DateTimeOffset.UtcNow, CancellationToken.None);
-            AssertOperationContext(operation, command);
-            operation = await store.TransitionAsync(command.Actor.SubjectId, operation.Id, operation.Version,
-                StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null,
-                CancellationToken.None);
-            operation = await store.TransitionAsync(command.Actor.SubjectId, operation.Id, operation.Version,
-                StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft-id", null, null, null,
-                CancellationToken.None);
-            operation = await store.TransitionAsync(command.Actor.SubjectId, operation.Id, operation.Version,
-                StaffMailState.Sending, StaffMailAttemptStage.Send, "draft-id", null, null, null,
-                CancellationToken.None);
-            operation = await store.TransitionAsync(command.Actor.SubjectId, operation.Id, operation.Version,
-                StaffMailState.Submitted, StaffMailAttemptStage.ObserveSent, "draft-id",
-                DateTimeOffset.UtcNow, null, null, CancellationToken.None);
-            operationId = operation.Id;
-        }
-
-        var historyCount = await database.ScalarAsync<int>(
-            $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = 'StaffMailSend' AND AggregateId = '{operationId:D}'");
-        Assert.Equal(5, historyCount);
-
-        await using var restarted = database.CreateAsyncScope();
-        var candidate = await restarted.ServiceProvider.GetRequiredService<IStaffMailSendStore>()
-            .GetExecutionAsync(command.Actor.SubjectId, operationId, CancellationToken.None);
-
-        Assert.NotNull(candidate);
-        Assert.Equal(operationId, candidate!.Operation.Id);
-        Assert.Equal("draft-id", candidate.DraftImmutableId);
-        AssertOperationContext(candidate.Operation, command);
-    }
-
-    /// <summary>
-    /// docs/product/case-workspace.md Notes, docs/product/reports-and-sending.md: a general correspondence send, once its Sent item
-    /// is observed, leaves one Notes line on its Case (the staff sender, the
-    /// provider's sent time, the subject, at the Case's current version), and
-    /// the Case's Correspondence lists the retained Sent item as Sent. A
-    /// replayed observation writes nothing more.
-    /// </summary>
-    [Fact]
-    public async Task AnObservedCorrespondenceSendIsNotedOnTheCaseAndListedAsSentCorrespondence()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        // The fixture's receipt stays unassociated: only the Sent item is
-        // this Case's correspondence here.
-        var fixture = await SeedReportSentCaseAsync(
-            database, mailboxId, retainedMessageId, isQueryReceipt: false, isAssociated: false);
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var command = ReplyCommand(mailboxId, retainedMessageId, "noted-correspondence") with
-        {
-            ContextId = fixture.CaseId,
-            ExpectedContextVersion = fixture.WorkflowVersion,
-            Subject = "Following up on your claim"
-        };
-        var operation = await MoveToSubmittedAsync(
-            store, command, new DateTimeOffset(2026, 10, 5, 7, 8, 0, TimeSpan.Zero));
-        var sentAtUtc = new DateTimeOffset(2026, 10, 5, 7, 8, 59, TimeSpan.Zero);
-        var observer = ActionActor.SystemWorker("sent-evidence-poll");
-
-        await store.TransitionObservedSentAsync(
-            observer, operation.Id, operation.Version, "observed-sent-item",
-            sentAtUtc, sentAtUtc.AddMinutes(1), CancellationToken.None);
-        await store.TransitionObservedSentAsync(
-            observer, operation.Id, operation.Version, "observed-sent-item",
-            sentAtUtc, sentAtUtc.AddMinutes(1), CancellationToken.None);
-        await scope.ServiceProvider.GetRequiredService<IRetainedMailboxMessageStore>().RetainAsync(
-            new RetainedMailboxMessage(
-                mailboxId,
-                "mailbox@example.invalid",
-                "observed-sent-item",
-                "sent:observed-sent-item",
-                sentAtUtc,
-                1024,
-                new string('B', 64),
-                new(
-                    "sent-items",
-                    "conversation",
-                    $"<{StaffMailCorrelationHeaders.MessageId(operation.Id)}>",
-                    [],
-                    "mailbox@example.invalid",
-                    null,
-                    ["recipient@example.invalid"],
-                    [],
-                    [],
-                    "Following up on your claim",
-                    "Body",
-                    [],
-                    IsRead: true),
-                sentAtUtc.AddMinutes(1),
-                MailFolderScope.Sent),
-            CancellationToken.None);
-
-        await using var verify = database.CreateAsyncScope();
-        var factory = verify.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using var db = await factory.CreateDbContextAsync();
-        var noted = Assert.Single(await db.CaseWorkflowEvents
-            .Where(item => item.CaseId == fixture.CaseId && item.EventType == "correspondence_sent")
-            .ToListAsync());
-        Assert.Equal("Following up on your claim", noted.Reason);
-        Assert.Equal(command.Actor.SubjectId, noted.ActorSubjectId);
-        Assert.Equal(nameof(ActorKind.Staff), noted.ActorKind);
-        Assert.Equal(sentAtUtc, noted.OccurredAtUtc);
-        Assert.Equal(noted.BeforeVersion, noted.AfterVersion);
-        Assert.Contains(operation.Id.ToString("D"), noted.ResultJson, StringComparison.OrdinalIgnoreCase);
-
-        var files = await verify.ServiceProvider.GetRequiredService<Pegasus.Core.Cases.ICaseQueryStore>()
-            .GetFilesSectionAsync(fixture.CaseId, includeDocuments: false, frame: null, CancellationToken.None);
-        Assert.NotNull(files);
-        var sentRow = Assert.Single(files!.CorrespondenceEmails, item => item.IsSent);
-        Assert.Equal("Following up on your claim", sentRow.Subject);
-        Assert.Equal(sentAtUtc, sentRow.ReceivedAtUtc);
-        Assert.Equal("mailbox@example.invalid", sentRow.SenderAddress);
-        Assert.Null(sentRow.Classification);
-    }
-
-    /// <summary>
-    /// The Automation Actor sends as staff do: its send
-    /// records the Automation Actor as sender on the operation row, on every
-    /// history row of the send (with no staff roles) and on the Case's Notes
-    /// line once the Sent item is observed. Nothing reads it back as staff.
-    /// </summary>
-    [Fact]
-    public async Task AnAutomationSendRecordsTheAutomationActorOnItsOperationHistoryAndNote()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        var fixture = await SeedReportSentCaseAsync(
-            database, mailboxId, retainedMessageId, isQueryReceipt: false, isAssociated: false);
-        var automation = ActionActor.Automation("pegasus-automation");
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var command = ReplyCommand(automation, mailboxId, retainedMessageId, "mcp:automation-reply") with
-        {
-            ContextId = fixture.CaseId,
-            ExpectedContextVersion = fixture.WorkflowVersion,
-            Subject = "Automation follow-up"
-        };
-        var operation = await MoveToSubmittedAsync(
-            store, command, new DateTimeOffset(2026, 10, 7, 9, 0, 0, TimeSpan.Zero));
-        var sentAtUtc = new DateTimeOffset(2026, 10, 7, 9, 1, 0, TimeSpan.Zero);
-        await store.TransitionObservedSentAsync(
-            ActionActor.SystemWorker("sent-evidence-poll"), operation.Id, operation.Version,
-            "automation-sent-item", sentAtUtc, sentAtUtc.AddMinutes(1), CancellationToken.None);
-
-        await using var verify = database.CreateAsyncScope();
-        var factory = verify.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using var db = await factory.CreateDbContextAsync();
-        var row = await db.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == operation.Id);
-        Assert.Equal(ActorKind.Automation, row.ActorKind);
-        Assert.Equal("pegasus-automation", row.ActorSubjectId);
-        Assert.Equal(nameof(ActorKind.Automation), await database.ScalarAsync<string>(
-            $"SELECT ActorKind FROM StaffMailSendOperations WHERE Id = '{operation.Id:D}'"));
-
-        var senderHistory = await db.ActionHistory
-            .Where(item => item.AggregateType == "StaffMailSend"
-                && item.AggregateId == operation.Id.ToString("D")
-                && item.EventKind != "staff-mail-sent-observed")
-            .ToListAsync();
-        Assert.Equal(
-            ["staff-mail-draftcreating", "staff-mail-draftready", "staff-mail-prepared", "staff-mail-sending", "staff-mail-submitted"],
-            senderHistory.Select(item => item.EventKind).Order(StringComparer.Ordinal).ToArray());
-        Assert.All(senderHistory, item =>
-        {
-            Assert.Equal(nameof(ActorKind.Automation), item.ActorKind);
-            Assert.Equal("pegasus-automation", item.ActorSubjectId);
-            Assert.Equal("[]", item.ActorRolesJson);
-        });
-
-        var noted = Assert.Single(await db.CaseWorkflowEvents
-            .Where(item => item.CaseId == fixture.CaseId && item.EventType == "correspondence_sent")
-            .ToListAsync());
-        Assert.Equal(nameof(ActorKind.Automation), noted.ActorKind);
-        Assert.Equal("pegasus-automation", noted.ActorSubjectId);
-        Assert.Equal("Automation follow-up", noted.Reason);
-    }
-
-    /// <summary>Every send recorded before the Automation Actor could send was a staff send.</summary>
-    [Fact]
-    public async Task AStaffSendRecordsTheStaffActorKind()
-    {
-        await using var database = await CreateDatabaseAsync();
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var operation = await store.PrepareAsync(
-            Command(), new string('A', 64), DateTimeOffset.UtcNow, CancellationToken.None);
-
-        Assert.Equal(nameof(ActorKind.Staff), await database.ScalarAsync<string>(
-            $"SELECT ActorKind FROM StaffMailSendOperations WHERE Id = '{operation.Id:D}'"));
-    }
-
-    /// <summary>
-    /// A reply ticked Mark query done marks only the replied message's open
-    /// query done when its Sent item is observed (operator, 27 October 2026).
-    /// A query opened on the Case after the reply was submitted stays open.
-    /// The resolution is the Case's own event, keyed to the send; replaying
-    /// the observation writes nothing more.
-    /// </summary>
-    [Fact]
-    public async Task AFlaggedReplyMarksOnlyTheRepliedMessagesQueryDone()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        var fixture = await SeedReportSentCaseAsync(
-            database, mailboxId, retainedMessageId, isQueryReceipt: true, isAssociated: true);
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var command = ReplyCommand(mailboxId, retainedMessageId, "resolve-query-reply") with
-        {
-            ContextId = fixture.CaseId,
-            ExpectedContextVersion = fixture.WorkflowVersion,
-            MarksQueryDone = true
-        };
-        var operation = await MoveToSubmittedAsync(
-            store, command, new DateTimeOffset(2026, 9, 10, 9, 0, 0, TimeSpan.Zero));
-        // Logged after the reply was submitted, before its Sent item is seen.
-        await SeedOpenStaffQueryAsync(factory, fixture.CaseId);
-        var observedAtUtc = new DateTimeOffset(2026, 9, 10, 9, 5, 0, TimeSpan.Zero);
-        var observer = ActionActor.SystemWorker("sent-evidence-poll");
-
-        await store.TransitionObservedSentAsync(
-            observer, operation.Id, operation.Version, "confirmed-sent-item",
-            observedAtUtc.AddMinutes(-1), observedAtUtc, CancellationToken.None);
-        await store.TransitionObservedSentAsync(
-            observer, operation.Id, operation.Version, "confirmed-sent-item",
-            observedAtUtc.AddMinutes(-1), observedAtUtc, CancellationToken.None);
-
-        await using var db = await factory.CreateDbContextAsync();
-        var workflow = await db.CaseWorkflows.SingleAsync(item => item.CaseId == fixture.CaseId);
-        Assert.Equal(nameof(CaseLifecycleState.ReportSent), workflow.State);
-        Assert.True(workflow.HasOpenQuery);
-        Assert.Null(workflow.ClosureOutcome);
-        Assert.Equal(fixture.WorkflowVersion + 1, workflow.Version);
-        var queries = await db.CaseQueries.Where(item => item.CaseId == fixture.CaseId).ToListAsync();
-        Assert.Equal(
-            [nameof(CaseQuerySource.Mail), nameof(CaseQuerySource.Staff)],
-            queries.Select(item => item.Source).Order(StringComparer.Ordinal).ToArray());
-        var mail = queries.Single(item => item.Source == nameof(CaseQuerySource.Mail));
-        Assert.Equal(nameof(CaseQueryClosure.Resolved), mail.ClosedAs);
-        Assert.Equal(observedAtUtc, mail.ClosedAtUtc);
-        Assert.Equal(nameof(ActorKind.Staff), mail.ClosedByKind);
-        Assert.Equal(command.Actor.SubjectId, mail.ClosedBySubjectId);
-        Assert.Equal(operation.Id, mail.ResolvedByMailOperationId);
-        Assert.Null(queries.Single(item => item.Source == nameof(CaseQuerySource.Staff)).ClosedAtUtc);
-        var resolution = Assert.Single(await db.CaseWorkflowEvents
-            .Where(item => item.CaseId == fixture.CaseId && item.EventType == "case_query_resolved")
-            .ToListAsync());
-        Assert.Equal($"query-reply:{operation.Id:N}", resolution.OperationKey);
-        Assert.Equal(command.Actor.SubjectId, resolution.ActorSubjectId);
-        Assert.Equal(fixture.WorkflowVersion, resolution.BeforeVersion);
-        Assert.Equal(workflow.Version, resolution.AfterVersion);
-        Assert.Single(await db.ActionHistory
-            .Where(item => item.AggregateType == "case"
-                && item.AggregateId == fixture.CaseId.ToString("D")
-                && item.EventKind == "case_query_resolved")
-            .ToListAsync());
-        var sent = await db.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == operation.Id);
-        Assert.True(sent.ResolvesCaseQueries);
-        Assert.Equal(StaffMailState.Sent, sent.State);
-        Assert.Equal("confirmed-sent-item", sent.ObservedSentImmutableMessageId);
-    }
-
-    /// <summary>A reply without the tick resolves nothing, before or after its Sent item is seen.</summary>
-    [Fact]
-    public async Task AnUnflaggedReplyLeavesTheOpenQueryOpen()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        var fixture = await SeedReportSentCaseAsync(
-            database, mailboxId, retainedMessageId, isQueryReceipt: true, isAssociated: true);
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var command = ReplyCommand(mailboxId, retainedMessageId, "unflagged-query-reply") with
-        {
-            ContextId = fixture.CaseId,
-            ExpectedContextVersion = fixture.WorkflowVersion
-        };
-        var operation = await MoveToSubmittedAsync(
-            store, command, new DateTimeOffset(2026, 9, 10, 9, 0, 0, TimeSpan.Zero));
-        var observedAtUtc = new DateTimeOffset(2026, 9, 10, 9, 5, 0, TimeSpan.Zero);
-
-        await store.TransitionObservedSentAsync(
-            ActionActor.SystemWorker("sent-evidence-poll"), operation.Id, operation.Version,
-            "confirmed-unflagged-sent-item", observedAtUtc.AddMinutes(-1), observedAtUtc,
-            CancellationToken.None);
-
-        await using var db = await factory.CreateDbContextAsync();
-        var workflow = await db.CaseWorkflows.SingleAsync(item => item.CaseId == fixture.CaseId);
-        Assert.Equal(nameof(CaseLifecycleState.ReportSent), workflow.State);
-        Assert.True(workflow.HasOpenQuery);
-        Assert.Equal(fixture.WorkflowVersion, workflow.Version);
-        var query = Assert.Single(await db.CaseQueries.Where(item => item.CaseId == fixture.CaseId).ToListAsync());
-        Assert.Null(query.ClosedAtUtc);
-        Assert.Empty(await db.CaseWorkflowEvents
-            .Where(item => item.CaseId == fixture.CaseId && item.EventType == "case_query_resolved")
-            .ToListAsync());
-        Assert.False((await db.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == operation.Id))
-            .ResolvesCaseQueries);
-    }
-
-    /// <summary>A flagged reply on a Case with nothing open reaches Sent and changes nothing on the Case.</summary>
-    [Fact]
-    public async Task AFlaggedReplyWithNothingOpenLeavesTheCaseUnchanged()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        var fixture = await SeedReportSentCaseAsync(
-            database, mailboxId, retainedMessageId, isQueryReceipt: false, isAssociated: true);
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var command = ReplyCommand(mailboxId, retainedMessageId, "flagged-nothing-open") with
-        {
-            ContextId = fixture.CaseId,
-            ExpectedContextVersion = fixture.WorkflowVersion,
-            MarksQueryDone = true
-        };
-        var operation = await MoveToSubmittedAsync(
-            store, command, new DateTimeOffset(2026, 9, 10, 9, 0, 0, TimeSpan.Zero));
-        var observedAtUtc = new DateTimeOffset(2026, 9, 10, 9, 5, 0, TimeSpan.Zero);
-
-        await store.TransitionObservedSentAsync(
-            ActionActor.SystemWorker("sent-evidence-poll"), operation.Id, operation.Version,
-            "confirmed-nothing-open", observedAtUtc.AddMinutes(-1), observedAtUtc,
-            CancellationToken.None);
-
-        await using var db = await factory.CreateDbContextAsync();
-        var workflow = await db.CaseWorkflows.SingleAsync(item => item.CaseId == fixture.CaseId);
-        Assert.Equal(nameof(CaseLifecycleState.ReportSent), workflow.State);
-        Assert.False(workflow.HasOpenQuery);
-        Assert.Equal(fixture.WorkflowVersion, workflow.Version);
-        Assert.Empty(await db.CaseQueries.Where(item => item.CaseId == fixture.CaseId).ToListAsync());
-        Assert.Empty(await db.CaseWorkflowEvents
-            .Where(item => item.CaseId == fixture.CaseId && item.EventType == "case_query_resolved")
-            .ToListAsync());
-        Assert.Equal(StaffMailState.Sent,
-            (await db.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == operation.Id)).State);
-    }
-
-    /// <summary>
-    /// A received message whose classification opens a query, linked by staff,
-    /// opens one only on a Report sent Case (operator, 27 October 2026); on a
-    /// Case still with the Engineer it is plain correspondence. The query is
-    /// the criteria's, recorded as the query-criteria worker, not the linker.
-    /// </summary>
-    [Theory]
-    [InlineData(CaseLifecycleState.ReportSent, true)]
-    [InlineData(CaseLifecycleState.ReportPreparation, false)]
-    public async Task AReceivedPostReportMessageLinkedToTheCaseRaisesAQueryOnlyOnceTheReportIsSent(
-        CaseLifecycleState state, bool raises)
-    {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        var fixture = await SeedReportSentCaseAsync(
-            database, mailboxId, retainedMessageId, isQueryReceipt: true, isAssociated: false, state);
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-
-        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
-        var workflowStore = new EfCaseWorkflowStore(factory, TimeProvider.System);
-        var lease = await workflowStore.ClaimAsync(
-            new(fixture.CaseId, fixture.WorkflowVersion, actor, "claim-received-query"),
-            CancellationToken.None);
-        var mutationStore = new EfIntakeMutationStore(factory);
-        var receipt = await mutationStore.GetAsync(fixture.ReceiptId, null, CancellationToken.None);
-        Assert.NotNull(receipt);
-
-        await mutationStore.LinkAsync(
-            new(
-                fixture.ReceiptId,
-                fixture.CaseId,
-                receipt!.IntakeVersion,
-                fixture.WorkflowVersion,
-                lease.Token,
-                actor,
-                "link-received-query",
-                null),
-            DateTimeOffset.UtcNow,
-            CancellationToken.None);
-
-        await using var verify = await factory.CreateDbContextAsync();
-        var persisted = await verify.CaseWorkflows.SingleAsync(item => item.CaseId == fixture.CaseId);
-        Assert.Equal(state.ToString(), persisted.State);
-        Assert.Equal(raises, persisted.HasOpenQuery);
-        Assert.Equal(fixture.WorkflowVersion + 1, persisted.Version);
-        var queries = await verify.CaseQueries.Where(item => item.CaseId == fixture.CaseId).ToListAsync();
-        Assert.Equal(raises ? 1 : 0, await verify.CaseWorkflowEvents.CountAsync(item =>
-            item.CaseId == fixture.CaseId && item.EventType == "case_query_received"));
-        if (!raises)
-        {
-            Assert.Empty(queries);
-            Assert.Equal(1, await verify.CaseWorkflowEvents.CountAsync(item =>
-                item.CaseId == fixture.CaseId && item.EventType == "intake_case_linked"));
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfStaffMailSendStore.AcquireTransactionLockAsync(db, transaction, "staff-mail-prepare", cancellationToken);
+        var command = item.Mail;
+        var prior = await ForCommand(db, command).SingleOrDefaultAsync(cancellationToken);
+        var payload = JsonSerializer.Serialize(item with { Id = Guid.Empty }, Options);
+        if (prior is not null && prior.Payload == payload && prior.State == ScheduledMailState.Pending
+            && prior.DueUtc == item.DueUtc)
             return;
+        if (prior is not null || await db.Set<StaffMailSendOperationEntity>().AnyAsync(row =>
+                row.ActorSubjectId == command.Actor.SubjectId && row.MailboxId == command.ApprovedMailboxId
+                && row.OperationKey == command.OperationKey, cancellationToken))
+            throw new ArgumentException("The send operation has expired. Reload the message and try again.");
+        if (command.Purpose == StaffMailPurpose.CaseReport)
+            await EfScheduledReportGuard.CheckAsync(db, command, item.CaseId, true, cancellationToken);
+
+        var evidence = await EfScheduledMailEvidence.CaptureAsync(db, item, cancellationToken);
+        var bookedAt = (timeProvider ?? TimeProvider.System).GetUtcNow();
+        ScheduledTidyEligibility? tidy = null;
+        if (command.TidiesCaseCorrespondence)
+            tidy = new(await EfSentCaseCorrespondenceTidyStore.ListMessagesAsync(db, item.CaseId, bookedAt, cancellationToken),
+                await EfSentCaseCorrespondenceTidyStore.ListUnretainedForwardOriginalsAsync(db, item.CaseId, bookedAt, cancellationToken));
+        db.Add(new ScheduledMailEntity
+        {
+            Id = item.Id, CaseId = item.CaseId, DueUtc = item.DueUtc, Version = item.Version,
+            State = item.State, ActorSubjectId = command.Actor.SubjectId, MailboxId = command.ApprovedMailboxId,
+            OperationKey = command.OperationKey, Payload = payload,
+            BookingEvidenceJson = JsonSerializer.Serialize(evidence), BookedAtUtc = bookedAt,
+            TidyEligibilityJson = tidy is null ? null : JsonSerializer.Serialize(tidy)
+        });
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    internal static IQueryable<ScheduledMailEntity> ForCommand(PegasusDbContext db, StaffMailSendCommand command) =>
+        db.Set<ScheduledMailEntity>().Where(row => row.ActorSubjectId == command.Actor.SubjectId
+            && row.MailboxId == command.ApprovedMailboxId && row.OperationKey == command.OperationKey);
+
+    internal static ScheduledMail Read(ScheduledMailEntity row)
+    {
+        try
+        {
+            var item = JsonSerializer.Deserialize<ScheduledMail>(row.Payload, Options)
+                ?? throw new JsonException("Missing scheduled email.");
+            if (item.Mail is null || item.Mail.Actor is null || item.Mail.To is null || item.Mail.Cc is null
+                || item.Mail.Attachments is null || item.Mail.Subject is null || item.Mail.Body is null
+                || item.CaseId != row.CaseId || item.Mail.Actor.SubjectId != row.ActorSubjectId
+                || item.Mail.ApprovedMailboxId != row.MailboxId || item.Mail.OperationKey != row.OperationKey)
+                throw new JsonException("Incomplete scheduled email.");
+            return item with { Id = row.Id, State = row.State, DueUtc = row.DueUtc, Version = row.Version,
+                ReasonCode = row.ReasonCode, BookingEvidenceJson = row.BookingEvidenceJson,
+                HoldReasons = ReadHoldReasons(row.HoldReasonsJson), CanCheckSent = row.State == ScheduledMailState.Unknown };
         }
-        var query = Assert.Single(queries);
-        Assert.Equal(nameof(CaseQuerySource.Mail), query.Source);
-        Assert.Equal(fixture.ReceiptId, query.IntakeReceiptId);
-        Assert.Null(query.ClosedAtUtc);
-        Assert.Equal(nameof(ActorKind.SystemWorker), query.RaisedByKind);
-        Assert.Equal(CaseQueryLedger.QueryCriteriaActor, query.RaisedBySubjectId);
-        Assert.Equal("link-received-query", query.RaisedOperationKey);
-        Assert.Single(await verify.ActionHistory
-            .Where(item => item.AggregateType == "case"
-                && item.AggregateId == fixture.CaseId.ToString("D")
-                && item.EventKind == "case_query_received")
-            .ToListAsync());
+        catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            var actorId = Guid.TryParse(row.ActorSubjectId, out var parsed) && parsed != Guid.Empty ? parsed : row.Id;
+            var mail = new StaffMailSendCommand(ActionActor.Staff(actorId, [StaffRole.User]), row.MailboxId, 0,
+                StaffMailPurpose.GeneralCorrespondence, row.CaseId, 0, StaffMailComposeMode.New,
+                null, [], [], "", "", [], row.OperationKey);
+            var state = row.State is ScheduledMailState.Dispatching or ScheduledMailState.Unknown
+                ? row.State : ScheduledMailState.Review;
+            return new(row.Id, row.CaseId, 0, row.DueUtc, row.Version, state, mail)
+                { Unreadable = true, ReasonCode = ScheduledMailReasons.Unreadable, CanCheckSent = row.State == ScheduledMailState.Unknown };
+        }
     }
 
-    [Fact]
-    public async Task UnlinkingTheOnlyPostReportMessageWithdrawsItsQuery()
+    private static string[] ReadHoldReasons(string? json)
     {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        // The fixture's Report sent Case holds this linked message's open query.
-        var fixture = await SeedReportSentCaseAsync(
-            database, mailboxId, retainedMessageId, isQueryReceipt: true, isAssociated: true);
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-
-        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
-        var workflowStore = new EfCaseWorkflowStore(factory, TimeProvider.System);
-        var lease = await workflowStore.ClaimAsync(
-            new(fixture.CaseId, fixture.WorkflowVersion, actor, "claim-unlink-query"),
-            CancellationToken.None);
-        var mutationStore = new EfIntakeMutationStore(factory);
-        var receipt = await mutationStore.GetAsync(fixture.ReceiptId, null, CancellationToken.None);
-        Assert.NotNull(receipt);
-
-        await mutationStore.ReverseLinkAsync(
-            new(
-                fixture.ReceiptId,
-                fixture.CaseId,
-                receipt!.IntakeVersion,
-                fixture.WorkflowVersion,
-                lease.Token,
-                actor,
-                "unlink-received-query",
-                "This message is not a query on this Case."),
-            DateTimeOffset.UtcNow,
-            CancellationToken.None);
-
-        await using var verify = await factory.CreateDbContextAsync();
-        var persisted = await verify.CaseWorkflows.SingleAsync(item => item.CaseId == fixture.CaseId);
-        Assert.Equal(nameof(CaseLifecycleState.ReportSent), persisted.State);
-        Assert.False(persisted.HasOpenQuery);
-        Assert.Null(persisted.ClosureOutcome);
-        Assert.Equal(fixture.WorkflowVersion + 1, persisted.Version);
-        var query = Assert.Single(await verify.CaseQueries.Where(item => item.CaseId == fixture.CaseId).ToListAsync());
-        Assert.Equal(nameof(CaseQueryClosure.Withdrawn), query.ClosedAs);
-        Assert.NotNull(query.ClosedAtUtc);
-        Assert.Equal(nameof(ActorKind.Staff), query.ClosedByKind);
-        Assert.Equal(actor.SubjectId, query.ClosedBySubjectId);
-        Assert.Null(query.ResolvedByMailOperationId);
-        var withdrawn = Assert.Single(await verify.CaseWorkflowEvents
-            .Where(item => item.CaseId == fixture.CaseId && item.EventType == "case_query_withdrawn")
-            .ToListAsync());
-        Assert.Equal(fixture.WorkflowVersion, withdrawn.BeforeVersion);
-        Assert.Equal(persisted.Version, withdrawn.AfterVersion);
-        Assert.Single(await verify.ActionHistory
-            .Where(item => item.AggregateType == "case"
-                && item.AggregateId == fixture.CaseId.ToString("D")
-                && item.EventKind == "case_query_withdrawn")
-            .ToListAsync());
+        try { return json is null ? [] : JsonSerializer.Deserialize<string[]>(json) ?? []; }
+        catch (JsonException) { return []; }
     }
 
-    [Fact]
-    public async Task UnlinkingOnePostReportMessageKeepsTheCaseMarkedWhileAnotherQueryIsOpen()
+    internal static IQueryable<ScheduledMailEntity> OpenRows(PegasusDbContext db) =>
+        db.Set<ScheduledMailEntity>().AsNoTracking().Where(row =>
+            (row.State == ScheduledMailState.Pending || row.State == ScheduledMailState.Review
+                || row.State == ScheduledMailState.Dispatching || row.State == ScheduledMailState.Unknown
+                || (row.State == ScheduledMailState.Accepted && db.Set<StaffMailSendOperationEntity>().Any(operation =>
+                    operation.ActorSubjectId == row.ActorSubjectId && operation.MailboxId == row.MailboxId
+                    && operation.OperationKey == row.OperationKey && operation.State == StaffMailState.Submitted)))
+            && !db.Set<StaffMailSendOperationEntity>().Any(operation => operation.ActorSubjectId == row.ActorSubjectId
+                && operation.MailboxId == row.MailboxId && operation.OperationKey == row.OperationKey
+                && operation.State == StaffMailState.Sent));
+
+    public async Task<ScheduledMailWorkPage> ListWorkAsync(string? search, int page, CancellationToken cancellationToken)
     {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        var fixture = await SeedReportSentCaseAsync(
-            database, mailboxId, retainedMessageId, isQueryReceipt: true, isAssociated: true);
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        var secondReceiptId = await SeedSecondLinkedPostReportReceiptAsync(factory, fixture.CaseId);
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var total = await OpenRows(db).CountAsync(cancellationToken);
+        if (total == 0)
+            return new([], 0, 0, 1);
+        page = Math.Min(page, Math.Max(1, (total + ScheduledMailWorkPage.Size - 1) / ScheduledMailWorkPage.Size));
+        const string sql = """
+            WITH open_rows AS (
+              SELECT s.Id, s.CaseId, c.Reference AS CaseReference, s.ActorSubjectId, s.MailboxId,
+                     s.OperationKey, s.Payload, s.DueUtc, s.Version, s.State, s.ReasonCode,
+                     s.BookingEvidenceJson, s.HoldReasonsJson, COALESCE(u.UserName, s.ActorSubjectId) AS Owner,
+                     CASE WHEN ISJSON(s.Payload) = 1 THEN JSON_VALUE(s.Payload, '$.Mail.Subject') ELSE NULL END AS Subject,
+                     CAST(CASE WHEN EXISTS (SELECT 1 FROM StaffMailSendOperations o WHERE o.ActorSubjectId = s.ActorSubjectId
+                       AND o.MailboxId = s.MailboxId AND o.OperationKey = s.OperationKey AND o.State = N'Submitted') THEN 1 ELSE 0 END AS bit) AS Submitted
+              FROM ScheduledMail s JOIN Cases c ON c.Id = s.CaseId
+              LEFT JOIN AspNetUsers u ON u.Id = TRY_CONVERT(uniqueidentifier, s.ActorSubjectId)
+              WHERE (s.State IN (N'Pending', N'Review', N'Dispatching', N'Unknown') OR
+                     (s.State = N'Accepted' AND EXISTS (SELECT 1 FROM StaffMailSendOperations o WHERE o.ActorSubjectId = s.ActorSubjectId
+                       AND o.MailboxId = s.MailboxId AND o.OperationKey = s.OperationKey AND o.State = N'Submitted')))
+                AND NOT EXISTS (SELECT 1 FROM StaffMailSendOperations o WHERE o.ActorSubjectId = s.ActorSubjectId
+                    AND o.MailboxId = s.MailboxId AND o.OperationKey = s.OperationKey AND o.State = N'Sent')
+            )
+            SELECT *, COUNT(*) OVER() AS FilteredCount FROM open_rows
+            WHERE @search IS NULL OR CHARINDEX(@search, CaseReference) > 0 OR CHARINDEX(@search, COALESCE(Subject, N'')) > 0
+               OR CHARINDEX(@search, Owner) > 0
+            ORDER BY DueUtc, Id OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY
+            """;
+        async Task<List<ScheduledMailWorkSqlRow>> ReadPageAsync(int selectedPage) => await db.Database.SqlQueryRaw<ScheduledMailWorkSqlRow>(sql,
+            new SqlParameter("@search", (object?)search ?? DBNull.Value),
+            new SqlParameter("@skip", checked((selectedPage - 1) * ScheduledMailWorkPage.Size)),
+            new SqlParameter("@take", ScheduledMailWorkPage.Size)).ToListAsync(cancellationToken);
+        var rows = await ReadPageAsync(page);
+        if (rows.Count == 0 && page > 1) { page = 1; rows = await ReadPageAsync(page); }
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow();
+        var items = rows.Select(row =>
+        {
+            var entity = new ScheduledMailEntity { Id = row.Id, CaseId = row.CaseId, ActorSubjectId = row.ActorSubjectId,
+                MailboxId = row.MailboxId, OperationKey = row.OperationKey, Payload = row.Payload, DueUtc = row.DueUtc,
+                Version = row.Version, State = Enum.Parse<ScheduledMailState>(row.State), ReasonCode = row.ReasonCode,
+                BookingEvidenceJson = row.BookingEvidenceJson, HoldReasonsJson = row.HoldReasonsJson };
+            var item = Read(entity);
+            var state = row.Submitted ? ScheduledMailState.Dispatching : item.State == ScheduledMailState.Dispatching
+                && now - item.DueUtc >= ScheduledMail.Window ? ScheduledMailState.Unknown : item.State;
+            var reasons = item.HoldReasons.ToList();
+            if (item.ReasonCode is { } reason) reasons.Insert(0, reason);
+            if (state == ScheduledMailState.Unknown) reasons.Add(ScheduledMailReasons.OutcomeUnknown);
+            return new ScheduledMailWorkRow(row.CaseId, row.CaseReference, item.Mail.Subject, row.Owner, row.DueUtc, state, reasons);
+        }).ToArray();
+        return new(items, total, rows.Count == 0 ? 0 : rows[0].FilteredCount, page);
+    }
 
-        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
-        var workflowStore = new EfCaseWorkflowStore(factory, TimeProvider.System);
-        var lease = await workflowStore.ClaimAsync(
-            new(fixture.CaseId, fixture.WorkflowVersion, actor, "claim-unlink-one-query"),
-            CancellationToken.None);
-        var mutationStore = new EfIntakeMutationStore(factory);
-        var receipt = await mutationStore.GetAsync(fixture.ReceiptId, null, CancellationToken.None);
+    private sealed class ScheduledMailWorkSqlRow
+    {
+        public Guid Id { get; init; }
+        public Guid CaseId { get; init; }
+        public required string CaseReference { get; init; }
+        public required string ActorSubjectId { get; init; }
+        public Guid MailboxId { get; init; }
+        public required string OperationKey { get; init; }
+        public required string Payload { get; init; }
+        public DateTimeOffset DueUtc { get; init; }
+        public long Version { get; init; }
+        public required string State { get; init; }
+        public string? ReasonCode { get; init; }
+        public string? BookingEvidenceJson { get; init; }
+        public string? HoldReasonsJson { get; init; }
+        public required string Owner { get; init; }
+        public string? Subject { get; init; }
+        public bool Submitted { get; init; }
+        public int FilteredCount { get; init; }
+    }
 
-        await mutationStore.ReverseLinkAsync(
-            new(
-                fixture.ReceiptId,
-                fixture.CaseId,
-                receipt!.IntakeVersion,
-                fixture.WorkflowVersion,
-                lease.Token,
-                actor,
-                "unlink-one-received-query",
-                "Not this one."),
-            DateTimeOffset.UtcNow,
-            CancellationToken.None);
+    public async Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var rows = await OpenRows(db).Where(row => row.CaseId == caseId)
+            .OrderBy(row => row.DueUtc)
+            .Select(row => new
+            {
+                Row = row,
+                Submitted = db.Set<StaffMailSendOperationEntity>().Any(operation =>
+                    operation.ActorSubjectId == row.ActorSubjectId && operation.MailboxId == row.MailboxId
+                    && operation.OperationKey == row.OperationKey && operation.State == StaffMailState.Submitted),
+                From = db.ApprovedMailboxes.Where(mailbox => mailbox.Id == row.MailboxId)
+                    .Select(mailbox => mailbox.Address).FirstOrDefault()
+            }).ToListAsync(cancellationToken);
+        var result = new List<ScheduledMail>(rows.Count);
+        foreach (var entry in rows)
+        {
+            var item = Read(entry.Row) with { FromAddress = entry.From, AwaitingSent = entry.Submitted,
+                State = entry.Submitted ? ScheduledMailState.Dispatching : Read(entry.Row).State };
+            result.Add(item with { CanReschedule = await CanRescheduleAsync(db, entry.Row, item, cancellationToken) });
+        }
+        return result;
+    }
 
-        await using var verify = await factory.CreateDbContextAsync();
-        var persisted = await verify.CaseWorkflows.SingleAsync(item => item.CaseId == fixture.CaseId);
-        Assert.Equal(nameof(CaseLifecycleState.ReportSent), persisted.State);
-        Assert.True(persisted.HasOpenQuery);
-        var queries = await verify.CaseQueries.Where(item => item.CaseId == fixture.CaseId).ToListAsync();
-        Assert.Equal(
-            nameof(CaseQueryClosure.Withdrawn),
-            Assert.Single(queries, item => item.IntakeReceiptId == fixture.ReceiptId).ClosedAs);
-        Assert.Null(Assert.Single(queries, item => item.IntakeReceiptId == secondReceiptId).ClosedAtUtc);
-        Assert.Single(await verify.CaseWorkflowEvents
-            .Where(item => item.CaseId == fixture.CaseId && item.EventType == "case_query_withdrawn")
-            .ToListAsync());
+    private static async Task<bool> CanRescheduleAsync(PegasusDbContext db, ScheduledMailEntity row,
+        ScheduledMail item, CancellationToken cancellationToken)
+    {
+        if (item.Unreadable || row.State is not (ScheduledMailState.Pending or ScheduledMailState.Review)
+            || await db.Set<StaffMailSendOperationEntity>().AnyAsync(operation => operation.ActorSubjectId == row.ActorSubjectId
+                && operation.MailboxId == row.MailboxId && operation.OperationKey == row.OperationKey, cancellationToken))
+            return false;
+        return (await EvaluateHoldsAsync(db, row, item, cancellationToken)).Count == 0;
+    }
+
+    private static async Task<IReadOnlyList<string>> EvaluateHoldsAsync(PegasusDbContext db, ScheduledMailEntity row,
+        ScheduledMail item, CancellationToken cancellationToken)
+    {
+        var reasons = new List<string>();
+        var workflow = await db.CaseWorkflows.AsNoTracking().SingleOrDefaultAsync(work => work.CaseId == row.CaseId, cancellationToken);
+        if (workflow is null || !Enum.TryParse<CaseLifecycleState>(workflow.State, out var lifecycle))
+            reasons.Add(ScheduledMailReasons.Changed);
+        else
+        {
+            var closed = CaseLifecycleRules.IsTerminal(lifecycle) || workflow.ArchivedAtUtc is not null;
+            var held = lifecycle == CaseLifecycleState.Held || workflow.HeldAtUtc is not null;
+            if (closed) reasons.Add(ScheduledMailReasons.Closed);
+            if (held) reasons.Add(ScheduledMailReasons.Held);
+            if (!closed && !held && workflow.Version != item.CaseVersion
+                && await ChangedSinceBookingAsync(db, row.CaseId, item.CaseVersion, workflow.Version, cancellationToken))
+                reasons.Add(ScheduledMailReasons.Changed);
+        }
+        if (!Guid.TryParse(row.ActorSubjectId, out var staffId) || staffId == Guid.Empty ||
+            !await db.Users.AsNoTracking().Where(user => user.Id == staffId && user.IsEnabled)
+                .AnyAsync(user => db.UserRoles.Where(role => role.UserId == user.Id)
+                    .Join(db.Roles, role => role.RoleId, role => role.Id, (_, role) => role.NormalizedName)
+                    .Any(roleName => AuthorizedRoleNames.Contains(roleName!)), cancellationToken))
+            reasons.Add(ScheduledMailReasons.Staff);
+        if (!await db.ApprovedMailboxes.AnyAsync(mailbox => mailbox.Id == row.MailboxId && mailbox.AllowOutgoing
+            && mailbox.ActivatedAtUtc != null && mailbox.MailboxIdentity != null && mailbox.SentFolderIdentity != null
+            && mailbox.MailboxGeneration == item.Mail.ExpectedMailboxGeneration, cancellationToken))
+            reasons.Add(ScheduledMailReasons.Mailbox);
+        if ((item.Report is { } report && !await ReportCurrentAsync(db, row.CaseId, report, cancellationToken)) ||
+            (item.Second is { } second && !await ReportCurrentAsync(db, row.CaseId, second, cancellationToken)))
+            reasons.Add(ScheduledMailReasons.Report);
+        if (item.Mail.OriginalMessage is { } original && !await db.Set<RetainedMailboxMessageEntity>().AnyAsync(message =>
+            message.Id == original.RetainedMessageId && message.MailboxId == original.ApprovedMailboxId
+            && message.ImmutableMessageId == original.ImmutableMessageId
+            && message.InternetMessageIdentity == original.InternetMessageId
+            && message.ConversationIdentity == original.ConversationId, cancellationToken))
+            reasons.Add(ScheduledMailReasons.Original);
+        foreach (var attachment in item.Mail.Attachments)
+        {
+            var available = attachment.IntakeAssetId is { } assetId
+                ? await db.IntakeAssets.AnyAsync(asset => asset.Id == assetId
+                    && asset.IntakeReceiptId == attachment.IntakeReceiptId && asset.CustodyStatus == "confirmed"
+                    && asset.BoxFileId != null && asset.BoxVersionId != null && asset.BoxParentFolderId != null
+                    && asset.ContentHash == attachment.Sha256 && asset.ContentLength == attachment.ContentLength, cancellationToken)
+                : await (from version in db.Set<DocumentVersionEntity>()
+                    join document in db.Set<CaseDocumentEntity>() on version.DocumentId equals document.Id
+                    where version.Id == attachment.VersionId && document.Id == attachment.DocumentId
+                        && document.CaseId == row.CaseId && version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                        && !version.IsLogicallyRemoved && version.Sha256 == attachment.Sha256
+                        && version.ContentLength == attachment.ContentLength
+                    select version.Id).AnyAsync(cancellationToken);
+            if (!available) { reasons.Add(ScheduledMailReasons.Attachments); break; }
+        }
+        try
+        {
+            var booked = row.BookingEvidenceJson is null ? null : JsonSerializer.Deserialize<ScheduledBookingEvidence>(row.BookingEvidenceJson);
+            if (booked is null || booked.Rules is null || booked.Recipients is null || booked.GeneratedArtifacts is null)
+            {
+                if (!reasons.Contains(ScheduledMailReasons.Closed) && !reasons.Contains(ScheduledMailReasons.Held)
+                    && !reasons.Contains(ScheduledMailReasons.Changed)) reasons.Add(ScheduledMailReasons.Changed);
+            }
+            else
+            {
+                var current = await EfScheduledMailEvidence.CaptureAsync(db, item, cancellationToken);
+                if (!string.Equals(booked.Rules, current.Rules, StringComparison.Ordinal)) reasons.Add(ScheduledMailReasons.Rules);
+                if (!(reasons.Contains(ScheduledMailReasons.Original) && item.Mail.Purpose != StaffMailPurpose.CaseReport)
+                    && booked.Recipients.Any(recipient => !current.Recipients.Contains(recipient)))
+                    reasons.Add(ScheduledMailReasons.Recipients);
+                foreach (var artifact in booked.GeneratedArtifacts)
+                    if (!await db.Set<GeneratedCaseArtifactEntity>().AnyAsync(value => value.GenerationId == artifact.GenerationId
+                        && value.VersionId == artifact.VersionId && value.State == nameof(CaseReportArtifactStatus.Confirmed), cancellationToken))
+                    {
+                        if (!reasons.Contains(ScheduledMailReasons.Report)) reasons.Add(ScheduledMailReasons.Report);
+                        break;
+                    }
+            }
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException or InvalidDataException or NotSupportedException)
+        {
+            if (!reasons.Contains(ScheduledMailReasons.Closed) && !reasons.Contains(ScheduledMailReasons.Held)
+                && !reasons.Contains(ScheduledMailReasons.Changed)) reasons.Add(ScheduledMailReasons.Changed);
+        }
+        return reasons;
     }
 
     /// <summary>
-    /// A correction names the linked Case and leaves its queries alone
-    /// (operator, 27 October 2026): the workflow version does not move, and an
-    /// open query stays open whatever the message becomes.
+    /// Whether the steps recorded since the booking hold it as changed
+    /// (<see cref="ScheduledMailChanges"/>). Every record of a Case version
+    /// step is read: the workflow events and the intake mutation history, which
+    /// name the actor's kind (a staff link that raises a query records the
+    /// query as the Worker's and the link as the person's), and the Case
+    /// history, which some system work writes alone (custody, as "system"),
+    /// where a step is a person's when its actor is a member of staff. A step
+    /// any record gives to a person holds.
     /// </summary>
-    [Theory]
-    [InlineData(CaseLifecycleState.ReportSent, false)]
-    [InlineData(CaseLifecycleState.ReportSent, true)]
-    [InlineData(CaseLifecycleState.ReportPreparation, false)]
-    public async Task ACorrectionNeverOpensOrWithdrawsTheLinkedCasesQuery(
-        CaseLifecycleState state,
-        bool startsWithOpenQuery)
+    private static async Task<bool> ChangedSinceBookingAsync(PegasusDbContext db, Guid caseId, long bookedVersion,
+        long currentVersion, CancellationToken cancellationToken)
     {
-        await using var database = await CreateDatabaseAsync();
-        var mailboxId = Guid.NewGuid();
-        var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
-        var fixture = await SeedReportSentCaseAsync(
-            database, mailboxId, retainedMessageId, isQueryReceipt: startsWithOpenQuery, isAssociated: true, state);
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        var store = scope.ServiceProvider.GetRequiredService<IRetainedMailClassificationStore>();
-        var current = (await store.GetClassificationAsync(retainedMessageId, CancellationToken.None))!;
-        var after = MailClassificationResult.Classified(
-            MailCategory.Cancellation,
-            current.Current.Predicates,
-            "Corrected by staff.",
-            current.Current.PolicyKey,
-            current.Current.PolicyVersion);
-
-        var result = await store.AppendCorrectionAsync(
-            retainedMessageId, current.Version, current.Current, after,
-            ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), "Corrected by staff.",
-            DateTimeOffset.UtcNow, CancellationToken.None);
-
-        Assert.Equal(fixture.CaseId, result.LinkedCaseId);
-        await using var verify = await factory.CreateDbContextAsync();
-        var persisted = await verify.CaseWorkflows.SingleAsync(item => item.CaseId == fixture.CaseId);
-        Assert.Equal(state.ToString(), persisted.State);
-        Assert.Equal(fixture.WorkflowVersion, persisted.Version);
-        var openQuery = await verify.CaseQueries.AnyAsync(item =>
-            item.CaseId == fixture.CaseId && item.ClosedAtUtc == null);
-        Assert.Equal(startsWithOpenQuery, openQuery);
-        Assert.Equal(openQuery, persisted.HasOpenQuery);
+        var events = await db.CaseWorkflowEvents.AsNoTracking()
+            .Where(step => step.CaseId == caseId && step.AfterVersion > bookedVersion
+                && step.BeforeVersion < currentVersion && step.AfterVersion > step.BeforeVersion)
+            .Select(step => new { step.BeforeVersion, step.AfterVersion, step.ActorKind })
+            .ToListAsync(cancellationToken);
+        var intake = await db.IntakeMutationHistory.AsNoTracking()
+            .Where(step => step.CaseId == caseId && step.BeforeCaseVersion != null && step.AfterCaseVersion != null
+                && step.AfterCaseVersion > bookedVersion && step.BeforeCaseVersion < currentVersion
+                && step.AfterCaseVersion > step.BeforeCaseVersion)
+            .Select(step => new
+            {
+                BeforeVersion = step.BeforeCaseVersion!.Value, AfterVersion = step.AfterCaseVersion!.Value, step.ActorKind
+            })
+            .ToListAsync(cancellationToken);
+        var history = await db.CaseHistory.AsNoTracking()
+            .Where(step => step.CaseId == caseId && step.BeforeVersion != null && step.AfterVersion > bookedVersion
+                && step.BeforeVersion < currentVersion && step.AfterVersion > step.BeforeVersion)
+            .Select(step => new { BeforeVersion = step.BeforeVersion!.Value, step.AfterVersion, step.Actor })
+            .ToListAsync(cancellationToken);
+        var actorIds = history.Select(step => Guid.TryParse(step.Actor, out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty).Distinct().ToArray();
+        var staff = actorIds.Length == 0
+            ? new HashSet<Guid>()
+            : (await db.Users.AsNoTracking().Where(user => actorIds.Contains(user.Id))
+                .Select(user => user.Id).ToListAsync(cancellationToken)).ToHashSet();
+        static ActorKind? KindOf(string value) =>
+            Enum.TryParse<ActorKind>(value, out var kind) && Enum.IsDefined(kind) ? kind : null;
+        var steps = events.ConvertAll(step => new CaseVersionStep(step.BeforeVersion, step.AfterVersion, KindOf(step.ActorKind)));
+        steps.AddRange(intake.Select(step => new CaseVersionStep(step.BeforeVersion, step.AfterVersion, KindOf(step.ActorKind))));
+        steps.AddRange(history.Select(step => new CaseVersionStep(step.BeforeVersion, step.AfterVersion,
+            Guid.TryParse(step.Actor, out var id) && staff.Contains(id) ? ActorKind.Staff : ActorKind.SystemWorker)));
+        return ScheduledMailChanges.HoldsBooking(bookedVersion, currentVersion, steps);
     }
 
-    [Fact]
-    public async Task ReplicaTransitionsCannotBothClaimTheSameSendStage()
+    public async Task<IReadOnlyList<string>> HoldReasonsAsync(ScheduledMail item, CancellationToken cancellationToken)
     {
-        await using var database = await CreateDatabaseAsync();
-        var command = Command();
-        StaffMailOperation prepared;
-        await using (var prepareScope = database.CreateAsyncScope())
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var row = await db.Set<ScheduledMailEntity>().AsNoTracking().SingleOrDefaultAsync(value => value.Id == item.Id, cancellationToken);
+        return row is null ? [ScheduledMailReasons.Changed] : await EvaluateHoldsAsync(db, row, item, cancellationToken);
+    }
+
+    private static Task<bool> ReportCurrentAsync(PegasusDbContext db, Guid caseId,
+        ReportSendReadinessRequest report, CancellationToken cancellationToken)
+    {
+        var versions = report.Artifacts.Where(artifact => artifact.VersionId.HasValue)
+            .Select(artifact => artifact.VersionId!.Value).ToArray();
+        return db.Set<CaseReportGenerationEntity>().AnyAsync(generation => generation.Id == report.GenerationId
+            && generation.CaseId == caseId && generation.Version == report.ExpectedGenerationVersion
+            && generation.State == nameof(CaseReportGenerationState.Confirmed) && generation.SupersededById == null
+            && db.Set<GeneratedCaseArtifactEntity>().Any(artifact => artifact.GenerationId == generation.Id
+                && artifact.Kind == nameof(CaseReportArtifactKind.AssessmentReport)
+                && artifact.State == nameof(CaseReportArtifactStatus.Confirmed) && artifact.VersionId != null
+                && versions.Contains(artifact.VersionId.Value)), cancellationToken);
+    }
+
+    public async Task<bool> RequestCheckAsync(Guid caseId, Guid id, long version, DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfStaffMailSendStore.AcquireTransactionLockAsync(db, transaction, "staff-mail-prepare", cancellationToken);
+        var row = await db.Set<ScheduledMailEntity>().SingleOrDefaultAsync(item => item.Id == id && item.CaseId == caseId
+            && item.Version == version && item.State == ScheduledMailState.Unknown, cancellationToken);
+        if (row is null) return false;
+        if (row.CheckRequestedUtc is null && (row.CheckNotBeforeUtc is null || row.CheckNotBeforeUtc <= nowUtc))
         {
-            prepared = await prepareScope.ServiceProvider.GetRequiredService<IStaffMailSendStore>()
-                .PrepareAsync(command, new string('A', 64), DateTimeOffset.UtcNow, CancellationToken.None);
+            row.CheckRequestedUtc = nowUtc;
+            await db.SaveChangesAsync(cancellationToken);
         }
-        await using var firstScope = database.CreateAsyncScope();
-        await using var secondScope = database.CreateAsyncScope();
-        var first = firstScope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var second = secondScope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
+        await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
 
-        var attempts = await Task.WhenAll(
-            ClaimAsync(first),
-            ClaimAsync(second));
-
-        Assert.Equal(1, attempts.Count(value => value));
-
-        async Task<bool> ClaimAsync(IStaffMailSendStore store)
+    public async Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfStaffMailSendStore.AcquireTransactionLockAsync(db, transaction, "staff-mail-prepare", cancellationToken);
+        var row = await db.Set<ScheduledMailEntity>().AsNoTracking().SingleOrDefaultAsync(value => value.Id == id
+            && value.CaseId == caseId && value.Version == version
+            && (value.State == ScheduledMailState.Pending || value.State == ScheduledMailState.Review), cancellationToken);
+        if (row is null) return false;
+        var item = Read(row);
+        // Rescheduling is refused if the Case moves while it is checked; a
+        // move before it that does not hold the booking does not refuse it.
+        long? caseVersion = null;
+        if (dueUtc.HasValue)
         {
-            try
+            caseVersion = await db.CaseWorkflows.AsNoTracking().Where(work => work.CaseId == caseId)
+                .Select(work => (long?)work.Version).SingleOrDefaultAsync(cancellationToken);
+            if (caseVersion is null || !await CanRescheduleAsync(db, row, item, cancellationToken)) return false;
+        }
+        var state = dueUtc.HasValue ? ScheduledMailState.Pending : ScheduledMailState.Cancelled;
+        var query = db.Set<ScheduledMailEntity>().Where(row => row.Id == id && row.CaseId == caseId
+                && row.Version == version && (row.State == ScheduledMailState.Pending || row.State == ScheduledMailState.Review))
+            .AsQueryable();
+        if (dueUtc.HasValue)
+            query = query.Where(row => db.CaseWorkflows.Any(work => work.CaseId == row.CaseId && work.Version == caseVersion)
+                && !db.Set<StaffMailSendOperationEntity>().Any(operation => operation.ActorSubjectId == row.ActorSubjectId
+                    && operation.MailboxId == row.MailboxId && operation.OperationKey == row.OperationKey));
+        var changed = await query
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, state)
+                .SetProperty(row => row.DueUtc, row => dueUtc ?? row.DueUtc)
+                .SetProperty(row => row.ReasonCode, (string?)null)
+                .SetProperty(row => row.HoldReasonsJson, (string?)null)
+                .SetProperty(row => row.Version, version + 1), cancellationToken) == 1;
+        await transaction.CommitAsync(cancellationToken);
+        return changed;
+    }
+
+    public async Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, ScheduledMailCursor? after, CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var query = db.Set<ScheduledMailEntity>().AsNoTracking()
+            .Where(row => row.State == ScheduledMailState.Pending && row.DueUtc <= now);
+        if (after is not null)
+            query = query.Where(row => row.DueUtc > after.DueUtc ||
+                (row.DueUtc == after.DueUtc && row.Id.CompareTo(after.Id) > 0));
+        var rows = await query.OrderBy(row => row.DueUtc).ThenBy(row => row.Id).Take(64).ToListAsync(cancellationToken);
+        return rows.ConvertAll(Read);
+    }
+
+    public async Task<bool> ClaimAsync(ScheduledMail item, CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        return await db.Set<ScheduledMailEntity>()
+            .Where(row => row.Id == item.Id && row.Version == item.Version && row.State == ScheduledMailState.Pending)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, ScheduledMailState.Dispatching)
+                .SetProperty(row => row.Version, item.Version + 1), cancellationToken) == 1;
+    }
+
+    public async Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode,
+        IReadOnlyList<string> holdReasons, CancellationToken cancellationToken)
+    {
+        await SettleAsync(id, claimedVersion, state, reasonCode, holdReasons, cancellationToken);
+    }
+
+    public async Task RecoverExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var candidates = db.Set<ScheduledMailEntity>().AsNoTracking()
+            .Where(row => (row.State == ScheduledMailState.Dispatching && row.DueUtc <= now.AddMinutes(-1)) ||
+                row.State == ScheduledMailState.Unknown);
+        ScheduledMailCursor? cursor = null;
+        while (true)
+        {
+            var page = candidates;
+            if (cursor is not null)
+                page = page.Where(row => row.DueUtc > cursor.DueUtc ||
+                    (row.DueUtc == cursor.DueUtc && row.Id.CompareTo(cursor.Id) > 0));
+            var expired = await page.OrderBy(row => row.DueUtc).ThenBy(row => row.Id).Take(64)
+                .Select(row => new { row.Id, row.Version, row.DueUtc }).ToListAsync(cancellationToken);
+            if (expired.Count == 0) break;
+            foreach (var item in expired)
             {
-                await store.TransitionAsync(
-                    command.Actor.SubjectId, prepared.Id, prepared.Version,
-                    StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft,
-                    null, null, null, null, CancellationToken.None);
-                return true;
+                cancellationToken.ThrowIfCancellationRequested();
+                try { await SettleAsync(item.Id, item.Version, ScheduledMailState.Unknown, null, [], cancellationToken); }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception) { /* Leave this claim for a later recovery pass. */ }
             }
-            catch (InvalidOperationException)
+            var last = expired[^1];
+            cursor = new(last.DueUtc, last.Id);
+        }
+    }
+
+    private async Task SettleAsync(Guid id, long claimedVersion, ScheduledMailState requested,
+        string? reasonCode, IReadOnlyList<string> holdReasons, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+            if (await TrySettleAsync(id, claimedVersion, requested, reasonCode, holdReasons, cancellationToken)) return;
+    }
+
+    private async Task<bool> TrySettleAsync(Guid id, long claimedVersion, ScheduledMailState requested,
+        string? reasonCode, IReadOnlyList<string> holdReasons, CancellationToken cancellationToken)
+    {
+        await using var probe = await factory.CreateDbContextAsync(cancellationToken);
+        var identity = await probe.Set<ScheduledMailEntity>().AsNoTracking()
+            .Where(row => row.Id == id && row.Version == claimedVersion &&
+                (row.State == ScheduledMailState.Dispatching || row.State == ScheduledMailState.Unknown))
+            .Select(row => new { row.ActorSubjectId, row.MailboxId, row.OperationKey }).SingleOrDefaultAsync(cancellationToken);
+        if (identity is null) return true;
+        var observed = await probe.Set<StaffMailSendOperationEntity>().AsNoTracking()
+            .Where(row => row.ActorSubjectId == identity.ActorSubjectId && row.MailboxId == identity.MailboxId
+                && row.OperationKey == identity.OperationKey)
+            .Select(row => new { row.Id, row.Version }).SingleOrDefaultAsync(cancellationToken);
+        IAsyncDisposable? execution = null;
+        if (observed is not null)
+        {
+            try { execution = await new SqlStaffMailExecutionLock(factory).AcquireAsync(observed.Id, cancellationToken); }
+            catch (InvalidOperationException) { return true; }
+        }
+        await using (execution)
+        {
+            await using var db = await factory.CreateDbContextAsync(cancellationToken);
+            await using var transaction = await db.Database.BeginReadCommittedAsync(cancellationToken);
+            await EfStaffMailSendStore.AcquireTransactionLockAsync(db, transaction, "staff-mail-prepare", cancellationToken);
+            var schedule = await db.Set<ScheduledMailEntity>().SingleOrDefaultAsync(row => row.Id == id
+                && row.Version == claimedVersion && (row.State == ScheduledMailState.Dispatching || row.State == ScheduledMailState.Unknown)
+                && row.ActorSubjectId == identity.ActorSubjectId && row.MailboxId == identity.MailboxId
+                && row.OperationKey == identity.OperationKey, cancellationToken);
+            if (schedule is null) return true;
+            var operation = await db.Set<StaffMailSendOperationEntity>().SingleOrDefaultAsync(row =>
+                row.ActorSubjectId == identity.ActorSubjectId && row.MailboxId == identity.MailboxId
+                && row.OperationKey == identity.OperationKey, cancellationToken);
+            // A journal that appeared after the probe must be retried under its execution lock.
+            if (operation?.Id != observed?.Id || operation?.Version != observed?.Version) return false;
+
+            var state = requested;
+            var reason = reasonCode;
+            if (operation is null)
             {
-                return false;
+                state = ScheduledMailState.Review;
+                if (holdReasons.Count == 0) reason ??= ScheduledMailReasons.NotSent;
             }
-        }
-    }
-
-    [Fact]
-    public async Task UploadProgressRestartsFromProtectedPerAttachmentState()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var command = Command();
-        Guid operationId;
-        var attachmentVersionId = Guid.NewGuid();
-        var expiry = DateTimeOffset.UtcNow.AddMinutes(10);
-        await using (var firstScope = database.CreateAsyncScope())
-        {
-            var operation = await firstScope.ServiceProvider.GetRequiredService<IStaffMailSendStore>()
-                .PrepareAsync(command, new string('A', 64), DateTimeOffset.UtcNow, CancellationToken.None);
-            operationId = operation.Id;
-            await firstScope.ServiceProvider.GetRequiredService<IStaffMailUploadProgress>().SaveAsync(
-                operationId, attachmentVersionId,
-                new(new Uri("https://upload.example.test/session-secret"), expiry, 327680),
-                CancellationToken.None);
-        }
-
-        var protectedValue = await database.ScalarAsync<string>(
-            $"SELECT ProtectedUploadSession FROM StaffMailSendOperations WHERE Id = '{operationId:D}'");
-        Assert.DoesNotContain("session-secret", protectedValue, StringComparison.Ordinal);
-        await using var restarted = database.CreateAsyncScope();
-        var resumed = await restarted.ServiceProvider.GetRequiredService<IStaffMailUploadProgress>()
-            .GetAsync(operationId, attachmentVersionId, CancellationToken.None);
-
-        Assert.NotNull(resumed);
-        Assert.Equal(327680, resumed.NextOffset);
-        Assert.Equal(expiry, resumed.ExpiresAtUtc);
-        Assert.Equal("https://upload.example.test/session-secret", resumed.UploadUrl!.AbsoluteUri);
-    }
-
-    [Fact]
-    public async Task EnabledAccountWithoutCurrentCaseworkRoleCannotSend()
-    {
-        await using var database = await CreateDatabaseAsync();
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        var staffId = Guid.NewGuid();
-        await using (var db = await factory.CreateDbContextAsync())
-        {
-            db.Users.Add(new PegasusIdentityUser
+            else if (operation.State is StaffMailState.Submitted or StaffMailState.Sent)
             {
-                Id = staffId, UserName = "mail.user", NormalizedUserName = "MAIL.USER",
-                IsEnabled = true, SecurityStamp = Guid.NewGuid().ToString("N"),
-                ConcurrencyStamp = Guid.NewGuid().ToString("N")
-            });
-            await db.SaveChangesAsync();
-        }
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            store.RequireCurrentStaffAsync(staffId.ToString("D"), CancellationToken.None));
-
-        await using (var db = await factory.CreateDbContextAsync())
-        {
-            var role = await db.Roles.SingleOrDefaultAsync(value => value.NormalizedName == "USER");
-            if (role is null)
-            {
-                role = new IdentityRole<Guid>(StaffRoleNames.User)
-                {
-                    Id = Guid.NewGuid(), NormalizedName = "USER"
-                };
-                db.Roles.Add(role);
+                state = ScheduledMailState.Accepted;
+                reason = null;
             }
-            db.UserRoles.Add(new IdentityUserRole<Guid> { UserId = staffId, RoleId = role.Id });
-            await db.SaveChangesAsync();
-        }
-
-        await store.RequireCurrentStaffAsync(staffId.ToString("D"), CancellationToken.None);
-    }
-
-    [Fact]
-    public async Task CaseChaserReachingSentRecordsTheChaseOnTheCase()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var caseId = await SeedChaserCaseAsync(database, CaseLifecycleState.NotReady);
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var command = ChaserCommand(caseId, "case-chaser-sent",
-            [new("instruction@example.invalid", null), new("repairer@example.invalid", "Repairer")]);
-        var operation = await MoveToSubmittedAsync(
-            store, command, new DateTimeOffset(2026, 9, 10, 9, 0, 0, TimeSpan.Zero));
-        var observedAtUtc = new DateTimeOffset(2026, 9, 10, 9, 5, 0, TimeSpan.Zero);
-        var sentAtUtc = observedAtUtc.AddMinutes(-1);
-
-        await store.TransitionObservedSentAsync(
-            ActionActor.SystemWorker("sent-evidence-poll"),
-            operation.Id, operation.Version, "chaser-sent-item",
-            sentAtUtc, observedAtUtc, CancellationToken.None);
-
-        await using var verify = database.CreateAsyncScope();
-        var factory = verify.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using var db = await factory.CreateDbContextAsync();
-        var chase = Assert.Single(await db.CaseManualChases.Where(item => item.CaseId == caseId).ToListAsync());
-        Assert.Equal($"chaser-sent:{operation.Id:N}", chase.OperationKey);
-        Assert.Equal("E-mail", chase.Channel);
-        Assert.Equal("Sent", chase.Outcome);
-        Assert.Equal(sentAtUtc, chase.AttemptedAtUtc);
-        Assert.Equal("instruction@example.invalid; repairer@example.invalid", chase.TargetPartyOrAddress);
-        Assert.Equal(nameof(ActorKind.Staff), chase.ActorKind);
-        Assert.Equal(command.Actor.SubjectId, chase.ActorSubjectId);
-        var interval = (await EfWorkflowConfigurationStore.ReadAsync(db, CancellationToken.None)).ChaseIntervalDays;
-        var due = await db.CaseDueWork.SingleAsync(item => item.CaseId == caseId);
-        Assert.Equal("Sent", due.MostRecentOutcome);
-        Assert.Equal("E-mail", due.MostRecentChannel);
-        Assert.Equal(CaseChaseSchedule.NextChaseAt(sentAtUtc, interval), due.NextChaseAtUtc);
-        Assert.Equal(1L, due.Version);
-        var workflow = await db.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
-        Assert.Equal(1L, workflow.Version);
-        Assert.Equal(nameof(CaseLifecycleState.NotReady), workflow.State);
-        var recorded = Assert.Single(await db.CaseWorkflowEvents
-            .Where(item => item.CaseId == caseId && item.EventType == "chaser_sent")
-            .ToListAsync());
-        Assert.Equal(0L, recorded.BeforeVersion);
-        Assert.Equal(1L, recorded.AfterVersion);
-        Assert.Equal("E-mail to instruction@example.invalid; repairer@example.invalid: Sent", recorded.Reason);
-        Assert.Equal(StaffMailState.Sent,
-            (await db.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == operation.Id)).State);
-    }
-
-    [Fact]
-    public async Task CaseChaserSentOutsideNotReadyRecordsNoChase()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var caseId = await SeedChaserCaseAsync(database, CaseLifecycleState.Review);
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var operation = await MoveToSubmittedAsync(
-            store,
-            ChaserCommand(caseId, "case-chaser-review", [new("instruction@example.invalid", null)]),
-            new DateTimeOffset(2026, 9, 10, 9, 0, 0, TimeSpan.Zero));
-        var observedAtUtc = new DateTimeOffset(2026, 9, 10, 9, 5, 0, TimeSpan.Zero);
-
-        await store.TransitionObservedSentAsync(
-            ActionActor.SystemWorker("sent-evidence-poll"),
-            operation.Id, operation.Version, "chaser-review-sent-item",
-            observedAtUtc.AddMinutes(-1), observedAtUtc, CancellationToken.None);
-
-        await using var verify = database.CreateAsyncScope();
-        var factory = verify.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using var db = await factory.CreateDbContextAsync();
-        Assert.Equal(StaffMailState.Sent,
-            (await db.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == operation.Id)).State);
-        Assert.Empty(await db.CaseManualChases.Where(item => item.CaseId == caseId).ToListAsync());
-        Assert.Equal(0L, (await db.CaseWorkflows.SingleAsync(item => item.CaseId == caseId)).Version);
-        Assert.Null((await db.CaseDueWork.SingleAsync(item => item.CaseId == caseId)).MostRecentOutcome);
-    }
-
-    [Fact]
-    public async Task CaseChaserSentObservedAgainRecordsOneChase()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var caseId = await SeedChaserCaseAsync(database, CaseLifecycleState.NotReady);
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        var operation = await MoveToSubmittedAsync(
-            store,
-            ChaserCommand(caseId, "case-chaser-replay", [new("instruction@example.invalid", null)]),
-            new DateTimeOffset(2026, 9, 10, 9, 0, 0, TimeSpan.Zero));
-        var observedAtUtc = new DateTimeOffset(2026, 9, 10, 9, 5, 0, TimeSpan.Zero);
-        var observer = ActionActor.SystemWorker("sent-evidence-poll");
-        await using var secondScope = database.CreateAsyncScope();
-        var secondStore = secondScope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-
-        await Task.WhenAll(
-            store.TransitionObservedSentAsync(observer, operation.Id, operation.Version,
-                "chaser-replay-sent-item", observedAtUtc.AddMinutes(-1), observedAtUtc,
-                CancellationToken.None),
-            secondStore.TransitionObservedSentAsync(observer, operation.Id, operation.Version,
-                "chaser-replay-sent-item", observedAtUtc.AddMinutes(-1), observedAtUtc,
-                CancellationToken.None));
-        await store.TransitionObservedSentAsync(observer, operation.Id, operation.Version,
-            "chaser-replay-sent-item", observedAtUtc.AddMinutes(-1), observedAtUtc,
-            CancellationToken.None);
-
-        await using var verify = database.CreateAsyncScope();
-        var factory = verify.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using var db = await factory.CreateDbContextAsync();
-        Assert.Single(await db.CaseManualChases.Where(item => item.CaseId == caseId).ToListAsync());
-        Assert.Single(await db.CaseWorkflowEvents
-            .Where(item => item.CaseId == caseId && item.EventType == "chaser_sent")
-            .ToListAsync());
-        Assert.Equal(1L, (await db.CaseWorkflows.SingleAsync(item => item.CaseId == caseId)).Version);
-    }
-
-    [Fact]
-    public async Task CaseChaserToManyAddressesStoresABoundedTarget()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var caseId = await SeedChaserCaseAsync(database, CaseLifecycleState.NotReady);
-        await using var scope = database.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
-        StaffMailRecipient[] recipients =
-        [
-            .. Enumerable.Range(1, 30).Select(index => new StaffMailRecipient(
-                $"recipient-{index:D2}-with-a-long-mailbox-name@example.invalid", null))
-        ];
-        Assert.True(string.Join("; ", recipients.Select(value => value.Address)).Length > 500);
-        var operation = await MoveToSubmittedAsync(
-            store,
-            ChaserCommand(caseId, "case-chaser-many", recipients),
-            new DateTimeOffset(2026, 9, 10, 9, 0, 0, TimeSpan.Zero));
-        var observedAtUtc = new DateTimeOffset(2026, 9, 10, 9, 5, 0, TimeSpan.Zero);
-
-        await store.TransitionObservedSentAsync(
-            ActionActor.SystemWorker("sent-evidence-poll"),
-            operation.Id, operation.Version, "chaser-many-sent-item",
-            observedAtUtc.AddMinutes(-1), observedAtUtc, CancellationToken.None);
-
-        await using var verify = database.CreateAsyncScope();
-        var factory = verify.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using var db = await factory.CreateDbContextAsync();
-        Assert.Equal(StaffMailState.Sent,
-            (await db.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == operation.Id)).State);
-        var chase = Assert.Single(await db.CaseManualChases.Where(item => item.CaseId == caseId).ToListAsync());
-        Assert.True(chase.TargetPartyOrAddress.Length <= 500);
-        Assert.Equal($"{recipients[0].Address} +29 more", chase.TargetPartyOrAddress);
-    }
-
-    [Fact]
-    public async Task ReplicaExecutionLockExcludesConcurrentAttachmentFlowAndReleases()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var operationId = Guid.NewGuid();
-        await using var firstScope = database.CreateAsyncScope();
-        await using var secondScope = database.CreateAsyncScope();
-        var first = firstScope.ServiceProvider.GetRequiredService<IStaffMailExecutionLock>();
-        var second = secondScope.ServiceProvider.GetRequiredService<IStaffMailExecutionLock>();
-        await using (await first.AcquireAsync(operationId, CancellationToken.None))
-        {
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                second.AcquireAsync(operationId, CancellationToken.None));
-        }
-        await using var reacquired = await second.AcquireAsync(operationId, CancellationToken.None);
-    }
-
-    // A Case in the given state with one retained receipt. A post-report
-    // receipt linked to a Report sent Case holds its open Mail query, as the
-    // link would have raised it.
-    private static async Task<QueryReplyFixture> SeedReportSentCaseAsync(
-        LocalDbTestDatabase database,
-        Guid mailboxId,
-        Guid retainedMessageId,
-        bool isQueryReceipt,
-        bool isAssociated,
-        CaseLifecycleState state = CaseLifecycleState.ReportSent)
-    {
-        var openQuery = isQueryReceipt && isAssociated && state == CaseLifecycleState.ReportSent;
-        var organizationId = Guid.NewGuid();
-        var lineageId = Guid.NewGuid();
-        var principalId = Guid.NewGuid();
-        var caseId = Guid.NewGuid();
-        var receiptId = Guid.NewGuid();
-        var nowUtc = new DateTimeOffset(2026, 9, 10, 8, 0, 0, TimeSpan.Zero);
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using var db = await factory.CreateDbContextAsync();
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"INSERT INTO Organizations (Role, Id, Name, Version) VALUES (N'principal', {organizationId}, {"Query reply test organization"}, {0L})");
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"INSERT INTO PrincipalSequenceLineages (Id, CreatedAtUtc) VALUES ({lineageId}, {nowUtc})");
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"INSERT INTO Principals (Id, OrganizationId, Code, SequenceLineageId, IsActive, ReportSendingRulesJson, Version) VALUES ({principalId}, {organizationId}, {"QRY"}, {lineageId}, {true}, {EfOrganizationAdministration.DefaultReportSendingJson}, {0L})");
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"INSERT INTO Cases (Id, PrincipalId, SequenceLineageId, Year, Sequence, Reference, Type, InitialState, CustodyState, InstructionComplete, ImagesComplete, CreatedAtUtc, Version, ConcurrencyToken) VALUES ({caseId}, {principalId}, {lineageId}, {2026}, {1}, {"QRY260001"}, {"inspection"}, {"review"}, {"pending"}, {true}, {true}, {nowUtc}, {0L}, {Guid.NewGuid()})");
-        await CaseWorkFixture.InsertPrimaryWorksAsync(db);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"INSERT INTO CaseWorkflows (CaseId, State, HasOpenQuery, Version, ConcurrencyToken) VALUES ({caseId}, {state.ToString()}, {openQuery}, {0L}, {Guid.NewGuid()})");
-        var receipt = new IntakeReceiptEntity
-        {
-            Id = receiptId,
-            SourceFileName = "post-report-query.eml",
-            MediaType = "message/rfc822",
-            SourceLength = 1,
-            SourceHash = new string('A', 64),
-            SourceChannel = "mailbox",
-            ExternalReceiptToken = $"retained:{retainedMessageId:N}",
-            ReceivedAtUtc = nowUtc,
-            ProcessedAtUtc = nowUtc,
-            SourceReaderKey = "staff-mail-test",
-            SourceReaderVersion = "1",
-            Version = 0,
-            Decision = "case_created",
-            DecisionReason = "post-report correspondence",
-            EvidenceJson = "{\"version\":1,\"data\":[]}",
-            FieldsJson = "{\"version\":1,\"data\":[]}",
-            OcrCandidatesJson = "{\"version\":1,\"data\":[]}",
-            MailClassificationDecision = new()
+            else if (operation.State is StaffMailState.Prepared or StaffMailState.DraftCreating or StaffMailState.DraftReady)
             {
-                IntakeReceiptId = receiptId,
-                Outcome = isQueryReceipt ? "unclassified" : "classified",
-                Category = isQueryReceipt ? null : "cancellation",
-                OpensQuery = isQueryReceipt,
-                IsReplyContext = false,
-                PredicatesJson = "{\"version\":1,\"data\":[]}",
-                Reason = "staff-mail test classification",
-                PolicyKey = "staff-mail-test",
-                PolicyVersion = 1,
-                DecidedByActor = "test",
-                DecidedAtUtc = nowUtc,
-                Version = 1,
-                ConcurrencyToken = Guid.NewGuid()
+                var before = EfStaffMailSendStore.Map(operation);
+                StaffMailStatePolicy.RequireTransition(operation.State, StaffMailState.Failed);
+                operation.State = StaffMailState.Failed;
+                operation.LastError = "scheduled_send_interrupted";
+                operation.Version = checked(operation.Version + 1);
+                operation.ConcurrencyToken = Guid.NewGuid();
+                db.ActionHistory.Add(EfStaffMailSendStore.History(operation, ActorKind.SystemWorker,
+                    "scheduled-mail-recovery", [], "staff-mail-failed", DateTimeOffset.UtcNow,
+                    operation.OperationKey, operation.LastError, before, EfStaffMailSendStore.Map(operation)));
+                state = ScheduledMailState.Review;
+                reason ??= ScheduledMailReasons.NotSent;
             }
-        };
-        db.IntakeReceipts.Add(receipt);
-        if (isAssociated)
-        {
-            db.IntakeManualAssociations.Add(new()
+            else if (operation.State == StaffMailState.Failed ||
+                (operation.State is StaffMailState.Unknown or StaffMailState.Cancelled &&
+                 ScheduledMailRecovery.ProvedPreSend(operation.AttemptStage, operation.DraftImmutableId, operation.SubmittedAtUtc)))
             {
-                IntakeReceiptId = receiptId,
-                CaseId = caseId,
-                IsActive = true,
-                Version = 0,
-                LinkedAtUtc = nowUtc,
-                ActorKind = "Staff",
-                ActorSubjectId = Guid.NewGuid().ToString("D"),
-                ActorRolesJson = "[]",
-                LastOperationKey = $"staff-mail-query-link:{receiptId:N}"
-            });
-        }
-        if (openQuery)
-        {
-            db.CaseQueries.Add(OpenMailQuery(caseId, receiptId, nowUtc));
-        }
-        await db.SaveChangesAsync();
-        return new(caseId, receiptId, 0);
-    }
-
-    private static CaseQueryEntity OpenMailQuery(Guid caseId, Guid receiptId, DateTimeOffset raisedAtUtc) => new()
-    {
-        Id = Guid.NewGuid(),
-        CaseId = caseId,
-        Source = nameof(CaseQuerySource.Mail),
-        IntakeReceiptId = receiptId,
-        RaisedAtUtc = raisedAtUtc,
-        RaisedByKind = nameof(ActorKind.Staff),
-        RaisedBySubjectId = Guid.NewGuid().ToString("D"),
-        RaisedOperationKey = $"staff-mail-query-link:{receiptId:N}"
-    };
-
-    // A staff-logged open query on the Case, marking it as the ledger would.
-    private static async Task SeedOpenStaffQueryAsync(
-        IDbContextFactory<PegasusDbContext> factory,
-        Guid caseId)
-    {
-        await using var db = await factory.CreateDbContextAsync();
-        db.CaseQueries.Add(new()
-        {
-            Id = Guid.NewGuid(),
-            CaseId = caseId,
-            Source = nameof(CaseQuerySource.Staff),
-            Channel = nameof(CaseQueryChannel.Phone),
-            Details = "Rang about the report.",
-            RaisedAtUtc = new DateTimeOffset(2026, 9, 10, 9, 2, 0, TimeSpan.Zero),
-            RaisedByKind = nameof(ActorKind.Staff),
-            RaisedBySubjectId = Guid.NewGuid().ToString("D"),
-            RaisedOperationKey = $"log-query:{Guid.NewGuid():N}"
-        });
-        var workflow = await db.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
-        workflow.HasOpenQuery = true;
-        await db.SaveChangesAsync();
-    }
-
-    private static async Task<StaffMailOperation> MoveToSubmittedAsync(
-        IStaffMailSendStore store,
-        StaffMailSendCommand command,
-        DateTimeOffset nowUtc)
-    {
-        var operation = await store.PrepareAsync(
-            command, new string('A', 64), nowUtc, CancellationToken.None);
-        operation = await store.TransitionAsync(
-            command.Actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft,
-            null, null, null, null, CancellationToken.None);
-        operation = await store.TransitionAsync(
-            command.Actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.DraftReady, StaffMailAttemptStage.Attach,
-            "draft-id", null, null, null, CancellationToken.None);
-        operation = await store.TransitionAsync(
-            command.Actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.Sending, StaffMailAttemptStage.Send,
-            "draft-id", null, null, null, CancellationToken.None);
-        return await store.TransitionAsync(
-            command.Actor.SubjectId, operation.Id, operation.Version,
-            StaffMailState.Submitted, StaffMailAttemptStage.ObserveSent,
-            "draft-id", nowUtc.AddMinutes(1), null, null, CancellationToken.None);
-    }
-
-    private sealed record QueryReplyFixture(Guid CaseId, Guid ReceiptId, long WorkflowVersion);
-
-    private sealed record ReportGenerationFixture(
-        Guid GenerationId, CaseReportGenerationSnapshot Snapshot, StaffMailAttachment Report);
-
-    // A confirmed generation of the Case holding its assessment report and an
-    // image pack, with the repair specification its snapshot froze. The
-    // returned attachment is the report alone, as a send that left the image
-    // pack out carries it.
-    private static async Task<ReportGenerationFixture> SeedReportGenerationAsync(
-        LocalDbTestDatabase database, Guid caseId, DateTimeOffset nowUtc)
-    {
-        var generationId = Guid.NewGuid();
-        var reportDocumentId = Guid.NewGuid();
-        var reportVersionId = Guid.NewGuid();
-        var reportSha256 = new string('A', 64);
-        var companionDocumentId = Guid.NewGuid();
-        var companionVersionId = Guid.NewGuid();
-        var companionSha256 = new string('B', 64);
-        var input = AssessmentReportDraftWebTests.ReadyInput(caseId);
-        var estimate = input.CurrentEstimate!;
-        var report = AssessmentReportProjection.Project(input).Snapshot!;
-        var frozenGeneration = new CaseReportGenerationSnapshot(
-            caseId, 0, "report-case", "report-subset", CaseReportActor.None, nowUtc,
-            Guid.Empty, new string('0', 64), "image/png",
-            estimate.SpecificationId, estimate.Version, report.Costs, report.EngineerValue,
-            Guid.Empty, report.Content, report.Guides, report.ReportDate,
-            report.AgreedFee, report.FeeDescriptionLines,
-            [], [], report.PayloadVersion, "renderer/test", report with { Photos = [] })
-        {
-            CurrentEstimate = estimate
-        };
-
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using var db = await factory.CreateDbContextAsync();
-        db.Set<CaseDocumentEntity>().AddRange(
-            new()
-            {
-                Id = reportDocumentId, CaseId = caseId, Ordinal = 1,
-                SourceOccurrenceIdentity = "report-document"
-            },
-            new()
-            {
-                Id = companionDocumentId, CaseId = caseId, Ordinal = 2,
-                SourceOccurrenceIdentity = "companion-document"
-            });
-        db.Set<DocumentVersionEntity>().AddRange(
-            new()
-            {
-                Id = reportVersionId, DocumentId = reportDocumentId, Version = 1,
-                FileName = "AssessmentReport.pdf", MediaType = "application/pdf",
-                ContentLength = 10, Sha256 = reportSha256,
-                CustodyStatus = DocumentCustodyStatus.Confirmed,
-                CreatedAtUtc = nowUtc, CreatedBy = "test", IsCurrent = true
-            },
-            new()
-            {
-                Id = companionVersionId, DocumentId = companionDocumentId, Version = 1,
-                FileName = "images.pdf", MediaType = "application/pdf",
-                ContentLength = 11, Sha256 = companionSha256,
-                CustodyStatus = DocumentCustodyStatus.Confirmed,
-                CreatedAtUtc = nowUtc, CreatedBy = "test", IsCurrent = true
-            });
-        db.Set<CaseReportGenerationEntity>().Add(new()
-        {
-            Id = generationId, CaseId = caseId, WorkId = caseId, CaseVersion = 0,
-            SnapshotHash = new string('C', 64), SnapshotJson = JsonSerializer.Serialize(
-                frozenGeneration, ReportSnapshotJson),
-            TemplateVersion = "test", RendererVersion = "test",
-            State = nameof(CaseReportGenerationState.Confirmed),
-            GeneratedAtUtc = nowUtc, Version = 1
-        });
-        db.CaseRepairSpecifications.Add(new()
-        {
-            Id = estimate.SpecificationId,
-            WorkId = caseId,
-            Version = estimate.Version,
-            State = nameof(RepairSpecificationState.Draft),
-            SourceRoute = nameof(RepairSpecificationSourceRoute.Manual),
-            CreatedBy = "Staff:test",
-            CreationOperationKey = "mail-snapshot-estimate",
-            CreatedAtUtc = nowUtc,
-            Name = estimate.Details.Name,
-            VatPercent = estimate.Details.VatPercent
-        });
-        db.Set<GeneratedCaseArtifactEntity>().AddRange(
-            new()
-            {
-                Id = Guid.NewGuid(), GenerationId = generationId,
-                VersionId = reportVersionId,
-                Kind = nameof(CaseReportArtifactKind.AssessmentReport),
-                Sha256 = reportSha256,
-                State = nameof(CaseReportArtifactStatus.Confirmed),
-                OperationKey = "report-artifact"
-            },
-            new()
-            {
-                Id = Guid.NewGuid(), GenerationId = generationId,
-                VersionId = companionVersionId,
-                Kind = nameof(CaseReportArtifactKind.ImagePack),
-                Sha256 = companionSha256,
-                State = nameof(CaseReportArtifactStatus.Confirmed),
-                OperationKey = "companion-artifact"
-            });
-        await db.SaveChangesAsync();
-        return new(
-            generationId,
-            frozenGeneration,
-            new(reportDocumentId, reportVersionId, reportSha256, 10,
-                "AssessmentReport.pdf", "application/pdf"));
-    }
-
-    private static Task<List<ActionHistoryEntity>> ManagementEventsAsync(PegasusDbContext db) =>
-        db.ActionHistory.AsNoTracking()
-            .Where(item => item.EventKind == "management_event")
-            .ToListAsync();
-
-    // A Case in the given state with scheduled due work and nothing linked.
-    private static async Task<Guid> SeedChaserCaseAsync(
-        LocalDbTestDatabase database,
-        CaseLifecycleState state)
-    {
-        var organizationId = Guid.NewGuid();
-        var lineageId = Guid.NewGuid();
-        var principalId = Guid.NewGuid();
-        var caseId = Guid.NewGuid();
-        var nowUtc = new DateTimeOffset(2026, 9, 10, 8, 0, 0, TimeSpan.Zero);
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using var db = await factory.CreateDbContextAsync();
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"INSERT INTO Organizations (Role, Id, Name, Version) VALUES (N'principal', {organizationId}, {"Chaser test organization"}, {0L})");
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"INSERT INTO PrincipalSequenceLineages (Id, CreatedAtUtc) VALUES ({lineageId}, {nowUtc})");
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"INSERT INTO Principals (Id, OrganizationId, Code, SequenceLineageId, IsActive, ReportSendingRulesJson, Version) VALUES ({principalId}, {organizationId}, {"CHS"}, {lineageId}, {true}, {EfOrganizationAdministration.DefaultReportSendingJson}, {0L})");
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"INSERT INTO Cases (Id, PrincipalId, SequenceLineageId, Year, Sequence, Reference, Type, InitialState, CustodyState, InstructionComplete, ImagesComplete, CreatedAtUtc, Version, ConcurrencyToken) VALUES ({caseId}, {principalId}, {lineageId}, {2026}, {1}, {"CHS260001"}, {"inspection"}, {"review"}, {"pending"}, {true}, {true}, {nowUtc}, {0L}, {Guid.NewGuid()})");
-        await CaseWorkFixture.InsertPrimaryWorksAsync(db);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"INSERT INTO CaseWorkflows (CaseId, State, Version, ConcurrencyToken) VALUES ({caseId}, {state.ToString()}, {0L}, {Guid.NewGuid()})");
-        db.CaseDueWork.Add(new()
-        {
-            CaseId = caseId,
-            MissingMaterialReason = "Waiting for images",
-            State = nameof(CaseDueWorkState.Scheduled),
-            NextChaseAtUtc = nowUtc.AddDays(1),
-            Version = 0
-        });
-        await db.SaveChangesAsync();
-        return caseId;
-    }
-
-    private static StaffMailSendCommand ChaserCommand(
-        Guid caseId, string operationKey, IReadOnlyList<StaffMailRecipient> to) => Command() with
-    {
-        Purpose = StaffMailPurpose.CaseChaser,
-        ContextId = caseId,
-        ExpectedContextVersion = 1,
-        To = to,
-        OperationKey = operationKey
-    };
-
-    // A second received post-report receipt, linked by staff to the same Report
-    // sent Case and holding its own open query.
-    private static async Task<Guid> SeedSecondLinkedPostReportReceiptAsync(
-        IDbContextFactory<PegasusDbContext> factory,
-        Guid caseId)
-    {
-        var receiptId = Guid.NewGuid();
-        var nowUtc = new DateTimeOffset(2026, 9, 10, 8, 30, 0, TimeSpan.Zero);
-        await using var db = await factory.CreateDbContextAsync();
-        db.IntakeReceipts.Add(new IntakeReceiptEntity
-        {
-            Id = receiptId,
-            SourceFileName = "second-post-report-query.eml",
-            MediaType = "message/rfc822",
-            SourceLength = 1,
-            SourceHash = new string('B', 64),
-            SourceChannel = "mailbox",
-            ExternalReceiptToken = $"retained:{Guid.NewGuid():N}",
-            ReceivedAtUtc = nowUtc,
-            ProcessedAtUtc = nowUtc,
-            SourceReaderKey = "staff-mail-test",
-            SourceReaderVersion = "1",
-            Version = 0,
-            Decision = "case_created",
-            DecisionReason = "post-report correspondence",
-            EvidenceJson = "{\"version\":1,\"data\":[]}",
-            FieldsJson = "{\"version\":1,\"data\":[]}",
-            OcrCandidatesJson = "{\"version\":1,\"data\":[]}",
-            MailClassificationDecision = new()
-            {
-                IntakeReceiptId = receiptId,
-                Outcome = "unclassified",
-                Category = null,
-                OpensQuery = true,
-                IsReplyContext = false,
-                PredicatesJson = "{\"version\":1,\"data\":[]}",
-                Reason = "staff-mail test classification",
-                PolicyKey = "staff-mail-test",
-                PolicyVersion = 1,
-                DecidedByActor = "test",
-                DecidedAtUtc = nowUtc,
-                Version = 1,
-                ConcurrencyToken = Guid.NewGuid()
+                state = ScheduledMailState.Review;
+                if (holdReasons.Count == 0) reason ??= operation.LastError?.StartsWith("graph_rejected_", StringComparison.Ordinal) == true
+                    ? ScheduledMailReasons.Refused : ScheduledMailReasons.NotSent;
             }
-        });
-        db.IntakeManualAssociations.Add(new()
-        {
-            IntakeReceiptId = receiptId,
-            CaseId = caseId,
-            IsActive = true,
-            Version = 0,
-            LinkedAtUtc = nowUtc,
-            ActorKind = "Staff",
-            ActorSubjectId = Guid.NewGuid().ToString("D"),
-            ActorRolesJson = "[]",
-            LastOperationKey = $"staff-mail-query-link:{receiptId:N}"
-        });
-        db.CaseQueries.Add(OpenMailQuery(caseId, receiptId, nowUtc));
-        await db.SaveChangesAsync();
-        return receiptId;
-    }
-
-    private static StaffMailSendCommand Command() => new(
-        ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), Guid.NewGuid(), 1,
-        StaffMailPurpose.GeneralCorrespondence, Guid.NewGuid(), 1,
-        StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)], [],
-        "Subject", "Body", [], "operation-key");
-
-    private static StaffMailSendCommand ReplyCommand(
-        Guid mailboxId, Guid retainedMessageId, string operationKey) => new(
-        ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), mailboxId, 1,
-        StaffMailPurpose.GeneralCorrespondence, Guid.NewGuid(), 1,
-        StaffMailComposeMode.Reply,
-        new(retainedMessageId, mailboxId, "immutable-message", "<message@example.invalid>",
-            "conversation"),
-        [new("recipient@example.invalid", null)], [], "Subject", "Body", [], operationKey);
-
-    private static StaffMailSendCommand ReplyCommand(
-        ActionActor actor, Guid mailboxId, Guid retainedMessageId, string operationKey) => new(
-        actor, mailboxId, 1, StaffMailPurpose.GeneralCorrespondence, Guid.NewGuid(), 1,
-        StaffMailComposeMode.Reply,
-        new(retainedMessageId, mailboxId, "immutable-message", "<message@example.invalid>",
-            "conversation"),
-        [new("recipient@example.invalid", null)], [], "Subject", "Body", [], operationKey);
-
-    /// <summary>A report send that replies to the retained instruction, as SendCaseReport composes it.</summary>
-    private static StaffMailSendCommand ReportReplyCommand(
-        ActionActor actor, Guid mailboxId, Guid retainedMessageId, string operationKey) =>
-        ReplyCommand(actor, mailboxId, retainedMessageId, operationKey) with
-        {
-            Purpose = StaffMailPurpose.CaseReport,
-            ReportDispatch = new([], null, null, ["Send the WhatsApp."])
-        };
-
-    private static void AssertOperationContext(
-        StaffMailOperation operation, StaffMailSendCommand command)
-    {
-        Assert.Equal(command.Purpose, operation.Purpose);
-        Assert.Equal(command.ContextId, operation.ContextId);
-        Assert.Equal(command.ExpectedContextVersion, operation.ExpectedContextVersion);
-        Assert.Equal(command.OriginalMessage?.RetainedMessageId, operation.OriginalRetainedMessageId);
-    }
-
-    private static async Task<ActionActor> SeedStaffAsync(
-        LocalDbTestDatabase database, string userName)
-    {
-        var staffId = Guid.NewGuid();
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using var db = await factory.CreateDbContextAsync();
-        var role = await db.Roles.SingleAsync(value => value.NormalizedName == "USER");
-        db.Users.Add(new PegasusIdentityUser
-        {
-            Id = staffId,
-            UserName = userName,
-            NormalizedUserName = userName.ToUpperInvariant(),
-            IsEnabled = true,
-            SecurityStamp = Guid.NewGuid().ToString("N"),
-            ConcurrencyStamp = Guid.NewGuid().ToString("N")
-        });
-        db.UserRoles.Add(new IdentityUserRole<Guid> { UserId = staffId, RoleId = role.Id });
-        await db.SaveChangesAsync();
-        return ActionActor.Staff(staffId, [StaffRole.User]);
-    }
-
-    private static async Task SeedRetainedMessageAsync(
-        LocalDbTestDatabase database, Guid mailboxId, Guid retainedMessageId)
-    {
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using var db = await factory.CreateDbContextAsync();
-        var retainedAtUtc = DateTimeOffset.UtcNow;
-        db.ApprovedMailboxes.Add(new()
-        {
-            Id = mailboxId,
-            Address = "mailbox@example.invalid",
-            AllowIncoming = true,
-            AllowOutgoing = true,
-            MailboxGeneration = 1,
-            MailboxIdentity = "mailbox",
-            InboxFolderIdentity = "inbox",
-            ActivatedAtUtc = retainedAtUtc.AddDays(-1),
-            Version = 1
-        });
-        db.ApprovedInboxPollStates.Add(new()
-        {
-            ApprovedMailboxId = mailboxId,
-            MailboxAddress = "mailbox@example.invalid",
-            ScopeFingerprint = new string('A', 64),
-            Generation = 1,
-            ActivatedAtUtc = retainedAtUtc.AddDays(-1),
-            StartBoundaryUtc = retainedAtUtc.AddDays(-1),
-            DueAtUtc = retainedAtUtc,
-            LastCompletedAtUtc = retainedAtUtc
-        });
-        db.Set<RetainedMailboxMessageEntity>().Add(new()
-        {
-            Id = retainedMessageId,
-            MailboxId = mailboxId,
-            MailboxAddress = "mailbox@example.invalid",
-            FolderScope = "inbox",
-            FolderIdentity = "inbox",
-            ImmutableMessageId = "immutable-message",
-            InternetMessageIdentity = "<message@example.invalid>",
-            ConversationIdentity = "conversation",
-            ExternalReceiptToken = $"retained:{retainedMessageId:N}",
-            ToAddressesJson = "[]",
-            CcAddressesJson = "[]",
-            SourceLength = 1,
-            SourceSha256 = new string('A', 64),
-            ReceivedAtUtc = retainedAtUtc,
-            RetainedAtUtc = retainedAtUtc
-        });
-        await db.SaveChangesAsync();
-    }
-
-    private static async Task<StaffMailOperation> MoveToTerminalAsync(
-        IStaffMailSendStore store, string actorSubjectId, StaffMailOperation operation,
-        StaffMailState terminalState)
-    {
-        if (terminalState is StaffMailState.Failed or StaffMailState.Cancelled)
-        {
-            return await store.TransitionAsync(
-                actorSubjectId, operation.Id, operation.Version, terminalState,
-                StaffMailAttemptStage.CreateDraft, null, null, null,
-                terminalState == StaffMailState.Failed ? "known failure" : null,
-                CancellationToken.None);
-        }
-
-        operation = await store.TransitionAsync(
-            actorSubjectId, operation.Id, operation.Version, StaffMailState.DraftCreating,
-            StaffMailAttemptStage.CreateDraft, null, null, null, null, CancellationToken.None);
-        operation = await store.TransitionAsync(
-            actorSubjectId, operation.Id, operation.Version, StaffMailState.DraftReady,
-            StaffMailAttemptStage.Attach, "draft-id", null, null, null, CancellationToken.None);
-        operation = await store.TransitionAsync(
-            actorSubjectId, operation.Id, operation.Version, StaffMailState.Sending,
-            StaffMailAttemptStage.Send, "draft-id", null, null, null, CancellationToken.None);
-        return await store.TransitionAsync(
-            actorSubjectId, operation.Id, operation.Version, StaffMailState.Sent,
-            StaffMailAttemptStage.ObserveSent, "draft-id", DateTimeOffset.UtcNow,
-            DateTimeOffset.UtcNow, null, CancellationToken.None);
-    }
-
-    private static Task<LocalDbTestDatabase> CreateDatabaseAsync(
-        Action<IServiceCollection>? configureServices = null) =>
-        LocalDbTestDatabase.CreateAsync(configureServices: services =>
-        {
-            services.AddScoped<EfStaffMailSendStore>();
-            services.AddScoped<IStaffMailSendStore>(provider =>
-                provider.GetRequiredService<EfStaffMailSendStore>());
-            services.AddDataProtection().UseEphemeralDataProtectionProvider();
-            services.AddScoped<IStaffMailUploadProgress, EfStaffMailUploadProgress>();
-            services.AddScoped<IStaffMailExecutionLock, SqlStaffMailExecutionLock>();
-            configureServices?.Invoke(services);
-        });
-
-    private static ApprovedMailboxEntity StaffSendMailbox(
-        Guid id,
-        string identity,
-        bool allowOutgoing,
-        string? sentFolderIdentity) => new()
-    {
-        Id = id,
-        Address = $"{identity}@collisionengineers.co.uk",
-        AllowOutgoing = allowOutgoing,
-        MailboxIdentity = $"{identity}-mailbox",
-        SentFolderIdentity = sentFolderIdentity,
-        ActivatedAtUtc = DateTimeOffset.UtcNow,
-        MailboxGeneration = 1,
-        Version = 1
-    };
-
-    private sealed class ApprovedMailboxQueries(Guid mailboxId) : IApprovedStaffSendMailboxQueries
-    {
-        public Task<ApprovedStaffSendMailbox?> GetAsync(
-            Guid requestedMailboxId, CancellationToken cancellationToken) =>
-            Task.FromResult<ApprovedStaffSendMailbox?>(requestedMailboxId == mailboxId
-                ? new(mailboxId, "mailbox@example.invalid", 1, 1_000_000)
-                : null);
-    }
-
-    private sealed class UnusedLogicalDocumentReader : IReadLogicalDocumentVersion
-    {
-        public Task<LogicalDocumentContent> OpenAsync(
-            ReadLogicalDocumentVersionRequest request, CancellationToken cancellationToken) =>
-            throw new InvalidOperationException("The attachment reader must not be used.");
-    }
-
-    private sealed class RecordingStaffMailTransport : IStaffMailTransport
-    {
-        private int createDraftCount;
-        private int sendDraftCount;
-
-        public int CreateDraftCount => Volatile.Read(ref this.createDraftCount);
-        public int SendDraftCount => Volatile.Read(ref this.sendDraftCount);
-
-        /// <summary>When set, the provider refuses every send with this failure code.</summary>
-        public string? RejectSendWith { get; init; }
-        public Func<Task>? BeforeSend { get; set; }
-
-        public Task ValidateEncodedSizeAsync(
-            ApprovedStaffSendMailbox mailbox, StaffMailOperation operation,
-            StaffMailSendCommand command, IReadOnlyList<StaffMailAttachmentContent> attachments,
-            CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task<StaffMailDraftLookupResult> FindDraftAsync(
-            ApprovedStaffSendMailbox mailbox, StaffMailOperation operation,
-            CancellationToken cancellationToken) =>
-            Task.FromResult(new StaffMailDraftLookupResult(null, null, true));
-
-        public Task<StaffMailDraftResult> CreateDraftAsync(
-            ApprovedStaffSendMailbox mailbox, StaffMailOperation operation,
-            StaffMailSendCommand command, CancellationToken cancellationToken,
-            StaffMailMayRetry? mayRetry = null)
-        {
-            Interlocked.Increment(ref this.createDraftCount);
-            return Task.FromResult(new StaffMailDraftResult("draft-id"));
-        }
-
-        public Task AttachAsync(
-            ApprovedStaffSendMailbox mailbox, Guid operationId, string immutableDraftId,
-            StaffMailAttachment attachment, Stream content, CancellationToken cancellationToken,
-            StaffMailMayRetry? mayRetry = null) =>
-            throw new InvalidOperationException("No attachment is expected.");
-
-        public async Task<StaffMailSubmitResult> SendDraftAsync(
-            ApprovedStaffSendMailbox mailbox, string immutableDraftId,
-            CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeSend = null)
-        {
-            if (BeforeSend is not null) await BeforeSend();
-            if (beforeSend is not null) await beforeSend(cancellationToken);
-            Interlocked.Increment(ref this.sendDraftCount);
-            if (RejectSendWith is { } failureCode)
+            else
             {
-                throw new StaffMailTransportRejectedException(failureCode);
+                state = ScheduledMailState.Unknown;
+                reason = null;
             }
-            return new StaffMailSubmitResult(DateTimeOffset.UtcNow);
+            var reasonsJson = state == ScheduledMailState.Review && holdReasons.Count > 0
+                ? JsonSerializer.Serialize(holdReasons) : null;
+            if (schedule.State == state && schedule.ReasonCode == reason && schedule.HoldReasonsJson == reasonsJson) return true;
+            schedule.State = state;
+            schedule.ReasonCode = reason;
+            schedule.HoldReasonsJson = reasonsJson;
+            if (state != ScheduledMailState.Unknown) schedule.CheckRequestedUtc = null;
+            schedule.Version = checked(schedule.Version + 1);
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return true;
         }
     }
 }

@@ -475,9 +475,79 @@ public sealed class StaffMailSendPersistenceTests
         await StepCaseAsync(factory, fixture.CaseId, ActorKind.SystemWorker, booked + 2, booked + 3, "case_image_duplicate");
         Assert.Empty(await store.HoldReasonsAsync(rescheduled, CancellationToken.None));
 
-        // A change made by a person, here through their connector, holds it.
-        await StepCaseAsync(factory, fixture.CaseId, ActorKind.Staff, booked + 3, booked + 4, "case_workspace_saved");
+        // Custody work records its step in the Case history alone.
+        await StepCaseHistoryAsync(factory, fixture.CaseId, "system", booked + 3, booked + 4, "custody_confirmed");
+        Assert.Empty(await store.HoldReasonsAsync(rescheduled, CancellationToken.None));
+
+        // A change made by a person holds it, even where another record of
+        // the same step names the Worker: a step the Case history records in
+        // a member of staff's name, and one made through their connector.
+        await StepCaseHistoryAsync(factory, fixture.CaseId, actor.SubjectId, booked + 4, booked + 5, "case_note_added");
         Assert.Equal(ScheduledMailReasons.Changed, Assert.Single(await store.HoldReasonsAsync(rescheduled, CancellationToken.None)));
+        await StepCaseHistoryAsync(factory, fixture.CaseId, "system", booked + 4, booked + 5, "custody_confirmed:again");
+        Assert.Equal(ScheduledMailReasons.Changed, Assert.Single(await store.HoldReasonsAsync(rescheduled, CancellationToken.None)));
+        await StepCaseAsync(factory, fixture.CaseId, ActorKind.Staff, booked + 5, booked + 6, "case_workspace_saved");
+        Assert.Equal(ScheduledMailReasons.Changed, Assert.Single(await store.HoldReasonsAsync(rescheduled, CancellationToken.None)));
+    }
+
+    [Fact]
+    public async Task AStaffLinkThatRaisesAQueryHoldsABookingAsChanged()
+    {
+        var mailbox = Guid.NewGuid();
+        await using var database = await CreateDatabaseAsync();
+        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
+        var actor = await SeedStaffAsync(database, "mail.hold.link");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        long booked;
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            db.ApprovedMailboxes.Add(StaffSendMailbox(mailbox, "hold-link", true, "sent"));
+            await db.SaveChangesAsync();
+            booked = await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId).Select(row => row.Version).SingleAsync();
+        }
+        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
+            fixture.CaseId, booked, StaffMailComposeMode.New, null, [new("typed@example.invalid", null)],
+            [], "Subject", "Body", [], "hold-link");
+        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, booked, DateTimeOffset.UtcNow.AddMinutes(5), 1,
+            ScheduledMailState.Pending, command);
+        var store = new EfScheduledMailStore(factory);
+        await store.BookAsync(item, CancellationToken.None);
+
+        // The query's own event names the Worker; the intake history names
+        // the member of staff who linked the message.
+        await StepCaseAsync(factory, fixture.CaseId, ActorKind.SystemWorker, booked, booked + 1, CaseQueryLedger.QueryReceivedEvent);
+        Assert.Empty(await store.HoldReasonsAsync(item, CancellationToken.None));
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            db.IntakeMutationHistory.Add(new IntakeMutationHistoryEntity
+            {
+                Id = Guid.NewGuid(), IntakeReceiptId = fixture.ReceiptId, CaseId = fixture.CaseId,
+                EventType = "intake_case_linked", ActorKind = nameof(ActorKind.Staff), ActorSubjectId = actor.SubjectId,
+                ActorRolesJson = "[]", Reason = "Linked.", OperationKey = $"hold-link:{fixture.CaseId:N}",
+                RequestFingerprint = new string('0', 64), OccurredAtUtc = DateTimeOffset.UtcNow,
+                ExpectedIntakeVersion = 1, BeforeIntakeVersion = 1, AfterIntakeVersion = 2,
+                ExpectedCaseVersion = booked, BeforeCaseVersion = booked, AfterCaseVersion = booked + 1,
+                BeforeJson = "{}", AfterJson = "{}"
+            });
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(ScheduledMailReasons.Changed, Assert.Single(await store.HoldReasonsAsync(item, CancellationToken.None)));
+    }
+
+    private static async Task StepCaseHistoryAsync(IDbContextFactory<PegasusDbContext> factory, Guid caseId, string actor,
+        long beforeVersion, long afterVersion, string eventType)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        db.CaseHistory.Add(new CaseHistoryEntity
+        {
+            Id = Guid.NewGuid(), CaseId = caseId, EventType = eventType, Actor = actor, Reason = eventType,
+            OccurredAtUtc = DateTimeOffset.UtcNow, OperationKey = $"{caseId:N}:{eventType}:{afterVersion}",
+            BeforeVersion = beforeVersion, AfterVersion = afterVersion
+        });
+        await db.SaveChangesAsync();
+        await db.CaseWorkflows.Where(row => row.CaseId == caseId)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, afterVersion));
     }
 
     private static async Task StepCaseAsync(IDbContextFactory<PegasusDbContext> factory, Guid caseId, ActorKind actor,
