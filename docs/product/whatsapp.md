@@ -343,9 +343,8 @@ is limited by the server to its reads, run record and guarded link and mark
 - **Mixed-vehicle photo burst.** When usable plate reads across a photo burst
   match two or more different Cases, the classifier leaves the entire burst
   undecided for staff rather than linking individual photos whose own plate
-  read matches one Case. When multiple plates appear in a burst but only one
-  plate matches a Case, the burst may be linked to that Case subject to the
-  other guardrails.
+  read matches one Case. The classifier never links a picture; pictures reach
+  a Case through their own set (typed registration or plates) or through staff.
 - **Bare acknowledgement between different Cases.** A bare "Thanks" (carrying
   no vehicle, Case, or job detail) sitting between messages about two different
   Cases is marked `NoCaseNeeded`, since an acknowledgement needs no Case

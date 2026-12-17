@@ -27,7 +27,7 @@ import {
   parseReplayFixture,
   type ReplayFixture,
 } from "./fixture.js";
-import { detectCancellationWording } from "./guardrails.js";
+import { detectCancellationWording, isPictureMessage } from "./guardrails.js";
 import { MemoryReviewedStore, reviewedAt, type ScanCursor } from "./reviewed.js";
 import { collectWindowBatch } from "./run.js";
 import {
@@ -336,7 +336,11 @@ export function createSmokeCheckDriver(): ReplayDriver {
         });
 
         turns++;
-        if (matchedCases.length === 1 && matchedCases[0] !== undefined) {
+        if (
+          matchedCases.length === 1
+          && matchedCases[0] !== undefined
+          && !targetMessages.some((m) => isPictureMessage(m))
+        ) {
           await context.callTool("link_case", {
             windowId: summary.windowId,
             caseId: matchedCases[0].caseId,
