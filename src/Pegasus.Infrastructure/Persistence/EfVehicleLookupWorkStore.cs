@@ -903,7 +903,8 @@ internal sealed class EfVehicleLookupWorkStore(
     /// The Case-data fields system work filled since <paramref name="sinceVersion"/>
     /// (<see cref="CaseWorkspacePolicy.KeepSystemCaseDataFills"/>): a lookup's
     /// own facts, named by its observation among <paramref name="fields"/>; the
-    /// fields a capture document, a photo link or a WhatsApp chat's contact named as filled; and the
+    /// fields a capture document, a photo link, a WhatsApp chat's contact or a
+    /// later instruction (<see cref="EfInstructionCaseFill"/>) named as filled; and the
     /// mileage and Inspection date an original report filled when it was
     /// recorded, named by the report's version among <paramref name="fields"/>
     /// (<see cref="OriginalReportPrefillWriter"/>); and the mileage
@@ -928,6 +929,7 @@ internal sealed class EfVehicleLookupWorkStore(
                     || item.EventType == EfVehicleCaptureFill.EventType
                     || item.EventType == EfPhotoCaptureCaseWriter.FilledEventType
                     || item.EventType == EfWhatsAppPartyFillStore.EventType
+                    || item.EventType == Pegasus.Core.Intake.InstructionCaseFill.EventType
                     || item.EventType == EfImageIntakeStore.MergedEventType
                     || item.EventType == EfDocumentCustodyStore.OriginalReportRecordedEventKind
                     || item.EventType == EfDocumentCustodyStore.EstimateReadEventKind)

@@ -348,7 +348,9 @@ are absent.
   information is Text15 alone; Text17 is the date instructed and only ends
   the field before it (the Case's Received date is its instruction date);
   "(Below is optional)" is a boundary, not a value. Its "Claim source" field
-  names the Claim Source.
+  names the Claim Source. Its "Vehicle location" is the inspection address;
+  a location that is only a contact's name takes that contact's address
+  ([contacts-and-access](contacts-and-access.md#an-inspection-address-from-a-named-contact)).
 - **Fairway (FW).** The profile needs "New INSTRUCTIONS:" with the
   registration and make and model labels, not the firm's name in a footer.
   Its match keys keep the full reference, `-01` suffix included.
