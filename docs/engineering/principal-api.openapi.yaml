@@ -434,8 +434,9 @@ paths:
                     allocationFailure: null
                     failureCode: null
                     caseReference: null
+                    filesAlreadyHeld: []
                 caseCreated:
-                  summary: Complete, Case allocated
+                  summary: Complete, Case allocated, one picture already held
                   value:
                     submissionId: 6f1c2b1e-8f2a-4d0b-9a55-3c8f1d2e4a77
                     receivedAtUtc: '2026-09-29T10:15:30.1234567+00:00'
@@ -445,6 +446,7 @@ paths:
                     allocationFailure: null
                     failureCode: null
                     caseReference: EXM26024
+                    filesAlreadyHeld: [front-nearside.jpg]
                 existingCase:
                   summary: Failed, matches an existing Case
                   value:
@@ -456,6 +458,7 @@ paths:
                     allocationFailure: null
                     failureCode: principal_existing_case_match
                     caseReference: null
+                    filesAlreadyHeld: []
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -1028,7 +1031,8 @@ components:
       type: object
       description: |
         Current processing status and outcome of a submission. Every property is
-        always present; unset properties are `null`.
+        always present; unset properties are `null`, except `filesAlreadyHeld`,
+        which is an empty array.
       required:
         - submissionId
         - receivedAtUtc
@@ -1038,6 +1042,7 @@ components:
         - allocationFailure
         - failureCode
         - caseReference
+        - filesAlreadyHeld
       properties:
         submissionId:
           type: string
@@ -1085,6 +1090,18 @@ components:
             `null`. Treat `caseReference` as an opaque string without parsing its
             format.
           examples: [EXM26024]
+        filesAlreadyHeld:
+          type: array
+          items:
+            type: string
+          description: |
+            File names of submitted pictures that were not filed again because
+            the Case already holds the same picture. The submission still
+            succeeds and its other files are kept. Empty when none has been
+            recorded, and always empty while `caseReference` is `null`. Filing
+            can finish after `status` reaches `Complete`, so a later read can
+            list a picture an earlier one did not.
+          examples: [[front-nearside.jpg]]
 
     CaseListPage:
       type: object
