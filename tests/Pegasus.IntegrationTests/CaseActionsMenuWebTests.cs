@@ -250,7 +250,7 @@ public sealed class CaseActionsMenuWebTests
             heldHtml,
             StringComparison.Ordinal);
         Assert.Matches(
-            "<div class=\"next-step\" data-next-step data-next-held>\\s*"
+            "<div class=\"next-step next-step--item\" data-next-step data-next-held>\\s*"
                 + $"<strong data-next-label>{OperatorLabels.CaseStage(CaseLifecycleState.Held)} · review on 24 Sep</strong>\\s*"
                 + "<small data-next-hold-reason>Awaiting repair invoice</small>\\s*"
                 + "<button type=\"button\" class=\"btn next-step-go\" data-dialog-open=\"case-release-hold-dialog\" data-next-release-hold>",
@@ -314,7 +314,7 @@ public sealed class CaseActionsMenuWebTests
             RecordBar(leased),
             StringComparison.Ordinal);
         Assert.Matches(
-            "<div class=\"next-step\" data-next-step>\\s*<div class=\"next-row\" data-next-assign>\\s*"
+            "<div class=\"next-step next-step--ready\" data-next-step>\\s*<div class=\"next-row\" data-next-assign>\\s*"
                 + $"<button type=\"button\" class=\"btn next-step-go\" data-dialog-open=\"case-handoff-dialog\" data-next-assign-engineer>{CaseWorkspaceLabels.AssignEngineer}</button>\\s*"
                 + "<form[^>]*data-case-take",
             leased);
@@ -368,7 +368,7 @@ public sealed class CaseActionsMenuWebTests
 
         var html = await workspace.GetWorkspaceAsync();
 
-        Assert.Matches("<div class=\"next-step\" data-next-step>\\s*<strong data-next-label>Assign Engineer</strong>\\s*</div>", html);
+        Assert.Matches("<div class=\"next-step next-step--ready\" data-next-step>\\s*<strong data-next-label>Assign Engineer</strong>\\s*</div>", html);
         Assert.DoesNotContain("data-next-assign-engineer", html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-dialog-open=\"case-handoff-dialog\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-dialog=\"case-handoff-dialog\"", html, StringComparison.Ordinal);
@@ -432,9 +432,19 @@ public sealed class CaseActionsMenuWebTests
                     < bar.IndexOf("data-create-audit", StringComparison.Ordinal),
                 "Create audit stays after Correct principal.");
         }
+        var decoded = WebUtility.HtmlDecode(html);
         Assert.Equal(
             caseType == CaseType.InspectionAndAudit,
-            WebUtility.HtmlDecode(html).Contains("data-case-type-chip>Inspection + Audit<", StringComparison.Ordinal));
+            decoded.Contains("data-case-type-chip>Inspection + Audit<", StringComparison.Ordinal));
+        if (caseType is CaseType.InspectionAndAudit or CaseType.Audit)
+        {
+            var expectedType = caseType == CaseType.InspectionAndAudit ? "Inspection + Audit" : "Audit";
+            Assert.Matches(
+                $"<div class=\"ribbon-label\">\\s*Case workspace\\s*<span class=\"ribbon-eyebrow-sep\" aria-hidden=\"true\">·</span>\\s*<span class=\"ribbon-eyebrow-meta\" data-case-type-chip>{Regex.Escape(expectedType)}</span>\\s*</div>",
+                decoded);
+        }
+        Assert.Contains($"<div class=\"menu-group-label\">{CaseWorkspaceLabels.Frame.ActionsGroupCommunication}</div>", bar, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-repairs-of-value-chip", html, StringComparison.Ordinal);
     }
 
     [Fact]

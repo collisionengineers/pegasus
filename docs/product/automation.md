@@ -460,6 +460,11 @@ foreign or expired one is refused by the call that uses it. Intake
 submission takes no `uploadId`; a source submitted there begins custody
 only once accepted and then follows the ordinary [intake](intake.md) rules.
 
+**Repair specs.** To add, write or price a repair spec with no estimate
+document, build it line by line with `pegasus_estimate_save`. When there
+is an estimate document, file it with `pegasus_document_add` and bring it
+in with `pegasus_estimate_import`.
+
 ## Sending
 
 Sending is casework under the `automation.send` scope, so a grant can hold

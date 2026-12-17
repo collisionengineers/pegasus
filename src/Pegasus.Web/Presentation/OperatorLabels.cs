@@ -1050,9 +1050,9 @@ public static partial class OperatorLabels
     /// preview's JSON carries it so a chip repainted by script takes the
     /// colour the server would give it. Tones follow docs/design/README.md:
     /// amber is incomplete or pending, navy is Review and other in-flight
-    /// states, red is blocked, failed or denied, green is confirmed completion
-    /// only, and neutral covers absent, loading, current and settled-terminal
-    /// states.
+    /// states, red is blocked, failed or denied, urgent is brand collision red
+    /// for urgent emphasis, green is confirmed completion only, and neutral
+    /// covers absent, loading, current and settled-terminal states.
     /// </summary>
     public static string StatusTone(string? state)
     {
@@ -1148,6 +1148,9 @@ public static partial class OperatorLabels
                 or "unroadworthy" or "failure" => "red",
             // A Case with an open query (operator, 11 October 2026): its own tone.
             "query" => "purple",
+            // Urgent emphasis (operator, 17 December 2026): brand collision red,
+            // distinct from soft failure chips and amber waiting states.
+            "urgent" => "urgent",
             "creating case" or "not yet processed" or "draft" or "password change required"
                 or "overridden" or "today" => "amber",
             "repairable" => "blue",

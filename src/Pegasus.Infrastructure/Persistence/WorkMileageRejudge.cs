@@ -15,6 +15,21 @@ internal static class WorkMileageRejudge
     {
         var registration = CaseDataFieldWriter.Registration(snapshot);
         if (string.Equals(before, registration, StringComparison.OrdinalIgnoreCase)) return;
+        await AgainstStoredHistoryAsync(context, snapshot, now, cancellationToken);
+    }
+
+    /// <summary>
+    /// Decides the work's mileage again from its kept candidates, checked
+    /// against the newest stored history for its registration, as a lookup's
+    /// answer does, without asking for a new one. <paramref name="restoreCandidateId"/>
+    /// names a kept figure to judge as the standing one in place of the box's,
+    /// which the box then takes unless the ladder decides otherwise.
+    /// </summary>
+    internal static async Task AgainstStoredHistoryAsync(
+        PegasusDbContext context, CaseDataSnapshotEntity snapshot, DateTimeOffset now, CancellationToken cancellationToken,
+        Guid? restoreCandidateId = null)
+    {
+        var registration = CaseDataFieldWriter.Registration(snapshot);
         (VehicleLookupObservationEntity? observation, bool any) = registration is null ? (null, false)
             : await WorkMileageHistory.FindAsync(context, snapshot.Work.CaseId, registration, cancellationToken);
         // A plate with no successful answer has no usable history yet. Rejudge
@@ -29,13 +44,14 @@ internal static class WorkMileageRejudge
         var suppressFill = context.WorkMileageDecisions.Local.Any(item => withdrawnPickIds.Contains(item.CandidateId)
             && item.Decision == "Withdrawn" && item.DecisionReason == nameof(MileageDecisionReason.DifferentRegistration));
         await ApplyAsync(context, snapshot.Work.CaseId, snapshot.WorkId, snapshot.Fields,
-            lookup, observation?.Id, now, cancellationToken, notCheckedYet: !any, suppressFill: suppressFill);
+            lookup, observation?.Id, now, cancellationToken, notCheckedYet: !any, suppressFill: suppressFill,
+            restoreCandidateId: restoreCandidateId);
     }
 
     internal static async Task ApplyAsync(
         PegasusDbContext context, Guid caseId, Guid workId, List<CaseDataFieldEntity> fields,
         VehicleLookupResult lookup, Guid? observationId, DateTimeOffset now, CancellationToken cancellationToken,
-        bool notCheckedYet = false, bool suppressFill = false)
+        bool notCheckedYet = false, bool suppressFill = false, Guid? restoreCandidateId = null)
     {
         var registration = EfVehicleWorkflowStore.CurrentRegistration(fields
             .Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
@@ -68,7 +84,9 @@ internal static class WorkMileageRejudge
         // Match the accepted figure before rechecking resets inferred photo units.
         var current = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
         var currentUnit = CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit);
-        var retained = ledger.FindStanding(current, string.IsNullOrWhiteSpace(currentUnit)
+        var restored = current is not null && !WorkMileageWriter.IsStaffConfirmed(current) && restoreCandidateId is { } restoreId
+            ? stored.Find(item => item.Id == restoreId) : null;
+        var retained = restored ?? ledger.FindStanding(current, string.IsNullOrWhiteSpace(currentUnit)
             ? VehicleMileageUnit.Miles : WorkMileageWriter.ParseUnit(currentUnit));
         var candidates = new List<WorkMileageCandidate>();
         var recordedAfterSent = new List<WorkMileageCandidate>();
@@ -203,7 +221,7 @@ internal static class WorkMileageRejudge
         }
 
         if (suppressFill || sent || cleared || standing?.Source == MileageCandidateSource.Staff
-            || (decision.Standing is not null && decision.Standing.Id == standing?.Id)) return;
+            || (decision.Standing is not null && decision.Standing.Id == standing?.Id && restored is null)) return;
         if (decision.Standing is null)
         {
             if (current is null) return;

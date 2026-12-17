@@ -62,6 +62,25 @@ public sealed class ScheduledMailDispatchTests
         Assert.Equal(ScheduledMailReasons.TimePassed, store.Reason);
     }
 
+    [Fact]
+    public async Task AStaleDispatchInTheBatchedReportReadIsPresentedAsUnknown()
+    {
+        var booking = Booking();
+        booking = booking with
+        {
+            State = ScheduledMailState.Dispatching,
+            DueUtc = Due,
+            Mail = booking.Mail with { Purpose = StaffMailPurpose.CaseReport }
+        };
+        var store = new Store(booking);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+        var listed = await new ScheduleMail(store, new SteppingTime(Due.Add(ScheduledMail.Window)))
+            .ListOpenReportsAsync(actor, [booking.CaseId], CancellationToken.None);
+
+        Assert.Equal(ScheduledMailState.Unknown, Assert.Single(listed).State);
+    }
+
     private static ScheduledMail Booking()
     {
         var mail = new StaffMailSendCommand(
@@ -92,7 +111,8 @@ public sealed class ScheduledMailDispatchTests
         }
         public Task RecoverExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task BookAsync(ScheduledMail booking, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<ScheduledMail>>(caseId == item.CaseId ? [item] : []);
+        public Task<IReadOnlyList<ScheduledMail>> ListOpenReportsAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<ScheduledMail>>(caseIds.Contains(item.CaseId) && item.Mail.Purpose == StaffMailPurpose.CaseReport ? [item] : []);
         public Task<ScheduledMailWorkPage> ListWorkAsync(string? search, int page, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<bool> RequestCheckAsync(Guid caseId, Guid id, long version, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc, CancellationToken cancellationToken) => throw new NotSupportedException();

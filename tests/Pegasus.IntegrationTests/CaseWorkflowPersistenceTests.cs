@@ -17,6 +17,7 @@ using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure;
 using Pegasus.Infrastructure.Email;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Web.Presentation;
 
 namespace Pegasus.IntegrationTests;
 
@@ -179,6 +180,79 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     [Fact]
+    public async Task ReturnToEngineerLetsTheNextSendLinkAndKeepsTheEarlierSendAndTasks()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var caseId = harness.CaseId;
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var lease = await harness.Store.ClaimAsync(new(caseId, 0, actor, "claim-start-revision"), default);
+        await new StartCaseWork(harness.Store).ExecuteAsync(
+            new ChangeCaseStateRequest(caseId, 0, actor, "start-revision", "Inspection work started", lease.Token),
+            default);
+
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(5));
+        var now = harness.TimeProvider.GetUtcNow();
+        var earlier = await RetainReportEvidenceAsync(harness, "earlier", now.AddMinutes(-2), now.AddMinutes(-1));
+        var generationId = await SeedConfirmedReportGenerationAsync(harness, caseId);
+        var send = await SeedReportSendAsync(harness, actor, "immutable-item-earlier", AfterSendTasks, generationId);
+        var poll = new AutoLinkReportEvidence(harness.Store);
+        var worker = ActionActor.SystemWorker("approved-mailbox-sent-poll");
+        var linked = await poll.ExecuteAsync(
+            new(caseId, earlier.EvidenceId, worker, "link-earlier", "Exact approved-mailbox match",
+                send.GenerationId, SendOperationId: send.OperationId), default);
+        var version = Assert.IsType<AutoLinkedReportEvidence>(linked.Link).Version;
+        Assert.Equal(AfterSendTasks.Length, linked.TasksCreated.Count);
+        var history = new EfCaseReportSendHistoryQueries(harness.Factory);
+        Assert.True((await history.GetAsync(caseId, CaseWorkSelector.Current, default)).Accepted);
+        var heldMileage = await SeedHeldMileageCandidateAsync(harness);
+
+        harness.TimeProvider.Advance(TimeSpan.FromDays(2));
+        var returning = new ReturnCaseToEngineer(harness.Store);
+        var returnLease = await harness.Store.ClaimAsync(new(caseId, version, actor, "claim-revision"), default);
+        var request = new ReturnCaseToEngineerRequest(
+            caseId, version, actor, "return-for-revision", "New images", returnLease.Token);
+        var returned = await returning.ExecuteAsync(request, default);
+        Assert.Equal(version + 1, returned.Version);
+        Assert.Equal(CaseLifecycleState.ReportPreparation, returned.State);
+        Assert.Null(returned.ReportSentEvidence);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var retained = await context.CaseReportSentEvidence.SingleAsync(item => item.Id == earlier.EvidenceId);
+            Assert.Null(retained.CaseId);
+            Assert.Null(retained.LinkedAtUtc);
+            Assert.True(await context.CaseWorkflowEvents.AnyAsync(item => item.CaseId == caseId
+                && item.OperationKey == "link-earlier"));
+            Assert.Equal(nameof(CaseReportGenerationState.Stale), await context.Set<CaseReportGenerationEntity>()
+                .Where(item => item.Id == generationId).Select(item => item.State).SingleAsync());
+            Assert.Equal("Standing", await context.WorkMileageDecisions.Where(item => item.CandidateId == heldMileage)
+                .OrderByDescending(item => item.Sequence).Select(item => item.Decision).FirstAsync());
+        }
+        Assert.Equal(linked.TasksCreated.Select(task => task.Id).Order(),
+            (await harness.TaskStore.ListAsync(caseId, default)).Select(task => task.Id).Order());
+
+        var beforeResend = await history.GetAsync(caseId, CaseWorkSelector.Current, default);
+        Assert.False(beforeResend.Accepted);
+        Assert.Equal(1, beforeResend.SentCount);
+        Assert.Equal(now.AddMinutes(-2), beforeResend.LastSentAtUtc);
+        var revised = CaseViewsWebTests.ReportsPerWork.Generation(caseId, returned.Identity.Reference, CaseWorkKind.Primary);
+        var next = CaseNextAction.Of(returned, CaseType.Inspection, null, null, [], _ => null, revised,
+            beforeResend.Accepted, hasOpenTasks: true);
+        Assert.Equal(CaseWorkspaceLabels.ReportDelivery.SendReport, next?.Label);
+
+        // An Outlook send has no Pegasus submission. The approved Sent item
+        // alone can now move this Case back to Report sent.
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(50));
+        var later = await RetainReportEvidenceAsync(harness, "revised",
+            harness.TimeProvider.GetUtcNow().AddMinutes(-1), harness.TimeProvider.GetUtcNow());
+        var relinked = await poll.ExecuteAsync(
+            new(caseId, later.EvidenceId, worker, "link-revised", "Exact approved-mailbox match"), default);
+        Assert.Equal(AutoLinkReportEvidenceDisposition.Linked, relinked.Disposition);
+        var replay = await returning.ExecuteAsync(request, default);
+        Assert.Equal(CaseLifecycleState.ReportSent, replay.State);
+        Assert.Equal(later.EvidenceId, replay.ReportSentEvidence?.EvidenceId);
+    }
+
+    [Fact]
     public async Task WhatsAppMarkCreatesTasksAndRemovalRetiresOnlyTheMark()
     {
         await using var harness = await WorkflowHarness.CreateIsolatedAsync();
@@ -250,6 +324,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var returned = await new ReturnCaseToEngineer(harness.Store).ExecuteAsync(
             new(harness.CaseId, reopened.Version, actor, "return-declared-send",
                 "The repair needs more work.", returnLease.Token), default);
+        Assert.True((await new EfCaseReportSendHistoryQueries(harness.Factory)
+            .GetAsync(harness.CaseId, CaseWorkSelector.Current, default)).Accepted);
         await using (var boundaryContext = await harness.Factory.CreateDbContextAsync())
         {
             Assert.True(await WorkMileageSentBoundary.HasSentReportAsync(
@@ -899,6 +975,21 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             .SingleAsync(item => item.Id == evidence.EvidenceId);
         Assert.Equal(firstLinkedAtUtc, finalEvidence.LinkedAtUtc);
         Assert.Equal(firstLinkedBySubjectId, finalEvidence.LinkedBySubjectId);
+
+        // This one message still proves the primary report after the Audit returns.
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
+        var lease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, second.Workflow.Version, staff, "claim-return-paired-send"), default);
+        var back = await new ReturnCaseToEngineer(harness.Store).ExecuteAsync(
+            new(harness.CaseId, second.Workflow.Version, staff, "return-paired-send",
+                "Revise the Audit.", lease.Token), default);
+        Assert.Null(back.ReportSentEvidence);
+        Assert.Equal(harness.CaseId, await harness.ReadReportEvidenceCaseIdAsync(evidence.EvidenceId));
+        Assert.Equal(evidence.EvidenceId, await after.CaseWorks.Where(item => item.Id == harness.CaseId)
+            .Select(item => item.ReportSentEvidenceId).SingleAsync());
+        var history = new EfCaseReportSendHistoryQueries(harness.Factory);
+        Assert.True((await history.GetAsync(harness.CaseId, CaseWorkSelector.Primary, default)).Accepted);
+        Assert.False((await history.GetAsync(harness.CaseId, CaseWorkSelector.Current, default)).Accepted);
     }
 
     private static readonly string[] PairedEmailTasks = ["Paired e-mail task"];
@@ -1414,15 +1505,11 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var returned = await new ReturnCaseToEngineer(harness.Store).ExecuteAsync(
             new(harness.CaseId, linked.Workflow.Version, actor, "return-same-replacement",
                 "Correct the linked report evidence.", returnLease.Token), default);
-        var unlinkLease = await harness.Store.ClaimAsync(
-            new(harness.CaseId, returned.Version, actor, "claim-unlink-same-replacement"), default);
-        var unlinked = await new UnlinkReportEvidence(harness.Store).ExecuteAsync(
-            new(harness.CaseId, returned.Version, actor, "unlink-same-replacement",
-                "Correct the linked report evidence.", unlinkLease.Token, evidence.EvidenceId), default);
+        Assert.Null(returned.ReportSentEvidence);
         var relinkLease = await harness.Store.ClaimAsync(
-            new(harness.CaseId, unlinked.Version, actor, "claim-relink-same-replacement"), default);
+            new(harness.CaseId, returned.Version, actor, "claim-relink-same-replacement"), default);
         var relinked = await new LinkReportEvidence(harness.Store).ExecuteAsync(
-            new(harness.CaseId, unlinked.Version, actor, "relink-same-replacement",
+            new(harness.CaseId, returned.Version, actor, "relink-same-replacement",
                 "Restore the exact report evidence.", relinkLease.Token, evidence.EvidenceId), default);
 
         Assert.Empty(relinked.TasksCreated);
@@ -6606,7 +6693,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             ContextId = selectedGenerationId,
             ContextVersion = 1,
             ComposeMode = Pegasus.Core.Operations.StaffMailComposeMode.New,
-            RecipientsJson = "[]",
+            RecipientsJson = """{"To":[],"Cc":[]}""",
             Subject = "Report",
             Body = "Please see attached.",
             AttachmentsJson = "[]",

@@ -126,9 +126,10 @@ public sealed record ReportRecipientCandidate(string Address, string Source);
 /// carries (v28 P23): how many times a report of this Case has been sent, the
 /// report date of the one sent last, when that send was observed in the Sent
 /// folder, and the addresses it went to, To and Cc apart (v41 K5).
-/// <paramref name="AcceptedCount"/> also counts the sends the provider
-/// accepted whose Sent item is not yet observed; the Next action reads it
-/// (operator, 12 October 2026).
+/// <paramref name="AcceptedCount"/> is for Next action. It counts sends
+/// accepted since this work last returned to the engineer, even before the
+/// Sent item is observed, and any active report-sent mark. Re-send naming
+/// and previous recipients still use the full history.
 /// </summary>
 public sealed record CaseReportSendHistory(
     int SentCount,
@@ -140,8 +141,11 @@ public sealed record CaseReportSendHistory(
 {
     public static CaseReportSendHistory None { get; } = new(0, null);
 
-    /// <summary>Whether a send of the work's report was accepted, observed or not.</summary>
-    public bool Accepted => AcceptedCount > 0 || SentCount > 0;
+    /// <summary>Whether the work counts as sent for Next action.</summary>
+    public bool Accepted => AcceptedCount > 0;
+
+    public static bool CountsForNextAction(DateTimeOffset? acceptedAtUtc, DateTimeOffset? returnedAtUtc) =>
+        returnedAtUtc is null || acceptedAtUtc > returnedAtUtc;
 }
 
 public interface ICaseReportSendHistoryQueries

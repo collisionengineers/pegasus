@@ -10,8 +10,9 @@ Lifecycle is in [cases](cases.md), findings in
 [estimates](estimates.md) and sending in
 [reports-and-sending](reports-and-sending.md).
 
-A Case with outstanding scheduled emails has a **Scheduled emails** link
-and count in its ribbon, opening Files → Correspondence.
+A Case with outstanding scheduled emails has a **Scheduled emails (n)** link
+button in its sticky section row beside **Refresh** (turning amber when any
+booking needs review or has an unknown outcome), opening Files → Correspondence.
 
 ## In short
 
@@ -77,16 +78,19 @@ is a mark, not a state.
 
 ## Ribbon and aside
 
-The ribbon shows the Case/PO as the heading, the
-registration, claimant, Principal and Engineer; chips for the state ("Held ·
-review on {date}" when a hold has one), the Case type, "{name} is editing"
-while a colleague holds the lease, and the Engineer's recorded outcome,
-roadworthiness and repair cost as a share of the Engineer's Value; Original
-case or Replacement case on a corrected Case ([cases](cases.md)); Edit Case,
-or Editing with its status word (Saving…, Saved {time}, or why the last
-change failed) and Done; Send photo link, absent on a closed or archived
-Case and while photo capture is off ([photo-capture](photo-capture.md));
-and the Actions menu.
+The ribbon shows the Case/PO as the heading under "Case workspace" (with the
+Case type beside it in the eyebrow), the registration, claimant, Principal and
+Engineer; chips for the state (the only chip with a leading dot; "Held · review
+on {date}" when a hold has one), **Urgent** in brand collision red (with a 3px
+red edge on the ribbon), dotless pills for the Engineer's recorded outcome and
+roadworthiness, Archived, and "{name} is editing" while a colleague holds the
+lease; Original case or Replacement case on a corrected Case ([cases](cases.md));
+Edit Case, or Editing with its status word (Saving…, Saved {time}, or why the
+last change failed) and Done; and the grouped Actions menu (`Workflow`,
+`Communication & files`, `Case controls`, and separated red `Close case`). The
+sticky section row below it carries the section links and right-hand tools:
+**Scheduled emails (n)** while bookings exist, **Case alerts (n)** while active
+alerts exist and the viewer may manage them, and **Refresh**.
 
 - With no Engineer an open Case reads "Unassigned" and a Report sent or
   closed Case "Not recorded"; the Cases list's quick detail reads "Not
@@ -94,11 +98,12 @@ and the Actions menu.
 
 The aside holds **Pinned notes** first while a note is pinned
 ([Notes](#notes)); **Views** once an Inspection + Audit or standalone
-Audit Case has its Audit; **Linked cases** while a Triage Case is linked (its `t.` Case/PO,
-state and current finding); **Figures** (Repair cost inc VAT, Engineer's
-Value, Repair cost of value); **Original report** on the created Audit's
-view;
-**Next action**; and **Report not ready** while anything is outstanding.
+Audit Case has its Audit and **Linked cases** while a Triage Case is linked
+(its `t.` Case/PO, state and current finding — sharing one card under a
+hairline divider when both exist); **Figures** (Repair cost inc VAT, Engineer's
+Value, Repair cost of value, with **Original report** nested beneath a hairline
+divider on the created Audit's view); **Next action** (with any open tasks as
+white bordered rows); and **Report not ready** while anything is outstanding.
 
 ### Next action
 
@@ -146,8 +151,12 @@ report's own, a Held Case included; otherwise the first that applies:
    Create audit is not the step: Send report is, with one line beneath it,
    "Audit not produced — {Claim Source} rule (no audit on Total loss)." or
    "(no audit on any Case).".
-9. Once a send is accepted (Pegasus's own send record, not the Sent poll):
-   none.
+9. A send accepted since the Case last came back to the engineer ends the
+   send step for that work, even before the Sent poll links it. A linked
+   Sent item or an active report-sent mark also ends the step. [Return to
+   Engineer](cases.md#report-sent) clears the current work's link and leaves
+   a mark in place. With the revised report stored and no mark, the Case
+   offers Send report again.
 
 - A requirement or blocker step shows what is missing, its source and why,
   with one control to where it is cleared. A blocker naming one field
@@ -591,10 +600,10 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
 
 Case Actions offers **Mark as urgent** or **Clear urgent mark** to staff under
 the same conditions as Case alerts, without taking an edit lease. A marked
-Case has a persistent **Urgent** banner. History says **Case marked as urgent**
-or **Urgent mark cleared**. When the report is sent the mark clears with the
-existing sent entry, with no extra line. The Cases list shows the marker and
-has an **Urgent** filter.
+Case shows a brand-red **Urgent** chip in the sticky ribbon and a 3px red edge
+on the ribbon. History says **Case marked as urgent** or **Urgent mark cleared**.
+When the report is sent the mark clears with the existing sent entry, with no
+extra line. The Cases list shows the marker and has an **Urgent** filter.
 
 ### Case alerts
 
@@ -626,8 +635,10 @@ has an **Urgent** filter.
   non-zero) opens the lazy-loaded **Case alerts** dialog with the compose row,
   the active alerts table (`Alert`, `Raised`, `Acknowledged` as "{n} of {m}
   staff" over enabled staff accounts that can open Cases), and the past alerts
-  table (`Alert`, `State` with cancellation actor and time). No ribbon mark is
-  shown.
+  table (`Alert`, `State` with cancellation actor and time). When active alerts
+  exist and the viewer may manage them, an amber **Case alerts (n)** button
+  also appears in the sticky section row beside **Refresh** and opens the same
+  dialog.
 - A closed or archived Case takes none of these and shows no pop-up. While a
   colleague is editing, an alert can be acknowledged only (**Cancel alert** is
   omitted from the pop-up and **Case alerts** is omitted from Actions).

@@ -40,16 +40,30 @@ names and sending rules.
   that cannot be read is shown as **The scheduled email could not be read.**
   A definite failure is shown as **The email was not sent.**
   A definite provider refusal is shown as **The email was refused.**
-- **Files → Correspondence → Scheduled emails** lists the reviewed message,
-  recipients, file names and time. Staff with casework rights can cancel
-  or reschedule before dispatch when the original booking can still be sent.
-  Otherwise **Cancel and compose again.** is shown beside **Cancel**. To change
-  content, cancel and compose again.
+- **Files → Correspondence → Scheduled emails** renders as an expandable
+  **Scheduled emails (n)** panel above the correspondence table: each row
+  summarises the UK time, subject, recipient preview, attachment count and
+  status chip (amber with a left rule when needing review or unknown), and
+  expands to show any hold/failure warning notice (with inline **Check Sent
+  Items** for unknown outcomes), From/To/Cc, the message body and attachment
+  file names. Staff with casework rights can cancel or reschedule before
+  dispatch using the **Send at** input and **Reschedule** when the original
+  booking can still be sent; otherwise **Cancel and compose again.** is shown
+  beside danger **Cancel**. To change content, cancel and compose again.
 - A Case with outstanding bookings has a **Scheduled emails** link and count
   to Correspondence. The Work Centre's **Scheduled emails** tab shows all
   outstanding bookings to casework staff, including the owner, due time,
   status and reason; the list has search and paging and is independent of Mine.
   A submitted send stays visible until matching Sent evidence arrives.
+- On the Cases list's **With Engineer** tab, an open scheduled report booking
+  appears as a compact tag above Last Update. It reads **Scheduled** with the
+  UK local booked time, **Sending**, **Send · Review required**, or **Send
+  outcome unknown**, according to the booking state. The expanded row's
+  **Scheduled report** fact links to Files → Correspondence and shows the full
+  UK local timestamp. Sent or cancelled bookings no longer appear in the list.
+  When a Case has more than one open report booking, review or unknown comes
+  before sending, which comes before a pending send; within each status group
+  the earliest due time appears first, with booking id as the stable tie-break.
 - An unknown outcome offers **Check Sent Items**. Until the exact sent email
   is found, it stays **Send outcome unknown** with **The send result is not yet
   known.** and the report remains blocked. A send that stops before it is sent
@@ -58,7 +72,7 @@ names and sending rules.
   Nothing is sent again automatically.
 - Booking freezes the reviewed send, including attachment versions and
   mailbox generation. A report uses the edit lease at booking. Dispatch
-  checks the Case version, report readiness, mailbox and sender eligibility
+  checks the Case's changes, report readiness, mailbox and sender eligibility
   again. Changes hold the send for review. Rescheduling changes time alone.
   An uncertain provider outcome must never be sent again automatically.
   If a scheduled attempt is interrupted, the recorded send stage determines
@@ -67,6 +81,15 @@ names and sending rules.
 - A booking holds if the Case is closed, on hold or changed, the matched
   suggested recipients or Principal's report sending rules changed, the report
   is no longer ready, or a selected attachment changed or is unavailable.
+  Changed means changed by a person since the booking: a member of staff in
+  Pegasus, Pegasus Desktop or their connector. Anything else holds a booking
+  only through the other reasons, such as a fill that makes the report no
+  longer ready. That includes Pegasus's own background work (reading a filed
+  estimate, a vehicle lookup, an automatic fill) and a Principal API
+  submission. It also includes what the Sent poll does by itself in a
+  sender's name: the after-send tasks of a Sent item it links, and a query
+  marked done when the reply is seen in Sent Items. A change Pegasus cannot
+  attribute counts as a person's.
   All applicable reasons are shown; closed or on hold replaces the general
   Case-changed reason. Addresses that did not match a suggestion stay as typed;
   nothing is replaced automatically. Rejection replies and new rejection

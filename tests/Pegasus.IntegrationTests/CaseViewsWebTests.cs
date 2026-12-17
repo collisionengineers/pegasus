@@ -113,11 +113,12 @@ public sealed class CaseViewsWebTests
 
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
 
-        var cardAt = html.IndexOf("<section class=\"panel context-card\" data-case-linked-triage>", StringComparison.Ordinal);
+        Assert.Contains("<section class=\"panel context-card\" data-case-views-and-linked>", html, StringComparison.Ordinal);
+        var cardAt = html.IndexOf("<div class=\"aside-subsection\" data-case-linked-triage>", StringComparison.Ordinal);
         Assert.True(cardAt > html.IndexOf("data-case-views>", StringComparison.Ordinal), "Linked cases must follow Views.");
         Assert.True(cardAt < html.IndexOf("data-figures>", StringComparison.Ordinal), "Linked cases must precede Figures.");
         var card = html[cardAt..html.IndexOf("</section>", cardAt, StringComparison.Ordinal)];
-        Assert.Contains($"<h2>{Frame.LinkedCases}</h2>", card, StringComparison.Ordinal);
+        Assert.Contains($"<h3 class=\"aside-subhead\">{Frame.LinkedCases}</h3>", card, StringComparison.Ordinal);
         Assert.Contains($"<a href=\"/Cases/{triageId:D}\">t.QDOS3100041</a>", card, StringComparison.Ordinal);
         Assert.Contains(
             Pegasus.Web.Pages.Cases.TriageCaseView.StateLabel(Pegasus.Core.Triage.TriageState.Completed),
@@ -1030,9 +1031,9 @@ public sealed class CaseViewsWebTests
         {
             Assert.Contains($"data-open-task=\"{task.Id:D}\"", list, StringComparison.Ordinal);
             Assert.Contains(task.Description, list, StringComparison.Ordinal);
-            // The row is the link: its description opens the dialog (v41 K3).
+            // The row is the link: its check-square icon and description open the dialog (v41 K3, v70 G3).
             Assert.Matches(
-                $"<li class=\"blocker\" data-open-task=\"{task.Id:D}\">\\s*<a [^>]*data-dialog-open=\"case-tasks-dialog\"[^>]*><strong>{Regex.Escape(task.Description)}</strong></a>\\s*</li>",
+                $"<li class=\"blocker\" data-open-task=\"{task.Id:D}\">\\s*<a [^>]*data-dialog-open=\"case-tasks-dialog\"[^>]*>\\s*<svg class=\"icon\" aria-hidden=\"true\"><use href=\"[^\"]*#icon-square-check\" /></svg>\\s*<strong>{Regex.Escape(task.Description)}</strong>\\s*</a>\\s*</li>",
                 list);
         }
         // Each opens the Tasks dialog, with ?dialog=tasks drawing it open without script.
@@ -1875,10 +1876,11 @@ public sealed class CaseViewsWebTests
 
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
 
-        var cardAt = html.IndexOf("<section class=\"panel context-card\" data-original-report>", StringComparison.Ordinal);
-        Assert.True(cardAt > html.IndexOf("data-figures>", StringComparison.Ordinal), "Original report must follow Figures.");
+        var figuresAt = html.IndexOf("data-figures>", StringComparison.Ordinal);
+        var cardAt = html.IndexOf("<div class=\"aside-subsection\" data-original-report>", StringComparison.Ordinal);
+        Assert.True(cardAt > figuresAt, "Original report must follow Figures.");
         var card = html[cardAt..html.IndexOf("</section>", cardAt, StringComparison.Ordinal)];
-        Assert.Contains($"<h2>{Frame.OriginalReport}</h2>", card, StringComparison.Ordinal);
+        Assert.Contains($"<h3 class=\"aside-subhead\">{Frame.OriginalReport}</h3>", card, StringComparison.Ordinal);
         var gross = string.Create(CultureInfo.GetCultureInfo("en-GB"), $"£{inspection.Snapshot.Costs.Printed.Gross:N2}");
         Assert.Contains($"<dt>{Frame.RepairCostIncVat}</dt><dd class=\"mono\" data-original-repair-cost>{gross}</dd>", card, StringComparison.Ordinal);
         Assert.Contains($"<dt>{CaseWorkspaceLabels.Settlement.SalvageValue}</dt><dd class=\"mono\" data-original-salvage-value>£1,250.00</dd>", card, StringComparison.Ordinal);

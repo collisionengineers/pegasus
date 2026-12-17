@@ -125,75 +125,91 @@
             </div>
         </section>
     }
-    @* Views (v29 option 4): once the Case has its Audit, its two views,
-       each named by the reference its report carries; the current one
-       plain, the other a link. The created Audit's row reads the Case's
-       state chip exactly as the ribbon does; the primary work's row's chip
-       is the same chip in the Report sent stage (operator, 22 October 2026).
-       A standalone Audit's two rows are both Audits. *@
-    @if (Model.Works is { HasAudit: true })
-    {
-        var primaryName = $"{Model.PrimaryViewLabel} · {workflow.Identity.Reference}";
-        var auditName = $"{Frame.AuditView} · {Model.AuditReportReference}";
-        <section class="panel context-card" data-case-views>
-            <div class="panel-head"><h2>@Frame.Views</h2></div>
-            <div class="panel-body stack">
-                <div class="next-row" data-case-view-row="@Model.PrimaryViewRoute">
-                    @if (Model.IsPrimaryView)
+    @{
+        var hasViews = Model.Works is { HasAudit: true };
+        var linkedTriage = Model.Case!.LinkedTriage is { Count: > 0 } linked ? linked : null;
+        var hasLinkedTriage = linkedTriage is not null;
+        async Task RenderViewsRows()
+        {
+            var primaryName = $"{Model.PrimaryViewLabel} · {workflow.Identity.Reference}";
+            var auditName = $"{Frame.AuditView} · {Model.AuditReportReference}";
+            <div class="next-row view-row @(Model.IsPrimaryView ? "is-current" : null)" data-case-view-row="@Model.PrimaryViewRoute">
+                @if (Model.IsPrimaryView)
+                {
+                    <span aria-current="page">@primaryName</span>
+                }
+                else
+                {
+                    <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-view="@Model.PrimaryViewRoute">@primaryName</a>
+                }
+                @if (Model.Works?.Primary.ReportSentEvidence is not null
+                    || Model.Works?.Primary.DeclaredReportSent is not null)
+                {
+                    @* No chip when the Audit was created before the primary
+                       report was sent (operator, 1 October 2026). *@
+                    <partial name="Shared/_StatusChip" model="@OperatorLabels.CaseStage(Pegasus.Core.Workflow.CaseLifecycleState.ReportSent)" />
+                }
+            </div>
+            <div class="next-row view-row @(Model.IsPrimaryView ? null : "is-current")" data-case-view-row="audit">
+                @if (Model.IsPrimaryView)
+                {
+                    <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId">@auditName</a>
+                }
+                else
+                {
+                    <span aria-current="page">@auditName</span>
+                }
+                <partial name="Shared/_StatusChip" model="@Model.StateChipText" />
+            </div>
+        }
+        async Task RenderLinkedTriageRows()
+        {
+            foreach (var triage in linkedTriage!)
+            {
+                var finding = string.Join(" · ", new[]
+                {
+                    triage.Roadworthiness is { } roadworthiness ? TriageCaseView.RoadworthinessLabel(roadworthiness) : null,
+                    triage.Assessment is { } assessment ? TriageCaseView.AssessmentLabel(assessment) : null
+                }.OfType<string>());
+                <div class="next-row" data-case-linked-triage-row="@triage.CaseId.ToString("D")">
+                    <a asp-page="/Cases/Details" asp-route-id="@triage.CaseId">@triage.Reference</a>
+                    <partial name="Shared/_StatusChip" model="@TriageCaseView.StateLabel(triage.State)" />
+                    @if (finding.Length > 0)
                     {
-                        <span aria-current="page">@primaryName</span>
-                    }
-                    else
-                    {
-                        <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-view="@Model.PrimaryViewRoute">@primaryName</a>
-                    }
-                    @if (Model.Works?.Primary.ReportSentEvidence is not null
-                        || Model.Works?.Primary.DeclaredReportSent is not null)
-                    {
-                        @* No chip when the Audit was created before the primary
-                           report was sent (operator, 1 October 2026). *@
-                        <partial name="Shared/_StatusChip" model="@OperatorLabels.CaseStage(Pegasus.Core.Workflow.CaseLifecycleState.ReportSent)" />
+                        <span class="linked-finding">@finding</span>
                     }
                 </div>
-                <div class="next-row" data-case-view-row="audit">
-                    @if (Model.IsPrimaryView)
-                    {
-                        <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId">@auditName</a>
-                    }
-                    else
-                    {
-                        <span aria-current="page">@auditName</span>
-                    }
-                    <partial name="Shared/_StatusChip" model="@Model.StateChipText" />
+            }
+        }
+    }
+    @* Views and Linked cases (v70 G2, operator, 17 December 2026): when both
+       exist they share one card under a hairline divider; when only one exists
+       it keeps its single heading. *@
+    @if (hasViews && hasLinkedTriage)
+    {
+        <section class="panel context-card" data-case-views-and-linked>
+            <div class="panel-head"><h2>@Frame.Views</h2></div>
+            <div class="panel-body">
+                <div class="stack" data-case-views>@{ await RenderViewsRows(); }</div>
+                <div class="aside-subsection" data-case-linked-triage>
+                    <h3 class="aside-subhead">@Frame.LinkedCases</h3>
+                    <div class="stack">@{ await RenderLinkedTriageRows(); }</div>
                 </div>
             </div>
         </section>
     }
-    @* Linked cases (operator, 7 October 2026): every Triage Case linked to
-       this Case, its t. Case/PO as a link, its state chip and its current
-       finding. Absent while nothing is linked. *@
-    @if (Model.Case!.LinkedTriage is { Count: > 0 } linkedTriage)
+    else if (hasViews)
+    {
+        <section class="panel context-card" data-case-views>
+            <div class="panel-head"><h2>@Frame.Views</h2></div>
+            <div class="panel-body stack">@{ await RenderViewsRows(); }</div>
+        </section>
+    }
+    else if (hasLinkedTriage)
     {
         <section class="panel context-card" data-case-linked-triage>
             <div class="panel-head"><h2>@Frame.LinkedCases</h2></div>
-            <div class="panel-body stack">
-                @foreach (var triage in linkedTriage)
-                {
-                    var finding = string.Join(" · ", new[]
-                    {
-                        triage.Roadworthiness is { } roadworthiness ? TriageCaseView.RoadworthinessLabel(roadworthiness) : null,
-                        triage.Assessment is { } assessment ? TriageCaseView.AssessmentLabel(assessment) : null
-                    }.OfType<string>());
-                    <div class="next-row" data-case-linked-triage-row="@triage.CaseId.ToString("D")">
-                        <a asp-page="/Cases/Details" asp-route-id="@triage.CaseId">@triage.Reference</a>
-                        <partial name="Shared/_StatusChip" model="@TriageCaseView.StateLabel(triage.State)" />
-                        @if (finding.Length > 0)
-                        {
-                            <span class="linked-finding">@finding</span>
-                        }
-                    </div>
-                }
-            </div>
+            <div class="panel-body stack">@{ await RenderLinkedTriageRows(); }</div>
         </section>
     }
     <section class="panel context-card" data-figures>
@@ -205,38 +221,31 @@
                 <div class="figure"><dt>@Frame.EngineersValue</dt><dd class="mono @(engineerValue is null ? "absent" : null)">@(engineerValue is { } ev ? FormatMoney(ev) : "—")</dd></div>
                 <div class="figure"><dt>@Frame.RepairCostOfValue</dt><dd class="mono @(repairCost is { } rc && engineerValue is { } evr && evr > 0 ? null : "absent")">@(repairCost is { } c && engineerValue is { } v && v > 0 ? $"{Math.Round(c / v * 100)}%" : "—")</dd></div>
             </dl>
+            @* Original report (v48 items I–M; v70 G1, operator, 17 December 2026):
+               on the created Audit's view, nested under a hairline divider inside
+               Figures so both sets of numbers scan together. The id of the
+               standalone Audit's Original report section is never reused here. *@
+            @if (Model.DrawsOriginalReport)
+            {
+                var original = Model.OriginalReport;
+                <div class="aside-subsection" data-original-report>
+                    <h3 class="aside-subhead">@Frame.OriginalReport</h3>
+                    <dl class="figures">
+                        <div class="figure figure--big"><dt>@Frame.RepairCostIncVat</dt><dd class="mono @(original is null ? "absent" : null)" data-original-repair-cost>@(original is { } o1 ? FormatMoney(o1.RepairCostIncVat) : "—")</dd></div>
+                        @if (original is { SalvageValue: { } salvage })
+                        {
+                            <div class="figure"><dt>@CaseWorkspaceLabels.Settlement.SalvageValue</dt><dd class="mono" data-original-salvage-value>@FormatMoney(salvage)</dd></div>
+                        }
+                        <div class="figure"><dt>@Frame.EngineersValue</dt><dd class="mono @(original is null ? "absent" : null)" data-original-engineers-value>@(original is { } o2 ? FormatMoney(o2.EngineerValue) + (o2.Guide is { } guide ? $" ({guide})" : string.Empty) : "—")</dd></div>
+                        @if (original is { Settlement: { } settlement })
+                        {
+                            <div class="figure"><dt>@CaseWorkspaceLabels.Settlement.RecommendedSettlement</dt><dd class="mono" data-original-settlement>@FormatMoney(settlement)</dd></div>
+                        }
+                    </dl>
+                </div>
+            }
         </div>
     </section>
-    @* Original report (v48 items I–M; operator, 4 November 2026): on the
-       created Audit's view, the primary report as
-       generated: its printed repair cost, its salvage value when it was a
-       Total loss, and the Engineer's Value it printed with the guide its
-       basis card came from (none for a typed value), then a Total loss
-       report's printed settlement, pre-accident value less salvage.
-       Every figure is the
-       absent glyph until the primary report exists. The id of the
-       standalone Audit's Original report section is never reused here. *@
-    @if (Model.DrawsOriginalReport)
-    {
-        var original = Model.OriginalReport;
-        <section class="panel context-card" data-original-report>
-            <div class="panel-head"><h2>@Frame.OriginalReport</h2></div>
-            <div class="panel-body">
-                <dl class="figures">
-                    <div class="figure figure--big"><dt>@Frame.RepairCostIncVat</dt><dd class="mono @(original is null ? "absent" : null)" data-original-repair-cost>@(original is { } o1 ? FormatMoney(o1.RepairCostIncVat) : "—")</dd></div>
-                    @if (original is { SalvageValue: { } salvage })
-                    {
-                        <div class="figure"><dt>@CaseWorkspaceLabels.Settlement.SalvageValue</dt><dd class="mono" data-original-salvage-value>@FormatMoney(salvage)</dd></div>
-                    }
-                    <div class="figure"><dt>@Frame.EngineersValue</dt><dd class="mono @(original is null ? "absent" : null)" data-original-engineers-value>@(original is { } o2 ? FormatMoney(o2.EngineerValue) + (o2.Guide is { } guide ? $" ({guide})" : string.Empty) : "—")</dd></div>
-                    @if (original is { Settlement: { } settlement })
-                    {
-                        <div class="figure"><dt>@CaseWorkspaceLabels.Settlement.RecommendedSettlement</dt><dd class="mono" data-original-settlement>@FormatMoney(settlement)</dd></div>
-                    }
-                </dl>
-            </div>
-        </section>
-    }
     @* The card is drawn only when it holds something: a step, an AI
        draft, the cancellation notice, the stale notice or an open task.
        With nothing left to do it is absent (operator, 19 October 2026). *@
@@ -395,7 +404,7 @@
                     }
                     else if (nextRow.OpensAssignEngineer)
                     {
-                        <div class="next-step" data-next-step>
+                        <div class="next-step next-step--ready" data-next-step>
                             @if (Model.TakeEngineerId is { } takeEngineerId)
                             {
                                 @* An Unassigned Case: Take beside Assign Engineer assigns
@@ -431,7 +440,7 @@
                     }
                     else if (nextRow.SectionKey == "queries" && nextRow.Label == Frame.AnswerQuery)
                     {
-                        <div class="next-step" data-next-step data-next-answer-query>
+                        <div class="next-step next-step--ready" data-next-step data-next-answer-query>
                             <strong data-next-label>@nextRow.Label</strong>
                             @if (Model.OldestOpenQuery is { Source: Pegasus.Core.Workflow.CaseQuerySource.Mail, RetainedMessageId: { } queryMessageId } && Model.StaffMailAvailable)
                             {
@@ -452,7 +461,7 @@
                         @* Before the primary report is sent, Send report sits
                            beside Create audit for a Case that needs no Audit, as
                            Take sits beside Assign Engineer (operator, 5 November 2026). *@
-                        <div class="next-step" data-next-step>
+                        <div class="next-step next-step--ready" data-next-step>
                             <div class="next-row" data-next-audit-or-send>
                                 @{ CreateAuditControl(); }
                                 @if (Model.CanSendReport)
@@ -477,7 +486,7 @@
                            does not replace it. The automatic hold for the repairer's
                            invoice also offers Upload, the Upload page Files' Add evidence
                            opens, where the Repair invoice that releases it is filed. *@
-                        <div class="next-step" data-next-step data-next-held>
+                        <div class="next-step next-step--item" data-next-step data-next-held>
                             <strong data-next-label>@Model.StateChipText</strong>
                             @if (workflow.HoldReason is { } holdReason)
                             {
@@ -503,7 +512,7 @@
                     }
                     else
                     {
-                        <div class="next-step" data-next-step>
+                        <div class="next-step next-step--ready" data-next-step>
                             <strong data-next-label>@nextRow.Label</strong>
                             @if (nextRow.SectionKey == "report" && Model.CanSendReport)
                             {
@@ -539,7 +548,10 @@
                                 <li class="blocker" data-open-task="@task.Id">
                                     <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId"
                                        asp-route-section="@Model.Section" asp-route-view="@Model.ViewRoute" asp-route-dialog="tasks"
-                                       data-dialog-open="case-tasks-dialog"><strong>@task.Description</strong></a>
+                                       data-dialog-open="case-tasks-dialog">
+                                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-square-check")" /></svg>
+                                        <strong>@task.Description</strong>
+                                    </a>
                                 </li>
                             }
                         </ul>

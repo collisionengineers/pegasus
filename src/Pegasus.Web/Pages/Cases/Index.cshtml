@@ -141,7 +141,19 @@ else
                             }
                         </select>
                     }
-                    <label class="choice"><input id="queue-urgent" type="checkbox" name="urgent" value="true" data-auto-submit-native checked="@(Model.UrgentOnly ? "checked" : null)" /> Urgent</label>
+                    @* Enter in Find submits the current filter values; the toggle is used only when activated. *@
+                    <button type="submit" hidden></button>
+                    <button type="submit" id="queue-urgent" formaction="/Cases#queue-urgent"
+                            name="urgent" value="@(Model.UrgentOnly ? "false" : "true")"
+                            class="cases-urgent-toggle @(Model.UrgentOnly ? "is-on" : null)"
+                            aria-pressed="@(Model.UrgentOnly ? "true" : "false")">
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-zap")" /></svg>
+                        <span>Urgent</span>
+                    </button>
+                    @if (Model.UrgentOnly)
+                    {
+                        <input type="hidden" name="urgent" value="true" />
+                    }
                     <noscript><button type="submit" class="btn">Apply</button></noscript>
                     <a class="btn" data-auto-submit-results="cases-clear"
                        href="@Model.Href(page: 1, keepFilters: false)"
@@ -211,11 +223,13 @@ else
                                     {
                                         case IndexModel.CellKind.Link:
                                             <td class="cases-ref">
-                                                <a class="table-row-link" href="@row.DetailHref">@cell.Text</a>
-                                                @if (row.IsUrgent)
-                                                {
-                                                    <span class="status status--amber">Urgent</span>
-                                                }
+                                                <span class="cases-ref-top">
+                                                    <a class="table-row-link" href="@row.DetailHref">@cell.Text</a>
+                                                    @if (row.IsUrgent)
+                                                    {
+                                                        <span class="status status--urgent status--plain"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-zap")" /></svg> Urgent</span>
+                                                    }
+                                                </span>
                                                 @if (cell.Note is not null)
                                                 {
                                                     <span class="cases-editing">@cell.Note</span>
@@ -239,10 +253,31 @@ else
                                             break;
                                         case IndexModel.CellKind.LastUpdate:
                                             <td class="cases-update">
-                                                <span class="cases-update-content" title="@cell.Note">
-                                                    <span class="cases-update-text">@cell.Text</span>
-                                                    <span class="cases-update-time">@cell.Detail</span>
-                                                </span>
+                                                @if (cell.ReportTag is { } reportTag)
+                                                {
+                                                    <span class="cases-update-stack">
+                                                        <span class="status status--@reportTag.Tone status--plain cases-scheduled-tag" title="@OperatorLabels.OfficeTime(reportTag.DueUtc)">
+                                                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href(reportTag.Icon)" /></svg> @reportTag.Text
+                                                        </span>
+                                                        <span class="cases-update-content" title="@cell.Note">
+                                                            <span class="cases-update-text">@cell.Text</span>
+                                                            @if (cell.Detail is not null)
+                                                            {
+                                                                <span class="cases-update-time">@cell.Detail</span>
+                                                            }
+                                                        </span>
+                                                    </span>
+                                                }
+                                                else
+                                                {
+                                                    <span class="cases-update-content" title="@cell.Note">
+                                                        <span class="cases-update-text">@cell.Text</span>
+                                                        @if (cell.Detail is not null)
+                                                        {
+                                                            <span class="cases-update-time">@cell.Detail</span>
+                                                        }
+                                                    </span>
+                                                }
                                             </td>
                                             break;
                                         case IndexModel.CellKind.Quiet:
@@ -287,7 +322,14 @@ else
                                             <dl class="cases-facts">
                                                 @foreach (var fact in detail.Facts)
                                                 {
-                                                    <div><dt>@fact.Label</dt><dd class="@(fact.Label is "Case/PO" or "Registration" or "Reference" or "Image reference" ? "mono" : null)">@fact.Value</dd></div>
+                                                    if (fact.Label == "Scheduled report")
+                                                    {
+                                                        <div><dt>@fact.Label</dt><dd><a href="/Cases/@row.Id?section=files#case-files-correspondence">@fact.Value</a></dd></div>
+                                                    }
+                                                    else
+                                                    {
+                                                        <div><dt>@fact.Label</dt><dd class="@(fact.Label is "Case/PO" or "Registration" or "Reference" or "Image reference" ? "mono" : null)">@fact.Value</dd></div>
+                                                    }
                                                 }
                                                 @if (detail.StateChip is { } stateChip)
                                                 {

@@ -11,6 +11,7 @@ using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Custody;
 using Pegasus.Infrastructure.Persistence;
@@ -814,6 +815,336 @@ public sealed partial class DocumentCustodyDurabilityTests
         var vin = await verification.CaseWorkflowEvents
             .SingleAsync(item => item.CaseId == caseId && item.EventType == "glass_vin_filled");
         Assert.Equal("The estimate's VIN filled the Case's empty VIN.", vin.Reason);
+    }
+
+    /// <summary>
+    /// Our own estimate never replaces the mileage the Case has (operator,
+    /// 17 December 2026): its figure is kept as our own estimate's, held, and
+    /// the Case keeps its mileage, its source and a current report.
+    /// </summary>
+    [Fact]
+    public async Task OurOwnEstimateKeepsTheCasesMileageAndItsReportCurrent()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, "audit");
+        await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: 41200);
+        var generationId = await SeedCurrentGenerationAsync(database, caseId);
+        var occurrenceId = await SeedCurrentDocumentAsync(
+            database, caseId, 0, "ce-estimate.pdf",
+            role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
+        var candidate = await EstimateCandidateAsync(database, occurrenceId);
+
+        await RecordReadingAsync(database, candidate,
+            new FiledEstimateReading(DocumentSemanticRole.CeEstimate, null, 36194, "miles"));
+
+        await using var verification = await database.CreateContextAsync();
+        Assert.Equal(DocumentSemanticRole.CeEstimate, (await OccurrenceAsync(database, occurrenceId)).SemanticRole);
+        var mileage = await verification.CaseDataFields
+            .SingleAsync(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileage);
+        Assert.Equal("41200", mileage.Value);
+        Assert.Equal("instruction-fixture", mileage.SourceIdentity);
+        Assert.Equal("qdos_instruction", mileage.PolicyKey);
+        var own = await verification.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+            && item.SourceIdentity == candidate.VersionId.ToString("D"));
+        Assert.Equal(nameof(MileageCandidateSource.OwnEstimate), own.SourceKind);
+        Assert.Equal(CaseVehicleMileageSourcePolicy.OwnEstimatePolicyKey, own.PolicyKey);
+        var decision = await verification.WorkMileageDecisions.Where(item => item.CandidateId == own.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal("Held", decision.Decision);
+        Assert.Equal(nameof(MileageDecisionReason.LowerRank), decision.DecisionReason);
+        Assert.Equal("Confirmed", await verification.Set<CaseReportGenerationEntity>()
+            .Where(item => item.Id == generationId).Select(item => item.State).SingleAsync());
+    }
+
+    /// <summary>
+    /// On a Case with no mileage our own estimate's figure fills it, and the
+    /// report prints the online data sentence.
+    /// </summary>
+    [Fact]
+    public async Task OurOwnEstimateFillsAnEmptyMileageWithTheOnlineDataSentence()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, "audit");
+        await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: null);
+        var occurrenceId = await SeedCurrentDocumentAsync(
+            database, caseId, 0, "ce-estimate.pdf",
+            role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
+        var candidate = await EstimateCandidateAsync(database, occurrenceId);
+
+        await RecordReadingAsync(database, candidate,
+            new FiledEstimateReading(DocumentSemanticRole.CeEstimate, null, 36194, "miles"));
+
+        await using var verification = await database.CreateContextAsync();
+        var fields = await verification.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        var mileage = Assert.Single(fields, item => item.FieldName == CaseDataFieldNames.VehicleMileage);
+        Assert.Equal("36194", mileage.Value);
+        Assert.Equal(candidate.VersionId.ToString("D"), mileage.SourceIdentity);
+        Assert.Equal(CaseVehicleMileageSourcePolicy.OwnEstimatePolicyKey, mileage.PolicyKey);
+        Assert.Equal(
+            CaseVehicleMileageSourcePolicy.OnlineData,
+            EfVehicleLookupWorkStore.ReportVehicleDependencies(fields).MileageSource);
+    }
+
+    /// <summary>
+    /// A file read as an outside estimate replaces the lookup's figure as
+    /// before. Typed later as one of our own estimates, its figure becomes our
+    /// own estimate's: the lookup's figure comes back with its source, and the
+    /// report the change puts out of date is marked so.
+    /// </summary>
+    [Fact]
+    public async Task AnEstimateTypedOursLaterGivesTheCaseItsEarlierMileageBack()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var database = await LocalDbTestDatabase.CreateAsync(localArtifactRootFactory: _ => root);
+            var caseId = await SeedCaseAsync(database, "audit");
+            var observationKey = await SeedLookupMileageAsync(database, caseId);
+            var occurrenceId = await SeedCurrentDocumentAsync(
+                database, caseId, 0, "estimate.pdf",
+                role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
+            var candidate = await EstimateCandidateAsync(database, occurrenceId);
+            await RecordReadingAsync(database, candidate,
+                new FiledEstimateReading(DocumentSemanticRole.ExternalEstimate, null, 36194, "miles"));
+            await using (var read = await database.CreateContextAsync())
+            {
+                Assert.Equal("36194", await read.CaseDataFields
+                    .Where(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileage)
+                    .Select(item => item.Value).SingleAsync());
+            }
+            var generationId = await SeedCurrentGenerationAsync(database, caseId);
+
+            await using var scope = database.CreateAsyncScope();
+            var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+            var lease = await ClaimLeaseAsync(database, scope.ServiceProvider, caseId, actor);
+            await scope.ServiceProvider.GetRequiredService<ISetDocumentType>().ExecuteAsync(
+                new SetDocumentTypeCommand(
+                    caseId, occurrenceId, candidate.VersionId, DocumentSemanticRole.CeEstimate, actor,
+                    "This is our own estimate.", $"document-type:{Guid.NewGuid():N}", lease.Version, lease.Token),
+                CancellationToken.None);
+
+            await using var verification = await database.CreateContextAsync();
+            var fields = await verification.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            var mileage = Assert.Single(fields, item => item.FieldName == CaseDataFieldNames.VehicleMileage);
+            Assert.Equal("30000", mileage.Value);
+            Assert.Equal(CaseDataCodes.VehicleLookup, mileage.SourceKind);
+            Assert.Equal(observationKey, mileage.SourceIdentity);
+            Assert.Equal(
+                CaseVehicleMileageSourcePolicy.OnlineData,
+                EfVehicleLookupWorkStore.ReportVehicleDependencies(fields).MileageSource);
+            var own = await verification.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+                && item.SourceIdentity == candidate.VersionId.ToString("D"));
+            Assert.Equal(nameof(MileageCandidateSource.OwnEstimate), own.SourceKind);
+            Assert.Equal(WorkMileagePolicy.GetRank(MileageCandidateSource.OwnEstimate), own.Rank);
+            Assert.Equal(nameof(CaseReportGenerationState.Stale), await verification.Set<CaseReportGenerationEntity>()
+                .Where(item => item.Id == generationId).Select(item => item.State).SingleAsync());
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Our own estimate A fills the empty mileage; estimate B, read as an
+    /// outside firm's, replaces it; B typed later as ours gives the Case A's
+    /// figure and source back, the figure that stood before B. Both files
+    /// were filed in one batch, at the same time.
+    /// </summary>
+    [Fact]
+    public async Task AnEstimateTypedOursLaterGivesBackOurEarlierEstimatesFigure()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var database = await LocalDbTestDatabase.CreateAsync(localArtifactRootFactory: _ => root);
+            var caseId = await SeedCaseAsync(database, "audit");
+            await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: null);
+            var ours = await SeedCurrentDocumentAsync(
+                database, caseId, 0, "ce-estimate.pdf",
+                role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
+            var later = await SeedCurrentDocumentAsync(
+                database, caseId, 1, "estimate.pdf",
+                role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
+            var filedAt = DateTimeOffset.UtcNow.AddHours(-1);
+            await using (var seed = await database.CreateContextAsync())
+            {
+                foreach (var occurrence in await seed.Set<DocumentOccurrenceEntity>()
+                             .Where(item => item.Id == ours || item.Id == later).ToListAsync())
+                {
+                    (await seed.Set<DocumentVersionEntity>().SingleAsync(item => item.Id == occurrence.VersionId))
+                        .CreatedAtUtc = filedAt;
+                }
+                await seed.SaveChangesAsync();
+            }
+            var oursCandidate = await EstimateCandidateAsync(database, ours);
+            var laterCandidate = await EstimateCandidateAsync(database, later);
+            await RecordReadingAsync(database, oursCandidate,
+                new FiledEstimateReading(DocumentSemanticRole.CeEstimate, null, 24000, "miles"));
+            await RecordReadingAsync(database, laterCandidate,
+                new FiledEstimateReading(DocumentSemanticRole.ExternalEstimate, null, 36194, "miles"));
+            await using (var read = await database.CreateContextAsync())
+            {
+                Assert.Equal("36194", await read.CaseDataFields
+                    .Where(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileage)
+                    .Select(item => item.Value).SingleAsync());
+            }
+
+            await using var scope = database.CreateAsyncScope();
+            var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+            var lease = await ClaimLeaseAsync(database, scope.ServiceProvider, caseId, actor);
+            await scope.ServiceProvider.GetRequiredService<ISetDocumentType>().ExecuteAsync(
+                new SetDocumentTypeCommand(
+                    caseId, later, laterCandidate.VersionId, DocumentSemanticRole.CeEstimate, actor,
+                    "This is our own estimate too.", $"document-type:{Guid.NewGuid():N}", lease.Version, lease.Token),
+                CancellationToken.None);
+
+            await using var verification = await database.CreateContextAsync();
+            var fields = await verification.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            var mileage = Assert.Single(fields, item => item.FieldName == CaseDataFieldNames.VehicleMileage);
+            Assert.Equal("24000", mileage.Value);
+            Assert.Equal(oursCandidate.VersionId.ToString("D"), mileage.SourceIdentity);
+            Assert.Equal("ce-estimate.pdf", mileage.SourceLabel);
+            Assert.Equal(CaseVehicleMileageSourcePolicy.OwnEstimatePolicyKey, mileage.PolicyKey);
+            Assert.Equal(
+                CaseVehicleMileageSourcePolicy.OnlineData,
+                EfVehicleLookupWorkStore.ReportVehicleDependencies(fields).MileageSource);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Our own estimate, typed later as an outside firm's estimate, is one:
+    /// its figure moves to the documents rung and replaces the lookup's, as
+    /// an outside estimate's does, and the report it puts out of date is
+    /// marked so (the lead's reading of the operator's answer). A type that
+    /// is not an estimate on the way leaves the figure where it is and does
+    /// not change the outcome.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OurOwnEstimateTypedAnOutsideEstimateLaterTakesTheDocumentsRung(bool throughOther)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var database = await LocalDbTestDatabase.CreateAsync(localArtifactRootFactory: _ => root);
+            var caseId = await SeedCaseAsync(database, "audit");
+            await SeedLookupMileageAsync(database, caseId);
+            var occurrenceId = await SeedCurrentDocumentAsync(
+                database, caseId, 0, "estimate.pdf",
+                role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
+            var candidate = await EstimateCandidateAsync(database, occurrenceId);
+            await RecordReadingAsync(database, candidate,
+                new FiledEstimateReading(DocumentSemanticRole.CeEstimate, null, 36194, "miles"));
+            await using (var read = await database.CreateContextAsync())
+            {
+                Assert.Equal("30000", await read.CaseDataFields
+                    .Where(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileage)
+                    .Select(item => item.Value).SingleAsync());
+            }
+            var generationId = await SeedCurrentGenerationAsync(database, caseId);
+
+            await using var scope = database.CreateAsyncScope();
+            var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+            var setType = scope.ServiceProvider.GetRequiredService<ISetDocumentType>();
+            if (throughOther)
+            {
+                var otherLease = await ClaimLeaseAsync(database, scope.ServiceProvider, caseId, actor);
+                await setType.ExecuteAsync(
+                    new SetDocumentTypeCommand(
+                        caseId, occurrenceId, candidate.VersionId, DocumentSemanticRole.Other, actor,
+                        "Not sure whose estimate this is.", $"document-type:{Guid.NewGuid():N}",
+                        otherLease.Version, otherLease.Token),
+                    CancellationToken.None);
+                await using var between = await database.CreateContextAsync();
+                Assert.Equal("30000", await between.CaseDataFields
+                    .Where(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileage)
+                    .Select(item => item.Value).SingleAsync());
+                Assert.Equal(nameof(MileageCandidateSource.OwnEstimate), await between.WorkMileageCandidates
+                    .Where(item => item.WorkId == caseId && item.SourceIdentity == candidate.VersionId.ToString("D"))
+                    .Select(item => item.SourceKind).SingleAsync());
+            }
+            var lease = await ClaimLeaseAsync(database, scope.ServiceProvider, caseId, actor);
+            await setType.ExecuteAsync(
+                new SetDocumentTypeCommand(
+                    caseId, occurrenceId, candidate.VersionId, DocumentSemanticRole.ExternalEstimate, actor,
+                    "This is the repairer's estimate.", $"document-type:{Guid.NewGuid():N}", lease.Version, lease.Token),
+                CancellationToken.None);
+
+            await using var verification = await database.CreateContextAsync();
+            var fields = await verification.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            var mileage = Assert.Single(fields, item => item.FieldName == CaseDataFieldNames.VehicleMileage);
+            Assert.Equal("36194", mileage.Value);
+            Assert.Equal(candidate.VersionId.ToString("D"), mileage.SourceIdentity);
+            Assert.Equal(FiledEstimateReading.MileagePolicyKey, mileage.PolicyKey);
+            Assert.Equal(
+                CaseVehicleMileageSourcePolicy.Principal,
+                EfVehicleLookupWorkStore.ReportVehicleDependencies(fields).MileageSource);
+            var document = await verification.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+                && item.SourceIdentity == candidate.VersionId.ToString("D"));
+            Assert.Equal(nameof(MileageCandidateSource.Document), document.SourceKind);
+            Assert.Equal(WorkMileagePolicy.GetRank(MileageCandidateSource.Document), document.Rank);
+            Assert.Equal(nameof(CaseReportGenerationState.Stale), await verification.Set<CaseReportGenerationEntity>()
+                .Where(item => item.Id == generationId).Select(item => item.State).SingleAsync());
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The Case's instruction complete with the lookup's MOT estimate of
+    /// 30,000 miles standing as its mileage; returns the observation key the
+    /// figure names.
+    /// </summary>
+    private static async Task<string> SeedLookupMileageAsync(LocalDbTestDatabase database, Guid caseId)
+    {
+        await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: 30000);
+        var observationKey = Guid.NewGuid().ToString("D");
+        var lookupAt = DateTimeOffset.UtcNow.AddDays(-2);
+        await using (var seed = await database.CreateContextAsync())
+        {
+            foreach (var field in await seed.CaseDataFields.Where(item => item.WorkId == caseId
+                         && (item.FieldName == CaseDataFieldNames.VehicleMileage
+                             || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync())
+            {
+                field.SourceKind = CaseDataCodes.VehicleLookup;
+                field.SourceIdentity = observationKey;
+                field.SourceLabel = "DVSA";
+                field.PolicyKey = "mot-estimate-fixture";
+            }
+            var lookupCandidate = new WorkMileageCandidateEntity
+            {
+                Id = Guid.NewGuid(), WorkId = caseId, SourceKind = nameof(MileageCandidateSource.MotEstimate),
+                Rank = WorkMileagePolicy.GetRank(MileageCandidateSource.MotEstimate), SourceIdentity = observationKey,
+                DataSourceKind = CaseDataCodes.VehicleLookup, DataSourceLabel = "DVSA", Occurrence = "mot-estimate-fixture",
+                Value = 30000, Unit = "Miles", ObservedAtUtc = lookupAt, Qualifier = "Reading", Registration = "AB12CDE",
+                PolicyKey = "mot-estimate-fixture", PolicyVersion = 1
+            };
+            seed.WorkMileageCandidates.Add(lookupCandidate);
+            seed.WorkMileageDecisions.Add(new()
+            {
+                Id = Guid.NewGuid(), CandidateId = lookupCandidate.Id, Sequence = 1,
+                CheckOutcome = "NotCheckedYet", Decision = "Standing", DecidedAtUtc = lookupAt
+            });
+            await seed.SaveChangesAsync();
+        }
+        return observationKey;
     }
 
     [Fact]

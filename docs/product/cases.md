@@ -398,6 +398,13 @@ current office year. Hovering shows the full office date and time. The column
 appears on every Case queue, is not sortable, and is absent from Triage and
 Unassigned Images.
 
+On **With Engineer**, an open scheduled report is shown above the Last Update
+line. A booking waiting to send shows **Scheduled** and its UK local time;
+dispatch shows **Sending**; a booking needing attention shows **Send · Review
+required** or **Send outcome unknown**. The Last Update line remains beneath
+the tag. Expanding the row adds a **Scheduled report** fact linked to Files →
+Correspondence.
+
 ## Urgent Cases
 
 Any signed-in member of staff can mark a Case urgent or clear the mark, as
@@ -406,6 +413,11 @@ The mark stays until staff clear it or the current work's report is sent,
 whichever comes first. Past-work evidence and a garage initial-send acceptance
 do not clear it. A later re-opening does not bring it back; staff can mark a
 Report sent Case urgent again.
+
+Case queues have an **Urgent** toggle beside the filters. Selecting it shows
+urgent Cases and turns the toggle brand red; selecting it again clears the
+filter. Find, Principal, Engineer and sort changes keep the active Urgent
+filter.
 
 ## Report sent
 
@@ -435,18 +447,22 @@ Report sent Case urgent again.
   work: an editor keeps their session. A report-sent mark creates the same
   Principal-rule tasks in the marker's name. Returning to Engineer preserves
   them.
-- **Return to Engineer** (reason) moves Report sent to With Engineer. With no
-  Engineer it returns Unassigned; an Engineer's account must exist and be
-  enabled. It is not needed to receive or answer a query.
+- **Return to Engineer** (reason) moves Report sent to With Engineer and
+  removes the current work's Sent link in the same step. The earlier e-mail
+  stays in correspondence and History. If it carried both reports, the
+  first report keeps its link. The Overview's Report sent line clears and
+  automatic mileage readings can apply again, just as on Unlink. The next
+  send can link and move the Case to Report sent. A report-sent mark stays
+  until staff remove it. With no Engineer the Case returns Unassigned. An
+  Engineer's account must exist and be enabled. Receiving or answering a
+  query does not require a return.
 - **Return to Review** (reason) runs from With Engineer or Report sent; it
   is refused unless the instruction and images are complete, as the
   switches require.
-- **Unlink report evidence** (reason) runs only on a With Engineer Case,
-  and the Case page offers it only there: it removes the Sent link and
-  moves no state. **Remove report sent mark** (reason) also requires With
-  Engineer, after **Return to Engineer**; it retires that work's mark and
-  keeps its History and tasks. A Report sent Case goes back by Return to
-  Engineer first.
+- **Unlink report evidence** (reason) removes a wrong Sent link on a With
+  Engineer Case and leaves the state unchanged. **Remove report sent mark**
+  (reason) also requires With Engineer, after **Return to Engineer**. It
+  retires that work's mark and keeps its History and tasks.
 - If an e-mail is first retained while a mark is active, it stays unlinked.
   After staff return and remove the mark, the exact message can be linked as
   its replacement only when its original discovery time fell inside that

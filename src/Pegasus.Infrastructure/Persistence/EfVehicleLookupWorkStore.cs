@@ -619,7 +619,8 @@ internal sealed class EfVehicleLookupWorkStore(
             Current(CaseDataFieldNames.VehicleMileageUnit),
             CaseVehicleMileageSourcePolicy.Resolve(
                 mileage is null ? null : EfCaseDataStore.ParseSourceKind(mileage.SourceKind),
-                mileage is not null));
+                mileage is not null,
+                mileage?.PolicyKey));
     }
 
     internal static VehicleLookupObservation MapObservation(VehicleLookupObservationEntity entity)
