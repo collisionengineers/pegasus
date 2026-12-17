@@ -767,13 +767,12 @@ public sealed class AutomationAssessmentIngressTests
               AND ConfirmedByActor = N'pegasus-automation'
             """));
 
-        // Like a staff Case save, it neither demotes the Case nor reopens
-        // completeness: readiness is evaluated from what the save wrote.
+        // Editing the claimant alone cannot supply the missing mileage.
         Assert.Equal(
             stateBefore,
             await (await factory.DatabaseAsync).ScalarAsync<string>(
                 $"SELECT State FROM CaseWorkflows WHERE CaseId = '{caseId:D}'"));
-        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT CAST(InstructionComplete AS INT) FROM Cases WHERE Id = '{caseId:D}'"));
 
         // Logging parity: the business save is recorded exactly like a staff save, and the

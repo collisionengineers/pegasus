@@ -391,40 +391,23 @@ public static partial class OperatorLabels
                 ?? throw new InvalidOperationException("A Case destination has no lifecycle state."));
     }
 
-    /// <summary>
-    /// A Not ready case's outstanding requirement as the operator reads it:
-    /// the requirement and the action that resolves it. Both come from the
-    /// case's recorded completeness facts, never from a sentence written here.
-    /// </summary>
     public sealed record CaseRequirement(string Requirement, string Resolve);
 
-    /// <summary>A missing completeness requirement as the Next action names it.</summary>
-    public static string RequirementIncomplete(string requirement) => $"{requirement} incomplete";
+    public static string RequirementMissing(string requirement) => $"{requirement} missing";
 
-    public static IReadOnlyList<CaseRequirement> CaseRequirements(bool instructionsMissing, bool imagesMissing)
-    {
-        var items = new List<CaseRequirement>(2);
-        if (instructionsMissing)
-        {
-            items.Add(new("Instructions", "Receive the instruction"));
-        }
-        if (imagesMissing)
-        {
-            items.Add(new("Images", "Receive the vehicle images"));
-        }
-        return items;
-    }
+    public static string RequirementSection(string requirement) =>
+        requirement == CaseWorkflowConfiguration.ExternalEstimateRequirement ? "files"
+            : InstructionDraftFields.CaseDataFieldName(requirement) is { } field
+                ? CaseWorkspaceLabels.Editors.SectionOf(field) ?? "overview"
+                : "overview";
 
-    /// <summary>
-    /// Maps the current workflow-policy evaluation to the two operator actions.
-    /// Raw completeness facts are evidence; the evaluation decides which facts
-    /// are actually required under the persisted configuration.
-    /// </summary>
-    public static IReadOnlyList<CaseRequirement> CaseRequirements(
-        IReadOnlyList<string> missingRequirements) =>
-        CaseRequirements(
-            missingRequirements.Contains("Instructions", StringComparer.Ordinal),
-            missingRequirements.Contains("Images", StringComparer.Ordinal));
+    /// <summary>The same outstanding items on the Cases list and Search.</summary>
+    public static IReadOnlyList<CaseRequirement> CaseRequirements(IReadOnlyList<string> missingRequirements) =>
+        missingRequirements.Select(requirement => new CaseRequirement(
+            RequirementMissing(requirement),
+            requirement == "Images" ? "Receive the vehicle images"
+                : CaseWorkspace.Sections.First(section => section.Key == RequirementSection(requirement)).Label))
+            .ToArray();
 
     public static string ProblemReportStatus(Pegasus.Core.Support.ProblemReportStatus status) => status switch
     {

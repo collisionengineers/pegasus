@@ -133,10 +133,13 @@ public sealed class QdosAllocationRecoveryTests
             Assert.Equal(original.Principal, allocated.Principal.Code);
             Assert.Equal("inspection", allocated.Type);
             var hasImages = original.Images > 0;
-            Assert.Equal(hasImages ? "review" : "not_ready", allocated.InitialState);
+            var accepted = await EfCaseDataStore.SnapshotQuery(context, tracking: false)
+                .SingleAsync(item => item.WorkId == caseId);
+            var complete = CaseInstructionCompleteness.Missing(accepted).Count == 0;
+            Assert.Equal(complete, allocated.InstructionComplete);
+            Assert.Equal(hasImages && complete ? "review" : "not_ready", allocated.InitialState);
             var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
-            Assert.Equal(hasImages ? "Review" : "NotReady", workflow.State);
-            Assert.True(allocated.InstructionComplete);
+            Assert.Equal(hasImages && complete ? "Review" : "NotReady", workflow.State);
             Assert.Equal(hasImages, allocated.ImagesComplete);
             if (delivery == 0)
             {
@@ -3367,8 +3370,17 @@ internal static class AllocationTestData
         CaseMatchEvaluationResult? caseMatchDecision = null,
         string claimantName = "Allocation Claimant",
         string claimNumber = "ALLOC-1",
-        DateOnly? defaultedInspectionDate = null)
+        DateOnly? defaultedInspectionDate = null,
+        bool includeVehicleAndIncident = false)
     {
+        InstructionReviewField[] details = includeVehicleAndIncident
+            ?
+            [
+                new("Vehicle make", "Renault", [new("Renault", IntakeEvidenceSource.DocumentContent, "instruction")], false, false),
+                new("Vehicle model", "Captur", [new("Captur", IntakeEvidenceSource.DocumentContent, "instruction")], false, false),
+                new("Date of incident", "2026-02-01", [new("2026-02-01", IntakeEvidenceSource.DocumentContent, "instruction")], false, false)
+            ]
+            : [];
         InstructionReviewField[] defaulted = defaultedInspectionDate is { } day
             ?
             [
@@ -3418,9 +3430,12 @@ internal static class AllocationTestData
                         [new("AB12CDE", IntakeEvidenceSource.DocumentContent, "retained instruction")],
                         false,
                         false),
+                    .. details,
                     .. defaulted
                 ],
-                new(principalCode, claimantName, claimNumber, "AB12CDE", null, null, null, null, null, null, defaultedInspectionDate),
+                new(principalCode, claimantName, claimNumber, "AB12CDE",
+                    includeVehicleAndIncident ? "Renault" : null, includeVehicleAndIncident ? "Captur" : null,
+                    null, null, includeVehicleAndIncident ? new DateOnly(2026, 2, 1) : null, null, defaultedInspectionDate),
                 [],
                 null,
                 null,

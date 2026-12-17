@@ -812,10 +812,6 @@ internal sealed class IntakeMcpTools(
         var principalIsImageBased = await principalInspectionModes.GetForPrincipalAsync(principal, cancellationToken)
             == CaseInspectionMode.ImageBasedAssessment;
         var resolution = await caseCreation.AddressResolutionAsync(receipt, cancellationToken);
-        // An unsettled address does not refuse the Case: it starts Not
-        // ready, with Inspection address among its missing instruction items.
-        var addressSettled = InspectionAddressResolutionPolicy.SatisfiesCaseCreation(resolution.State, principalIsImageBased);
-
         var draft = current with
         {
             SuggestedPrincipalCode = current.SuggestedPrincipalCode ?? principal,
@@ -863,7 +859,7 @@ internal sealed class IntakeMcpTools(
                 type,
                 principal,
                 new CaseCompleteness(
-                    InstructionComplete: addressSettled,
+                    InstructionComplete: InstructionDraftCompleteness.IsComplete(draft),
                     ImagesComplete: IntakeCaseCreation.ImagesComplete(receipt)),
                 auditEvidenceId,
                 draft.InspectionDate),

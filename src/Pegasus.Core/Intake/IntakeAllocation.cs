@@ -251,26 +251,6 @@ public sealed class AllocateIntake(
     private const string SystemActor = "system-worker:intake-processing";
     private const string StaffCreationReason = "Case created from reviewed received item.";
 
-    /// <summary>
-    /// What the automatic route actually knows when it allocates. The
-    /// instruction half is an observation: this runs only for a receipt whose
-    /// decision is already <see cref="IntakeDecision.CaseCreated"/>, a
-    /// definitive authorised instruction. Staff have confirmed neither half,
-    /// and the policy waives that for an automatically definitive intake
-    /// rather than pretending otherwise.
-    ///
-    /// The images half is now observed too, from the receipt's own retained
-    /// assets. It used to be a constant `true`, so every automatic case was
-    /// born claiming complete images whatever arrived — and since the Review
-    /// gate reduces to this one flag, an audit with an instruction, a report
-    /// and no photographs went straight to Review.
-    /// </summary>
-    private static CaseCompleteness AutomaticCompleteness(IntakeReceipt receipt) =>
-        new(InstructionComplete: true,
-            // The one owner of which assets are photographs, so Review and
-            // the case export agree by construction rather than by a second rule.
-            ImagesComplete: InstructionEvidenceImages.Select(receipt.AssetRecords).Count > 0);
-
     public async Task<IntakeAllocationResult?> AttemptAutomaticAsync(
         IntakeReceipt receipt,
         Guid evaluationId,
@@ -317,7 +297,9 @@ public sealed class AllocateIntake(
             receipt.Version,
             caseType,
             principalCode,
-            AutomaticCompleteness(receipt),
+            new CaseCompleteness(
+                receipt.InstructionDraft is { } draft && InstructionDraftCompleteness.IsComplete(draft),
+                InstructionEvidenceImages.Select(receipt.AssetRecords).Count > 0),
             StandaloneAuditEvidenceId: standaloneAuditEvidenceId,
             receipt.InstructionDraft?.InspectionDate);
         var result = await ExecuteAsync(

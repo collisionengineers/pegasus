@@ -10,46 +10,34 @@ public static class CaseCompletenessPolicy
     public static CaseCompletenessEvaluation Evaluate(
         CaseCompleteness completeness,
         CaseWorkflowConfiguration configuration,
-        CaseVehicleGate vehicleGate)
+        CaseVehicleGate vehicleGate,
+        IReadOnlyList<string>? missingInstructionItems = null)
     {
         CaseDataPolicy.ValidateCompleteness(completeness);
-        return EvaluateAcceptanceCommand(completeness, configuration, vehicleGate);
+        return EvaluateAcceptanceCommand(completeness, configuration, vehicleGate, missingInstructionItems);
     }
 
-    /// <summary>
-    /// What the vehicle gate lets into Review: a Case with no mileage stays
-    /// Not ready, and a new Case with none is created Not ready, on every
-    /// route; so does a Case with no
-    /// registration, even when its mileage is recorded, the one exception to
-    /// the automatic route's waiver. The
-    /// gate stands only on the way in: a Case already past Not ready has
-    /// passed it, so clearing either fact, or reading a Case that reached
-    /// Review before the gate, never sends it back (as it does for the
-    /// instruction).
-    /// </summary>
-    /// <remarks>
-    /// A Garage authorisation and invoice Audit also needs a confirmed
-    /// External estimate on its way into Review, a gate that likewise stands
-    /// only on the way in.
-    /// </remarks>
-    /// <param name="state">The Case's state, or null for a Case being created.</param>
-    /// <param name="garage">The Case's garage facts; <see cref="CaseGarageFacts.None"/> for any other Case.</param>
+    /// <summary>The vehicle and garage facts are required only on entry to Review.</summary>
     public static CaseVehicleGate VehicleGate(
         CaseLifecycleState? state,
         string? registration,
+        string? make,
+        string? model,
         long? mileage,
         CaseGarageFacts garage) =>
-        VehicleGate(state, !string.IsNullOrWhiteSpace(registration), mileage is not null, garage);
+        VehicleGate(state, !string.IsNullOrWhiteSpace(registration), !string.IsNullOrWhiteSpace(make),
+            !string.IsNullOrWhiteSpace(model), mileage is not null, garage);
 
-    /// <summary>The same gate, for a reader that holds whether each vehicle fact is recorded.</summary>
     public static CaseVehicleGate VehicleGate(
         CaseLifecycleState? state,
         bool registrationRecorded,
+        bool makeRecorded,
+        bool modelRecorded,
         bool mileageRecorded,
         CaseGarageFacts garage)
     {
         var passed = state is not (null or CaseLifecycleState.NotReady);
-        return new(passed || registrationRecorded, passed || mileageRecorded)
+        return new(passed || registrationRecorded, passed || makeRecorded, passed || modelRecorded, passed || mileageRecorded)
         {
             ExternalEstimateFiled = passed || !garage.Applies || garage.ExternalEstimateFiled
         };
@@ -58,7 +46,8 @@ public static class CaseCompletenessPolicy
     internal static CaseCompletenessEvaluation EvaluateAcceptanceCommand(
         CaseCompleteness completeness,
         CaseWorkflowConfiguration configuration,
-        CaseVehicleGate vehicleGate)
+        CaseVehicleGate vehicleGate,
+        IReadOnlyList<string>? missingInstructionItems = null)
     {
         ArgumentNullException.ThrowIfNull(completeness);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -69,10 +58,12 @@ public static class CaseCompletenessPolicy
                 "The current case-workflow policy identity is invalid.");
         }
 
-        var missingRequirements = configuration.MissingRequirements(completeness, vehicleGate);
+        var missingRequirements = configuration.MissingRequirements(completeness, vehicleGate, missingInstructionItems);
 
         return new(
-            missingRequirements.Count == 0,
+            // A command can carry the stored facts alone. Its store evaluates
+            // the accepted data before deciding the actual initial state.
+            missingRequirements.Count == 0 && (!configuration.RequireInstructions || completeness.InstructionComplete),
             configuration.PolicyKey,
             configuration.PolicyVersion) { MissingRequirements = missingRequirements };
     }

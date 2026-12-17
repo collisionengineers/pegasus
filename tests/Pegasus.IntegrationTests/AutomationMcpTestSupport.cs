@@ -425,7 +425,8 @@ internal static partial class AutomationMcpTestSupport
         var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
             services,
             caseType,
-            QdosPrincipal.Code);
+            QdosPrincipal.Code,
+            includeVehicleAndIncident: true);
         Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
         await SeedPrincipalAsync(services);
         if (principalAuditWorkflowCode is not null)
@@ -518,6 +519,9 @@ internal static partial class AutomationMcpTestSupport
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
             .CreateDbContextAsync())
         {
+            // A fixture already With Engineer has cleared its instruction once.
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE Cases SET InstructionComplete = {true} WHERE Id = {caseId}");
             await context.Database.ExecuteSqlInterpolatedAsync(
                 $"UPDATE CaseWorkflows SET State = {nameof(CaseLifecycleState.ReportPreparation)} WHERE CaseId = {caseId}");
         }

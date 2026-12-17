@@ -401,7 +401,7 @@ switches' commentary and unrelated damage.
 - A Garage authorisation & invoice Audit, unless Total loss or Cash in lieu,
   also waits for "Authorise garage" ("Case record · The garage has not been
   authorised.", cleared by the Next action's Mark done). Not ready names
-  "External estimate incomplete". They hold Generate, not the preview.
+  "External estimate missing". They hold Generate, not the preview.
 - The agreed fee starts as the Principal's default fee
   ([principals](principals.md)). No blocker names a value for who recorded
   it (a lookup, an extraction or the Automation Actor).

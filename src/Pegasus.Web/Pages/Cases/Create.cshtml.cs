@@ -399,7 +399,7 @@ public sealed partial class CreateModel(
         var reason = "Case created from reviewed intake.";
         var principalCode = PrincipalCode!;
         var completeness = new CaseCompleteness(
-            InstructionComplete: true,
+            InstructionComplete: InstructionDraftCompleteness.IsComplete(postedDraft),
             ImagesComplete: IntakeCaseCreation.ImagesComplete(Receipt));
 
         var allocationStarted = false;

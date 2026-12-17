@@ -52,23 +52,23 @@ public sealed class GarageAuthorisationTests
     [Fact]
     public void TheWayIntoReviewNeedsAnExternalEstimate()
     {
-        var waiting = CaseCompletenessPolicy.VehicleGate(CaseLifecycleState.NotReady, "AB12CDE", 41_500, Garage());
+        var waiting = CaseCompletenessPolicy.VehicleGate(CaseLifecycleState.NotReady, "AB12CDE", "Ford", "Focus", 41_500, Garage());
         Assert.False(waiting.IsOpen);
         Assert.Equal(
             [CaseWorkflowConfiguration.ExternalEstimateRequirement],
             Configuration.MissingRequirements(Complete, waiting));
         Assert.False(CaseCompletenessPolicy.Evaluate(Complete, Configuration, waiting).SatisfiesPolicy);
 
-        var created = CaseCompletenessPolicy.VehicleGate(null, "AB12CDE", 41_500, Garage());
+        var created = CaseCompletenessPolicy.VehicleGate(null, "AB12CDE", "Ford", "Focus", 41_500, Garage());
         Assert.False(created.ExternalEstimateFiled);
 
         var filed = CaseCompletenessPolicy.VehicleGate(
-            CaseLifecycleState.NotReady, "AB12CDE", 41_500, Garage(externalEstimateFiled: true));
+            CaseLifecycleState.NotReady, "AB12CDE", "Ford", "Focus", 41_500, Garage(externalEstimateFiled: true));
         Assert.True(filed.IsOpen);
         Assert.True(CaseCompletenessPolicy.Evaluate(Complete, Configuration, filed).SatisfiesPolicy);
 
         var other = CaseCompletenessPolicy.VehicleGate(
-            CaseLifecycleState.NotReady, "AB12CDE", 41_500, CaseGarageFacts.None);
+            CaseLifecycleState.NotReady, "AB12CDE", "Ford", "Focus", 41_500, CaseGarageFacts.None);
         Assert.True(other.IsOpen);
     }
 
@@ -78,7 +78,7 @@ public sealed class GarageAuthorisationTests
     [InlineData(CaseLifecycleState.ReportPreparation)]
     [InlineData(CaseLifecycleState.ReportSent)]
     public void ACasePastNotReadyHasPassedTheExternalEstimateGate(CaseLifecycleState state) =>
-        Assert.True(CaseCompletenessPolicy.VehicleGate(state, null, null, Garage()).IsOpen);
+        Assert.True(CaseCompletenessPolicy.VehicleGate(state, null, null, null, null, Garage()).IsOpen);
 
     /// <summary>
     /// The garage's authorisation adds no Case requirement: the repairer's
@@ -89,7 +89,7 @@ public sealed class GarageAuthorisationTests
     public void AnAuthorisedCaseHasNoRepairInvoiceRequirement()
     {
         var authorised = CaseCompletenessPolicy.VehicleGate(
-            CaseLifecycleState.NotReady, "AB12CDE", 41_500, Garage(authorised: true, externalEstimateFiled: true));
+            CaseLifecycleState.NotReady, "AB12CDE", "Ford", "Focus", 41_500, Garage(authorised: true, externalEstimateFiled: true));
         Assert.True(authorised.IsOpen);
         Assert.Empty(Configuration.MissingRequirements(Complete, authorised));
     }
