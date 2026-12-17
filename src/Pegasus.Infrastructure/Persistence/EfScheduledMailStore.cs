@@ -256,7 +256,9 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             var held = lifecycle == CaseLifecycleState.Held || workflow.HeldAtUtc is not null;
             if (closed) reasons.Add(ScheduledMailReasons.Closed);
             if (held) reasons.Add(ScheduledMailReasons.Held);
-            if (!closed && !held && workflow.Version != item.CaseVersion) reasons.Add(ScheduledMailReasons.Changed);
+            if (!closed && !held && workflow.Version != item.CaseVersion
+                && await ChangedSinceBookingAsync(db, row.CaseId, item.CaseVersion, workflow.Version, cancellationToken))
+                reasons.Add(ScheduledMailReasons.Changed);
         }
         if (!Guid.TryParse(row.ActorSubjectId, out var staffId) || staffId == Guid.Empty ||
             !await db.Users.AsNoTracking().Where(user => user.Id == staffId && user.IsEnabled)
@@ -325,6 +327,23 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         return reasons;
     }
 
+    /// <summary>
+    /// Whether the steps the Case's history records since the booking hold it
+    /// as changed (<see cref="ScheduledMailChanges"/>).
+    /// </summary>
+    private static async Task<bool> ChangedSinceBookingAsync(PegasusDbContext db, Guid caseId, long bookedVersion,
+        long currentVersion, CancellationToken cancellationToken)
+    {
+        var steps = await db.CaseWorkflowEvents.AsNoTracking()
+            .Where(step => step.CaseId == caseId && step.AfterVersion > bookedVersion
+                && step.BeforeVersion < currentVersion && step.AfterVersion > step.BeforeVersion)
+            .Select(step => new { step.BeforeVersion, step.AfterVersion, step.ActorKind })
+            .ToListAsync(cancellationToken);
+        return ScheduledMailChanges.HoldsBooking(bookedVersion, currentVersion, steps.ConvertAll(step =>
+            new CaseVersionStep(step.BeforeVersion, step.AfterVersion,
+                Enum.TryParse<ActorKind>(step.ActorKind, out var kind) && Enum.IsDefined(kind) ? kind : null)));
+    }
+
     public async Task<IReadOnlyList<string>> HoldReasonsAsync(ScheduledMail item, CancellationToken cancellationToken)
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
@@ -375,14 +394,21 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             && (value.State == ScheduledMailState.Pending || value.State == ScheduledMailState.Review), cancellationToken);
         if (row is null) return false;
         var item = Read(row);
-        if (dueUtc.HasValue && !await CanRescheduleAsync(db, row, item, cancellationToken))
-            return false;
+        // Rescheduling is refused if the Case moves while it is checked; a
+        // move before it that does not hold the booking does not refuse it.
+        long? caseVersion = null;
+        if (dueUtc.HasValue)
+        {
+            caseVersion = await db.CaseWorkflows.AsNoTracking().Where(work => work.CaseId == caseId)
+                .Select(work => (long?)work.Version).SingleOrDefaultAsync(cancellationToken);
+            if (caseVersion is null || !await CanRescheduleAsync(db, row, item, cancellationToken)) return false;
+        }
         var state = dueUtc.HasValue ? ScheduledMailState.Pending : ScheduledMailState.Cancelled;
         var query = db.Set<ScheduledMailEntity>().Where(row => row.Id == id && row.CaseId == caseId
                 && row.Version == version && (row.State == ScheduledMailState.Pending || row.State == ScheduledMailState.Review))
             .AsQueryable();
         if (dueUtc.HasValue)
-            query = query.Where(row => db.CaseWorkflows.Any(work => work.CaseId == row.CaseId && work.Version == item.CaseVersion)
+            query = query.Where(row => db.CaseWorkflows.Any(work => work.CaseId == row.CaseId && work.Version == caseVersion)
                 && !db.Set<StaffMailSendOperationEntity>().Any(operation => operation.ActorSubjectId == row.ActorSubjectId
                     && operation.MailboxId == row.MailboxId && operation.OperationKey == row.OperationKey));
         var changed = await query

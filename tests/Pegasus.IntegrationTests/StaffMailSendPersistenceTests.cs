@@ -431,6 +431,73 @@ public sealed class StaffMailSendPersistenceTests
     }
 
     [Fact]
+    public async Task OnlyAPersonsChangeSinceBookingHoldsItAsChanged()
+    {
+        var mailbox = Guid.NewGuid();
+        await using var database = await CreateDatabaseAsync();
+        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
+        var actor = await SeedStaffAsync(database, "mail.hold.person");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        long booked;
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            db.ApprovedMailboxes.Add(StaffSendMailbox(mailbox, "hold-person", true, "sent"));
+            await db.SaveChangesAsync();
+            booked = await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId).Select(row => row.Version).SingleAsync();
+        }
+        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
+            fixture.CaseId, booked, StaffMailComposeMode.New, null, [new("typed@example.invalid", null)],
+            [], "Subject", "Body", [], "hold-person");
+        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, booked, DateTimeOffset.UtcNow.AddMinutes(5), 1,
+            ScheduledMailState.Pending, command);
+        var store = new EfScheduledMailStore(factory);
+        await store.BookAsync(item, CancellationToken.None);
+        Assert.Empty(await store.HoldReasonsAsync(item, CancellationToken.None));
+
+        // An estimate read and the VIN it fills are Pegasus's own background
+        // work: the booking still sends, and can still be rescheduled.
+        await StepCaseAsync(factory, fixture.CaseId, ActorKind.SystemWorker, booked, booked + 1, "estimate_read");
+        await StepCaseAsync(factory, fixture.CaseId, ActorKind.Automation, booked + 1, booked + 2, "glass_vin_filled");
+        Assert.Empty(await store.HoldReasonsAsync(item, CancellationToken.None));
+        Assert.True(Assert.Single(await store.ListAsync(fixture.CaseId, CancellationToken.None)).CanReschedule);
+        Assert.True(await store.ChangeAsync(fixture.CaseId, item.Id, 1, item.DueUtc.AddMinutes(1), CancellationToken.None));
+        var rescheduled = Assert.Single(await store.ListAsync(fixture.CaseId, CancellationToken.None));
+        Assert.Equal(ScheduledMailState.Pending, rescheduled.State);
+
+        // A version step nothing records is not known to be background work.
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, booked + 3));
+        Assert.Equal(ScheduledMailReasons.Changed, Assert.Single(await store.HoldReasonsAsync(rescheduled, CancellationToken.None)));
+        Assert.False(await store.ChangeAsync(fixture.CaseId, item.Id, rescheduled.Version, item.DueUtc.AddMinutes(2), CancellationToken.None));
+
+        await StepCaseAsync(factory, fixture.CaseId, ActorKind.SystemWorker, booked + 2, booked + 3, "case_image_duplicate");
+        Assert.Empty(await store.HoldReasonsAsync(rescheduled, CancellationToken.None));
+
+        // A change made by a person, here through their connector, holds it.
+        await StepCaseAsync(factory, fixture.CaseId, ActorKind.Staff, booked + 3, booked + 4, "case_workspace_saved");
+        Assert.Equal(ScheduledMailReasons.Changed, Assert.Single(await store.HoldReasonsAsync(rescheduled, CancellationToken.None)));
+    }
+
+    private static async Task StepCaseAsync(IDbContextFactory<PegasusDbContext> factory, Guid caseId, ActorKind actor,
+        long beforeVersion, long afterVersion, string eventType)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        db.CaseWorkflowEvents.Add(new CaseWorkflowEventEntity
+        {
+            Id = Guid.NewGuid(), CaseId = caseId, EventType = eventType,
+            OperationKey = $"{eventType}:{afterVersion}", RequestHash = new string('0', 64),
+            ActorKind = actor.ToString(), ViaConnector = actor == ActorKind.Staff, ActorSubjectId = "hold-person",
+            ActorRolesJson = "[]", OccurredAtUtc = DateTimeOffset.UtcNow,
+            BeforeVersion = beforeVersion, AfterVersion = afterVersion
+        });
+        await db.SaveChangesAsync();
+        await db.CaseWorkflows.Where(row => row.CaseId == caseId)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, afterVersion));
+    }
+
+    [Fact]
     public async Task CorruptScheduledPayloadDoesNotHideOrBlockOtherBookings()
     {
         var mailbox = Guid.NewGuid();

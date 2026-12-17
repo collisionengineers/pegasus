@@ -80,6 +80,47 @@ public static class ScheduledMailReasons
     public const string OutcomeUnknown = "outcome_unknown";
 }
 
+/// <summary>
+/// One recorded step of a Case's version: the version before and after it,
+/// and the kind of actor that took it. A kind that cannot be read is null.
+/// </summary>
+public sealed record CaseVersionStep(long BeforeVersion, long AfterVersion, ActorKind? Actor);
+
+/// <summary>
+/// Whether a Case's changes since a booking hold it as "The Case has
+/// changed.". Only a change made by a person holds it so (operator,
+/// 17 December 2026): a member of staff, in Pegasus, from Pegasus Desktop or
+/// through their connector. Anything else, such as a Worker, an automatic
+/// fill recorded as Automation or a Principal API submission, holds a
+/// booking only through the specific checks: the report is no longer ready,
+/// an attachment changed, the recipients or the Principal's rules changed,
+/// or the Case was closed or put on hold. A version step whose actor cannot
+/// be read, or that no recorded step explains, is treated as a person's, so
+/// an unrecorded change still holds.
+/// </summary>
+public static class ScheduledMailChanges
+{
+    private static bool IsPerson(ActorKind? actor) => actor is null or ActorKind.Staff;
+
+    public static bool HoldsBooking(long bookedVersion, long currentVersion, IEnumerable<CaseVersionStep> steps)
+    {
+        ArgumentNullException.ThrowIfNull(steps);
+        if (currentVersion == bookedVersion) return false;
+        if (currentVersion < bookedVersion) return true;
+        var since = steps.Where(step => step.AfterVersion > step.BeforeVersion
+            && step.AfterVersion > bookedVersion && step.BeforeVersion < currentVersion).ToList();
+        if (since.Any(step => IsPerson(step.Actor))) return true;
+        // Every version from the booking to now must be one of those steps.
+        var explained = bookedVersion;
+        foreach (var step in since.OrderBy(step => step.BeforeVersion))
+        {
+            if (step.BeforeVersion > explained) return true;
+            explained = Math.Max(explained, step.AfterVersion);
+        }
+        return explained < currentVersion;
+    }
+}
+
 public static class ScheduledMailRecovery
 {
     public static bool ProvedPreSend(StaffMailAttemptStage? stage, string? draftId, DateTimeOffset? submittedAtUtc) =>
