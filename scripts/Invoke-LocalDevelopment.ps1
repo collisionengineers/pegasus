@@ -46,6 +46,7 @@ $webAssembly = Join-Path $webDirectory 'bin/Debug/net10.0/Pegasus.Web.dll'
 $workerDirectory = Join-Path $repositoryRoot 'src/Pegasus.Worker'
 $workerAssembly = Join-Path $workerDirectory 'bin/Debug/net10.0/Pegasus.Worker.dll'
 $azuriteProgram = Join-Path $repositoryRoot 'node_modules/azurite/dist/src/azurite.js'
+$azuriteBlobProgram = Join-Path $repositoryRoot 'node_modules/azurite/dist/src/blob/main.js'
 $manifestName = 'run-manifest.json'
 $azuriteAccountName = 'devstoreaccount1'
 $azuriteAccountKey = 'Eby8vdM02xNOcqFeqCnf2w+X8m0y0V3O52SxG9uM91m0YF/XwoK+WkKzQAE3WZcX0Dne6ZaZR7sCMZ8DlQ=='
@@ -184,7 +185,7 @@ function Get-Initialization {
         throw 'The checked-out source revision changed after initialization. Re-run Initialize-LocalDevelopment.ps1.'
     }
 
-    foreach ($requiredPath in @($webAssembly, $workerAssembly, $azuriteProgram)) {
+    foreach ($requiredPath in @($webAssembly, $workerAssembly, $azuriteProgram, $azuriteBlobProgram)) {
         if (-not [System.IO.File]::Exists($requiredPath)) {
             throw "Initialized local dependency is missing: $requiredPath. Re-run Initialize-LocalDevelopment.ps1."
         }
@@ -339,6 +340,7 @@ function New-RunManifest {
     $blobPort = Get-FreeTcpPort -Reserved $reservedPorts
     $queuePort = Get-FreeTcpPort -Reserved $reservedPorts
     $tablePort = Get-FreeTcpPort -Reserved $reservedPorts
+    $hostBlobPort = Get-FreeTcpPort -Reserved $reservedPorts
     # Allocated on both platforms so the manifest contract has no platform
     # branch. Only the container engine binds it.
     $databasePort = Get-FreeTcpPort -Reserved $reservedPorts
@@ -402,6 +404,7 @@ function New-RunManifest {
                 azuriteBlob = $blobPort
                 azuriteQueue = $queuePort
                 azuriteTable = $tablePort
+                azuriteHostBlob = $hostBlobPort
                 database = $databasePort
             }
             paths = [ordered]@{
@@ -423,9 +426,11 @@ function New-RunManifest {
             azuriteBlob = "http://127.0.0.1:$blobPort/$azuriteAccountName"
             azuriteQueue = "http://127.0.0.1:$queuePort/$azuriteAccountName"
             azuriteTable = "http://127.0.0.1:$tablePort/$azuriteAccountName"
+            azuriteHostBlob = "http://127.0.0.1:$hostBlobPort/$azuriteAccountName"
         }
         processes = [ordered]@{
             azurite = $null
+            azuriteHost = $null
             web = $null
             worker = $null
         }
@@ -510,6 +515,7 @@ function Assert-OwnedManifest {
         $Manifest.resources.ports.azuriteBlob,
         $Manifest.resources.ports.azuriteQueue,
         $Manifest.resources.ports.azuriteTable,
+        $Manifest.resources.ports.azuriteHostBlob,
         $Manifest.resources.ports.database
     )
     if (@($ports | Where-Object {
@@ -524,6 +530,7 @@ function Assert-OwnedManifest {
     $blobPort = [int]$Manifest.resources.ports.azuriteBlob
     $queuePort = [int]$Manifest.resources.ports.azuriteQueue
     $tablePort = [int]$Manifest.resources.ports.azuriteTable
+    $hostBlobPort = [int]$Manifest.resources.ports.azuriteHostBlob
     $expectedEndpoints = [ordered]@{
         webBase = "https://localhost:$webPort"
         webLive = "https://localhost:$webPort/health/live"
@@ -533,13 +540,14 @@ function Assert-OwnedManifest {
         azuriteBlob = "http://127.0.0.1:$blobPort/$azuriteAccountName"
         azuriteQueue = "http://127.0.0.1:$queuePort/$azuriteAccountName"
         azuriteTable = "http://127.0.0.1:$tablePort/$azuriteAccountName"
+        azuriteHostBlob = "http://127.0.0.1:$hostBlobPort/$azuriteAccountName"
     }
     foreach ($name in $expectedEndpoints.Keys) {
         if ([string]$Manifest.endpoints.$name -ne $expectedEndpoints[$name]) {
             throw "Endpoint '$name' does not match run '$id'."
         }
     }
-    foreach ($role in @('azurite', 'web', 'worker')) {
+    foreach ($role in @('azurite', 'azuriteHost', 'web', 'worker')) {
         $record = $Manifest.processes.PSObject.Properties[$role].Value
         if ($null -eq $record) {
             continue
@@ -658,8 +666,35 @@ function Read-OwnedManifest {
     catch {
         throw "The owned run manifest is invalid JSON: $ManifestPath"
     }
+    Add-HostBlobStore -Manifest $manifest
     Assert-OwnedManifest -Manifest $manifest -ManifestPath $ManifestPath
     return $manifest
+}
+
+function Add-HostBlobStore {
+    <#
+        .SYNOPSIS
+        Gives a run created before the Functions host had its own blob store the
+        port, endpoint and process entry for one, so the hosted run keeps its
+        data across the change. Nothing is written here; the next manifest write
+        records it.
+    #>
+    param([Parameter(Mandatory)][object]$Manifest)
+
+    $ports = $Manifest.resources.ports
+    if ($null -ne $ports.PSObject.Properties['azuriteHostBlob']) {
+        return
+    }
+    $reserved = [System.Collections.Generic.HashSet[int]]::new()
+    foreach ($port in $ports.PSObject.Properties) {
+        $reserved.Add([int]$port.Value) | Out-Null
+    }
+    $hostBlobPort = Get-FreeTcpPort -Reserved $reserved
+    $ports | Add-Member -NotePropertyName 'azuriteHostBlob' -NotePropertyValue $hostBlobPort
+    $Manifest.endpoints | Add-Member `
+        -NotePropertyName 'azuriteHostBlob' `
+        -NotePropertyValue "http://127.0.0.1:$hostBlobPort/$azuriteAccountName"
+    $Manifest.processes | Add-Member -NotePropertyName 'azuriteHost' -NotePropertyValue $null
 }
 
 function Write-OwnedManifest {
@@ -740,13 +775,19 @@ function Get-RunConnectionString {
 }
 
 function Get-AzuriteConnectionString {
-    param([Parameter(Mandatory)][object]$Manifest)
+    # -HostBlobs names the Functions host's own blob store in place of the
+    # run's; the queues and tables are the run's either way.
+    param(
+        [Parameter(Mandatory)][object]$Manifest,
+        [switch]$HostBlobs
+    )
 
+    $blobEndpoint = if ($HostBlobs) { $Manifest.endpoints.azuriteHostBlob } else { $Manifest.endpoints.azuriteBlob }
     return @(
         'DefaultEndpointsProtocol=http',
         "AccountName=$azuriteAccountName",
         "AccountKey=$azuriteAccountKey",
-        "BlobEndpoint=$($Manifest.endpoints.azuriteBlob)",
+        "BlobEndpoint=$blobEndpoint",
         "QueueEndpoint=$($Manifest.endpoints.azuriteQueue)",
         "TableEndpoint=$($Manifest.endpoints.azuriteTable)"
     ) -join ';'
@@ -810,7 +851,6 @@ function Get-WorkerEnvironment {
         [System.Collections.IDictionary]$Settings = [ordered]@{}
     )
 
-    $storageConnection = Get-AzuriteConnectionString -Manifest $Manifest
     # The schedules and mailbox identities are the values in
     # src/Pegasus.Worker/local.settings.example.json; the paths are this run's.
     $environment = @{
@@ -820,8 +860,12 @@ function Get-WorkerEnvironment {
         DOTNET_CLI_TELEMETRY_OPTOUT = '1'
         Runtime__Profile = 'DevelopmentOffline'
         ConnectionStrings__Pegasus = Get-RunConnectionString -Manifest $Manifest
-        AzureWebJobsStorage = $storageConnection
-        IntakeStorage__ConnectionString = $storageConnection
+        # The host's lease blobs change every few seconds, and Azurite saves
+        # its whole blob index whenever one entry in it changes. They are kept
+        # apart from the run's files, as production keeps transport and custody
+        # storage in two accounts (#2813).
+        AzureWebJobsStorage = Get-AzuriteConnectionString -Manifest $Manifest -HostBlobs
+        IntakeStorage__ConnectionString = Get-AzuriteConnectionString -Manifest $Manifest
         Intake__LocalArtifactPath = [string]$Manifest.resources.paths.intake
         PendingWorkRecoverySchedule = '0 * * * * *'
         IntakeStagedArtifactReconciliationSchedule = '0 * * * * *'
@@ -918,7 +962,7 @@ function Start-OwnedLauncher {
         [Parameter(Mandatory)]
         [object]$Manifest,
         [Parameter(Mandatory)]
-        [ValidateSet('azurite', 'web', 'worker')]
+        [ValidateSet('azurite', 'azuriteHost', 'web', 'worker')]
         [string]$Role,
         [Parameter(Mandatory)]
         [string]$Command,
@@ -1226,7 +1270,7 @@ function Stop-OwnedProcessTree {
         [Parameter(Mandatory)]
         [object]$Manifest,
         [Parameter(Mandatory)]
-        [ValidateSet('azurite', 'web', 'worker')]
+        [ValidateSet('azurite', 'azuriteHost', 'web', 'worker')]
         [string]$Role
     )
 
@@ -1320,7 +1364,7 @@ function Stop-RunResources {
         [object]$Tools
     )
 
-    foreach ($role in @('worker', 'web', 'azurite')) {
+    foreach ($role in @('worker', 'web', 'azuriteHost', 'azurite')) {
         Stop-OwnedProcessTree -Manifest $Manifest -Role $role
     }
 
@@ -1374,7 +1418,8 @@ function Test-AzuriteReady {
         foreach ($endpoint in @(
                 [string]$Manifest.endpoints.azuriteBlob,
                 [string]$Manifest.endpoints.azuriteQueue,
-                [string]$Manifest.endpoints.azuriteTable)) {
+                [string]$Manifest.endpoints.azuriteTable,
+                [string]$Manifest.endpoints.azuriteHostBlob)) {
             $response = Invoke-LoopbackRequest -Uri $endpoint
             if ($response.StatusCode -lt 200 -or $response.StatusCode -ge 500) {
                 return $false
@@ -1460,10 +1505,13 @@ function Test-RunStatus {
     param([Parameter(Mandatory)][object]$Manifest)
 
     $azuriteIdentity = Test-OwnedProcessIdentity -Record $Manifest.processes.azurite
+    $azuriteHostIdentity = Test-OwnedProcessIdentity -Record $Manifest.processes.azuriteHost
     $webIdentity = Test-OwnedProcessIdentity -Record $Manifest.processes.web
     $workerIdentity = Test-OwnedProcessIdentity -Record $Manifest.processes.worker
     $azuriteReady = $azuriteIdentity.Exists -and
         $azuriteIdentity.Owned -and
+        $azuriteHostIdentity.Exists -and
+        $azuriteHostIdentity.Owned -and
         (Test-AzuriteReady -Manifest $Manifest)
     $webReady = $webIdentity.Exists -and
         $webIdentity.Owned -and
@@ -1669,7 +1717,7 @@ function Start-LocalRun {
             $manifest.sourceSha = ([string]$initialization.sourceSha).ToLowerInvariant()
             Set-ManifestRuntimeValue -Manifest $manifest -Name 'artifacts' -Value $initialization.runtimeArtifacts
             $manifest.verification.smoke = $null
-            foreach ($role in @('azurite', 'web', 'worker')) {
+            foreach ($role in @('azurite', 'azuriteHost', 'web', 'worker')) {
                 $record = $manifest.processes.PSObject.Properties[$role].Value
                 $identity = Test-OwnedProcessIdentity -Record $record
                 if ($identity.Exists) {
@@ -1705,6 +1753,7 @@ function Start-LocalRun {
                 $manifest.resources.ports.azuriteBlob,
                 $manifest.resources.ports.azuriteQueue,
                 $manifest.resources.ports.azuriteTable,
+                $manifest.resources.ports.azuriteHostBlob,
                 $manifest.resources.ports.database)) {
             if (-not (Test-TcpPortAvailable -Port ([int]$port))) {
                 throw "Run '$($manifest.runId)' cannot bind owned loopback port $port."
@@ -1724,8 +1773,6 @@ function Start-LocalRun {
                 $azuriteProgram,
                 '--location',
                 [string]$manifest.resources.paths.azurite,
-                '--debug',
-                (Join-Path $manifest.resources.paths.logs "azurite-$($manifest.startAttempt).debug.log"),
                 '--blobHost',
                 '127.0.0.1',
                 '--blobPort',
@@ -1738,6 +1785,25 @@ function Start-LocalRun {
                 '127.0.0.1',
                 '--tablePort',
                 [string]$manifest.resources.ports.azuriteTable
+            ) `
+            -WorkingDirectory $repositoryRoot `
+            -Environment $azuriteEnvironment `
+            -Tools $tools
+        Write-OwnedManifest -Manifest $manifest
+        # Leases and nothing else, so nothing of it is written to disk: a host
+        # that starts again takes its leases again.
+        $manifest.processes.azuriteHost = Start-OwnedLauncher `
+            -Manifest $manifest `
+            -Role 'azuriteHost' `
+            -Command $tools.Node `
+            -Arguments @(
+                $azuriteBlobProgram,
+                '--inMemoryPersistence',
+                '--silent',
+                '--blobHost',
+                '127.0.0.1',
+                '--blobPort',
+                [string]$manifest.resources.ports.azuriteHostBlob
             ) `
             -WorkingDirectory $repositoryRoot `
             -Environment $azuriteEnvironment `
@@ -1901,7 +1967,7 @@ function Start-LocalRun {
     catch {
         $originalError = $_
         $cleanupErrors = [System.Collections.Generic.List[string]]::new()
-        foreach ($role in @('worker', 'web', 'azurite')) {
+        foreach ($role in @('worker', 'web', 'azuriteHost', 'azurite')) {
             try {
                 Stop-OwnedProcessTree -Manifest $manifest -Role $role
             }
@@ -2059,7 +2125,7 @@ try {
             }
             $tools = Get-ControlToolPaths
             $ownedPids = @(
-                foreach ($role in @('worker', 'web', 'azurite')) {
+                foreach ($role in @('worker', 'web', 'azuriteHost', 'azurite')) {
                     $record = $manifest.processes.PSObject.Properties[$role].Value
                     if ($null -ne $record) {
                         [int]$record.pid

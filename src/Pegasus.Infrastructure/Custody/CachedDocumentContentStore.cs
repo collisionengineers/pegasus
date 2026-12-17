@@ -487,7 +487,11 @@ internal sealed partial class CachedDocumentContentStore(
                 }
                 catch (RequestFailedException propertiesFailure) when (propertiesFailure.Status == 404)
                 {
-                    // The next cleanup pass can remove the now-missing object and row.
+                    // The store answers a guarded delete of an object that is not
+                    // there with 412 as well. The row has nothing to describe, and
+                    // left in place it would head every later pass.
+                    objectGone.Add(candidate.Id);
+                    return;
                 }
                 await using var conflictDb = await dbContextFactory.CreateDbContextAsync(
                     CancellationToken.None);

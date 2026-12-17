@@ -2182,6 +2182,31 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// A store answers a guarded delete of an object it does not hold with 412
+    /// too. The row goes in that same pass: rows are taken oldest first, so a
+    /// batch of them left in place would be every later pass's whole batch.
+    /// </summary>
+    [Fact]
+    public async Task ARowWhoseObjectIsMissingBehindAFailedPreconditionIsRemovedInThatPass()
+    {
+        var estate = await Estate.CreateDocumentAsync("first pinned image"u8.ToArray());
+        await using (estate)
+        {
+            var cache = await ExpiredCacheAsync(estate, 3);
+            var missing = cache.Images[0].Request.VersionId!.Value;
+            var blob = cache.Container.BlobOf(missing);
+            blob.Content = null;
+            blob.MissingContentIsNotFound = true;
+            blob.DeletePreconditionFails = true;
+
+            var result = await cache.Store.ExecuteAsync(50, CancellationToken.None);
+
+            Assert.Equal(new DocumentContentCacheCleanupResult(3, 3, 0, 0), result);
+            Assert.Empty(await EntriesAsync(estate));
+        }
+    }
+
     private sealed record ExpiredCache(
         List<(ReadLogicalDocumentVersionRequest Request, byte[] Bytes)> Images,
         NamedCacheContainer Container,
