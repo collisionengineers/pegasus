@@ -330,13 +330,14 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
     /// <summary>
     /// Whether the steps recorded since the booking hold it as changed
     /// (<see cref="ScheduledMailChanges"/>). Every record of a Case version
-    /// step is read: the workflow events and the intake mutation history, which
-    /// name the actor's kind (a staff link that raises a query records the
-    /// query as the Worker's and the link as the person's), and the Case
-    /// history, which some system work writes alone (custody, as "system"),
-    /// where a step is a person's when its actor is a member of staff. A step
-    /// any record gives to a person holds, unless its operation key is one
-    /// the Sent poll writes by itself.
+    /// step is read. The workflow events and the intake mutation history name
+    /// the actor's kind; a staff link that raises a query records the query as
+    /// the Worker's and the link as the person's. The Case history names only
+    /// a subject. A history row of an operation a typed record already holds
+    /// adds nothing. Otherwise it takes the kind of the typed record of the
+    /// same step by the same subject (a save's mileage-estimate disposition).
+    /// "system" is custody work and the Triage file copy, which write only
+    /// there. Any other subject cannot be attributed, so it holds.
     /// </summary>
     private static async Task<bool> ChangedSinceBookingAsync(PegasusDbContext db, Guid caseId, long bookedVersion,
         long currentVersion, CancellationToken cancellationToken)
@@ -344,7 +345,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         var events = await db.CaseWorkflowEvents.AsNoTracking()
             .Where(step => step.CaseId == caseId && step.AfterVersion > bookedVersion
                 && step.BeforeVersion < currentVersion && step.AfterVersion > step.BeforeVersion)
-            .Select(step => new { step.BeforeVersion, step.AfterVersion, step.ActorKind, step.OperationKey })
+            .Select(step => new { step.BeforeVersion, step.AfterVersion, step.ActorKind, step.ActorSubjectId, step.OperationKey })
             .ToListAsync(cancellationToken);
         var intake = await db.IntakeMutationHistory.AsNoTracking()
             .Where(step => step.CaseId == caseId && step.BeforeCaseVersion != null && step.AfterCaseVersion != null
@@ -353,7 +354,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             .Select(step => new
             {
                 BeforeVersion = step.BeforeCaseVersion!.Value, AfterVersion = step.AfterCaseVersion!.Value, step.ActorKind,
-                step.OperationKey
+                step.ActorSubjectId, step.OperationKey
             })
             .ToListAsync(cancellationToken);
         var history = await db.CaseHistory.AsNoTracking()
@@ -361,19 +362,23 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 && step.BeforeVersion < currentVersion && step.AfterVersion > step.BeforeVersion)
             .Select(step => new { BeforeVersion = step.BeforeVersion!.Value, step.AfterVersion, step.Actor, step.OperationKey })
             .ToListAsync(cancellationToken);
-        var actorIds = history.Select(step => Guid.TryParse(step.Actor, out var id) ? id : Guid.Empty)
-            .Where(id => id != Guid.Empty).Distinct().ToArray();
-        var staff = actorIds.Length == 0
-            ? new HashSet<Guid>()
-            : (await db.Users.AsNoTracking().Where(user => actorIds.Contains(user.Id))
-                .Select(user => user.Id).ToListAsync(cancellationToken)).ToHashSet();
         static ActorKind? KindOf(string value) =>
             Enum.TryParse<ActorKind>(value, out var kind) && Enum.IsDefined(kind) ? kind : null;
-        var steps = events.ConvertAll(step => new CaseVersionStep(step.BeforeVersion, step.AfterVersion, KindOf(step.ActorKind), step.OperationKey));
-        steps.AddRange(intake.Select(step => new CaseVersionStep(step.BeforeVersion, step.AfterVersion, KindOf(step.ActorKind), step.OperationKey)));
-        steps.AddRange(history.Select(step => new CaseVersionStep(step.BeforeVersion, step.AfterVersion,
-            Guid.TryParse(step.Actor, out var id) && staff.Contains(id) ? ActorKind.Staff : ActorKind.SystemWorker,
-            step.OperationKey)));
+        var typed = events.ConvertAll(step => (Step: new CaseVersionStep(step.BeforeVersion, step.AfterVersion,
+            KindOf(step.ActorKind), step.OperationKey), Subject: step.ActorSubjectId));
+        typed.AddRange(intake.Select(step => (Step: new CaseVersionStep(step.BeforeVersion, step.AfterVersion,
+            KindOf(step.ActorKind), step.OperationKey), Subject: step.ActorSubjectId)));
+        var steps = typed.ConvertAll(item => item.Step);
+        foreach (var row in history)
+        {
+            if (typed.Exists(item => item.Step.OperationKey == row.OperationKey)) continue;
+            var same = typed.Find(item => item.Subject == row.Actor
+                && item.Step.BeforeVersion == row.BeforeVersion && item.Step.AfterVersion == row.AfterVersion);
+            var kind = same.Subject is not null ? same.Step.Actor
+                : row.Actor == "system" ? ActorKind.SystemWorker
+                : (ActorKind?)null;
+            steps.Add(new CaseVersionStep(row.BeforeVersion, row.AfterVersion, kind, row.OperationKey));
+        }
         return ScheduledMailChanges.HoldsBooking(bookedVersion, currentVersion, steps);
     }
 

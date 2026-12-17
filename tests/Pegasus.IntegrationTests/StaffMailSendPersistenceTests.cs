@@ -544,6 +544,41 @@ public sealed class StaffMailSendPersistenceTests
         Assert.Equal(ScheduledMailReasons.Changed, Assert.Single(await store.HoldReasonsAsync(item, CancellationToken.None)));
     }
 
+    [Fact]
+    public async Task ACaseHistoryStepNobodyCanBeNamedForHoldsABookingAsChanged()
+    {
+        var mailbox = Guid.NewGuid();
+        await using var database = await CreateDatabaseAsync();
+        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
+        var actor = await SeedStaffAsync(database, "mail.hold.unknown");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        long booked;
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            db.ApprovedMailboxes.Add(StaffSendMailbox(mailbox, "hold-unknown", true, "sent"));
+            await db.SaveChangesAsync();
+            booked = await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId).Select(row => row.Version).SingleAsync();
+        }
+        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
+            fixture.CaseId, booked, StaffMailComposeMode.New, null, [new("typed@example.invalid", null)],
+            [], "Subject", "Body", [], "hold-unknown");
+        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, booked, DateTimeOffset.UtcNow.AddMinutes(5), 1,
+            ScheduledMailState.Pending, command);
+        var store = new EfScheduledMailStore(factory);
+        await store.BookAsync(item, CancellationToken.None);
+
+        // A history row of the same step by the same subject as a typed
+        // record takes that record's kind: here an automatic fill's.
+        await StepCaseAsync(factory, fixture.CaseId, ActorKind.Automation, booked, booked + 1, "vehicle_capture_filled");
+        await StepCaseHistoryAsync(factory, fixture.CaseId, "hold-person", booked, booked + 1, "case_mileage_estimate_disposed");
+        Assert.Empty(await store.HoldReasonsAsync(item, CancellationToken.None));
+
+        // A history-only step by a subject Pegasus cannot name holds.
+        await StepCaseHistoryAsync(factory, fixture.CaseId, "unnamed-writer", booked + 1, booked + 2, "case_history_only");
+        Assert.Equal(ScheduledMailReasons.Changed, Assert.Single(await store.HoldReasonsAsync(item, CancellationToken.None)));
+    }
+
     private static async Task StepCaseHistoryAsync(IDbContextFactory<PegasusDbContext> factory, Guid caseId, string actor,
         long beforeVersion, long afterVersion, string eventType)
     {
