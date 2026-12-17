@@ -1,5 +1,6 @@
 using MotMileageEstimationPolicy = CollisionEngineers.MotMileage.MotMileageEstimationPolicy;
 using MotMileageNoFillReason = CollisionEngineers.MotMileage.MotMileageNoFillReason;
+using MotMileageRangeReason = CollisionEngineers.MotMileage.MotMileageRangeReason;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -322,6 +323,85 @@ public sealed class CaseVehicleWebTests
         {
             Assert.DoesNotContain(CaseWorkspaceLabels.Vehicle.NoRecentMot, html, StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>
+    /// 16 December 2026: an empty box whose MOT readings disagree states the
+    /// range the lookup gave, with the Lookup tag, for a latest reading that
+    /// rose too fast and for a later reading that dropped; every other range,
+    /// and a range stored with no reason, reads as empty, and a figure on the
+    /// Case is never replaced.
+    /// </summary>
+    [Theory]
+    [InlineData("latest-rise", "LatestRise", 50_550L, 263_115L, false, "MOT readings disagree: between 50,550 and 263,115 miles")]
+    [InlineData("unconfirmed-drop", "UnconfirmedDrop", 0L, 416_798L, false, "MOT readings disagree: up to 416,798 miles")]
+    [InlineData("before-first-reading", "BeforeFirstReading", 0L, 5_000L, false, OperatorLabels.CaseWorkspace.AbsentValue)]
+    [InlineData("between-odometers", "BetweenOdometers", 0L, 90_000L, false, OperatorLabels.CaseWorkspace.AbsentValue)]
+    [InlineData("no-reason", "none", 0L, 90_000L, false, OperatorLabels.CaseWorkspace.AbsentValue)]
+    [InlineData("figure-present", "LatestRise", 50_550L, 263_115L, true, "42,000 mi")]
+    public async Task AnEmptyMileageStatesTheRangeWhenTheMotReadingsDisagree(
+        string scenario, string reason, long low, long high, bool figure, string expected)
+    {
+        _ = scenario;
+        var store = new RecordingCaseDetailsStore
+        {
+            VehicleLookupEvidence = RangeEvidence(
+                Enum.TryParse<MotMileageRangeReason>(reason, out var parsed) ? parsed : null, low, high)
+        };
+        if (!figure)
+        {
+            var data = await store.GetAsync(store.CaseId, CaseWorkSelector.Current, CancellationToken.None)
+                ?? throw new InvalidOperationException("The vehicle fixture did not return case data.");
+            store.DataOverride = data with
+            {
+                Vehicle = data.Vehicle with { Mileage = new(null, null, null), MileageUnit = new(null, null, null) }
+            };
+        }
+
+        var html = await ReadOnlyVehicleSectionAsync(store);
+
+        var cell = MileageCell(html);
+        Assert.Contains(expected, cell, StringComparison.Ordinal);
+        const string lookupLabel =
+            "<span class=\"lbl\">Mileage<span class=\"src-tag src-tag--lookup\" data-provenance-word=\"Lookup\">Lookup</span></span>";
+        if (expected.StartsWith("MOT readings disagree", StringComparison.Ordinal))
+        {
+            Assert.Contains(lookupLabel, html, StringComparison.Ordinal);
+            var marker = html.IndexOf("data-vehicle-mileage-read>", StringComparison.Ordinal);
+            var openTag = html[html.LastIndexOf("<div", marker, StringComparison.Ordinal)..marker];
+            Assert.DoesNotContain("mono", openTag, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.DoesNotContain("MOT readings disagree", html, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// While staff edit a Case with no mileage, the range the lookup gave is
+    /// not typed into the Mileage input: the box stays blank for them to fill.
+    /// </summary>
+    [Fact]
+    public async Task TheMileageInputStaysBlankWhileTheMotReadingsDisagree()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            VehicleLookupEvidence = RangeEvidence(MotMileageRangeReason.LatestRise, 50_550, 263_115)
+        };
+        var data = await store.GetAsync(store.CaseId, CaseWorkSelector.Current, CancellationToken.None)
+            ?? throw new InvalidOperationException("The vehicle fixture did not return case data.");
+        store.DataOverride = data with
+        {
+            Vehicle = data.Vehicle with { Mileage = new(null, null, null), MileageUnit = new(null, null, null) }
+        };
+        using var workspace = await EnterEditModeAsync(store, _ => { });
+
+        var html = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=vehicle");
+
+        var input = Regex.Match(html, "<input[^>]*name=\"vehicleMileage\"[^>]*>");
+        Assert.True(input.Success, "The Mileage input is not rendered while editing.");
+        Assert.DoesNotMatch("value=\"[^\"]", input.Value);
+        Assert.DoesNotContain("50550", input.Value, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -999,6 +1079,40 @@ public sealed class CaseVehicleWebTests
             null,
             recordedAtUtc,
             EstimateNoFillReason: reason);
+        return new(caseId, null, answered, [answered]);
+    }
+
+    /// <summary>
+    /// A lookup whose history leaves a range, built as production does (the
+    /// package's estimate beside the latest exact reading), with the range
+    /// reason and bounds given; the lookup filled no figure.
+    /// </summary>
+    private static CaseVehicleEvidence RangeEvidence(MotMileageRangeReason? reason, long low, long high)
+    {
+        var caseId = Guid.NewGuid();
+        var recordedAtUtc = new DateTimeOffset(2031, 5, 6, 9, 0, 0, TimeSpan.Zero);
+        MotTestObservation[] motTests =
+        [
+            new(new DateOnly(2029, 9, 25), "PASSED", null, 121_823, VehicleMileageUnit.Miles),
+            new(new DateOnly(2030, 9, 25), "PASSED", null, 21_823, VehicleMileageUnit.Miles)
+        ];
+        var estimate = MotMileagePackage.Estimate(motTests, DateOnly.FromDateTime(recordedAtUtc.UtcDateTime), null)
+            with { RangeReason = reason, Low = low, High = high };
+        VehicleLookupObservation answered = new(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            caseId,
+            1,
+            VehicleLookupOutcome.Current,
+            "AB12CDE",
+            new("dvla-ves+dvsa-mot-history", "1", "response-1", recordedAtUtc, null, null),
+            new("Ford", "Transit", 2018, null, "Diesel"),
+            motTests,
+            MotMileagePackage.Calculate(motTests),
+            estimate,
+            null,
+            recordedAtUtc,
+            EstimateNoFillReason: MotMileagePackage.NoFillReason(estimate));
         return new(caseId, null, answered, [answered]);
     }
 
