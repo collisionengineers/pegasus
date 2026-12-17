@@ -54,10 +54,11 @@ public sealed class CasesIndexWebTests
         await SeedOpenScheduledReportAsync(factory, caseId, ScheduledMailState.Unknown, unknown);
 
         counter.Reset();
-        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=with_engineer&selected={caseId:D}");
+        var html = WebUtility.HtmlDecode(
+            await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=with_engineer&selected={caseId:D}"));
 
         Assert.Contains("Send outcome unknown", html, StringComparison.Ordinal);
-        Assert.Contains("Scheduled · 6 May 12:30", html, StringComparison.Ordinal);
+        Assert.Contains("Scheduled · 6 May 2031 12:30", html, StringComparison.Ordinal);
         Assert.Contains("Sending", html, StringComparison.Ordinal);
         Assert.Contains("Send · Review required", html, StringComparison.Ordinal);
         Assert.Contains("status status--blue status--plain cases-scheduled-tag", html, StringComparison.Ordinal);

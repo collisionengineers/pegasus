@@ -324,16 +324,14 @@ else
                                                 {
                                                     <div>
                                                         <dt>@fact.Label</dt>
-                                                        <dd class="@(fact.Label is "Case/PO" or "Registration" or "Reference" or "Image reference" ? "mono" : null)">
-                                                            @if (fact.Label == "Scheduled report")
-                                                            {
-                                                                <a href="/Cases/@row.Id?section=files#case-files-correspondence">@fact.Value</a>
-                                                            }
-                                                            else
-                                                            {
-                                                                @fact.Value
-                                                            }
-                                                        </dd>
+                                                        @if (fact.Label == "Scheduled report")
+                                                        {
+                                                            <dd><a href="/Cases/@row.Id?section=files#case-files-correspondence">@fact.Value</a></dd>
+                                                        }
+                                                        else
+                                                        {
+                                                            <dd class="@(fact.Label is "Case/PO" or "Registration" or "Reference" or "Image reference" ? "mono" : null)">@fact.Value</dd>
+                                                        }
                                                     </div>
                                                 }
                                                 @if (detail.StateChip is { } stateChip)
