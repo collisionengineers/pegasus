@@ -53,7 +53,6 @@ public sealed class CasesIndexWebTests
         var unknown = pending.AddMinutes(-6);
         await SeedOpenScheduledReportAsync(factory, caseId, ScheduledMailState.Unknown, unknown);
 
-        counter.Reset();
         var html = WebUtility.HtmlDecode(
             await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=with_engineer&selected={caseId:D}"));
 
@@ -68,6 +67,11 @@ public sealed class CasesIndexWebTests
         Assert.Contains("Send outcome unknown · 06 May 2031 12:24", html, StringComparison.Ordinal);
         Assert.Contains($"href=\"/Cases/{caseId:D}?section=files#case-files-correspondence\"", html, StringComparison.Ordinal);
         Assert.Contains("Last Update", html, StringComparison.Ordinal);
+
+        // With no Case open: an open one's Quick detail reads that Case's own booking count.
+        counter.Reset();
+        var list = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=with_engineer");
+        Assert.Contains("cases-scheduled-tag", list, StringComparison.Ordinal);
         Assert.Single(counter.Statements, statement => statement.Contains("[ScheduledMail]", StringComparison.Ordinal));
 
         counter.Reset();
