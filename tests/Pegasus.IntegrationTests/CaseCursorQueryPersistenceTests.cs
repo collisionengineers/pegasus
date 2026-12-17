@@ -642,16 +642,18 @@ public sealed class CaseCursorQueryPersistenceTests
         var list = new ListCaseEstimatesByCursor(
             scope.ServiceProvider.GetRequiredService<IRepairSpecificationStore>(), CreateProtector());
 
-        var firstPage = await list.ExecuteAsync(new(actor, caseId, Limit: 2), CancellationToken.None);
+        var firstPage = await list.ExecuteAsync(new(actor, caseId, Limit: 2), CaseWorkSelector.Current, CancellationToken.None);
         Assert.Equal([3, 2], firstPage.Items.Select(item => item.Version).ToArray());
         Assert.NotNull(firstPage.NextCursor);
 
-        var secondPage = await list.ExecuteAsync(new(actor, caseId, firstPage.NextCursor, 2), CancellationToken.None);
+        var secondPage = await list.ExecuteAsync(new(actor, caseId, firstPage.NextCursor, 2), CaseWorkSelector.Current, CancellationToken.None);
         Assert.Equal([1], secondPage.Items.Select(item => item.Version).ToArray());
         Assert.Null(secondPage.NextCursor);
 
         await Assert.ThrowsAsync<CursorRejectedException>(() => list.ExecuteAsync(
-            new(actor, otherCaseId, firstPage.NextCursor, 2), CancellationToken.None));
+            new(actor, otherCaseId, firstPage.NextCursor, 2), CaseWorkSelector.Current, CancellationToken.None));
+        await Assert.ThrowsAsync<CursorRejectedException>(() => list.ExecuteAsync(
+            new(actor, caseId, firstPage.NextCursor, 2), CaseWorkSelector.Primary, CancellationToken.None));
     }
 
     /// <summary>

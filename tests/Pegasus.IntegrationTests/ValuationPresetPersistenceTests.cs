@@ -661,7 +661,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         // 1. Brego alone ticks PAV commentary and writes "Value based on Brego".
         await AdoptAsync(brego.ValuationId, null, "10000", "pav-fill-brego");
         var afterBrego = Assert.IsType<CaseAssessmentProjection>(
-            await assessments.ExecuteAsync(caseId, CancellationToken.None));
+            await assessments.ExecuteAsync(caseId, CaseWorkSelector.Current, CancellationToken.None));
         Assert.Equal("true", afterBrego.Field(AssessmentVocabulary.ReportValuationCommentary)?.Value);
         Assert.Equal(ValuationCommentaryFillPolicy.RecorderId, afterBrego.Field(AssessmentVocabulary.ReportValuationCommentary)?.RecordedBy);
         Assert.Equal("Value based on Brego", afterBrego.Field(AssessmentVocabulary.ReportValuationCommentaryText)?.Value);
@@ -686,7 +686,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             CancellationToken.None);
         version++;
         var afterFollowUp = Assert.IsType<CaseAssessmentProjection>(
-            await assessments.ExecuteAsync(caseId, CancellationToken.None));
+            await assessments.ExecuteAsync(caseId, CaseWorkSelector.Current, CancellationToken.None));
         Assert.Equal(ValuationCommentaryFillPolicy.RecorderId, afterFollowUp.Field(AssessmentVocabulary.ReportValuationCommentary)?.RecordedBy);
         Assert.Equal(ValuationCommentaryFillPolicy.RecorderId, afterFollowUp.Field(AssessmentVocabulary.ReportValuationCommentaryText)?.RecordedBy);
 
@@ -708,7 +708,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             CancellationToken.None);
         version++;
         var afterOverride = Assert.IsType<CaseAssessmentProjection>(
-            await assessments.ExecuteAsync(caseId, CancellationToken.None));
+            await assessments.ExecuteAsync(caseId, CaseWorkSelector.Current, CancellationToken.None));
         Assert.Null(afterOverride.Field(AssessmentVocabulary.ReportValuationCommentary));
         Assert.Null(afterOverride.Field(AssessmentVocabulary.ReportValuationCommentaryText));
 
@@ -716,7 +716,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         harness.Advance(TimeSpan.FromMinutes(1));
         await AdoptAsync(brego.ValuationId, 0.20m, "8000", "pav-fill-brego-ptl20");
         var afterBrego20 = Assert.IsType<CaseAssessmentProjection>(
-            await assessments.ExecuteAsync(caseId, CancellationToken.None));
+            await assessments.ExecuteAsync(caseId, CaseWorkSelector.Current, CancellationToken.None));
         Assert.Equal("true", afterBrego20.Field(AssessmentVocabulary.ReportValuationCommentary)?.Value);
         Assert.Equal(
             "Value based on Brego\n20% deducted for previous total loss.",
@@ -741,7 +741,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             CancellationToken.None);
         version++;
         var afterAssessOverride = Assert.IsType<CaseAssessmentProjection>(
-            await assessments.ExecuteAsync(caseId, CancellationToken.None));
+            await assessments.ExecuteAsync(caseId, CaseWorkSelector.Current, CancellationToken.None));
         Assert.Null(afterAssessOverride.Field(AssessmentVocabulary.ReportValuationCommentary));
         Assert.Null(afterAssessOverride.Field(AssessmentVocabulary.ReportValuationCommentaryText));
 
@@ -749,7 +749,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         harness.Advance(TimeSpan.FromMinutes(1));
         await AdoptAsync(glasses.ValuationId, 0.10m, "9000", "pav-fill-glasses-ptl10");
         var afterGlasses10 = Assert.IsType<CaseAssessmentProjection>(
-            await assessments.ExecuteAsync(caseId, CancellationToken.None));
+            await assessments.ExecuteAsync(caseId, CaseWorkSelector.Current, CancellationToken.None));
         Assert.Equal("true", afterGlasses10.Field(AssessmentVocabulary.ReportValuationCommentary)?.Value);
         Assert.Equal(
             "10% deducted for previous total loss.",
@@ -759,7 +759,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         harness.Advance(TimeSpan.FromMinutes(1));
         await AdoptAsync(glasses.ValuationId, null, "10000", "pav-fill-clear");
         var afterClear = Assert.IsType<CaseAssessmentProjection>(
-            await assessments.ExecuteAsync(caseId, CancellationToken.None));
+            await assessments.ExecuteAsync(caseId, CaseWorkSelector.Current, CancellationToken.None));
         Assert.Null(afterClear.Field(AssessmentVocabulary.ReportValuationCommentary));
         Assert.Null(afterClear.Field(AssessmentVocabulary.ReportValuationCommentaryText));
 
@@ -787,7 +787,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         harness.Advance(TimeSpan.FromMinutes(1));
         await AdoptAsync(brego.ValuationId, 0.20m, "8000", "pav-fill-after-untick");
         var afterUntick = Assert.IsType<CaseAssessmentProjection>(
-            await assessments.ExecuteAsync(caseId, CancellationToken.None));
+            await assessments.ExecuteAsync(caseId, CaseWorkSelector.Current, CancellationToken.None));
         Assert.Equal("false", afterUntick.Field(AssessmentVocabulary.ReportValuationCommentary)?.Value);
         Assert.Null(afterUntick.Field(AssessmentVocabulary.ReportValuationCommentaryText));
 
@@ -839,7 +839,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             CancellationToken.None);
         var case2Assessment = Assert.IsType<CaseAssessmentProjection>(
             await new GetCaseAssessment(new EfCaseAssessmentStore(emptyCaseHarness.Factory, emptyCaseHarness.Clock))
-                .ExecuteAsync(case2, CancellationToken.None));
+                .ExecuteAsync(case2, CaseWorkSelector.Current, CancellationToken.None));
         Assert.Equal("true", case2Assessment.Field(AssessmentVocabulary.ReportValuationCommentary)?.Value);
         Assert.Null(case2Assessment.Field(AssessmentVocabulary.ReportValuationCommentaryText));
 
@@ -861,7 +861,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             CancellationToken.None);
         var case2AfterStaff = Assert.IsType<CaseAssessmentProjection>(
             await new GetCaseAssessment(new EfCaseAssessmentStore(emptyCaseHarness.Factory, emptyCaseHarness.Clock))
-                .ExecuteAsync(case2, CancellationToken.None));
+                .ExecuteAsync(case2, CaseWorkSelector.Current, CancellationToken.None));
         Assert.Equal("Staff note stays.", case2AfterStaff.Field(AssessmentVocabulary.ReportValuationCommentaryText)?.Value);
         Assert.Equal(engineer.SubjectId, case2AfterStaff.Field(AssessmentVocabulary.ReportValuationCommentaryText)?.RecordedBy);
 
@@ -892,7 +892,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             CancellationToken.None);
         var case3After = Assert.IsType<CaseAssessmentProjection>(
             await new GetCaseAssessment(new EfCaseAssessmentStore(tickedEmptyHarness.Factory, tickedEmptyHarness.Clock))
-                .ExecuteAsync(case3, CancellationToken.None));
+                .ExecuteAsync(case3, CaseWorkSelector.Current, CancellationToken.None));
         Assert.Equal("true", case3After.Field(AssessmentVocabulary.ReportValuationCommentary)?.Value);
         Assert.Equal("Value based on Brego", case3After.Field(AssessmentVocabulary.ReportValuationCommentaryText)?.Value);
         Assert.Equal(ValuationCommentaryFillPolicy.RecorderId, case3After.Field(AssessmentVocabulary.ReportValuationCommentaryText)?.RecordedBy);
@@ -928,7 +928,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             CancellationToken.None);
         var case4After = Assert.IsType<CaseAssessmentProjection>(
             await new GetCaseAssessment(new EfCaseAssessmentStore(keepTickHarness.Factory, keepTickHarness.Clock))
-                .ExecuteAsync(case4, CancellationToken.None));
+                .ExecuteAsync(case4, CaseWorkSelector.Current, CancellationToken.None));
         Assert.Equal("true", case4After.Field(AssessmentVocabulary.ReportValuationCommentary)?.Value);
         Assert.Equal(engineer.SubjectId, case4After.Field(AssessmentVocabulary.ReportValuationCommentary)?.RecordedBy);
         Assert.Null(case4After.Field(AssessmentVocabulary.ReportValuationCommentaryText));
@@ -975,7 +975,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             CancellationToken.None);
         var case5After = Assert.IsType<CaseAssessmentProjection>(
             await new GetCaseAssessment(new EfCaseAssessmentStore(clearStaffTextHarness.Factory, clearStaffTextHarness.Clock))
-                .ExecuteAsync(case5, CancellationToken.None));
+                .ExecuteAsync(case5, CaseWorkSelector.Current, CancellationToken.None));
         Assert.Equal("true", case5After.Field(AssessmentVocabulary.ReportValuationCommentary)?.Value);
         Assert.Null(case5After.Field(AssessmentVocabulary.ReportValuationCommentaryText));
     }
@@ -999,7 +999,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             CancellationToken.None);
 
         var afterWriteOff = Assert.IsType<CaseAssessmentProjection>(
-            await new GetCaseAssessment(assessments).ExecuteAsync(caseId, CancellationToken.None));
+            await new GetCaseAssessment(assessments).ExecuteAsync(caseId, CaseWorkSelector.Current, CancellationToken.None));
         Assert.True(afterWriteOff.HistoryCheckPreviousTotalLoss);
 
         // Real Case page source (EfAssessmentWorkspaceSource) also projects the flag.
@@ -1022,7 +1022,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             },
             CancellationToken.None);
         var afterRegChange = Assert.IsType<CaseAssessmentProjection>(
-            await new GetCaseAssessment(assessments).ExecuteAsync(caseId, CancellationToken.None));
+            await new GetCaseAssessment(assessments).ExecuteAsync(caseId, CaseWorkSelector.Current, CancellationToken.None));
         Assert.False(afterRegChange.HistoryCheckPreviousTotalLoss);
 
         var lease2 = await harness.AcquireLeaseAsync(caseId, afterRegChange.CaseVersion, harness.EngineerActor, "experian-ptl-lease-2");
@@ -1030,7 +1030,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             new(caseId, lease2.Version, harness.EngineerActor, "experian-ptl-2", lease2.Token, "CD34EFG"),
             CancellationToken.None);
         var afterSecondWriteOff = Assert.IsType<CaseAssessmentProjection>(
-            await new GetCaseAssessment(assessments).ExecuteAsync(caseId, CancellationToken.None));
+            await new GetCaseAssessment(assessments).ExecuteAsync(caseId, CaseWorkSelector.Current, CancellationToken.None));
         Assert.True(afterSecondWriteOff.HistoryCheckPreviousTotalLoss);
 
         var lease3 = await harness.AcquireLeaseAsync(caseId, afterSecondWriteOff.CaseVersion, harness.EngineerActor, "experian-ptl-lease-3");
@@ -1043,7 +1043,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             CancellationToken.None);
 
         var afterClean = Assert.IsType<CaseAssessmentProjection>(
-            await new GetCaseAssessment(assessments).ExecuteAsync(caseId, CancellationToken.None));
+            await new GetCaseAssessment(assessments).ExecuteAsync(caseId, CaseWorkSelector.Current, CancellationToken.None));
         Assert.False(afterClean.HistoryCheckPreviousTotalLoss);
     }
 

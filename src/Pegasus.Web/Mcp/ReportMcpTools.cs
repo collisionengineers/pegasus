@@ -5,11 +5,9 @@ using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
-using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
-using DetailsModel = Pegasus.Web.Pages.Cases.DetailsModel;
 
 namespace Pegasus.Web.Mcp;
 
@@ -135,10 +133,6 @@ internal sealed class ReportMcpTools(
     AutomationMcpAuditor auditor,
     Pegasus.Web.Presentation.OneCommandEdit leases)
 {
-    /// <summary>The <c>work</c> argument of every tool that acts on one work's report.</summary>
-    internal const string WorkDescription =
-        "current (the default; the Audit once a Case has one), inspection (the Inspection report of an Inspection + Audit Case that has its Audit) or primary (the first report of a standalone Audit Case that has its second Audit).";
-
     private const string UnlinkScopeDescription = "unlink_sent_evidence removes linked evidence from the current work; declarationId may name an active mark from the selected work.";
 
     private static readonly string[] Actions =
@@ -158,7 +152,7 @@ internal sealed class ReportMcpTools(
     [Description("Lists a Case's report generations for one work, as the Case page reads them: each generation's identifier, state (Pending, Confirmed or Stale), whether it is the work's current one, when it was generated and at which case version, whether it is a Garage authorisation and invoice Audit's initial report (initial), and its artifacts (AssessmentReport, FeeNote, PrincipalInvoice, RepairSpecification, ImagePack) with filing state, file name, SHA-256 and whether the recorded report approval names it. Also returns the work's recorded report approval, its linked report-Sent evidence, its active report-sent mark (channel and time), retained Sent evidence available to link, sending mailboxes and all matching detected e-mails for the current confirmed report generation.")]
     public async Task<ReportListToolResult> ListAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
-        [Description(WorkDescription)] string? work = null,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -167,7 +161,7 @@ internal sealed class ReportMcpTools(
             async context =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
-                var (selector, workName) = await ReadWorkAsync(getCaseHeader, caseId, context.Actor, work, cancellationToken);
+                var (selector, workName) = await AutomationCaseWork.ReadWorkAsync(getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 var header = await getCaseHeader.ExecuteAsync(new(caseId, context.Actor), cancellationToken)
                     ?? throw new McpException("The case was not found.");
                 var (approval, sent) = WorkEvidence(header, selector);
@@ -257,7 +251,7 @@ internal sealed class ReportMcpTools(
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key returns the same outcome without rendering again.")] string operationKey,
         [Description("The act: generate_report, generate_repair_spec, generate_image_pack, record_approval, mark_report_sent, link_sent_evidence or unlink_sent_evidence.")] string action,
-        [Description(WorkDescription + " " + UnlinkScopeDescription)] string? work = null,
+        [Description(AutomationCaseWork.WorkDescription + " " + UnlinkScopeDescription)] string? work = null,
         [Description("generate_repair_spec and generate_image_pack: the confirmed generation the companion document extends; omit for the work's current generation.")] Guid? generationId = null,
         [Description("record_approval: the stored generated artifact approved (pegasus_report_list).")] Guid? artifactId = null,
         [Description("link_sent_evidence: the retained report-Sent evidence to link; unlink_sent_evidence: the linked evidence, defaulting to the one linked now.")] Guid? evidenceId = null,
@@ -280,7 +274,7 @@ internal sealed class ReportMcpTools(
                 {
                     throw new McpException("The action must be one of: " + string.Join(", ", Actions) + ".");
                 }
-                var (selector, _) = await ReadWorkAsync(getCaseHeader, caseId, context.Actor, work, cancellationToken);
+                var (selector, _) = await AutomationCaseWork.ReadWorkAsync(getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 // Evidence unlink has no work of its own: refuse it before
                 // the current evidence is read or a lease is taken. A declared
                 // mark is addressed by its exact id from the selected work.
@@ -621,31 +615,6 @@ internal sealed class ReportMcpTools(
         string.IsNullOrWhiteSpace(reason)
             ? throw new McpException($"The {verb} action needs a reason.")
             : reason;
-
-    /// <summary>
-    /// The work a tool's <c>work</c> argument names, and that name. The primary
-    /// work is named by its Case type's own key, as the Case page's view is; the
-    /// other type's key is refused.
-    /// </summary>
-    internal static async Task<(CaseWorkSelector Selector, string Name)> ReadWorkAsync(
-        IGetCaseHeader getCaseHeader,
-        Guid caseId,
-        ActionActor actor,
-        string? work,
-        CancellationToken cancellationToken)
-    {
-        var named = work?.Trim();
-        if (named is null or "" or "current")
-        {
-            return (CaseWorkSelector.Current, "current");
-        }
-        var header = await getCaseHeader.ExecuteAsync(new(caseId, actor), cancellationToken)
-            ?? throw new McpException("The case was not found.");
-        var key = DetailsModel.PrimaryViewKeyOf(header.Summary.CaseType);
-        return named == key
-            ? (CaseWorkSelector.Primary, key)
-            : throw new McpException($"The work must be current or {key}.");
-    }
 
     /// <summary>
     /// The selected work's recorded approval and linked Sent evidence. The

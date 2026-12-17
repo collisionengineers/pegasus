@@ -1289,6 +1289,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             .ListHistoryAsync(caseId, default);
         var bound = await harness.RepairSpecifications.BindSourceHashReplayAsync(
             caseId,
+            CaseWorkSelector.Current,
             "import-store-source-replay",
             hash,
             imported.SpecificationId,
@@ -1296,11 +1297,11 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             default);
         Assert.Equal(imported.SpecificationId, bound.EstimateId);
         var exactReplay = await harness.RepairSpecifications.ProbeSourceHashReplayAsync(
-            caseId, "import-store-source-replay", hash.ToUpperInvariant(), default);
+            caseId, CaseWorkSelector.Current, "import-store-source-replay", hash.ToUpperInvariant(), default);
         Assert.Equal(imported.SpecificationId, exactReplay!.EstimateId);
         await Assert.ThrowsAsync<CaseOperationConflictException>(() =>
             harness.RepairSpecifications.ProbeSourceHashReplayAsync(
-                caseId, "import-store-source-replay", new string('a', 64), default));
+                caseId, CaseWorkSelector.Current, "import-store-source-replay", new string('a', 64), default));
         var visibleHistoryAfterBinding = await new EfCaseQueryStore(harness.Factory, harness.Clock)
             .ListHistoryAsync(caseId, default);
         Assert.Equal(visibleHistoryBeforeBinding.Count, visibleHistoryAfterBinding.Count);
@@ -1340,6 +1341,20 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         Assert.True(inUse.IsCurrent);
         Assert.Single(await harness.RepairSpecifications.ListEstimatesAsync(caseId, CaseWorkSelector.Current, default));
         Assert.Equal(2, (await context.CaseWorkflows.AsNoTracking().SingleAsync(row => row.CaseId == caseId)).Version);
+
+        // Once the Case has another work, the earlier binding still names
+        // the original spec and cannot be used on the created Audit.
+        context.CaseWorks.Add(new CaseWorkEntity
+        {
+            Id = Guid.NewGuid(), CaseId = caseId, Kind = CaseWorkKinds.Audit, CreatedAtUtc = harness.Clock.GetUtcNow()
+        });
+        await context.SaveChangesAsync();
+        var original = await harness.RepairSpecifications.ProbeSourceHashReplayAsync(
+            caseId, CaseWorkSelector.Primary, "import-store-source-replay", hash, default);
+        Assert.Equal(imported.SpecificationId, original!.EstimateId);
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() =>
+            harness.RepairSpecifications.ProbeSourceHashReplayAsync(
+                caseId, CaseWorkSelector.Current, "import-store-source-replay", hash, default));
     }
 
     [Fact]
@@ -1374,11 +1389,11 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             default);
 
         var creationReplay = await harness.RepairSpecifications.BindSourceHashReplayAsync(
-            caseId, request.OperationKey, hash, imported.SpecificationId, engineer, default);
+            caseId, CaseWorkSelector.Current, request.OperationKey, hash, imported.SpecificationId, engineer, default);
         Assert.Equal(imported.SpecificationId, creationReplay.EstimateId);
         await Assert.ThrowsAsync<CaseOperationConflictException>(() =>
             harness.RepairSpecifications.BindSourceHashReplayAsync(
-                caseId, collisionKey, hash, imported.SpecificationId, engineer, default));
+                caseId, CaseWorkSelector.Current, collisionKey, hash, imported.SpecificationId, engineer, default));
 
         await using var verify = await harness.Factory.CreateDbContextAsync();
         Assert.False(await verify.ActionHistory.AnyAsync(item =>
@@ -4335,7 +4350,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
                     new EfCaseAssessmentStore(
                         harness.Factory,
                         harness.Clock))
-                .ExecuteAsync(caseId, CancellationToken.None));
+                .ExecuteAsync(caseId, CaseWorkSelector.Current, CancellationToken.None));
         return assessment.Field(AssessmentVocabulary.ValueEngineer);
     }
 
