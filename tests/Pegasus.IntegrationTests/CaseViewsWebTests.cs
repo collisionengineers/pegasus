@@ -113,9 +113,8 @@ public sealed class CaseViewsWebTests
 
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
 
-        var sharedAt = html.IndexOf("<section class=\"panel context-card\" data-case-views-and-linked>", StringComparison.Ordinal);
+        Assert.Contains("<section class=\"panel context-card\" data-case-views-and-linked>", html, StringComparison.Ordinal);
         var cardAt = html.IndexOf("<div class=\"aside-subsection\" data-case-linked-triage>", StringComparison.Ordinal);
-        Assert.True(sharedAt >= 0, "Views and Linked cases share one card when both exist.");
         Assert.True(cardAt > html.IndexOf("data-case-views>", StringComparison.Ordinal), "Linked cases must follow Views.");
         Assert.True(cardAt < html.IndexOf("data-figures>", StringComparison.Ordinal), "Linked cases must precede Figures.");
         var card = html[cardAt..html.IndexOf("</section>", cardAt, StringComparison.Ordinal)];
