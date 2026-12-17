@@ -417,6 +417,32 @@ public sealed class AutomationMcpIngressTests
     }
 
     [Fact]
+    public async Task ServedInstructionsAndEstimateSaveTitleGuideRepairSpecWithoutDocument()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var client = mcpFactory.CreateClient();
+        var accessToken = await RequestTokenAsync(client, string.Join(' ', AutomationMcp.Scopes));
+
+        using var initialize = await PostMcpAsync(client, accessToken, InitializePayload(1));
+        Assert.Equal(HttpStatusCode.OK, initialize.StatusCode);
+        using var initDocument = await ReadJsonRpcAsync(initialize);
+        var instructions = initDocument.RootElement.GetProperty("result").GetProperty("instructions").GetString()!;
+        Assert.Contains("no estimate document", instructions, StringComparison.Ordinal);
+        Assert.Contains("pegasus_estimate_save", instructions, StringComparison.Ordinal);
+
+        using var list = await PostMcpAsync(client, accessToken, ToolsListPayload(2));
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        using var toolsDocument = await ReadJsonRpcAsync(list);
+        var estimateSave = toolsDocument.RootElement
+            .GetProperty("result")
+            .GetProperty("tools")
+            .EnumerateArray()
+            .Single(tool => tool.GetProperty("name").GetString() == "pegasus_estimate_save");
+        Assert.Contains("repair spec", estimateSave.GetProperty("title").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ABearerGetOnMcpAnswers405InsteadOfTheStaffSignInRedirect()
     {
         using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
