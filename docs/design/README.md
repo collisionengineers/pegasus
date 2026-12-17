@@ -502,7 +502,7 @@ Lucide v0.468.0.
 | mail-search | 196F212500D2766A00FDD03AFBC1A79B6EB8E3726B2EB62BCFC034366CD90CED | Administration: Mail classifier |
 | message-square | 1CE1CA6906613F829DAC6E9D953C3BE0A32CB2FC650C9EAB8ADA2F02043BE8DB | Administration › Integrations WhatsApp panel; Case Files WhatsApp tab |
 | pin | 6DC8B72653B81F20DAB547181866995AEDA7834F91C0B0C77C9977158BDCE0D0 | Pinned notes: the card's head, and the pin button on each pinned note and Case note row |
-| zap | 998D4DC807CBE0CE4AF837D6282BCB925F8B169A1CE6DF4B1A2B06D6210474A0 | Case urgency action, Urgent filter toggle and Urgent chip |
+| zap | 998D4DC807CBE0CE4AF837D6282BCB925F8B169A1CE6DF4B1A2B06D6210474A0 | Case urgency action, Urgent banner, and the Cases list's Urgent toggle and chip |
 | arrow-left-right | 9293E8A4107D2C7DF8EBD3CDC21E33DBD88D3CB3B2AC75F29094BC7B4F3D517A | Correct principal |
 | circle-x | AB23FEE882887883D738FAEA0F43891AE372E1C49312A08205C099D08B185BA8 | Close case |
 

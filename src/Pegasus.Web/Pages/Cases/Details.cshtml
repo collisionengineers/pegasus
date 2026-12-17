@@ -84,7 +84,7 @@
 @* The record's notices sit above the card; each carries the shared dismiss. *@
 <partial name="Cases/Shared/_CaseNotices" model="Model" />
 
-<article class="record case-record @(editing ? "is-editing" : null) @(workflow.IsUrgent ? "is-urgent" : null)" id="case-record" data-case-record
+<article class="record case-record @(editing ? "is-editing" : null)" id="case-record" data-case-record
          data-case-id="@summary.CaseId" data-case-version="@workflow.Version"
          data-editor-commit="@Model.CommittedEditorCommand"
          data-section-current="@Model.Section"
@@ -106,28 +106,7 @@
                     </a>
                 }
             </nav>
-            <div class="section-tools" data-case-section-tools>
-                @{
-                    var scheduledNeedsAttention = (Model.Case?.Frame.ScheduledEmailNeedsAttention ?? Model.SectionFrame?.ScheduledEmailNeedsAttention) == true
-                        || Model.FilesSection?.ScheduledEmails.Any(item => ScheduledMailPresentation.NeedsAttention(item.State)) == true;
-                }
-                @if ((Model.Case?.Frame.ScheduledEmailCount ?? Model.SectionFrame?.ScheduledEmailCount) is > 0 and var scheduledCount)
-                {
-                    <a class="btn btn--small section-tool-btn @(scheduledNeedsAttention ? "section-tool-btn--attention" : "section-tool-btn--scheduled")"
-                       asp-page="/Cases/Details" asp-route-id="@workflow.Identity.CaseId" asp-route-section="files" asp-route-view="@Model.ViewRoute" asp-fragment="case-files-correspondence"
-                       data-case-scheduled-emails>
-                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-clock")" /></svg>
-                        <span>Scheduled emails (@scheduledCount)</span>
-                    </a>
-                }
-                @if (Model.MayManageAlerts && Model.ActiveAlertCount > 0)
-                {
-                    <button type="button" class="btn btn--small section-tool-btn section-tool-btn--attention"
-                            data-dialog-open="case-alerts-dialog" data-case-alerts-tool>
-                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
-                        <span>@CaseWorkspaceLabels.Alerts.MenuItem(Model.ActiveAlertCount)</span>
-                    </button>
-                }
+            <div class="section-tools">
                 @* Refresh reruns this query on the section the operator is
                     looking at, not the Overview, and on the view it shows. *@
                 @{
