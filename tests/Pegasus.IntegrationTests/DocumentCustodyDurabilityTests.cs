@@ -951,7 +951,8 @@ public sealed partial class DocumentCustodyDurabilityTests
     /// <summary>
     /// Our own estimate A fills the empty mileage; estimate B, read as an
     /// outside firm's, replaces it; B typed later as ours gives the Case A's
-    /// figure and source back, the earlier of our own two estimates.
+    /// figure and source back, the figure that stood before B. Both files
+    /// were filed in one batch, at the same time.
     /// </summary>
     [Fact]
     public async Task AnEstimateTypedOursLaterGivesBackOurEarlierEstimatesFigure()
@@ -965,19 +966,24 @@ public sealed partial class DocumentCustodyDurabilityTests
             var ours = await SeedCurrentDocumentAsync(
                 database, caseId, 0, "ce-estimate.pdf",
                 role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
-            var oursCandidate = await EstimateCandidateAsync(database, ours);
-            await using (var seed = await database.CreateContextAsync())
-            {
-                (await seed.Set<DocumentVersionEntity>().SingleAsync(item => item.Id == oursCandidate.VersionId))
-                    .CreatedAtUtc = DateTimeOffset.UtcNow.AddHours(-1);
-                await seed.SaveChangesAsync();
-            }
-            await RecordReadingAsync(database, oursCandidate,
-                new FiledEstimateReading(DocumentSemanticRole.CeEstimate, null, 24000, "miles"));
             var later = await SeedCurrentDocumentAsync(
                 database, caseId, 1, "estimate.pdf",
                 role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
+            var filedAt = DateTimeOffset.UtcNow.AddHours(-1);
+            await using (var seed = await database.CreateContextAsync())
+            {
+                foreach (var occurrence in await seed.Set<DocumentOccurrenceEntity>()
+                             .Where(item => item.Id == ours || item.Id == later).ToListAsync())
+                {
+                    (await seed.Set<DocumentVersionEntity>().SingleAsync(item => item.Id == occurrence.VersionId))
+                        .CreatedAtUtc = filedAt;
+                }
+                await seed.SaveChangesAsync();
+            }
+            var oursCandidate = await EstimateCandidateAsync(database, ours);
             var laterCandidate = await EstimateCandidateAsync(database, later);
+            await RecordReadingAsync(database, oursCandidate,
+                new FiledEstimateReading(DocumentSemanticRole.CeEstimate, null, 24000, "miles"));
             await RecordReadingAsync(database, laterCandidate,
                 new FiledEstimateReading(DocumentSemanticRole.ExternalEstimate, null, 36194, "miles"));
             await using (var read = await database.CreateContextAsync())

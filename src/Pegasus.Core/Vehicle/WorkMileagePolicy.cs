@@ -148,18 +148,6 @@ public static class WorkMileagePolicy
                 continue;
             }
 
-            // Our own estimate never replaces the mileage (operator, 17 December
-            // 2026): of two of our own estimates, the one filed first stands,
-            // as it would have when the later one arrived.
-            if (!state.ProtectStandingFromCheck && candidate.Source == MileageCandidateSource.OwnEstimate
-                && standing.Source == MileageCandidateSource.OwnEstimate
-                && candidate.ObservedAt < standing.ObservedAt)
-            {
-                standing = candidate;
-                reason = MileageDecisionReason.Selected;
-                continue;
-            }
-
             // The newest re-lookup estimate supersedes an older estimate.
             if (!state.ProtectStandingFromCheck && candidate.Source == MileageCandidateSource.MotEstimate
                 && standing.Source == MileageCandidateSource.MotEstimate

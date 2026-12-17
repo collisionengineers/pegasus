@@ -410,7 +410,7 @@ public sealed class WorkMileagePolicyTests
     }
 
     [Fact]
-    public void OfTwoOfOurOwnEstimatesTheOneFiledFirstStands()
+    public void OfTwoOfOurOwnEstimatesTheStandingOneStays()
     {
         var earlier = Candidate(MileageCandidateSource.OwnEstimate, 24_000) with { Check = MileageCheckOutcome.Passed };
         var later = Candidate(MileageCandidateSource.OwnEstimate, 36_194) with
@@ -418,7 +418,7 @@ public sealed class WorkMileagePolicyTests
             Check = MileageCheckOutcome.Passed, ObservedAt = First.AddDays(1)
         };
 
-        Assert.Equal(earlier.Id, WorkMileagePolicy.Decide(
+        Assert.Equal(later.Id, WorkMileagePolicy.Decide(
             new(later, false, false, "AA11AAA"), [later, earlier], Agree).Standing?.Id);
         Assert.Equal(earlier.Id, WorkMileagePolicy.Decide(
             new(earlier, false, false, "AA11AAA"), [earlier, later], Agree).Standing?.Id);
