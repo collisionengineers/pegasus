@@ -2273,10 +2273,12 @@ public sealed class StaffCorrespondenceWebTests
             await scope.ServiceProvider.GetRequiredService<IScheduledMailStore>().BookAsync(
                 new(scheduledId, caseId, version, NowUtc.AddDays(1), 1, ScheduledMailState.Pending, command), CancellationToken.None);
         var files = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=files"));
+        var sendAtId = $"scheduled-mail-send-at-{scheduledId:N}";
         var rescheduleId = $"scheduled-mail-reschedule-{scheduledId:N}";
-        var rescheduleInput = Regex.Match(files, $"<input[^>]*aria-labelledby=\"{rescheduleId}\"[^>]*>").Value;
+        var rescheduleInput = Regex.Match(files, $"<input[^>]*id=\"{sendAtId}\"[^>]*>").Value;
         Assert.Contains("name=\"sendAt\"", rescheduleInput, StringComparison.Ordinal);
         Assert.Contains("required", rescheduleInput, StringComparison.Ordinal);
+        Assert.Contains($"<label for=\"{sendAtId}\">{ScheduledMailPresentation.SendAt}</label>", files, StringComparison.Ordinal);
         Assert.Contains($"id=\"{rescheduleId}\"", files, StringComparison.Ordinal);
     }
 
