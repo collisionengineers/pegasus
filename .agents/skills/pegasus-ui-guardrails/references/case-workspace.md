@@ -9,38 +9,32 @@ The Case record has no generic page header.
 
 Its stable frame is:
 
-1. Pinned notes card first in the aside while a note is pinned, then the Views and Linked cases
-   card (shared under a hairline divider when both exist, or standalone when only one does);
+1. Pinned notes card first in the aside while a note is pinned, then the Views card once an Audit
+   exists, then the Linked cases card while a Triage Case is linked;
 2. sticky 56px Case ribbon;
 3. sticky 40px section row;
 4. Case sections;
-5. Figures (with Original report nested beneath a hairline divider on the created Audit's view) +
-   Next action + Report not ready context aside (uniform 40px card heads).
+5. Figures (+ Original report on the created Audit's view) + Next action + Report not ready context aside.
 
 The ribbon owns:
 
-- Case reference, under "Case workspace" with the Case type beside it in the eyebrow;
+- Case reference, under "Case workspace";
 - Registration, its own cell;
 - Claimant;
 - Principal;
 - Engineer;
-- state chip (the only ribbon chip with a leading dot; includes held review date when applicable);
-- Urgent chip in brand collision red (with a 3px red left edge on the ribbon) when marked urgent;
-- dotless recorded Outcome and Roadworthiness chips (repair cost of value lives in sticky Figures,
-  not the ribbon);
-- Archived and colleague-editing state when applicable;
+- state chip, including held review date when applicable;
+- Case type chip;
+- colleague-editing state when applicable;
 - Edit Case, or Editing + its status word + Done while editing (save as you go), with the Case
   form's default Save that the script hides;
-- one grouped Actions menu (`Workflow`, `Communication & files`, `Case controls`, separated red
-  `Close case`).
+- one Actions menu.
 
 Do not turn the ribbon into a button shelf.
 
 The section row owns:
 
-- section navigation (icons hidden at desktop widths so all links fit beside tools without clipping);
-- `Scheduled emails (n)` link button when open bookings exist (amber when any needs review/unknown);
-- `Case alerts (n)` amber dialog button when active alerts exist and the viewer may manage them;
+- section navigation;
 - Refresh.
 
 The page always scrolls; there is no Tabs layout.
@@ -402,10 +396,12 @@ Viewer controls must not overlap the image stage. Keep the crop toolbar coherent
 
 ## Aside
 
-The context aside uses uniform 40px card heads and contains the Pinned notes card (first, only while a note is pinned: navy edge and pale
+The context aside contains the Pinned notes card (first, only while a note is pinned: navy edge and pale
 navy heading, each note's writer and written time beside the filled pin that unpins it, then its text; never
-amber or a warning triangle), the Views and Linked cases card (sharing one card under a hairline divider when both an Audit and a linked Triage Case exist, or standalone when only one does), then Figures (with Original report nested beneath a hairline divider on the created Audit's view), Next action and Report
-not ready. The Original report subsection never reuses the standalone Audit section's
+amber or a warning triangle), the Views card (only once an Audit exists), the Linked cases card (only
+while a Triage Case is linked), then Figures, the Original report card
+(only on the created Audit's view), Next action and Report
+not ready. The Original report card never reuses the standalone Audit section's
 `section-original-report` id.
 
 Next action is one step: an open task that takes over Next action (never on a Held Case;
@@ -414,7 +410,7 @@ the first outstanding Case requirement, else
 the state's step, else the report's first blocker, drawn in full with one full-width control. Do not
 list anything else in it, except that while the Case is Unassigned Take sits beside Assign Engineer,
 and that once Report sent is recorded the Case's open
-tasks are the step or follow it as white bordered rows with a check-square icon, each opening the Tasks dialog. On a Garage authorisation & invoice Audit the **Authorise garage** blocker is the step ahead of the other report blockers, drawn in the blocker style with one full-width **Mark done** button that posts at once (`data-authorise-garage`; no dialog, no reason); it links no section, and while a colleague holds the lease it is its words alone. A Held Case's step is Release Hold; the repair invoice hold of a garage Audit also draws Upload after it (`data-next-upload`, opening Upload for this Case as Add evidence does). When no step remains, as on a closed or archived Case, the Next action is not drawn. Everything outstanding is the **Report not ready** card below, folded
+tasks are the step or follow it, in the blocker style, each opening the Tasks dialog. On a Garage authorisation & invoice Audit the **Authorise garage** blocker is the step ahead of the other report blockers, drawn in the blocker style with one full-width **Mark done** button that posts at once (`data-authorise-garage`; no dialog, no reason); it links no section, and while a colleague holds the lease it is its words alone. A Held Case's step is Release Hold; the repair invoice hold of a garage Audit also draws Upload after it (`data-next-upload`, opening Upload for this Case as Add evidence does). When no step remains, as on a closed or archived Case, the Next action is not drawn. Everything outstanding is the **Report not ready** card below, folded
 until opened and remembered per browser (`data-collapse-folded`): the Case requirements (in any state), then every
 report blocker under its section's name, the requirement as its link to the section that owns the
 fact rather than repeating it. A stale generation's warning notice sits at the top of Next action;

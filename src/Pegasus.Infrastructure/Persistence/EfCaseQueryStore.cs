@@ -584,24 +584,15 @@ public sealed class EfCaseQueryStore(
 
         var openSchedules = EfScheduledMailStore.OpenRows(context);
         var summaryRow = await SearchRows(context).Where(item => item.CaseId == caseId)
-            .Select(item => new
-            {
-                Summary = item,
-                ScheduledEmailCount = openSchedules.Count(row => row.CaseId == item.CaseId),
-                ScheduledEmailNeedsAttention = openSchedules.Any(row => row.CaseId == item.CaseId
-                    && (row.State == ScheduledMailState.Review || row.State == ScheduledMailState.Unknown))
-            }).SingleAsync(cancellationToken);
+            .Select(item => new { Summary = item, ScheduledEmailCount = openSchedules
+                .Count(row => row.CaseId == item.CaseId) }).SingleAsync(cancellationToken);
         var summary = MapSearchItem(summaryRow.Summary, timeProvider.GetUtcNow());
         var frame = await WithAuditFactsAsync(
             context,
             CreateSectionFrame(
                 summary, workflow, await CaseWorkScope.LoadSetAsync(context, caseId, cancellationToken)),
             cancellationToken);
-        return frame with
-        {
-            ScheduledEmailCount = summaryRow.ScheduledEmailCount,
-            ScheduledEmailNeedsAttention = summaryRow.ScheduledEmailNeedsAttention
-        };
+        return frame with { ScheduledEmailCount = summaryRow.ScheduledEmailCount };
     }
 
     /// <summary>
@@ -717,24 +708,15 @@ public sealed class EfCaseQueryStore(
     {
         var openSchedules = EfScheduledMailStore.OpenRows(context);
         var summaryRow = await SearchRows(context).Where(item => item.CaseId == caseId)
-            .Select(item => new
-            {
-                Summary = item,
-                ScheduledEmailCount = openSchedules.Count(row => row.CaseId == item.CaseId),
-                ScheduledEmailNeedsAttention = openSchedules.Any(row => row.CaseId == item.CaseId
-                    && (row.State == ScheduledMailState.Review || row.State == ScheduledMailState.Unknown))
-            }).SingleAsync(cancellationToken);
+            .Select(item => new { Summary = item, ScheduledEmailCount = openSchedules
+                .Count(row => row.CaseId == item.CaseId) }).SingleAsync(cancellationToken);
         var summary = MapSearchItem(summaryRow.Summary, timeProvider.GetUtcNow());
         var frame = await WithAuditFactsAsync(
             context,
             CreateSectionFrame(
                 summary, workflow, await CaseWorkScope.LoadSetAsync(context, caseId, cancellationToken)),
             cancellationToken);
-        frame = frame with
-        {
-            ScheduledEmailCount = summaryRow.ScheduledEmailCount,
-            ScheduledEmailNeedsAttention = summaryRow.ScheduledEmailNeedsAttention
-        };
+        frame = frame with { ScheduledEmailCount = summaryRow.ScheduledEmailCount };
         // The Next action's cancellation row reads the linked mail's current
         // classification on every render, and only while the Case can show one.
         return (

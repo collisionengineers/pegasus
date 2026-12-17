@@ -83,22 +83,13 @@
     var outcome = Model.RecordedOutcome;
     var salvageCategory = Model.Assessment?.Field(Pegasus.Core.Assessment.AssessmentVocabulary.SalvageCategory)?.Value;
     var legalStatus = Model.Assessment?.Field(Pegasus.Core.Assessment.AssessmentVocabulary.LegalStatus)?.Value;
-    var hasWorkflowActions = canAssignEngineer || canConfirmReportSent || canLogQuery
-        || canReturnToReview || canUndoGarageAuthorisation || canReturnToEngineer
-        || Model.CanReturnToWork || canArchive || canUnlinkEvidence;
-    var hasCaseControls = Model.MayManageAlerts || offersHoldGroup || offersCreateAudit;
+    var engineerValue = Model.EngineerValue;
+    var repairCost = Model.RepairCostIncVat;
 }
 <div class="ribbon" aria-label="Case identity">
     <div class="ribbon-facts" data-case-ribbon-facts>
         <div class="ribbon-item ribbon-ref">
-            <div class="ribbon-label">
-                Case workspace
-                @if (Model.CaseTypeChip is { } caseTypeChip)
-                {
-                    <span class="ribbon-eyebrow-sep" aria-hidden="true">·</span>
-                    <span class="ribbon-eyebrow-meta" data-case-type-chip>@caseTypeChip</span>
-                }
-            </div>
+            <div class="ribbon-label">Case workspace</div>
             <h1 class="ribbon-value">@workflow.Identity.Reference</h1>
         </div>
         @* The registration has its own cell (operator, 8 October 2026),
@@ -122,28 +113,33 @@
             <div class="ribbon-value"><span>@Model.RibbonEngineer</span></div>
         </div>
         <div class="ribbon-chips" aria-label="@OperatorLabels.CaseWorkspace.RibbonState" data-case-ribbon-chips>
-            <partial name="Shared/_StatusChip" model="@Model.StateChipText" />
-            @if (workflow.IsUrgent)
+            @if ((Model.Case?.Frame.ScheduledEmailCount ?? Model.SectionFrame?.ScheduledEmailCount) is > 0 and var scheduledCount)
             {
-                <span class="status status--urgent status--plain" data-case-urgent>
-                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-zap")" /></svg>
-                    Urgent
-                </span>
+                <a class="status status--navy status--plain" asp-page="/Cases/Details" asp-route-id="@workflow.Identity.CaseId" asp-route-section="files" asp-fragment="case-files-correspondence">Scheduled emails (@scheduledCount)</a>
             }
-            @* The Engineer's decisions read on the ribbon as dotless pills
-               (v70 E3b/E3d, operator, 17 December 2026); the dot stays on the
-               lifecycle stage chip alone, and repair cost of value stays in
-               the sticky Figures card. *@
+            <partial name="Shared/_StatusChip" model="@Model.StateChipText" />
+            @if (Model.CaseTypeChip is { } caseTypeChip)
+            {
+                <span class="status status--navy status--plain" data-case-type-chip>@caseTypeChip</span>
+            }
+            @* The Engineer's decisions read on the ribbon (v28 P25): the
+               outcome, the roadworthiness, and the repair cost as a
+               share of the value once both are known. *@
             @if (outcome is not null)
             {
                 var outcomeText = outcome == "total_loss" && !string.IsNullOrWhiteSpace(salvageCategory)
                     ? $"Total loss · Cat {salvageCategory}"
                     : OperatorLabels.Humanise(outcome);
-                <span class="status status--plain @(outcome == "total_loss" ? "status--red" : "status--blue")" data-outcome-chip>@outcomeText</span>
+                <span class="status @(outcome == "total_loss" ? "status--red" : "status--blue")" data-outcome-chip>@outcomeText</span>
             }
             @if (legalStatus is not null)
             {
-                <span class="status status--plain @(legalStatus == "unroadworthy" ? "status--red" : "status--green")" data-legal-chip>@OperatorLabels.Humanise(legalStatus)</span>
+                <span class="status @(legalStatus == "unroadworthy" ? "status--red" : "status--green")" data-legal-chip>@OperatorLabels.Humanise(legalStatus)</span>
+            }
+            @if (repairCost is { } ribbonCost && engineerValue is { } ribbonValue && ribbonValue > 0)
+            {
+                var share = (int)Math.Round(ribbonCost / ribbonValue * 100);
+                <span class="status @(share >= 80 ? "status--red" : share >= 66 ? "status--amber" : "status--green")" data-repairs-of-value-chip>@Frame.RepairsOfValue(share)</span>
             }
             @if (workflow.Archive is not null)
             {
@@ -300,90 +296,107 @@
         <details class="menu" data-menu data-case-actions>
             <summary class="btn"><span>@Frame.Actions</span><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-down")" /></svg></summary>
             <div class="menu-body">
-                @if (hasWorkflowActions)
+                @if (canAssignEngineer)
                 {
-                    <div class="menu-group-label">@Frame.ActionsGroupWorkflow</div>
-                    @if (canAssignEngineer)
+                    <button type="button" class="btn" data-dialog-open="case-handoff-dialog">
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-arrow-right")" /></svg>
+                        <span>@CaseWorkspaceLabels.AssignEngineer</span>
+                    </button>
+                }
+                @* The answer is a file, so site.js fetches it (data-busy-download):
+                   the button stays busy until the archive arrives, and a refusal
+                   shows its reason. The Case page's in-place post would discard
+                   the file, so the form opts out of it. *@
+                <form method="post" asp-page="/Cases/Documents/Export" asp-route-caseId="@workflow.CaseId"
+                      asp-page-handler="Bundle" data-no-inplace data-busy-download
+                      data-busy-download-failed="@OperatorLabels.Busy.DownloadFailed" data-case-export>
+                    <input type="hidden" name="operationKey" value="@Model.ExportOperationKey" />
+                    <input type="hidden" name="view" value="@Model.ViewRoute" />
+                    <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Exporting" data-busy-done="@OperatorLabels.Busy.Done.Exported">
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-download")" /></svg>
+                        <span>@Frame.ExportCase</span>
+                    </button>
+                </form>
+                @* Tasks is the Case's task list, a dialog rather than a section
+                   (operator, 13 October 2026), offered on every standard Case;
+                   without script the link draws the dialog open. *@
+                <a class="btn" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId"
+                   asp-route-section="@Model.Section" asp-route-view="@Model.ViewRoute" asp-route-dialog="tasks"
+                   data-dialog-open="case-tasks-dialog" data-case-tasks-open>
+                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-square-check")" /></svg>
+                    <span>@CaseWorkspaceLabels.Tasks.Title</span>
+                </a>
+                @if (canConfirmReportSent)
+                {
+                    <button type="button" class="btn" data-dialog-open="case-report-sent-dialog">
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-send")" /></svg>
+                        <span>@Frame.MarkReportSent</span>
+                    </button>
+                }
+                @if (canLogQuery)
+                {
+                    <button type="button" class="btn" data-dialog-open="case-log-query-dialog" data-log-query>
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-reply")" /></svg>
+                        <span>@Frame.LogQuery</span>
+                    </button>
+                }
+                @if (canReturnToReview)
+                {
+                    <button type="button" class="btn" data-dialog-open="case-return-review-dialog">
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-left")" /></svg>
+                        <span>@Frame.ReturnToReview</span>
+                    </button>
+                }
+                @if (canUndoGarageAuthorisation)
+                {
+                    <button type="button" class="btn" data-dialog-open="case-undo-garage-authorisation-dialog">
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-left")" /></svg>
+                        <span>@Frame.UndoGarageAuthorisation</span>
+                    </button>
+                }
+                @if (canReturnToEngineer)
+                {
+                    <button type="button" class="btn" data-dialog-open="case-return-engineer-dialog">
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-left")" /></svg>
+                        <span>@Frame.ReturnToEngineer</span>
+                    </button>
+                }
+                @if (Model.CanReturnToWork)
+                {
+                    @* Return to work on a closed Case (v41 K10), before Archive. *@
+                    <button type="button" class="btn" data-dialog-open="case-return-to-work-dialog">
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-left")" /></svg>
+                        <span>@Frame.ReturnToWork</span>
+                    </button>
+                }
+                @if (canArchive)
+                {
+                    @if (openTasksCondition is not null)
                     {
-                        <button type="button" class="btn" data-dialog-open="case-handoff-dialog">
-                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-arrow-right")" /></svg>
-                            <span>@CaseWorkspaceLabels.AssignEngineer</span>
-                        </button>
-                    }
-                    @if (canConfirmReportSent)
-                    {
-                        <button type="button" class="btn" data-dialog-open="case-report-sent-dialog">
-                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-send")" /></svg>
-                            <span>@Frame.MarkReportSent</span>
-                        </button>
-                    }
-                    @if (canLogQuery)
-                    {
-                        <button type="button" class="btn" data-dialog-open="case-log-query-dialog" data-log-query>
-                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-reply")" /></svg>
-                            <span>@Frame.LogQuery</span>
-                        </button>
-                    }
-                    @if (canReturnToReview)
-                    {
-                        <button type="button" class="btn" data-dialog-open="case-return-review-dialog">
-                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-left")" /></svg>
-                            <span>@Frame.ReturnToReview</span>
-                        </button>
-                    }
-                    @if (canUndoGarageAuthorisation)
-                    {
-                        <button type="button" class="btn" data-dialog-open="case-undo-garage-authorisation-dialog">
-                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-left")" /></svg>
-                            <span>@Frame.UndoGarageAuthorisation</span>
-                        </button>
-                    }
-                    @if (canReturnToEngineer)
-                    {
-                        <button type="button" class="btn" data-dialog-open="case-return-engineer-dialog">
-                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-left")" /></svg>
-                            <span>@Frame.ReturnToEngineer</span>
-                        </button>
-                    }
-                    @if (Model.CanReturnToWork)
-                    {
-                        @* Return to work on a closed Case (v41 K10), before Archive. *@
-                        <button type="button" class="btn" data-dialog-open="case-return-to-work-dialog">
-                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-left")" /></svg>
-                            <span>@Frame.ReturnToWork</span>
-                        </button>
-                    }
-                    @if (canArchive)
-                    {
-                        @if (openTasksCondition is not null)
-                        {
-                            <span class="menu-gated" title="@openTasksCondition" data-open-tasks-condition="@openTasksCondition">
-                                <button type="button" class="btn" disabled aria-disabled="true" data-archive-case>
-                                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-archive")" /></svg>
-                                    <span>@Frame.ArchiveCase</span>
-                                </button>
-                            </span>
-                        }
-                        else
-                        {
-                            <button type="button" class="btn" data-dialog-open="case-archive-dialog">
+                        <span class="menu-gated" title="@openTasksCondition" data-open-tasks-condition="@openTasksCondition">
+                            <button type="button" class="btn" disabled aria-disabled="true" data-archive-case>
                                 <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-archive")" /></svg>
                                 <span>@Frame.ArchiveCase</span>
                             </button>
-                        }
+                        </span>
                     }
-                    @if (canUnlinkEvidence)
+                    else
                     {
-                        <button type="button" class="btn" data-dialog-open="case-unlink-evidence-dialog">
-                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-unlink")" /></svg>
-                            <span>@(Model.ShownDeclaredReportSent is null
-                                ? Frame.UnlinkReportEvidence
-                                : CaseWorkspaceLabels.ReportDelivery.RemoveReportSentMark)</span>
+                        <button type="button" class="btn" data-dialog-open="case-archive-dialog">
+                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-archive")" /></svg>
+                            <span>@Frame.ArchiveCase</span>
                         </button>
                     }
-                    <div class="menu-sep"></div>
                 }
-                <div class="menu-group-label">@Frame.ActionsGroupCommunication</div>
+                @if (canUnlinkEvidence)
+                {
+                    <button type="button" class="btn" data-dialog-open="case-unlink-evidence-dialog">
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-unlink")" /></svg>
+                        <span>@(Model.ShownDeclaredReportSent is null
+                            ? Frame.UnlinkReportEvidence
+                            : CaseWorkspaceLabels.ReportDelivery.RemoveReportSentMark)</span>
+                    </button>
+                }
                 @if (canSendChaser)
                 {
                     @* Opens its composer in the e-mail dialogue over the Case;
@@ -410,51 +423,27 @@
                         <span>@OperatorLabels.PhotoCapture.SendPhotoLink</span>
                     </a>
                 }
-                @* The answer is a file, so site.js fetches it (data-busy-download):
-                   the button stays busy until the archive arrives, and a refusal
-                   shows its reason. The Case page's in-place post would discard
-                   the file, so the form opts out of it. *@
-                <form method="post" asp-page="/Cases/Documents/Export" asp-route-caseId="@workflow.CaseId"
-                      asp-page-handler="Bundle" data-no-inplace data-busy-download
-                      data-busy-download-failed="@OperatorLabels.Busy.DownloadFailed" data-case-export>
-                    <input type="hidden" name="operationKey" value="@Model.ExportOperationKey" />
-                    <input type="hidden" name="view" value="@Model.ViewRoute" />
-                    <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Exporting" data-busy-done="@OperatorLabels.Busy.Done.Exported">
-                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-download")" /></svg>
-                        <span>@Frame.ExportCase</span>
+                @if (Model.MayManageAlerts)
+                {
+                    <form method="post" asp-page="/Cases/Details" asp-page-handler="SetCaseUrgency" asp-route-id="@workflow.CaseId" id="case-urgency-form">
+                        <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.Cases.CaseMutationPageModel.NewOperationKey()" />
+                        <input type="hidden" name="view" value="@Model.ViewRoute" />
+                        <input type="hidden" name="section" value="@Model.Section" />
+                        <input type="hidden" name="isUrgent" value="@(workflow.IsUrgent ? "false" : "true")" />
+                        <input type="hidden" name="expectedVersion" value="@workflow.Version" />
+                        <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Working" data-case-urgency>
+                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-zap")" /></svg>
+                            <span>@(workflow.IsUrgent ? "Clear urgent mark" : "Mark as urgent")</span>
+                        </button>
+                    </form>
+                    <button type="button" class="btn" data-dialog-open="case-alerts-dialog" data-case-alerts-menu-item>
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+                        <span>@CaseWorkspaceLabels.Alerts.MenuItem(Model.ActiveAlertCount)</span>
                     </button>
-                </form>
-                @* Tasks is the Case's task list, a dialog rather than a section
-                   (operator, 13 October 2026), offered on every standard Case;
-                   without script the link draws the dialog open. *@
-                <a class="btn" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId"
-                   asp-route-section="@Model.Section" asp-route-view="@Model.ViewRoute" asp-route-dialog="tasks"
-                   data-dialog-open="case-tasks-dialog" data-case-tasks-open>
-                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-square-check")" /></svg>
-                    <span>@CaseWorkspaceLabels.Tasks.Title</span>
-                </a>
-                @if (hasCaseControls)
+                }
+                @if (offersHoldGroup || offersCreateAudit)
                 {
                     <div class="menu-sep"></div>
-                    <div class="menu-group-label">@Frame.ActionsGroupControls</div>
-                    @if (Model.MayManageAlerts)
-                    {
-                        <form method="post" asp-page="/Cases/Details" asp-page-handler="SetCaseUrgency" asp-route-id="@workflow.CaseId" id="case-urgency-form">
-                            <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.Cases.CaseMutationPageModel.NewOperationKey()" />
-                            <input type="hidden" name="view" value="@Model.ViewRoute" />
-                            <input type="hidden" name="section" value="@Model.Section" />
-                            <input type="hidden" name="isUrgent" value="@(workflow.IsUrgent ? "false" : "true")" />
-                            <input type="hidden" name="expectedVersion" value="@workflow.Version" />
-                            <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Working" data-case-urgency>
-                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-zap")" /></svg>
-                                <span>@(workflow.IsUrgent ? "Clear urgent mark" : "Mark as urgent")</span>
-                            </button>
-                        </form>
-                        <button type="button" class="btn" data-dialog-open="case-alerts-dialog" data-case-alerts-menu-item>
-                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
-                            <span>@CaseWorkspaceLabels.Alerts.MenuItem(Model.ActiveAlertCount)</span>
-                        </button>
-                    }
                     @if (offersHoldGroup)
                     {
                         @if (isHeld)
