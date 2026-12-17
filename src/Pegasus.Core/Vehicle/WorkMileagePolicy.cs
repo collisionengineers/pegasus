@@ -81,7 +81,7 @@ public static class WorkMileagePolicy
             }
 
             // D11: "A figure marked estimated, extrapolated or researched never fills".
-            if (candidate.Source == MileageCandidateSource.Document
+            if (IsFiledDocument(candidate.Source)
                 && candidate.Qualifier != MileageCandidateQualifier.Reading)
             {
                 if (standing is null) reason = MileageDecisionReason.NotAReading;
@@ -102,7 +102,7 @@ public static class WorkMileagePolicy
 
             // D2: "Leave empty, show both. Nothing fills."
             if (candidate.Check == MileageCheckOutcome.Failed
-                && candidate.Source is (MileageCandidateSource.Document or MileageCandidateSource.ExactMot or MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto or MileageCandidateSource.PhotoLink)
+                && candidate.Source is (MileageCandidateSource.Document or MileageCandidateSource.ExactMot or MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto or MileageCandidateSource.PhotoLink or MileageCandidateSource.OwnEstimate)
                 && (standing is null || GetRank(candidate.Source) <= GetRank(standing.Source)))
             {
                 // D2: "If a dashboard reading agrees with one of them, that one fills automatically".
@@ -206,8 +206,21 @@ public static class WorkMileagePolicy
         MileageCandidateSource.ExactMot => 2,
         MileageCandidateSource.PhotoLink => 4,
         MileageCandidateSource.MotEstimate => 5,
+        // Our own estimate: below every other source (operator, 17 December 2026).
+        MileageCandidateSource.OwnEstimate => 6,
         _ => throw new ArgumentOutOfRangeException(nameof(source))
     };
+
+    /// <summary>
+    /// Whether a figure from <paramref name="source"/> may be offered to a
+    /// work whose mileage box holds <paramref name="hasMileage"/>: our own
+    /// estimate never replaces a mileage the Case has, whatever the ladder
+    /// would otherwise decide on its arrival (operator, 17 December 2026: "no,
+    /// our own estimate should never replace the mileage"); it only fills an
+    /// empty one.
+    /// </summary>
+    public static bool MayDecideOnArrival(MileageCandidateSource source, bool hasMileage) =>
+        source != MileageCandidateSource.OwnEstimate || !hasMileage;
 
     /// <summary>Compares mileage units, optionally treating an unstated unit as miles.</summary>
     public static bool SameUnit(VehicleMileageUnit? left, VehicleMileageUnit? right, bool unitlessIsMiles = false) =>
@@ -215,6 +228,10 @@ public static class WorkMileagePolicy
 
     private static bool IsDocumentRank(MileageCandidateSource source) =>
         source is MileageCandidateSource.Document or MileageCandidateSource.ExactMot;
+
+    /// <summary>A figure read from a filed file: a document, or our own estimate.</summary>
+    private static bool IsFiledDocument(MileageCandidateSource source) =>
+        source is MileageCandidateSource.Document or MileageCandidateSource.OwnEstimate;
 
     private static bool IsPhoto(MileageCandidateSource source) =>
         source is MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto;
@@ -226,7 +243,7 @@ public static class WorkMileagePolicy
         : string.Concat(value.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
 
     public static bool IsForWork(WorkMileageCandidate candidate, string? registration) =>
-        ((candidate.Source is MileageCandidateSource.Document or MileageCandidateSource.PhotoLink || IsPhoto(candidate.Source))
+        ((IsFiledDocument(candidate.Source) || candidate.Source == MileageCandidateSource.PhotoLink || IsPhoto(candidate.Source))
             && string.IsNullOrWhiteSpace(candidate.Registration))
         || string.Equals(NormalizeRegistration(candidate.Registration), NormalizeRegistration(registration), StringComparison.Ordinal);
 
