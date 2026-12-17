@@ -84,16 +84,19 @@ public static class InstructionDraftCompleteness
     /// An empty list means the Case's instruction is complete.
     /// </summary>
     /// <param name="privateCustomer">See <see cref="MissingIdentityCriticalFieldNames"/>.</param>
-    public static IReadOnlyList<string> MissingCaseFieldNames(CaseEditableData data, bool privateCustomer) =>
-        Missing(DraftOf(data), field => field.Required && Asked(field, privateCustomer));
+    public static IReadOnlyList<string> MissingCaseFieldNames(CaseEditableData data, bool privateCustomer)
+    {
+        var draft = DraftOf(data);
+        return MissingCaseFieldNames(field => !string.IsNullOrWhiteSpace(field.Value(draft)), privateCustomer);
+    }
 
-    /// <summary>
-    /// The claim facts a Case's own data has not answered (<see cref="MissingClaimFieldNames"/>):
-    /// while any is missing the Case's instruction is incomplete.
-    /// </summary>
-    /// <param name="privateCustomer">See <see cref="MissingIdentityCriticalFieldNames"/>.</param>
-    public static IReadOnlyList<string> MissingCaseClaimFieldNames(CaseEditableData data, bool privateCustomer) =>
-        MissingClaimFieldNames(DraftOf(data), privateCustomer);
+    /// <summary>The same list for a batch read of which fields have accepted values.</summary>
+    public static IReadOnlyList<string> MissingCaseFieldNames(
+        Func<InstructionDraftField, bool> recorded, bool privateCustomer) =>
+        InstructionDraftFields.All
+            .Where(field => field.Required && Asked(field, privateCustomer) && !recorded(field))
+            .Select(field => field.CaseLabel)
+            .ToArray();
 
     private static InstructionDraft DraftOf(CaseEditableData data)
     {

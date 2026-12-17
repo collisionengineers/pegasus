@@ -33,6 +33,8 @@ namespace Pegasus.Web.Pages.Search;
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
 public sealed partial class IndexModel(
     ISearchCases searchCases,
+    INotReadyCaseQueries notReadyCases,
+    ICaseWorkflowConfiguration workflowConfiguration,
     IGetCaseCircumstances getCaseCircumstances,
     IImageIntakeQueries imageIntakeQueries,
     IStaffAccountQueries staffAccounts,
@@ -610,9 +612,8 @@ public sealed partial class IndexModel(
 
     /// <summary>
     /// The display rows: one batched staff-name resolve covers every
-    /// Engineer on the page, and the outstanding requirements read the
-    /// completeness facts the search already projected (the Cases-page rule:
-    /// only a Not ready case has any). A Case with its Audit lists as two
+    /// Engineer on the page. Not ready Cases share the queue's batch read of
+    /// outstanding items. A Case with its Audit lists as two
     /// entries, <c>{Case/PO}</c> opening the primary view and its Audit
     /// reference the Audit view (decision 8); a Triage Case
     /// shows its own Triage state. Both entries of the Case whose
@@ -638,6 +639,13 @@ public sealed partial class IndexModel(
                 engineerIds,
                 cancellationToken);
 
+        var notReadyIds = items
+            .Where(item => item.State == CaseLifecycleState.NotReady && item.CaseType != CaseType.Triage)
+            .Select(item => item.CaseId).ToArray();
+        var configuration = notReadyIds.Length == 0 ? null
+            : await workflowConfiguration.GetCurrentAsync(cancellationToken);
+        var blockers = await notReadyCases.GetBlockersAsync(notReadyIds, cancellationToken);
+
         return items
             .SelectMany(item => item.AuditReference is { } auditReference
                 ? new[]
@@ -651,11 +659,11 @@ public sealed partial class IndexModel(
         ResultRow Entry(CaseSearchItem item, string reference, string? view)
         {
             // A Triage Case has no completeness requirements.
-            var outstanding =
-                item.CaseType != CaseType.Triage
-                && item is { State: CaseLifecycleState.NotReady, InstructionComplete: { } instructions, ImagesComplete: { } images }
-                    ? OperatorLabels.CaseRequirements(!instructions, !images)
-                    : [];
+            var outstanding = configuration is not null && blockers.TryGetValue(item.CaseId, out var missing)
+                ? OperatorLabels.CaseRequirements(configuration.MissingRequirements(
+                    new(item.InstructionComplete ?? false, item.ImagesComplete ?? false),
+                    missing.VehicleGate, missing.MissingInstructionItems))
+                : [];
             var isRead = item.CaseId == circumstancesCaseId;
             return new ResultRow(
                 item,

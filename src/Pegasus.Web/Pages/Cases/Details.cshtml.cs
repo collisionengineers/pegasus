@@ -16,6 +16,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
@@ -336,27 +337,13 @@ public sealed partial class DetailsModel(
             {
                 requirements.Add(new(Labels.OriginalReportMissing, "Audit", null, "files"));
             }
-            // The instruction row names the items still missing, by their field
-            // labels, in place of the chase reason.
-            var missingInstructionItems = data.Completeness.MissingInstructionItems;
-            // No registration or no mileage is cleared on the Vehicle section,
-            // where the Registration and Mileage boxes are; a Garage
-            // authorisation and invoice Audit's External estimate on Files,
-            // where it is filed; Instructions and Images on the overview.
             requirements.AddRange(data.Completeness.Evaluation.MissingRequirements
                 .Select(requirement => new CaseRequirement(
-                    Pegasus.Web.Presentation.OperatorLabels.RequirementIncomplete(requirement),
+                    Labels.RequirementMissing(requirement),
                     "Case requirements",
-                    requirement == "Instructions" && missingInstructionItems.Count > 0
-                        ? string.Join(", ", missingInstructionItems)
-                        : why,
-                    requirement switch
-                    {
-                        Pegasus.Core.Workflow.CaseWorkflowConfiguration.VehicleRegistrationRequirement
-                            or Pegasus.Core.Workflow.CaseWorkflowConfiguration.VehicleMileageRequirement => "vehicle",
-                        Pegasus.Core.Workflow.CaseWorkflowConfiguration.ExternalEstimateRequirement => "files",
-                        _ => "overview"
-                    })));
+                    why,
+                    Labels.RequirementSection(requirement),
+                    InstructionDraftFields.CaseDataFieldName(requirement))));
             return requirements;
         }
     }
@@ -371,7 +358,7 @@ public sealed partial class DetailsModel(
                 .Any(file => file.Occurrence.SemanticRole == DocumentSemanticRole.AuditReport));
 
     /// <summary>An unmet Case requirement and the section that clears it.</summary>
-    public sealed record CaseRequirement(string Title, string Source, string? Why, string SectionKey);
+    public sealed record CaseRequirement(string Title, string Source, string? Why, string SectionKey, string? Field = null);
 
 
     public CasePageFrame? Case { get; private set; }

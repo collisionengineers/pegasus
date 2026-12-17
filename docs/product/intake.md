@@ -154,19 +154,18 @@ one-off the customer's name, must be given where a person or caller creates
 the Case: New case, Create case on a received item, a corrected draft, the
 Automation `accept` and a Principal API submission. An instruction read on an
 accepted e-mail route is not held to it: its Case is created and stays
-`Not ready` naming Vehicle registration until staff enter one, even with a
-mileage.
+`Not ready` with “Vehicle registration missing” until staff enter one,
+even with a mileage.
 
-**Claim facts never refuse.** A missing claimant name or claim number refuses
-nothing on any path. The Case starts `Not ready`, its instruction incomplete
-with the field named, held by the instruction gate under the Require
-instructions setting ([cases](cases.md)). Other missing detail or images
-likewise make a `Not ready` Case.
+**Missing items.** A missing claimant name or claim reference does not
+refuse allocation. Each creation route, including automatic acceptance,
+checks [readiness](cases.md#readiness-not-ready-to-review) against the
+Case's accepted fields and names each missing item separately.
 
 **Inspection address.** Create case on a received item asks staff to settle
 the inspection address (accept the suggestion or type one) unless the
 Principal inspects by images. The Automation `accept` is never refused for an
-unsettled address: the Case starts `Not ready` naming Inspection address, and
+unsettled address. The Case starts `Not ready` with “Inspection address missing”, and
 the classifier takes Pegasus's own suggestion when there is one and supplies
 none itself. Nobody may type "Image Based Assessment" as an address; that
 mode comes only from an exact extracted instruction.

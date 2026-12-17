@@ -77,6 +77,10 @@ public sealed class AutomationQueueIngressTests
             expectedReceiptVersion = version,
             claimantName = "Automation Claimant",
             claimNumber = "AUTO-1",
+            vehicleMake = "Ford",
+            vehicleModel = "Focus",
+            vehicleMileage = 44_200,
+            incidentDate = "2031-04-01",
             operationKey = "mcp:intake-accept"
         })))
         {

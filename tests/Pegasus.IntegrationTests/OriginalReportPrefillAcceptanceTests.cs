@@ -92,7 +92,10 @@ public sealed class OriginalReportPrefillAcceptanceTests
     {
         using var factory = new IntakeWebApplicationFactory();
         await AllocationTestData.SeedPrincipalAsync(factory.Services, "PREFILL");
-        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(factory.Services, CaseType.Audit, "PREFILL");
+        await (await factory.DatabaseAsync).ExecuteAsync(
+            $"UPDATE Principals SET InspectionMode = N'{PrincipalInspectionModePolicy.ImageBasedAssessmentCode}' WHERE Code = N'PREFILL'");
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
+            factory.Services, CaseType.Audit, "PREFILL", includeVehicleAndIncident: true);
         var evidenceId = await AllocationTestData.SeedAutomaticAuditEvidenceAsync(factory.Services, receipt.Id);
 
         var caseId = await AcceptCompleteAuditAsync(
@@ -130,7 +133,10 @@ public sealed class OriginalReportPrefillAcceptanceTests
         Assert.True(MimeKitPdfPigOpenXmlIntakeSourceReader.ReaderVersion.Length > WorkMileageModelConfiguration.OccurrenceMaxLength);
         using var factory = new IntakeWebApplicationFactory();
         await AllocationTestData.SeedPrincipalAsync(factory.Services, "PREFILL");
-        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(factory.Services, CaseType.Audit, "PREFILL");
+        await (await factory.DatabaseAsync).ExecuteAsync(
+            $"UPDATE Principals SET InspectionMode = N'{PrincipalInspectionModePolicy.ImageBasedAssessmentCode}' WHERE Code = N'PREFILL'");
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
+            factory.Services, CaseType.Audit, "PREFILL", includeVehicleAndIncident: true);
         var evidenceId = await AllocationTestData.SeedAutomaticAuditEvidenceAsync(factory.Services, receipt.Id);
 
         var caseId = await AcceptCompleteAuditAsync(

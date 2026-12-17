@@ -1,5 +1,6 @@
 using System.Globalization;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.Intake;
 
@@ -21,7 +22,15 @@ public sealed record InstructionDraftField(
     bool Required = false,
     bool IdentityCritical = false,
     bool StaffKeyed = false,
-    bool ClaimFact = false);
+    bool ClaimFact = false)
+{
+    public string CaseLabel => CaseDataFieldName switch
+    {
+        CaseDataFieldNames.ClaimNumber => CaseWorkflowConfiguration.ClaimReferenceRequirement,
+        CaseDataFieldNames.IncidentDate => CaseWorkflowConfiguration.IncidentDateRequirement,
+        _ => Label
+    };
+}
 
 /// <summary>
 /// The instruction draft's fields in one list: their labels, the case field
@@ -48,17 +57,17 @@ public static class InstructionDraftFields
     /// <summary>In the order an operator is asked for them.</summary>
     public static readonly IReadOnlyList<InstructionDraftField> All =
     [
-        new("Claimant name", CaseDataFieldNames.ClaimantName, draft => draft.ClaimantName,
+        new(CaseWorkflowConfiguration.ClaimantNameRequirement, CaseDataFieldNames.ClaimantName, draft => draft.ClaimantName,
             Required: true, StaffKeyed: true, ClaimFact: true),
         new("Claim number", CaseDataFieldNames.ClaimNumber, draft => draft.ClaimNumber,
             Required: true, StaffKeyed: true, ClaimFact: true),
-        new("Vehicle registration", CaseDataFieldNames.VehicleRegistration, draft => draft.VehicleRegistration,
+        new(CaseWorkflowConfiguration.VehicleRegistrationRequirement, CaseDataFieldNames.VehicleRegistration, draft => draft.VehicleRegistration,
             Required: true, IdentityCritical: true, StaffKeyed: true),
-        new("Vehicle make", CaseDataFieldNames.VehicleMake, draft => draft.VehicleMake,
+        new(CaseWorkflowConfiguration.VehicleMakeRequirement, CaseDataFieldNames.VehicleMake, draft => draft.VehicleMake,
             Required: true, StaffKeyed: true),
-        new("Vehicle model", CaseDataFieldNames.VehicleModel, draft => draft.VehicleModel,
+        new(CaseWorkflowConfiguration.VehicleModelRequirement, CaseDataFieldNames.VehicleModel, draft => draft.VehicleModel,
             Required: true, StaffKeyed: true),
-        new("Vehicle mileage", CaseDataFieldNames.VehicleMileage,
+        new(CaseWorkflowConfiguration.VehicleMileageRequirement, CaseDataFieldNames.VehicleMileage,
             draft => draft.VehicleMileage?.ToString(CultureInfo.InvariantCulture),
             Required: true, StaffKeyed: true),
         // Accident circumstances stay a Case field (extracted, shown, editable,
@@ -67,7 +76,7 @@ public static class InstructionDraftFields
             StaffKeyed: true),
         new("Date of incident", CaseDataFieldNames.IncidentDate, draft => Date(draft.DateOfIncident),
             Required: true, StaffKeyed: true),
-        new("Inspection address", CaseDataFieldNames.InspectionAddress, draft => draft.InspectionAddress,
+        new(CaseWorkflowConfiguration.InspectionAddressRequirement, CaseDataFieldNames.InspectionAddress, draft => draft.InspectionAddress,
             Required: true, StaffKeyed: true),
         new("Inspection date", CaseDataFieldNames.InspectionDate, draft => Date(draft.InspectionDate),
             StaffKeyed: true),
@@ -86,10 +95,10 @@ public static class InstructionDraftFields
         All.Select(field => KeyValuePair.Create(field.Label, field.CaseDataFieldName))
             .Concat(
             [
-                KeyValuePair.Create("Claim reference", CaseDataFieldNames.ClaimNumber),
+                KeyValuePair.Create(CaseWorkflowConfiguration.ClaimReferenceRequirement, CaseDataFieldNames.ClaimNumber),
                 KeyValuePair.Create("Vehicle description", CaseDataFieldNames.VehicleDescription),
                 KeyValuePair.Create("Vehicle make and model", CaseDataFieldNames.VehicleMake),
-                KeyValuePair.Create("Incident date", CaseDataFieldNames.IncidentDate),
+                KeyValuePair.Create(CaseWorkflowConfiguration.IncidentDateRequirement, CaseDataFieldNames.IncidentDate),
                 KeyValuePair.Create("Claimant mobile telephone", CaseDataFieldNames.ClaimantContactNumber),
                 KeyValuePair.Create("Claimant home telephone", CaseDataFieldNames.ClaimantContactNumber),
                 // The repairer the instruction names. The profiles print these

@@ -111,22 +111,24 @@ public sealed class EfManualCaseCreationStore(
         // Principal setting, as an accepted intake does, so its
         // address counts toward the instruction like the autofilled value.
         var imageBased = principal.InspectionMode == PrincipalInspectionModePolicy.ImageBasedAssessmentCode;
-        var completeness = new CaseCompleteness(
-            InstructionComplete: IsInstructionComplete(imageBased
-                ? request.Data with { InspectionAddress = Ext18InspectionAddressPolicy.ImageBasedAssessment }
-                : request.Data, request.IsPrivateCustomer),
-            ImagesComplete: false);
+        var missing = InstructionDraftCompleteness.MissingCaseFieldNames(
+            imageBased ? request.Data with { InspectionAddress = Ext18InspectionAddressPolicy.ImageBasedAssessment }
+                : request.Data, request.IsPrivateCustomer);
+        var completeness = new CaseCompleteness(InstructionComplete: missing.Count == 0, ImagesComplete: false);
         var configuration = await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken);
-        // A new Case with no registration or no mileage is created Not ready.
+        // All four vehicle facts are required on entry to Review.
         var evaluation = CaseCompletenessPolicy.Evaluate(
             completeness,
             configuration,
             CaseCompletenessPolicy.VehicleGate(
                 null,
                 request.Data.VehicleRegistration,
+                request.Data.VehicleMake,
+                request.Data.VehicleModel,
                 request.Data.VehicleMileage,
                 // A new Garage authorisation and invoice Audit has no External estimate yet.
-                CaseGarage.ForNewCase(request.CaseType, principal.AuditWorkflow)));
+                CaseGarage.ForNewCase(request.CaseType, principal.AuditWorkflow)),
+            missing);
         var initialState = evaluation.SatisfiesPolicy
             ? CaseInitialState.Review
             : CaseInitialState.NotReady;
@@ -395,9 +397,6 @@ public sealed class EfManualCaseCreationStore(
             return null;
         }
     }
-
-    private static bool IsInstructionComplete(CaseEditableData data, bool privateCustomer) =>
-        InstructionDraftCompleteness.MissingCaseFieldNames(data, privateCustomer).Count == 0;
 
     private static CaseIdentity Identity(CaseEntity entity) => new(
         entity.Id,

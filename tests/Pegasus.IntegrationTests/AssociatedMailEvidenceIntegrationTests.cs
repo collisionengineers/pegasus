@@ -3923,6 +3923,18 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             });
         if (registered)
         {
+            foreach (var (field, value) in new[]
+            {
+                (CaseDataFieldNames.VehicleMake, "Ford"), (CaseDataFieldNames.VehicleModel, "Focus")
+            })
+            {
+                db.Add(new CaseDataFieldEntity
+                {
+                    WorkId = id, FieldName = field, ValueKind = CaseDataCodes.Fact, ValueType = CaseDataCodes.Text,
+                    Value = value, SourceKind = CaseDataCodes.IntakeEvidence, SourceIdentity = field,
+                    SourceLabel = "associated mail fixture", PolicyKey = "associated-mail-fixture", PolicyVersion = 1
+                });
+            }
             // No registration would keep the Case Not ready.
             db.Add(new CaseDataFieldEntity
             {

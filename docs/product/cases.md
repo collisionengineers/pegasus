@@ -243,44 +243,26 @@ received item; creation from a received item is [intake](intake.md)'s.
 
 - Workflow configuration has two switches, both on by default: require
   instructions, require images ([administration](administration.md)).
-- Required instruction items, in asking order: Claimant name, Claim number
-  (not for a one-off), Vehicle registration, Vehicle make, Vehicle model,
-  Vehicle mileage, Date of incident, Inspection address. The instruction is
-  complete once the Case's own data answers each.
-- Images complete ([below](#when-images-become-complete)).
-- Whatever the switches say, the registration and the mileage (the vehicle
-  gate).
-- On a Garage authorisation & invoice Audit, a confirmed External estimate.
+- Every creation route checks the Case's own accepted fields. In asking
+  order these are Claimant name, Claim reference (except for a private
+  one-off), Vehicle registration, Vehicle make, Vehicle model, Vehicle
+  mileage, Incident date and Inspection address.
+- Images complete ([below](#when-images-become-complete)). Photographs on
+  an automatically accepted instruction count towards this requirement.
+- A Garage authorisation & invoice Audit needs a confirmed External estimate.
 
-**Cleared once.** The instruction is re-checked whenever its items are saved
-or a vehicle lookup fills them; once complete, clearing an item never blocks
-the Case again. Complete images never become incomplete; staff cannot mark
-them so.
+**Cleared once.** A save or lookup that supplies the last required field
+completes the instruction. Clearing a field later does not reopen it.
+Complete images stay complete.
 
-**The automatic route.** A Case created automatically from a definitive
-instruction counts its instruction complete, except a missing claimant name
-or claim number ([intake](intake.md)) and the vehicle gate; its images are
-complete when the instruction carried photographs.
+**The vehicle gate.** A Case entering Review needs its registration, make,
+model and mileage whatever the switches say, even if it has already met
+its instruction requirements. A vehicle lookup, staff edit or recognised
+original report that supplies the last missing item moves the Case on.
+Clearing a vehicle field after Review never sends it back to Not ready.
 
-**The vehicle gate.**
-
-- No mileage: the Case is created and stays Not ready on every route,
-  naming **Vehicle mileage incomplete**.
-- No registration: any Not ready Case stays Not ready, even with a mileage,
-  naming **Vehicle registration**. No route marker is stored.
-- While the instruction is incomplete, its Instructions row lists these
-  among its missing items instead of naming them on their own.
-- Neither: the Not ready queue names "Vehicle registration and vehicle
-  mileage"; the Next action names the registration first, then the mileage.
-- A mileage recorded by a lookup, a staff edit or a recognised original
-  report (for a Case with none) moves the Case on when nothing else is
-  missing.
-- The gate stands only on the way in: a Case in Review or later is never
-  sent back.
-
-**Inspection address.** With Inspect at empty, Inspection address is a
-missing instruction item, so the Case starts Not ready naming it (unless the
-automatic route created it), and the report is blocked until staff choose
+**Inspection address.** An empty Inspect at leaves Inspection address
+missing on every route. It also blocks the report until staff choose
 Inspect at ([reports-and-sending](reports-and-sending.md)).
 
 **The move.** When every requirement is met, a Not ready Case with no
@@ -295,12 +277,11 @@ evidence; there is no staff act of reviewing and no line of its own. A Not
 ready Case that has an Engineer never moves to Review by itself. Saving unchanged or unrelated data never
 unlocks an action or resets readiness.
 
-**Naming what is missing.** Each unmet requirement is named on its own,
-"{requirement} incomplete"; never a score, percentage or count. The
-Instructions row reads "Case requirements · " and the missing items' field
-labels, for example "Case requirements · Date of incident, Vehicle make".
-The Not ready queue names every unmet requirement, the Next action the first
-([work-centre](work-centre.md), [case-workspace](case-workspace.md)).
+**Naming what is missing.** The Case names each missing field separately,
+in asking order, then Images and External estimate when required. Each row
+reads "{name} missing". The Next action names the first outstanding item.
+The [Cases list and Search](work-centre.md), the [Case page](case-workspace.md)
+and the connector use the same names.
 
 ### When images become complete
 
@@ -581,7 +562,7 @@ stale. Each Audit work bills its own fee.
 ## Garage authorisation & invoice Audits
 
 1. **The garage's estimate.** Entering Review also needs a confirmed
-   External estimate; until then **External estimate incomplete**. The gate
+   External estimate; until then **External estimate missing**. The gate
    stands only on the way in.
 2. **Authorise garage.** With Engineer, with an Engineer, not yet authorised
    and no waiving Outcome, the Next action is **Authorise garage** with one

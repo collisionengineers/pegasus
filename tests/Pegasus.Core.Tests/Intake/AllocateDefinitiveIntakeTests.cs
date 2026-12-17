@@ -382,7 +382,7 @@ public sealed class AllocateDefinitiveIntakeTests
         await sut.AttemptAutomaticAsync(receipt, Guid.NewGuid());
 
         var completeness = Assert.Single(accept.Requests).Completeness;
-        Assert.True(completeness.InstructionComplete);
+        Assert.False(completeness.InstructionComplete);
         Assert.False(completeness.ImagesComplete);
     }
 

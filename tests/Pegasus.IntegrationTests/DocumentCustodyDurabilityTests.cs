@@ -1361,6 +1361,8 @@ public sealed partial class DocumentCustodyDurabilityTests
             AcceptedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero)
         };
         AddInstructionFact(CaseDataFieldNames.VehicleRegistration, CaseDataCodes.Text, "AB12CDE");
+        AddInstructionFact(CaseDataFieldNames.VehicleMake, CaseDataCodes.Text, "Ford");
+        AddInstructionFact(CaseDataFieldNames.VehicleModel, CaseDataCodes.Text, "Focus");
         if (instructionMileage is { } miles)
         {
             AddInstructionFact(CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer, miles.ToString(CultureInfo.InvariantCulture));

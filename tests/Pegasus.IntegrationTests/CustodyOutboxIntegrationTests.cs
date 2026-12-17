@@ -1123,6 +1123,18 @@ public sealed class CustodyOutboxIntegrationTests
                     || item.FieldName == CaseDataFieldNames.VehicleMileage)).ToListAsync();
             db.CaseDataFields.RemoveRange(oldFields);
             await db.SaveChangesAsync();
+            foreach (var (field, value) in new[]
+            {
+                (CaseDataFieldNames.VehicleMake, "Ford"), (CaseDataFieldNames.VehicleModel, "Focus")
+            })
+            {
+                db.CaseDataFields.Add(new()
+                {
+                    WorkId = accepted.CaseId, FieldName = field, ValueKind = CaseDataCodes.Fact,
+                    ValueType = CaseDataCodes.Text, Value = value, SourceKind = CaseDataCodes.IntakeEvidence,
+                    SourceIdentity = field, SourceLabel = "custody fixture", PolicyKey = "custody-fixture", PolicyVersion = 1
+                });
+            }
             db.CaseDataFields.AddRange(
                 new CaseDataFieldEntity
                 {
