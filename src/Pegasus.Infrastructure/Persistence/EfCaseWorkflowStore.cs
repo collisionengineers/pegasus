@@ -21,6 +21,7 @@ public sealed partial class EfCaseWorkflowStore(
     TimeProvider timeProvider) : ICaseWorkflowStore, IAutoLinkReportEvidenceStore, ICaseDueWorkStore, ICaseArchiveStore,
     ICaseClosureReasonQueries
 {
+    internal const string ReturnedToEngineerEvent = "case_returned_to_engineer";
     internal const string ClaimLeaseOperationKind = "claim";
     internal const string ReleaseLeaseOperationKind = "release";
 
@@ -1667,48 +1668,11 @@ public sealed partial class EfCaseWorkflowStore(
             }
             else
             {
-                if (workflow.ReportSentEvidenceId != request.EvidenceId
-                    || workflow.ReportSentEvidence is not { } evidence
-                    || evidence.CaseId != workflow.CaseId)
-                {
-                    throw new InvalidOperationException(
-                        "The selected report-Sent evidence is not the case's current association.");
-                }
-
-                // The Sent item of a send that carried both reports also proves
-                // the Inspection's: unlinking the current work's leaves that link,
-                // and the evidence stays the Case's while it holds.
-                if (!await context.CaseWorks.AnyAsync(
-                        work => work.CaseId == workflow.CaseId && work.ReportSentEvidenceId == evidence.Id,
-                        cancellationToken))
-                {
-                    evidence.CaseId = null;
-                    evidence.LinkedAtUtc = null;
-                    evidence.LinkedByKind = null;
-                    evidence.LinkedBySubjectId = null;
-                    evidence.LinkedByRolesJson = null;
-                }
-                workflow.ReportSentEvidenceId = null;
-                workflow.ReportSentEvidence = null;
+                await DetachSentEvidenceAsync(context, workflow, request.EvidenceId, cancellationToken);
                 workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
                 unlinkedWorkId = workId;
             }
-            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
-                .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
-            if (snapshot is not null)
-            {
-                var candidateIds = await context.WorkMileageCandidates.AsNoTracking().Where(item => item.WorkId == workId)
-                    .Select(item => item.Id).ToArrayAsync(cancellationToken);
-                var history = await context.WorkMileageDecisions.AsNoTracking().Where(item => candidateIds.Contains(item.CandidateId))
-                    .ToListAsync(cancellationToken);
-                var reconsider = candidateIds.Where(id => history.Where(item => item.CandidateId == id)
-                    .OrderByDescending(item => item.Sequence).FirstOrDefault()?.Decision == "RecordedAfterReportSent").ToArray();
-                if (await WorkMileageWriter.ReconsiderAsync(context, workflow.CaseId, workId, snapshot.Fields, reconsider, now, cancellationToken))
-                {
-                    await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, workflow.CaseId, workId,
-                        CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
-                }
-            }
+            await ReconsiderMileageAsync(context, workflow, workId, now, cancellationToken);
         },
         cancellationToken,
         refuse: workflow =>
@@ -1726,6 +1690,61 @@ public sealed partial class EfCaseWorkflowStore(
                 EvidenceId = (Guid?)null
             })
             : afterJson);
+    }
+
+    private static async Task DetachSentEvidenceAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        Guid evidenceId,
+        CancellationToken cancellationToken)
+    {
+        if (workflow.ReportSentEvidenceId != evidenceId
+            || workflow.ReportSentEvidence is not { } evidence
+            || evidence.CaseId != workflow.CaseId)
+        {
+            throw new InvalidOperationException(
+                "The selected report-Sent evidence is not the case's current association.");
+        }
+        // The Sent item of a send that carried both reports also proves
+        // the Inspection's: unlinking the current work's leaves that link,
+        // and the evidence stays the Case's while it holds.
+        if (!await context.CaseWorks.AnyAsync(
+                work => work.CaseId == workflow.CaseId && work.ReportSentEvidenceId == evidence.Id,
+                cancellationToken))
+        {
+            evidence.CaseId = null;
+            evidence.LinkedAtUtc = null;
+            evidence.LinkedByKind = null;
+            evidence.LinkedBySubjectId = null;
+            evidence.LinkedByRolesJson = null;
+        }
+        workflow.ReportSentEvidenceId = null;
+        workflow.ReportSentEvidence = null;
+    }
+
+    private static async Task ReconsiderMileageAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        Guid workId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+            .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
+        if (snapshot is not null)
+        {
+            var candidateIds = await context.WorkMileageCandidates.AsNoTracking().Where(item => item.WorkId == workId)
+                .Select(item => item.Id).ToArrayAsync(cancellationToken);
+            var history = await context.WorkMileageDecisions.AsNoTracking().Where(item => candidateIds.Contains(item.CandidateId))
+                .ToListAsync(cancellationToken);
+            var reconsider = candidateIds.Where(id => history.Where(item => item.CandidateId == id)
+                .OrderByDescending(item => item.Sequence).FirstOrDefault()?.Decision == "RecordedAfterReportSent").ToArray();
+            if (await WorkMileageWriter.ReconsiderAsync(context, workflow.CaseId, workId, snapshot.Fields, reconsider, now, cancellationToken))
+            {
+                await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, workflow.CaseId, workId,
+                    CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
+            }
+        }
     }
 
     public Task<CaseWorkflowRecord> CloseAsync(
@@ -1766,12 +1785,19 @@ public sealed partial class EfCaseWorkflowStore(
     public Task<CaseWorkflowRecord> ReturnToEngineerAsync(
         ReturnCaseToEngineerRequest request,
         CancellationToken cancellationToken) =>
-        MutateAsync(request, "case_returned_to_engineer", (context, workflow, now) =>
+        MutateAsync(request, ReturnedToEngineerEvent, async (context, workflow, now) =>
         {
             workflow.State = nameof(CaseLifecycleState.ReportPreparation);
             workflow.ClosureOutcome = null;
             CaseChaseState.Stop(workflow);
-            return Task.CompletedTask;
+            // A mark stays until staff remove it. Only a linked Sent item
+            // gives way to the next send on Return to Engineer.
+            if (workflow.ReportSentEvidenceId is { } evidenceId)
+            {
+                await DetachSentEvidenceAsync(context, workflow, evidenceId, cancellationToken);
+                var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+                await ReconsiderMileageAsync(context, workflow, workId, now, cancellationToken);
+            }
         },
         cancellationToken,
         refuse: workflow => CaseLifecycleRules.RequireCanReturnToEngineer(StateOf(workflow)),
