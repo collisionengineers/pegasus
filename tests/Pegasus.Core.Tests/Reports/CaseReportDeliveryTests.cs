@@ -1788,7 +1788,7 @@ public sealed class CaseReportDeliveryTests
     }
 
     [Theory]
-    [InlineData(-1000, true, null)]
+    [InlineData(-5001, true, null)]
     [InlineData(0, true, ScheduledMailState.Accepted)]
     [InlineData(59000, true, ScheduledMailState.Accepted)]
     [InlineData(59999, true, ScheduledMailState.Accepted)]
@@ -1824,6 +1824,32 @@ public sealed class CaseReportDeliveryTests
         }
         else
             Assert.Empty(send.Commands);
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(5000)]
+    public async Task AnEarlyTimerRunSendsInTheBookedMinuteNotBeforeIt(int millisecondsEarly)
+    {
+        var send = new RecordingSend { State = StaffMailState.Submitted };
+        var reports = Use(new FixedGenerations(Generation()), send);
+        var request = Request();
+        var prepared = await reports.PrepareAsync(request, CancellationToken.None);
+        var due = GeneratedAtUtc;
+        var item = new ScheduledMail(Guid.NewGuid(), request.CaseId, request.ExpectedCaseVersion,
+            due, 1, ScheduledMailState.Pending, prepared.Command.Mail, prepared.Command.Report);
+        var clock = new SteppingTime(due.AddMilliseconds(-millisecondsEarly));
+        var store = new ScheduleStore(item, true) { Clock = clock };
+        var worker = new DispatchScheduledMail(store, null!, reports, clock);
+
+        await worker.ExecuteAsync(CancellationToken.None);
+        clock.Now = due.AddMilliseconds(60004);
+        await worker.ExecuteAsync(CancellationToken.None);
+
+        Assert.Equal(ScheduledMailState.Accepted, store.Outcome);
+        Assert.Null(store.Reason);
+        Assert.Equal(due, store.ClaimedAt);
+        Assert.Single(send.Commands);
     }
 
     [Theory]
@@ -1947,10 +1973,16 @@ public sealed class CaseReportDeliveryTests
         public ScheduledMailState? Outcome { get; private set; }
         public string? Reason { get; private set; }
         public IReadOnlyList<string> Holds { get; private set; } = [];
+        public TimeProvider? Clock { get; init; }
+        public DateTimeOffset? ClaimedAt { get; private set; }
         public Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, ScheduledMailCursor? after, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<ScheduledMail>>(after is null ? [item] : []);
-        public Task<bool> ClaimAsync(ScheduledMail item, CancellationToken cancellationToken) =>
-            Task.FromResult(Outcome is null);
+            Task.FromResult<IReadOnlyList<ScheduledMail>>(after is null && item.DueUtc <= now ? [item] : []);
+        public Task<bool> ClaimAsync(ScheduledMail item, CancellationToken cancellationToken)
+        {
+            if (Outcome is not null) return Task.FromResult(false);
+            ClaimedAt = Clock?.GetUtcNow();
+            return Task.FromResult(true);
+        }
         public Task<IReadOnlyList<string>> HoldReasonsAsync(ScheduledMail selected, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<string>>(holds ?? (current && selected.CaseId == item.CaseId && selected.CaseVersion == item.CaseVersion ? [] : [ScheduledMailReasons.Changed]));
         public Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, IReadOnlyList<string> holdReasons, CancellationToken cancellationToken)
@@ -2227,6 +2259,35 @@ public sealed class CaseReportDeliveryTests
     private sealed class FixedTime : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => GeneratedAtUtc;
+    }
+
+    /// <summary>A clock whose timers fire at once, moving the clock on by their wait.</summary>
+    private sealed class SteppingTime(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+
+        public override DateTimeOffset GetUtcNow() => Now;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (dueTime != Timeout.InfiniteTimeSpan)
+            {
+                Now += dueTime;
+                callback(state);
+            }
+            return new FiredTimer();
+        }
+
+        private sealed class FiredTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => false;
+
+            public void Dispose()
+            {
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 
     private sealed class FixedSendHistory(
