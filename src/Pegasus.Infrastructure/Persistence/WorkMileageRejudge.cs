@@ -15,6 +15,18 @@ internal static class WorkMileageRejudge
     {
         var registration = CaseDataFieldWriter.Registration(snapshot);
         if (string.Equals(before, registration, StringComparison.OrdinalIgnoreCase)) return;
+        await AgainstStoredHistoryAsync(context, snapshot, now, cancellationToken);
+    }
+
+    /// <summary>
+    /// Decides the work's mileage again from its kept candidates, checked
+    /// against the newest stored history for its registration, as a lookup's
+    /// answer does, without asking for a new one.
+    /// </summary>
+    internal static async Task AgainstStoredHistoryAsync(
+        PegasusDbContext context, CaseDataSnapshotEntity snapshot, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var registration = CaseDataFieldWriter.Registration(snapshot);
         (VehicleLookupObservationEntity? observation, bool any) = registration is null ? (null, false)
             : await WorkMileageHistory.FindAsync(context, snapshot.Work.CaseId, registration, cancellationToken);
         // A plate with no successful answer has no usable history yet. Rejudge

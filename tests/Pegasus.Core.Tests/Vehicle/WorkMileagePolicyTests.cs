@@ -22,6 +22,12 @@ public sealed class WorkMileagePolicyTests
     [InlineData(MileageCandidateSource.Document, MileageCandidateSource.PhotoLink)]
     [InlineData(MileageCandidateSource.Document, MileageCandidateSource.Dashboard)]
     [InlineData(MileageCandidateSource.Dashboard, MileageCandidateSource.PhotoLink)]
+    [InlineData(MileageCandidateSource.Staff, MileageCandidateSource.OwnEstimate)]
+    [InlineData(MileageCandidateSource.Document, MileageCandidateSource.OwnEstimate)]
+    [InlineData(MileageCandidateSource.ExactMot, MileageCandidateSource.OwnEstimate)]
+    [InlineData(MileageCandidateSource.Dashboard, MileageCandidateSource.OwnEstimate)]
+    [InlineData(MileageCandidateSource.PhotoLink, MileageCandidateSource.OwnEstimate)]
+    [InlineData(MileageCandidateSource.MotEstimate, MileageCandidateSource.OwnEstimate)]
     public void ABetterSourceWinsRegardlessOfArrivalOrder(MileageCandidateSource higher, MileageCandidateSource lower)
     {
         var first = Candidate(higher, 10_000) with { Check = MileageCheckOutcome.Passed };
@@ -373,6 +379,42 @@ public sealed class WorkMileagePolicyTests
             new(protectedDocument, false, false, "AA11AAA", ProtectStandingFromCheck: true),
             [failedDocument, dashboard, estimate], Agree);
         Assert.Equal(protectedDocument.Id, result.Standing?.Id);
+    }
+
+    [Fact]
+    public void OurOwnEstimateFillsAnEmptyMileage()
+    {
+        var own = Candidate(MileageCandidateSource.OwnEstimate, 36_194) with { Check = MileageCheckOutcome.Passed };
+
+        var result = WorkMileagePolicy.Decide(new(null, false, false, "AA11AAA"), [own], Agree);
+
+        Assert.Equal(own.Id, result.Standing?.Id);
+    }
+
+    [Theory]
+    [InlineData(MileageCandidateSource.Document)]
+    [InlineData(MileageCandidateSource.ExactMot)]
+    [InlineData(MileageCandidateSource.PhotoLink)]
+    [InlineData(MileageCandidateSource.MotEstimate)]
+    public void AnySourceArrivingLaterReplacesOurOwnEstimate(MileageCandidateSource later)
+    {
+        var own = Candidate(MileageCandidateSource.OwnEstimate, 36_194) with { Check = MileageCheckOutcome.Passed };
+        var arriving = Candidate(later, 36_500) with
+        {
+            Check = MileageCheckOutcome.Passed, ObservedAt = First.AddDays(1)
+        };
+
+        var result = WorkMileagePolicy.Decide(new(own, false, false, "AA11AAA"), [own, arriving], Agree);
+
+        Assert.Equal(arriving.Id, result.Standing?.Id);
+    }
+
+    [Fact]
+    public void OurOwnEstimateIsOfferedOnlyToAnEmptyMileage()
+    {
+        Assert.True(WorkMileagePolicy.MayDecideOnArrival(MileageCandidateSource.OwnEstimate, hasMileage: false));
+        Assert.False(WorkMileagePolicy.MayDecideOnArrival(MileageCandidateSource.OwnEstimate, hasMileage: true));
+        Assert.True(WorkMileagePolicy.MayDecideOnArrival(MileageCandidateSource.Document, hasMileage: true));
     }
 
     private static bool PackageAgreement(WorkMileageCandidate first, WorkMileageCandidate second) =>

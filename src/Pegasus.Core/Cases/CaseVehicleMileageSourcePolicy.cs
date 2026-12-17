@@ -16,7 +16,9 @@ namespace Pegasus.Core.Cases;
 /// A figure staff typed is Custom on the Case page and prints the online data
 /// sentence (operator, 12 October 2026). A figure staff picked from the
 /// Mileage source list keeps its source, and the sentence follows that source
-/// (operator, 7 December 2026).
+/// (operator, 7 December 2026). A figure read from one of our own estimates
+/// prints the online data sentence: the estimate is ours, not the
+/// Principal's (operator, 17 December 2026).
 /// </remarks>
 public static class CaseVehicleMileageSourcePolicy
 {
@@ -24,12 +26,28 @@ public static class CaseVehicleMileageSourcePolicy
     public const string OnlineData = "online_data";
     public const string Principal = "principal";
 
-    /// <summary>The code for a case whose mileage carries <paramref name="provenance"/>.</summary>
-    public static string Resolve(CaseDataSourceKind? provenance, bool hasMileage)
+    /// <summary>
+    /// The policy a mileage read from one of our own estimates (a file typed
+    /// CeEstimate) records, on its candidate and on the Case field it fills
+    /// or staff pick it into.
+    /// </summary>
+    public const string OwnEstimatePolicyKey = "own-estimate-mileage";
+    public const int OwnEstimatePolicyVersion = 1;
+
+    /// <summary>
+    /// The code for a case whose mileage carries <paramref name="provenance"/>
+    /// under <paramref name="policyKey"/>.
+    /// </summary>
+    public static string Resolve(CaseDataSourceKind? provenance, bool hasMileage, string? policyKey = null)
     {
         if (!hasMileage)
         {
             return ToBeConfirmed;
+        }
+
+        if (policyKey == OwnEstimatePolicyKey)
+        {
+            return OnlineData;
         }
 
         return provenance switch

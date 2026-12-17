@@ -152,12 +152,26 @@ replaces”:
 
 1. A figure staff typed. The system never replaces it.
 2. Documents: the instruction, the Principal API, the original engineer's
-   report, a filed estimate and a capture PDF. An exact MOT reading for the
-   lookup's own day shares this rung (“With documents”).
+   report, an estimate filed from a repairer or another outside firm, and a
+   capture PDF. An exact MOT reading for the lookup's own day shares this
+   rung (“With documents”).
 3. A dashboard photo reading, when the dashboard reader is on. It is off
    unless the operator switches it on.
 4. The customer's typed figure on a photo link.
 5. The MOT estimate.
+6. Our own estimate: a filed estimate whose type is CE estimate, once the
+   estimate read has typed it from its header. It fills only an empty
+   mileage; it never changes a mileage, unit or source the Case already
+   has, and any other figure that arrives later replaces it (operator,
+   17 December 2026: “no, our own estimate should never replace the
+   mileage”).
+
+A file typed CE estimate by staff or the Automation Actor after its figure
+was read as an outside estimate's moves to rung 6: the figure the Case had
+before it comes back, and a report that change puts out of date is marked
+so. A work whose report was sent keeps its mileage and sentence. A figure
+read from our own estimate before this rule stays as it was recorded, on
+rung 2, and a later recalculation keeps it where it stands.
 
 Before the work's report is sent, a higher-ranked eligible candidate replaces
 a lower one whenever it arrives. Once the work has report-sent evidence, later
@@ -371,6 +385,7 @@ including a figure staff picked from the Mileage source list.
 | Case mileage came from | Case page Mileage source | Report sentence code |
 | --- | --- | --- |
 | The instruction, a document supplied with it, or a recognised original report | its source tag | `principal` |
+| Our own estimate (a file typed CE estimate) | its source tag | `online_data` |
 | An exact MOT reading from the lookup | Lookup | `online_data` |
 | The MOT estimate | "Estimated" | `online_data` |
 | Typed by a person | "Custom" | `online_data` |

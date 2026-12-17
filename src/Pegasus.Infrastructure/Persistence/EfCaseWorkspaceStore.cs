@@ -379,12 +379,14 @@ public sealed class EfCaseWorkspaceStore(
             CaseDataFieldNames.VehicleMileage);
         var beforeMileageSource = CaseVehicleMileageSourcePolicy.Resolve(
             beforeMileageOrigin?.Kind,
-            beforeMileageOrigin is not null);
+            beforeMileageOrigin is not null,
+            beforeMileageOrigin?.PolicyKey);
         var afterMileageSource = CaseVehicleMileageSourcePolicy.Resolve(
             afterMileageField is null
                 ? null
                 : EfCaseDataStore.ParseSourceKind(afterMileageField.SourceKind),
-            afterMileageField is not null);
+            afterMileageField is not null,
+            afterMileageField?.PolicyKey);
 
         IReadOnlyList<CaseAssetPreparation>? beforePreparedImages = null;
         IReadOnlyList<CaseAssetPreparation>? preparedImages = null;

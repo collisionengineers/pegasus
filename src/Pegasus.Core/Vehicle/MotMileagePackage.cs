@@ -42,13 +42,15 @@ public static class MotMileagePackage
         if (offered)
         {
             if (candidate.Source is not (MileageCandidateSource.Document or MileageCandidateSource.Dashboard
-                    or MileageCandidateSource.UnlabelledPhoto or MileageCandidateSource.PhotoLink)
+                    or MileageCandidateSource.UnlabelledPhoto or MileageCandidateSource.PhotoLink
+                    or MileageCandidateSource.OwnEstimate)
                 || candidate.Value is not > 0 || candidate.Check != MileageCheckOutcome.NotCheckedYet
                 || registration is null) return false;
         }
         else if (candidate.Source is not (MileageCandidateSource.Staff or MileageCandidateSource.Document
                      or MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto
-                     or MileageCandidateSource.PhotoLink or MileageCandidateSource.ExactMot)
+                     or MileageCandidateSource.PhotoLink or MileageCandidateSource.ExactMot
+                     or MileageCandidateSource.OwnEstimate)
                  || candidate.Value is not >= 0)
         {
             return false;

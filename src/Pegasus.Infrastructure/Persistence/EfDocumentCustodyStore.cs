@@ -1388,6 +1388,12 @@ internal sealed partial class EfDocumentCustodyStore(
             JsonSerializer.Serialize(new { occurrence.Id, SemanticRole = occurrence.SemanticRole.ToString() }),
             DocumentTypePolicyVersion,
             now);
+        if (command.NewRole == DocumentSemanticRole.CeEstimate && beforeRole != DocumentSemanticRole.CeEstimate)
+        {
+            // A figure first read from it as an outside estimate's becomes
+            // our own estimate's, and no longer stands over the Case's own.
+            await WorkMileageOwnEstimate.RetypeAsync(context, command.CaseId, version.Id, now, cancellationToken);
+        }
         if (command.NewRole == DocumentSemanticRole.Image
             && version.CustodyStatus == DocumentCustodyStatus.Confirmed
             && !workflow.Case.ImagesComplete)
@@ -1500,13 +1506,13 @@ internal sealed partial class EfDocumentCustodyStore(
 
         var beforeVersion = workflow.Version;
         var retyped = new List<(Guid Id, DocumentSemanticRole Before)>();
+        var occurrences = await context.Set<DocumentOccurrenceEntity>()
+            .Where(item => item.CaseId == candidate.CaseId && item.VersionId == version.Id)
+            .OrderBy(item => item.Ordinal)
+            .ToListAsync(cancellationToken);
         if (reading.HeaderType is { } headerType)
         {
             var caseKey = candidate.CaseId.ToString("D");
-            var occurrences = await context.Set<DocumentOccurrenceEntity>()
-                .Where(item => item.CaseId == candidate.CaseId && item.VersionId == version.Id)
-                .OrderBy(item => item.Ordinal)
-                .ToListAsync(cancellationToken);
             foreach (var occurrence in occurrences.Where(item => item.SemanticRole != headerType))
             {
                 // A Change type by staff or the Automation Actor names the
@@ -1529,9 +1535,22 @@ internal sealed partial class EfDocumentCustodyStore(
         }
 
         var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+        // Our own estimate, judged on the type the file has after the read's
+        // own retype, fills only an empty mileage and prints the online data
+        // sentence (operator, 17 December 2026); any other estimate is a
+        // document like the rest.
+        var ownEstimate = IsOwnEstimate(occurrences);
+        if (ownEstimate && retyped.Count > 0)
+        {
+            // Any figure read from this version before, as an outside
+            // estimate's, moves to our own estimate's too.
+            await WorkMileageOwnEstimate.RetypeAsync(context, workflow.CaseId, version.Id, now, cancellationToken);
+        }
         var filled = await FillMileageAsync(
             context, workflow, workId, version, reading.Mileage, reading.MileageUnit, registration: null, reportDate: null, readerVersion: null, rawText: null, notReading: false,
-            FiledEstimateReading.MileagePolicyKey, FiledEstimateReading.MileagePolicyVersion,
+            ownEstimate ? MileageCandidateSource.OwnEstimate : MileageCandidateSource.Document,
+            ownEstimate ? CaseVehicleMileageSourcePolicy.OwnEstimatePolicyKey : FiledEstimateReading.MileagePolicyKey,
+            ownEstimate ? CaseVehicleMileageSourcePolicy.OwnEstimatePolicyVersion : FiledEstimateReading.MileagePolicyVersion,
             now, cancellationToken);
         if (retyped.Count > 0 || filled.Count > 0)
         {
@@ -1574,6 +1593,14 @@ internal sealed partial class EfDocumentCustodyStore(
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
+
+    /// <summary>
+    /// Whether a filed version is one of our own estimates on its Case: any of
+    /// its occurrences there is typed CeEstimate, so a figure it states never
+    /// replaces the Case's mileage.
+    /// </summary>
+    internal static bool IsOwnEstimate(IEnumerable<DocumentOccurrenceEntity> occurrences) =>
+        occurrences.Any(item => item.SemanticRole == DocumentSemanticRole.CeEstimate);
 
     /// <summary>The two types whose filing can end a Garage authorisation and invoice Audit's wait.</summary>
     internal static bool EndsGarageWait(DocumentSemanticRole role) =>
@@ -1737,6 +1764,7 @@ internal sealed partial class EfDocumentCustodyStore(
             context, workflow, workId, version, reading?.CandidateMileage ?? reading?.Mileage,
             reading?.CandidateMileageUnit ?? reading?.MileageUnit, reading?.Registration, reading?.ReportDate,
             reading?.MileageReaderVersion, reading?.MileageRawText, reading?.MileageNotReading ?? false,
+            MileageCandidateSource.Document,
             OriginalReportPrefillPolicy.MileagePolicyKey, OriginalReportPrefillPolicy.MileagePolicyVersion,
             now, cancellationToken);
 
@@ -1753,6 +1781,7 @@ internal sealed partial class EfDocumentCustodyStore(
         string? readerVersion,
         string? rawText,
         bool notReading,
+        MileageCandidateSource source,
         string policyKey,
         int policyVersion,
         DateTimeOffset now,
@@ -1783,7 +1812,7 @@ internal sealed partial class EfDocumentCustodyStore(
         var unitBefore = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
         var beforeVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(snapshot.Fields);
         var applied = await WorkMileageWriter.OfferAsync(context, workflow.CaseId, workId, snapshot.Fields,
-            new WorkMileageOffer(MileageCandidateSource.Document, reading, unit, CaseDataCodes.IntakeEvidence,
+            new WorkMileageOffer(source, reading, unit, CaseDataCodes.IntakeEvidence,
                 version.Id.ToString("D"), version.FileName, policyKey, policyVersion, observedAt, registration,
                 cameWithInstruction, now, Qualifier: DocumentMileage.Qualifier(reading, rawText, notReading),
                 RawText: rawText, ReaderVersion: readerVersion), cancellationToken);
