@@ -400,8 +400,11 @@ public sealed class IndexModel(
     public IReadOnlyList<CaseEngineerChoice> EngineerOptions { get; private set; } = [];
 
     /// <summary>Whether a filter is narrowing the open Case queue.</summary>
-    public bool HasFilters =>
-        ListsCases(Queue) && (PrincipalFilter is not null || FindFilter is not null || EngineerFilter is not null || UrgentOnly);
+    public bool HasFilters => OffersClear || (ListsCases(Queue) && UrgentOnly);
+
+    /// <summary>Whether Clear shows: never for Urgent alone, whose own button turns it off.</summary>
+    public bool OffersClear =>
+        ListsCases(Queue) && (PrincipalFilter is not null || FindFilter is not null || EngineerFilter is not null);
 
     /// <summary>
     /// The open row's quick detail. A Case carries its outstanding requirements;

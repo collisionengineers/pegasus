@@ -157,7 +157,7 @@ else
                     <noscript><button type="submit" class="btn">Apply</button></noscript>
                     <a class="btn" data-auto-submit-results="cases-clear"
                        href="@Model.Href(page: 1, keepFilters: false)"
-                       hidden="@(Model.HasFilters ? null : "hidden")">Clear</a>
+                       hidden="@(Model.OffersClear ? null : "hidden")">Clear</a>
                 </form>
             }
             else if (Model.Queue == "unassigned")

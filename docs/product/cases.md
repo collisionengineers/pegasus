@@ -416,7 +416,7 @@ Report sent Case urgent again.
 
 Case queues have an **Urgent** toggle beside the filters. Selecting it shows
 urgent Cases and turns the toggle brand red; selecting it again clears the
-filter. Find, Principal, Engineer and sort changes keep the active Urgent
+filter, so Urgent on its own shows no Clear button. Find, Principal, Engineer and sort changes keep the active Urgent
 filter.
 
 ## Report sent
