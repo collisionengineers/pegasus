@@ -899,36 +899,7 @@ public sealed partial class DocumentCustodyDurabilityTests
         {
             await using var database = await LocalDbTestDatabase.CreateAsync(localArtifactRootFactory: _ => root);
             var caseId = await SeedCaseAsync(database, "audit");
-            await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: 30000);
-            var observationKey = Guid.NewGuid().ToString("D");
-            var lookupAt = DateTimeOffset.UtcNow.AddDays(-2);
-            await using (var seed = await database.CreateContextAsync())
-            {
-                foreach (var field in await seed.CaseDataFields.Where(item => item.WorkId == caseId
-                             && (item.FieldName == CaseDataFieldNames.VehicleMileage
-                                 || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync())
-                {
-                    field.SourceKind = CaseDataCodes.VehicleLookup;
-                    field.SourceIdentity = observationKey;
-                    field.SourceLabel = "DVSA";
-                    field.PolicyKey = "mot-estimate-fixture";
-                }
-                var lookupCandidate = new WorkMileageCandidateEntity
-                {
-                    Id = Guid.NewGuid(), WorkId = caseId, SourceKind = nameof(MileageCandidateSource.MotEstimate),
-                    Rank = WorkMileagePolicy.GetRank(MileageCandidateSource.MotEstimate), SourceIdentity = observationKey,
-                    DataSourceKind = CaseDataCodes.VehicleLookup, DataSourceLabel = "DVSA", Occurrence = "mot-estimate-fixture",
-                    Value = 30000, Unit = "Miles", ObservedAtUtc = lookupAt, Qualifier = "Reading", Registration = "AB12CDE",
-                    PolicyKey = "mot-estimate-fixture", PolicyVersion = 1
-                };
-                seed.WorkMileageCandidates.Add(lookupCandidate);
-                seed.WorkMileageDecisions.Add(new()
-                {
-                    Id = Guid.NewGuid(), CandidateId = lookupCandidate.Id, Sequence = 1,
-                    CheckOutcome = "NotCheckedYet", Decision = "Standing", DecidedAtUtc = lookupAt
-                });
-                await seed.SaveChangesAsync();
-            }
+            var observationKey = await SeedLookupMileageAsync(database, caseId);
             var occurrenceId = await SeedCurrentDocumentAsync(
                 database, caseId, 0, "estimate.pdf",
                 role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
@@ -975,6 +946,109 @@ public sealed partial class DocumentCustodyDurabilityTests
                 Directory.Delete(root, recursive: true);
             }
         }
+    }
+
+    /// <summary>
+    /// Our own estimate, typed later as an outside firm's estimate, is one:
+    /// its figure moves to the documents rung and replaces the lookup's, as
+    /// an outside estimate's does, and the report it puts out of date is
+    /// marked so (the lead's reading of the operator's answer).
+    /// </summary>
+    [Fact]
+    public async Task OurOwnEstimateTypedAnOutsideEstimateLaterTakesTheDocumentsRung()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var database = await LocalDbTestDatabase.CreateAsync(localArtifactRootFactory: _ => root);
+            var caseId = await SeedCaseAsync(database, "audit");
+            await SeedLookupMileageAsync(database, caseId);
+            var occurrenceId = await SeedCurrentDocumentAsync(
+                database, caseId, 0, "estimate.pdf",
+                role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
+            var candidate = await EstimateCandidateAsync(database, occurrenceId);
+            await RecordReadingAsync(database, candidate,
+                new FiledEstimateReading(DocumentSemanticRole.CeEstimate, null, 36194, "miles"));
+            await using (var read = await database.CreateContextAsync())
+            {
+                Assert.Equal("30000", await read.CaseDataFields
+                    .Where(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileage)
+                    .Select(item => item.Value).SingleAsync());
+            }
+            var generationId = await SeedCurrentGenerationAsync(database, caseId);
+
+            await using var scope = database.CreateAsyncScope();
+            var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+            var lease = await ClaimLeaseAsync(database, scope.ServiceProvider, caseId, actor);
+            await scope.ServiceProvider.GetRequiredService<ISetDocumentType>().ExecuteAsync(
+                new SetDocumentTypeCommand(
+                    caseId, occurrenceId, candidate.VersionId, DocumentSemanticRole.ExternalEstimate, actor,
+                    "This is the repairer's estimate.", $"document-type:{Guid.NewGuid():N}", lease.Version, lease.Token),
+                CancellationToken.None);
+
+            await using var verification = await database.CreateContextAsync();
+            var fields = await verification.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            var mileage = Assert.Single(fields, item => item.FieldName == CaseDataFieldNames.VehicleMileage);
+            Assert.Equal("36194", mileage.Value);
+            Assert.Equal(candidate.VersionId.ToString("D"), mileage.SourceIdentity);
+            Assert.Equal(FiledEstimateReading.MileagePolicyKey, mileage.PolicyKey);
+            Assert.Equal(
+                CaseVehicleMileageSourcePolicy.Principal,
+                EfVehicleLookupWorkStore.ReportVehicleDependencies(fields).MileageSource);
+            var document = await verification.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+                && item.SourceIdentity == candidate.VersionId.ToString("D"));
+            Assert.Equal(nameof(MileageCandidateSource.Document), document.SourceKind);
+            Assert.Equal(WorkMileagePolicy.GetRank(MileageCandidateSource.Document), document.Rank);
+            Assert.Equal(nameof(CaseReportGenerationState.Stale), await verification.Set<CaseReportGenerationEntity>()
+                .Where(item => item.Id == generationId).Select(item => item.State).SingleAsync());
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The Case's instruction complete with the lookup's MOT estimate of
+    /// 30,000 miles standing as its mileage; returns the observation key the
+    /// figure names.
+    /// </summary>
+    private static async Task<string> SeedLookupMileageAsync(LocalDbTestDatabase database, Guid caseId)
+    {
+        await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: 30000);
+        var observationKey = Guid.NewGuid().ToString("D");
+        var lookupAt = DateTimeOffset.UtcNow.AddDays(-2);
+        await using (var seed = await database.CreateContextAsync())
+        {
+            foreach (var field in await seed.CaseDataFields.Where(item => item.WorkId == caseId
+                         && (item.FieldName == CaseDataFieldNames.VehicleMileage
+                             || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync())
+            {
+                field.SourceKind = CaseDataCodes.VehicleLookup;
+                field.SourceIdentity = observationKey;
+                field.SourceLabel = "DVSA";
+                field.PolicyKey = "mot-estimate-fixture";
+            }
+            var lookupCandidate = new WorkMileageCandidateEntity
+            {
+                Id = Guid.NewGuid(), WorkId = caseId, SourceKind = nameof(MileageCandidateSource.MotEstimate),
+                Rank = WorkMileagePolicy.GetRank(MileageCandidateSource.MotEstimate), SourceIdentity = observationKey,
+                DataSourceKind = CaseDataCodes.VehicleLookup, DataSourceLabel = "DVSA", Occurrence = "mot-estimate-fixture",
+                Value = 30000, Unit = "Miles", ObservedAtUtc = lookupAt, Qualifier = "Reading", Registration = "AB12CDE",
+                PolicyKey = "mot-estimate-fixture", PolicyVersion = 1
+            };
+            seed.WorkMileageCandidates.Add(lookupCandidate);
+            seed.WorkMileageDecisions.Add(new()
+            {
+                Id = Guid.NewGuid(), CandidateId = lookupCandidate.Id, Sequence = 1,
+                CheckOutcome = "NotCheckedYet", Decision = "Standing", DecidedAtUtc = lookupAt
+            });
+            await seed.SaveChangesAsync();
+        }
+        return observationKey;
     }
 
     [Fact]

@@ -168,10 +168,13 @@ replaces”:
 
 A file typed CE estimate by staff or the Automation Actor after its figure
 was read as an outside estimate's moves to rung 6: the figure the Case had
-before it comes back, and a report that change puts out of date is marked
-so. A work whose report was sent keeps its mileage and sentence. A figure
-read from our own estimate before this rule stays as it was recorded, on
-rung 2, and a later recalculation keeps it where it stands.
+before it comes back. A file typed back from CE estimate to External
+estimate is an outside firm's estimate, so its figure moves to rung 2 and the
+mileage is decided again, as for any outside estimate. Either way a report
+the change puts out of date is marked so, and a work whose report was sent
+keeps its mileage and sentence. A figure read from our own estimate before
+this rule stays as it was recorded, on rung 2, and a later recalculation
+keeps it where it stands.
 
 Before the work's report is sent, a higher-ranked eligible candidate replaces
 a lower one whenever it arrives. Once the work has report-sent evidence, later
