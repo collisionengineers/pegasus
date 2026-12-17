@@ -40,7 +40,6 @@ public static class VehicleMileagePolicy
         observation is
         {
             Outcome: VehicleLookupOutcome.Current or VehicleLookupOutcome.Stale or VehicleLookupOutcome.Partial,
-            Mileage: null,
             EstimateNoFillReason: CollisionEngineers.MotMileage.MotMileageNoFillReason.ReadingOlderThanLimit
         }
         && IsFor(observation, registration);

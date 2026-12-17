@@ -983,6 +983,7 @@ public sealed class CaseVehicleWebTests
     {
         var caseId = Guid.NewGuid();
         var recordedAtUtc = new DateTimeOffset(2031, 5, 6, 9, 0, 0, TimeSpan.Zero);
+        MotTestObservation[] motTests = [new(new DateOnly(2028, 1, 10), "PASSED", null, 30_000, VehicleMileageUnit.Miles)];
         VehicleLookupObservation answered = new(
             Guid.NewGuid(),
             Guid.NewGuid(),
@@ -992,8 +993,8 @@ public sealed class CaseVehicleWebTests
             "AB12CDE",
             new("dvla-ves+dvsa-mot-history", "1", "response-1", recordedAtUtc, null, null),
             new("Ford", "Transit", 2018, null, "Diesel"),
-            [new(new DateOnly(2028, 1, 10), "PASSED", null, 30_000, VehicleMileageUnit.Miles)],
-            null,
+            motTests,
+            MotMileagePackage.Calculate(motTests),
             null,
             null,
             recordedAtUtc,
