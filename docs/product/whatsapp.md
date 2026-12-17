@@ -394,9 +394,15 @@ A set has no limit on its number of pictures: only the size of one submission
 (200 MB with its multipart overhead) cuts a set, in picture order, into
 several, each filed under the same typed registration or Case
 ([image-intake](image-intake.md#whatsapp-bursts)).
-A burst's file waits at most an hour from the message's time when a reader's
-PC has it cached, and never less than five minutes from when Pegasus retained it
-(a file that arrives after its burst settled goes as a burst of its own); a
+A send for the file wait is one sender's pictures in a chat with no pause over
+two minutes, with an album kept together; filing sets stay as described above.
+A cached but unstaged file holds only its own filing set for up to an hour
+from the later of its message time and the first file arrival in its send; every
+unstaged file waits at least five minutes from retention. The send-wide 90-second
+quiet wait starts at the later of the send's last message and newest file arrival.
+Without a recorded arrival in its send, the existing message-time wait applies.
+A missing file is left out after its wait, and a later arrival settles as a burst
+of its own. A
 message sent by Collision Engineers is never filed. Each settled burst's
 ordered messages, submission token and declared Case are claimed durably before
 submission, so a retry after a crash or concurrent passes replay the original
