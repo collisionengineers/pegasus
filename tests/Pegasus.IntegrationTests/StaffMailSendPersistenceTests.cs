@@ -2920,7 +2920,8 @@ public sealed class StaffMailSendPersistenceTests
 
         public Task<StaffMailDraftResult> CreateDraftAsync(
             ApprovedStaffSendMailbox mailbox, StaffMailOperation operation,
-            StaffMailSendCommand command, CancellationToken cancellationToken)
+            StaffMailSendCommand command, CancellationToken cancellationToken,
+            StaffMailMayRetry? mayRetry = null)
         {
             Interlocked.Increment(ref this.createDraftCount);
             return Task.FromResult(new StaffMailDraftResult("draft-id"));
@@ -2928,7 +2929,8 @@ public sealed class StaffMailSendPersistenceTests
 
         public Task AttachAsync(
             ApprovedStaffSendMailbox mailbox, Guid operationId, string immutableDraftId,
-            StaffMailAttachment attachment, Stream content, CancellationToken cancellationToken) =>
+            StaffMailAttachment attachment, Stream content, CancellationToken cancellationToken,
+            StaffMailMayRetry? mayRetry = null) =>
             throw new InvalidOperationException("No attachment is expected.");
 
         public async Task<StaffMailSubmitResult> SendDraftAsync(

@@ -202,8 +202,11 @@ public sealed class DispatchScheduledMail(
         IReadOnlyList<string> holds = [];
         async Task CheckAsync(CancellationToken token)
         {
-            expired = clock.GetUtcNow() - item.DueUtc >= ScheduledMail.Window;
+            // The minute is read after the holds lookup, which can take
+            // seconds: a repeated write must not be let out by a clock sampled
+            // before it.
             holds = await store.HoldReasonsAsync(item, token);
+            expired = clock.GetUtcNow() - item.DueUtc >= ScheduledMail.Window;
             if (expired || holds.Count > 0)
                 throw new ReportSendNotReadyException("Scheduled email requires review.");
         }

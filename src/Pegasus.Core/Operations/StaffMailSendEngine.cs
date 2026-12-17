@@ -97,13 +97,21 @@ public interface IStaffMailTransport
     Task<StaffMailDraftLookupResult> FindDraftAsync(
         ApprovedStaffSendMailbox mailbox, StaffMailOperation operation,
         CancellationToken cancellationToken);
+    /// <summary>
+    /// Creates the draft. <paramref name="mayRetry"/> is asked after a fault
+    /// that leaves the request safe to repeat (refused with 429) or provable
+    /// from the mailbox (anything else); the transport repeats only when it
+    /// answers yes.
+    /// </summary>
     Task<StaffMailDraftResult> CreateDraftAsync(
         ApprovedStaffSendMailbox mailbox, StaffMailOperation operation,
         StaffMailSendCommand command,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        StaffMailMayRetry? mayRetry = null);
     Task AttachAsync(
         ApprovedStaffSendMailbox mailbox, Guid operationId, string immutableDraftId,
-        StaffMailAttachment attachment, Stream content, CancellationToken cancellationToken);
+        StaffMailAttachment attachment, Stream content, CancellationToken cancellationToken,
+        StaffMailMayRetry? mayRetry = null);
     Task<StaffMailSubmitResult> SendDraftAsync(
         ApprovedStaffSendMailbox mailbox, string immutableDraftId, CancellationToken cancellationToken,
         Func<CancellationToken, Task>? beforeSend = null);
@@ -224,6 +232,22 @@ public static class StaffMailFailureCodes
 {
     private const string RetainedVersionPrefix = "retained_version_unavailable_";
 
+    /// <summary>A fault stopped the send before it left; nothing was sent.</summary>
+    public const string PreSendFailed = "staff_mail_pre_send_failed";
+
+    /// <summary>The caller left before the send; nothing was sent.</summary>
+    public const string PreSendCancelled = "staff_mail_pre_send_cancelled";
+
+    /// <summary>The drafts could not all be read to find the draft; nothing was sent.</summary>
+    public const string DraftLookupIncomplete = "staff_mail_draft_lookup_incomplete";
+
+    /// <summary>
+    /// A stop proved to be before the send, as these codes record: the
+    /// operation is Failed and staff may send again.
+    /// </summary>
+    public static bool IsPreSendStop(string? failureCode) =>
+        failureCode is PreSendFailed or PreSendCancelled or DraftLookupIncomplete;
+
     public static string ForRetainedVersion(int version) =>
         RetainedVersionPrefix + version.ToString(CultureInfo.InvariantCulture);
 
@@ -258,7 +282,8 @@ public sealed class StaffMailSend(
     IStaffMailExecutionLock executionLock,
     IAiJobStore aiJobs,
     IConfirmAiJob confirmAiJob,
-    IAutomationIngressStatusQueries? automationIngress = null) : IStaffMailSend
+    IAutomationIngressStatusQueries? automationIngress = null,
+    StaffMailPreSendFaultLog? preSendFaultLog = null) : IStaffMailSend
 {
     public async Task<StaffMailOperation> SendAsync(
         StaffMailSendCommand command, CancellationToken cancellationToken)
@@ -369,7 +394,8 @@ public sealed class StaffMailSend(
             {
                 _ = await RequireCurrentSenderAndMailboxAsync(command, cancellationToken);
                 await transport.AttachAsync(
-                    mailbox, operation.Id, draft.ImmutableDraftId, attachment, content.Content, cancellationToken);
+                    mailbox, operation.Id, draft.ImmutableDraftId, attachment, content.Content, cancellationToken,
+                    MayRetry(command));
             }
             RequireSender(command.Actor);
             _ = await RequireMailboxAsync(command, cancellationToken);
@@ -395,7 +421,15 @@ public sealed class StaffMailSend(
         // cancellation propagates. A timeout is not this; it is ambiguous.
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            await MarkUnknownAsync(command.Actor.SubjectId, operation, CancellationToken.None);
+            if (ProvedBeforeSend(operation))
+            {
+                await MarkFailedAsync(
+                    command.Actor.SubjectId, operation, StaffMailFailureCodes.PreSendCancelled, CancellationToken.None);
+            }
+            else
+            {
+                await MarkUnknownAsync(command.Actor.SubjectId, operation, CancellationToken.None);
+            }
             throw;
         }
         // A known refusal is an outcome, not a fault: the operation is
@@ -428,6 +462,15 @@ public sealed class StaffMailSend(
         {
             return await MarkFailedAsync(command.Actor.SubjectId, operation,
                 StaffMailFailureCodes.ForRetainedVersion(exception.Version), cancellationToken);
+        }
+        // A fault before the send is a stop proved to be before it: nothing
+        // left, so the operation is Failed and staff may send again, and the
+        // fault is logged once. A fault at or after the send is ambiguous.
+        catch (Exception exception) when (ProvedBeforeSend(operation))
+        {
+            preSendFaultLog?.Invoke(operation, StaffMailFailureCodes.PreSendFailed, exception);
+            return await MarkFailedAsync(
+                command.Actor.SubjectId, operation, StaffMailFailureCodes.PreSendFailed, cancellationToken);
         }
         catch (Exception exception)
         {
@@ -491,7 +534,7 @@ public sealed class StaffMailSend(
             // A Prepared entry has not yet recorded DraftCreating, so no draft
             // carrying this operation can exist to be found.
             return (operation, await transport.CreateDraftAsync(
-                mailbox, operation, command, cancellationToken));
+                mailbox, operation, command, cancellationToken, MayRetry(command)));
         }
         var lookup = await transport.FindDraftAsync(mailbox, operation, cancellationToken);
         if (!string.Equals(operation.ReconciliationContinuation, lookup.Continuation,
@@ -503,10 +546,12 @@ public sealed class StaffMailSend(
         }
         if (!lookup.Complete)
         {
+            // Nothing has been sent: the send only follows the draft this
+            // lookup was to find, so the stop is proved to be before it.
             operation = await store.TransitionAsync(
                 command.Actor.SubjectId, operation.Id, operation.Version,
-                StaffMailState.Unknown, StaffMailAttemptStage.CreateDraft,
-                null, null, null, "staff_mail_draft_lookup_incomplete", cancellationToken);
+                StaffMailState.Failed, StaffMailAttemptStage.CreateDraft,
+                null, null, null, StaffMailFailureCodes.DraftLookupIncomplete, cancellationToken);
             return (operation, null);
         }
         if (lookup.Draft is not null)
@@ -523,8 +568,40 @@ public sealed class StaffMailSend(
                 "Draft creation could not be reconciled; a replacement draft was not created.");
         }
         return (operation, await transport.CreateDraftAsync(
-            mailbox, operation, command, cancellationToken));
+            mailbox, operation, command, cancellationToken, MayRetry(command)));
     }
+
+    /// <summary>
+    /// A preparation step may be tried again while its attempts last, its wait
+    /// is within the limit, the send is still current and, for a scheduled
+    /// send, its booked minute has not passed. Asked of every attempt, under
+    /// the same execution lock; the send itself is never asked.
+    /// </summary>
+    private StaffMailMayRetry MayRetry(StaffMailSendCommand command) =>
+        async (attemptsMade, retryAfter, cancellationToken) =>
+        {
+            if (attemptsMade > 0)
+            {
+                if (StaffMailPreparationRetry.DelayAfter(attemptsMade, retryAfter) is not { } delay)
+                {
+                    return false;
+                }
+                await Task.Delay(delay, timeProvider, cancellationToken);
+            }
+            await RequireCurrentSenderAndMailboxAsync(command, cancellationToken);
+            if (command.CheckSchedule is { } check)
+            {
+                try
+                {
+                    await check(cancellationToken);
+                }
+                catch (ReportSendNotReadyException)
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
 
     private async Task<ApprovedStaffSendMailbox> RequireCurrentSenderAndMailboxAsync(
         StaffMailSendCommand command, CancellationToken cancellationToken)
@@ -574,6 +651,15 @@ public sealed class StaffMailSend(
             throw;
         }
     }
+
+    /// <summary>
+    /// Nothing has left: the operation has not reached the send and no
+    /// submission is recorded, so whatever stopped it, a draft or attachment
+    /// may exist but no message was sent.
+    /// </summary>
+    private static bool ProvedBeforeSend(StaffMailOperation operation) =>
+        operation.SubmittedAtUtc is null
+        && operation.State is StaffMailState.Prepared or StaffMailState.DraftCreating or StaffMailState.DraftReady;
 
     private async Task<StaffMailOperation> MarkUnknownAsync(
         string actorSubjectId, StaffMailOperation operation, CancellationToken cancellationToken)

@@ -192,6 +192,11 @@ public static partial class OperatorLabels
         /// </summary>
         public static string Failure(string failureCode)
         {
+            // A stop before the send names no refusal: the existing sentence alone.
+            if (Pegasus.Core.Operations.StaffMailFailureCodes.IsPreSendStop(failureCode))
+            {
+                return "Nothing was sent.";
+            }
             var reason = failureCode switch
             {
                 "graph_rejected_403" =>

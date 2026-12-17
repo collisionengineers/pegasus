@@ -6,11 +6,24 @@ namespace Pegasus.Web.Pages.Mail;
 /// </summary>
 internal static partial class StaffMailSendLog
 {
+    /// <summary>
+    /// A send the provider or a rule refused. A stop before the send that is
+    /// not a refusal was logged once by the engine's host with its fault, so it
+    /// is not logged here again.
+    /// </summary>
+    public static void Refused(ILogger logger, Guid operationId, Guid mailboxId, string? failureCode)
+    {
+        if (!Pegasus.Core.Operations.StaffMailFailureCodes.IsPreSendStop(failureCode))
+        {
+            LogRefused(logger, operationId, mailboxId, failureCode);
+        }
+    }
+
     [LoggerMessage(
         EventId = 7401,
         Level = LogLevel.Warning,
         Message = "Staff mail operation {OperationId} from mailbox {MailboxId} was refused: {FailureCode}.")]
-    public static partial void Refused(ILogger logger, Guid operationId, Guid mailboxId, string? failureCode);
+    private static partial void LogRefused(ILogger logger, Guid operationId, Guid mailboxId, string? failureCode);
 
     /// <summary>
     /// A send the engine recorded Unknown, which the page now shows in place

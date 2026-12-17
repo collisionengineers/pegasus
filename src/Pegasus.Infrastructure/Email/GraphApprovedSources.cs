@@ -556,8 +556,35 @@ internal sealed class GraphMailClient(
             throw new StaffMailTransportRejectedException(
                 $"graph_rejected_{(int)response.StatusCode}");
         }
-        await ThrowForFailureAsync(response, cancellationToken);
+        // A refused request was not carried out; it names the wait Microsoft
+        // asked for, or none, and the shared 30-second fallback is not applied
+        // to a staff mail step (the engine decides whether to try again).
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            var retryAfter = RetryAfterOf(response);
+            response.Dispose();
+            throw new StaffMailThrottledException(retryAfter);
+        }
+        try
+        {
+            await ThrowForFailureAsync(response, cancellationToken);
+        }
+        catch (HttpRequestException exception) when (RetryAfterOf(response) is { } retryAfter)
+        {
+            // A 5xx or 408 stays ambiguous; the wait it asked for is kept so
+            // the engine can stop a step that is told to wait too long.
+            throw new GraphServiceFaultException(exception.Message, exception.StatusCode, retryAfter, exception);
+        }
         return response;
+    }
+
+    /// <summary>The wait a response asks for (seconds or a date), or null when it asks for none.</summary>
+    internal static TimeSpan? RetryAfterOf(HttpResponseMessage response)
+    {
+        var header = response.Headers.RetryAfter;
+        var wait = header?.Delta
+            ?? (header?.Date is { } at ? at - DateTimeOffset.UtcNow : (TimeSpan?)null);
+        return wait is { } asked && asked > TimeSpan.Zero ? asked : null;
     }
 
     private async Task<HttpResponseMessage> SendAsync(
@@ -1750,4 +1777,16 @@ internal sealed record GraphCursor(int Version, Uri PageUri, int SkipCount)
 
     public static string Serialize(Uri pageUri, int skipCount) =>
         JsonSerializer.Serialize(new GraphCursor(1, pageUri, skipCount), JsonOptions);
+}
+
+/// <summary>
+/// A server error or timeout answer from a staff mail request that named a
+/// wait (Retry-After). It is as ambiguous as the same answer without one; the
+/// wait is only what the engine weighs against its 10-second limit.
+/// </summary>
+internal sealed class GraphServiceFaultException(
+    string message, HttpStatusCode? statusCode, TimeSpan? retryAfter, Exception? inner = null)
+    : HttpRequestException(message, inner, statusCode)
+{
+    public TimeSpan? RetryAfter { get; } = retryAfter;
 }

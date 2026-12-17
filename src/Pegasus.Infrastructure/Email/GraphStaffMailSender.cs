@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using MimeKit;
@@ -68,7 +69,7 @@ internal sealed class GraphStaffMailSender(
             ? BuildMailboxUri(mailbox,
                 "mailFolders/drafts/messages?$filter="
                 + Uri.EscapeDataString($"createdDateTime ge {cursor.WindowStartUtc:O} and createdDateTime le {cursor.WindowEndUtc:O}")
-                + "&$select=id,internetMessageHeaders,createdDateTime&$top=50")
+                + "&$select=id,isDraft,internetMessageHeaders,createdDateTime&$top=50")
             : ValidateContinuation(mailbox, cursor.NextLink);
         var matchedId = cursor.MatchedImmutableId;
         for (var page = 0; uri is not null && page < 10; page++)
@@ -81,7 +82,10 @@ internal sealed class GraphStaffMailSender(
                 response.Content, 2 * 1024 * 1024, cancellationToken));
             foreach (var value in document.RootElement.GetProperty("value").EnumerateArray())
             {
-                if (value.TryGetProperty("internetMessageHeaders", out var headers)
+                // A draft carries the markers and is positively a draft: the
+                // recorded-ID read asks for the same.
+                if (value.TryGetProperty("isDraft", out var isDraft) && isDraft.ValueKind == JsonValueKind.True
+                    && value.TryGetProperty("internetMessageHeaders", out var headers)
                     && HasHeader(headers, StaffMailCorrelationHeaders.OperationId, operation.Id.ToString("D"))
                     && HasHeader(headers, StaffMailCorrelationHeaders.MailboxId, mailbox.Id.ToString("D"))
                     && HasHeader(headers, StaffMailCorrelationHeaders.MailboxGeneration, operation.MailboxGeneration.ToString(System.Globalization.CultureInfo.InvariantCulture))
@@ -110,7 +114,8 @@ internal sealed class GraphStaffMailSender(
     public async Task<StaffMailDraftResult> CreateDraftAsync(
         ApprovedStaffSendMailbox mailbox, StaffMailOperation operation,
         StaffMailSendCommand command,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        StaffMailMayRetry? mayRetry = null)
     {
         // A reply from another mailbox than the one holding the original (a
         // staff forward answered from the mailbox that forwarded it) has no
@@ -128,18 +133,115 @@ internal sealed class GraphStaffMailSender(
         await using var mime = new MemoryStream();
         await message.WriteToAsync(mime, cancellationToken);
         var payload = Convert.ToBase64String(mime.GetBuffer(), 0, (int)mime.Length);
-        using var request = new HttpRequestMessage(HttpMethod.Post, BuildMailboxUri(mailbox, path))
+        ExceptionDispatchInfo? previous = null;
+        for (var attempts = 1; ; attempts++)
         {
-            Content = new StringContent(payload, System.Text.Encoding.ASCII, "text/plain")
-        };
-        request.Headers.TryAddWithoutValidation("Prefer", "IdType=\"ImmutableId\"");
-        using var response = await client.SendStaffAsync(request, cancellationToken);
-        await RequireSuccessAsync(response, cancellationToken);
-        using var document = JsonDocument.Parse(await ReadBoundedAsync(
-            response.Content, 64 * 1024, cancellationToken));
-        return new(document.RootElement.GetProperty("id").GetString()
-            ?? throw new InvalidDataException("Microsoft Graph returned a draft without an identifier."));
+            ExceptionDispatchInfo failure;
+            try
+            {
+                // The request is made again from the same buffered bytes, after
+                // the engine is asked again, once the token is in hand, whether
+                // the send is still allowed.
+                using var request = new HttpRequestMessage(HttpMethod.Post, BuildMailboxUri(mailbox, path))
+                {
+                    Content = new StringContent(payload, System.Text.Encoding.ASCII, "text/plain")
+                };
+                request.Headers.TryAddWithoutValidation("Prefer", "IdType=\"ImmutableId\"");
+                using var response = await client.SendStaffAsync(
+                    request, cancellationToken, RecheckBeforeRepeat(attempts, mayRetry));
+                await RequireSuccessAsync(response, cancellationToken);
+                using var document = JsonDocument.Parse(await ReadBoundedAsync(
+                    response.Content, 64 * 1024, cancellationToken));
+                return new(document.RootElement.GetProperty("id").GetString()
+                    ?? throw new InvalidDataException("Microsoft Graph returned a draft without an identifier."));
+            }
+            catch (RetryNotAllowedException) when (previous is not null)
+            {
+                previous.Throw();
+                throw;
+            }
+            catch (Exception exception) when (mayRetry is not null
+                && Classify(exception, cancellationToken) != StepFault.None)
+            {
+                failure = ExceptionDispatchInfo.Capture(exception);
+            }
+            previous = failure;
+            // A request Microsoft refused was not carried out and is made
+            // again. Any other fault may have created the draft: it is
+            // looked for by the operation's markers, and used only when
+            // exactly one draft is there; if none is found the step stops, because
+            // a late creation could still land beside a second request.
+            var fault = Classify(failure.SourceException, cancellationToken);
+            if (!await mayRetry!(attempts, RetryAfterOf(failure.SourceException), cancellationToken))
+            {
+                failure.Throw();
+            }
+            if (fault == StepFault.Ambiguous)
+            {
+                StaffMailDraftLookupResult? lookup = null;
+                try
+                {
+                    lookup = await FindDraftAsync(mailbox, operation, cancellationToken);
+                }
+                catch (Exception exception) when (!IsCallerCancellation(exception, cancellationToken))
+                {
+                    // The lookup proves nothing: the step stops with its own fault.
+                }
+                if (lookup is { Complete: true, Draft: { } found })
+                {
+                    return found;
+                }
+                failure.Throw();
+            }
+        }
     }
+
+    /// <summary>Thrown from the check before a repeated request is made: the send is no longer allowed.</summary>
+    private sealed class RetryNotAllowedException : Exception;
+
+    private static bool IsCallerCancellation(Exception exception, CancellationToken cancellationToken) =>
+        exception is OperationCanceledException && cancellationToken.IsCancellationRequested;
+
+    /// <summary>
+    /// For a repeated request, the check made once the token is in hand and
+    /// just before it goes out; the first attempt follows the engine's own
+    /// check and has none.
+    /// </summary>
+    private static Func<CancellationToken, Task>? RecheckBeforeRepeat(int attempts, StaffMailMayRetry? mayRetry) =>
+        attempts > 1 && mayRetry is not null
+            ? async token =>
+            {
+                if (!await mayRetry(0, null, token))
+                {
+                    throw new RetryNotAllowedException();
+                }
+            }
+            : null;
+
+    private enum StepFault { None, Refused, Ambiguous }
+
+    /// <summary>
+    /// What a failed preparation request tells: refused with 429 (not carried
+    /// out), or ambiguous (a 408 or 5xx answer, a timeout, a dropped
+    /// connection: it may or may not have been). Every other fault, the caller
+    /// leaving included, is neither and is never repeated.
+    /// </summary>
+    private static StepFault Classify(Exception exception, CancellationToken cancellationToken) => exception switch
+    {
+        StaffMailThrottledException => StepFault.Refused,
+        OperationCanceledException when cancellationToken.IsCancellationRequested => StepFault.None,
+        HttpRequestException http when http.StatusCode is null or HttpStatusCode.RequestTimeout
+            || (int)http.StatusCode >= (int)HttpStatusCode.InternalServerError => StepFault.Ambiguous,
+        TimeoutException or TaskCanceledException or IOException => StepFault.Ambiguous,
+        _ => StepFault.None
+    };
+
+    private static TimeSpan? RetryAfterOf(Exception exception) => exception switch
+    {
+        StaffMailThrottledException throttled => throttled.RetryAfter,
+        GraphServiceFaultException fault => fault.RetryAfter,
+        _ => null
+    };
 
     private static MimeMessage BuildMimeMessage(
         StaffMailOperation operation, StaffMailSendCommand command)
@@ -250,7 +352,8 @@ internal sealed class GraphStaffMailSender(
 
     public async Task AttachAsync(
         ApprovedStaffSendMailbox mailbox, Guid operationId, string immutableDraftId,
-        StaffMailAttachment attachment, Stream content, CancellationToken cancellationToken)
+        StaffMailAttachment attachment, Stream content, CancellationToken cancellationToken,
+        StaffMailMayRetry? mayRetry = null)
     {
         var attachmentIdentity = attachment.VersionId
             ?? attachment.IntakeAssetId
@@ -285,46 +388,61 @@ internal sealed class GraphStaffMailSender(
             }
             using var memory = new MemoryStream((int)Math.Clamp(attachment.ContentLength, 0, SmallAttachmentLimit));
             await content.CopyToAsync(memory, cancellationToken);
-            using var request = new HttpRequestMessage(
-                HttpMethod.Post, BuildMailboxUri(mailbox, $"messages/{Escape(immutableDraftId)}/attachments"))
+            var contentBytes = Convert.ToBase64String(memory.GetBuffer(), 0, (int)memory.Length);
+            // The bytes are kept, so a request refused with 429 is made again
+            // from the same buffer; a lost reply is settled by finding the
+            // attachment on the draft by name, type, length and hash.
+            await RepeatPreparationAsync(async beforeSend =>
             {
-                Content = JsonContent.Create(new Dictionary<string, object?>
+                using var request = new HttpRequestMessage(
+                    HttpMethod.Post, BuildMailboxUri(mailbox, $"messages/{Escape(immutableDraftId)}/attachments"))
                 {
-                    ["@odata.type"] = "#microsoft.graph.fileAttachment",
-                    ["name"] = attachment.FileName,
-                    ["contentType"] = attachment.MediaType,
-                    ["contentBytes"] = Convert.ToBase64String(memory.GetBuffer(), 0, (int)memory.Length)
-                })
-            };
-            using var response = await client.SendStaffAsync(request, cancellationToken);
-            await RequireSuccessAsync(response, cancellationToken);
+                    Content = JsonContent.Create(new Dictionary<string, object?>
+                    {
+                        ["@odata.type"] = "#microsoft.graph.fileAttachment",
+                        ["name"] = attachment.FileName,
+                        ["contentType"] = attachment.MediaType,
+                        ["contentBytes"] = contentBytes
+                    })
+                };
+                using var response = await client.SendStaffAsync(request, cancellationToken, beforeSend);
+                await RequireSuccessAsync(response, cancellationToken);
+            }, () => HasExactAttachmentAsync(mailbox, immutableDraftId, attachment, cancellationToken),
+                mayRetry, cancellationToken);
             await uploadProgress.CompleteAsync(operationId, attachmentIdentity, cancellationToken);
             return;
         }
 
         var progress = recorded;
         var uploadUrl = progress?.UploadUrl;
+        var newSession = false;
         if (uploadUrl is null || progress!.ExpiresAtUtc <= DateTimeOffset.UtcNow)
         {
-            using var create = new HttpRequestMessage(
-                HttpMethod.Post,
-                BuildMailboxUri(mailbox, $"messages/{Escape(immutableDraftId)}/attachments/createUploadSession"))
+            newSession = true;
+            // A session makes no attachment until its bytes arrive, so a lost
+            // reply to this request is repeated as a refused one is.
+            using var document = await RepeatPreparationAsync(async beforeSend =>
             {
-                Content = JsonContent.Create(new
+                using var create = new HttpRequestMessage(
+                    HttpMethod.Post,
+                    BuildMailboxUri(mailbox, $"messages/{Escape(immutableDraftId)}/attachments/createUploadSession"))
                 {
-                    AttachmentItem = new
+                    Content = JsonContent.Create(new
                     {
-                        attachmentType = "file",
-                        name = attachment.FileName,
-                        size = attachment.ContentLength,
-                        contentType = attachment.MediaType
-                    }
-                })
-            };
-            using var created = await client.SendStaffAsync(create, cancellationToken);
-            await RequireSuccessAsync(created, cancellationToken);
-            using var document = JsonDocument.Parse(await ReadBoundedAsync(
-                created.Content, 64 * 1024, cancellationToken));
+                        AttachmentItem = new
+                        {
+                            attachmentType = "file",
+                            name = attachment.FileName,
+                            size = attachment.ContentLength,
+                            contentType = attachment.MediaType
+                        }
+                    })
+                };
+                using var created = await client.SendStaffAsync(create, cancellationToken, beforeSend);
+                await RequireSuccessAsync(created, cancellationToken);
+                return JsonDocument.Parse(await ReadBoundedAsync(
+                    created.Content, 64 * 1024, cancellationToken));
+            }, mayRetry, cancellationToken);
             uploadUrl = new Uri(document.RootElement.GetProperty("uploadUrl").GetString()
                 ?? throw new InvalidDataException("Microsoft Graph returned no attachment upload URL."));
             // Graph answers a message attachment upload session with a
@@ -344,7 +462,9 @@ internal sealed class GraphStaffMailSender(
         }
         var activeProgress = progress
             ?? throw new InvalidDataException("The attachment upload progress was not recorded.");
-        if (activeProgress.UploadUrl is not null && activeProgress.NextOffset > 0)
+        // A session saved by an earlier run is asked where it stands even at
+        // zero: the first chunk may have landed before the process stopped.
+        if (activeProgress.UploadUrl is not null && !newSession)
         {
             activeProgress = await ReconcileUploadOffsetAsync(
                 operationId, attachmentIdentity, activeProgress, attachment.ContentLength,
@@ -367,15 +487,16 @@ internal sealed class GraphStaffMailSender(
                 var wanted = (int)Math.Min(UploadChunkSize, attachment.ContentLength - offset);
                 var count = await content.ReadAtLeastAsync(
                     buffer.AsMemory(0, wanted), wanted, false, cancellationToken);
-                using var chunk = new HttpRequestMessage(HttpMethod.Put, uploadUrl)
+                var resumeAt = await PutChunkAsync(
+                    operationId, attachmentIdentity, mailbox, immutableDraftId, attachment, activeProgress,
+                    uploadUrl!, buffer, offset, count, content, mayRetry, cancellationToken);
+                if (resumeAt is null)
                 {
-                    Content = new ByteArrayContent(buffer, 0, count)
-                };
-                chunk.Content.Headers.ContentRange = new ContentRangeHeaderValue(
-                    offset, offset + count - 1, attachment.ContentLength);
-                using var response = await httpClient.SendAsync(chunk, cancellationToken);
-                await RequireSuccessAsync(response, cancellationToken);
-                offset += count;
+                    // The attachment is on the draft: the last chunk landed
+                    // and its reply was lost.
+                    break;
+                }
+                offset = resumeAt.Value;
                 await uploadProgress.SaveAsync(
                     operationId, attachmentIdentity, activeProgress with { NextOffset = offset }, cancellationToken);
             }
@@ -385,6 +506,203 @@ internal sealed class GraphStaffMailSender(
             ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
         await uploadProgress.CompleteAsync(operationId, attachmentIdentity, cancellationToken);
+    }
+
+    /// <summary>
+    /// Puts one chunk and returns the offset the upload goes on from, or null
+    /// when the attachment is found complete on the draft. A chunk refused with
+    /// 429 is put again from the same buffer. When its reply is lost the live
+    /// session says where it stands (even at zero): the chunk is put again
+    /// when it did not land, and the upload goes on past it when it did. A
+    /// reply lost on the last chunk, after which the session no longer
+    /// answers, is settled by finding the attachment on the draft. Where none
+    /// of that can be proved the step stops with the fault the write had, and
+    /// the engine is asked again just before a chunk is put again.
+    /// </summary>
+    private async Task<long?> PutChunkAsync(
+        Guid operationId, Guid attachmentIdentity, ApprovedStaffSendMailbox mailbox, string immutableDraftId,
+        StaffMailAttachment attachment, StaffMailUploadSession session, Uri uploadUrl,
+        byte[] buffer, long offset, int count, Stream content, StaffMailMayRetry? mayRetry,
+        CancellationToken cancellationToken)
+    {
+        for (var attempts = 1; ; attempts++)
+        {
+            ExceptionDispatchInfo failure;
+            try
+            {
+                using var chunk = new HttpRequestMessage(HttpMethod.Put, uploadUrl)
+                {
+                    Content = new ByteArrayContent(buffer, 0, count)
+                };
+                chunk.Content.Headers.ContentRange = new ContentRangeHeaderValue(
+                    offset, offset + count - 1, attachment.ContentLength);
+                using var response = await httpClient.SendAsync(chunk, cancellationToken);
+                await RequireSuccessAsync(response, cancellationToken);
+                return offset + count;
+            }
+            catch (Exception exception) when (mayRetry is not null
+                && Classify(exception, cancellationToken) != StepFault.None)
+            {
+                failure = ExceptionDispatchInfo.Capture(exception);
+            }
+            var fault = Classify(failure.SourceException, cancellationToken);
+            if (!await mayRetry!(attempts, RetryAfterOf(failure.SourceException), cancellationToken))
+            {
+                failure.Throw();
+            }
+            if (fault == StepFault.Refused)
+            {
+                continue;
+            }
+            long next;
+            try
+            {
+                next = (await ReconcileUploadOffsetAsync(
+                    operationId, attachmentIdentity, session, attachment.ContentLength, cancellationToken)).NextOffset;
+            }
+            catch (Exception exception) when (!IsCallerCancellation(exception, cancellationToken))
+            {
+                // A finished session is gone: on the last chunk the attachment
+                // is on the draft, or the step stops with the write's own fault.
+                if (offset + count == attachment.ContentLength && await TryHasExactAttachmentAsync(
+                        mailbox, immutableDraftId, attachment, cancellationToken))
+                {
+                    return null;
+                }
+                failure.Throw();
+                throw;
+            }
+            if (next == offset + count)
+            {
+                return next;
+            }
+            if (next != offset && (!content.CanSeek || next < offset || next > offset + count))
+            {
+                failure.Throw();
+            }
+            // The write is repeated after the session was read: the engine is
+            // asked again, with no further wait, that it is still allowed.
+            if (!await mayRetry!(0, null, cancellationToken))
+            {
+                failure.Throw();
+            }
+            if (next == offset)
+            {
+                continue;
+            }
+            // The session holds part of the chunk: read on from where it stands.
+            content.Position = next;
+            return next;
+        }
+    }
+
+    /// <summary>
+    /// Whether the attachment is on the draft. A lookup that cannot be made, or
+    /// finds matching metadata with other content, proves nothing and is not
+    /// the fault to report: the caller keeps the write's own.
+    /// </summary>
+    private async Task<bool> TryHasExactAttachmentAsync(
+        ApprovedStaffSendMailbox mailbox, string immutableDraftId,
+        StaffMailAttachment expected, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await HasExactAttachmentAsync(mailbox, immutableDraftId, expected, cancellationToken);
+        }
+        catch (Exception exception) when (!IsCallerCancellation(exception, cancellationToken))
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Makes a preparation request and repeats it while the engine allows. A
+    /// refusal with 429 was not carried out and is made again; a lost reply is
+    /// settled by <paramref name="proved"/>: when the request is found to have
+    /// taken effect the step is done. Where that cannot be proved, or the proof
+    /// cannot be made, the step stops with the fault the request had.
+    /// </summary>
+    private static async Task RepeatPreparationAsync(
+        Func<Func<CancellationToken, Task>?, Task> step, Func<Task<bool>> proved, StaffMailMayRetry? mayRetry,
+        CancellationToken cancellationToken)
+    {
+        ExceptionDispatchInfo? previous = null;
+        for (var attempts = 1; ; attempts++)
+        {
+            ExceptionDispatchInfo failure;
+            try
+            {
+                await step(RecheckBeforeRepeat(attempts, mayRetry));
+                return;
+            }
+            catch (RetryNotAllowedException) when (previous is not null)
+            {
+                previous.Throw();
+                throw;
+            }
+            catch (Exception exception) when (mayRetry is not null
+                && Classify(exception, cancellationToken) != StepFault.None)
+            {
+                failure = ExceptionDispatchInfo.Capture(exception);
+            }
+            previous = failure;
+            var fault = Classify(failure.SourceException, cancellationToken);
+            if (!await mayRetry!(attempts, RetryAfterOf(failure.SourceException), cancellationToken))
+            {
+                failure.Throw();
+            }
+            if (fault == StepFault.Ambiguous)
+            {
+                bool found;
+                try
+                {
+                    found = await proved();
+                }
+                catch (Exception exception) when (!IsCallerCancellation(exception, cancellationToken))
+                {
+                    // The proof cannot be made: the request's own fault is the one reported.
+                    failure.Throw();
+                    throw;
+                }
+                if (found)
+                {
+                    return;
+                }
+                // Not found is not proof that the request will never land.
+                failure.Throw();
+            }
+        }
+    }
+
+    /// <summary>The same, for a request that has no effect on the draft until it succeeds again: a lost reply is repeated too.</summary>
+    private static async Task<T> RepeatPreparationAsync<T>(
+        Func<Func<CancellationToken, Task>?, Task<T>> step, StaffMailMayRetry? mayRetry,
+        CancellationToken cancellationToken)
+    {
+        ExceptionDispatchInfo? previous = null;
+        for (var attempts = 1; ; attempts++)
+        {
+            ExceptionDispatchInfo failure;
+            try
+            {
+                return await step(RecheckBeforeRepeat(attempts, mayRetry));
+            }
+            catch (RetryNotAllowedException) when (previous is not null)
+            {
+                previous.Throw();
+                throw;
+            }
+            catch (Exception exception) when (mayRetry is not null
+                && Classify(exception, cancellationToken) != StepFault.None)
+            {
+                failure = ExceptionDispatchInfo.Capture(exception);
+            }
+            previous = failure;
+            if (!await mayRetry!(attempts, RetryAfterOf(failure.SourceException), cancellationToken))
+            {
+                failure.Throw();
+            }
+        }
     }
 
     private async Task<StaffMailUploadSession> ReconcileUploadOffsetAsync(
@@ -510,11 +828,15 @@ internal sealed class GraphStaffMailSender(
             throw new StaffMailTransportRejectedException(
                 $"graph_rejected_{(int)response.StatusCode}");
         }
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            throw new StaffMailThrottledException(GraphMailClient.RetryAfterOf(response));
+        }
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
-        throw new HttpRequestException(
+        throw new GraphServiceFaultException(
             $"Microsoft Graph staff-mail request failed with status {(int)response.StatusCode}{GraphFailureDetail.Describe(response, body)}.",
-            null,
-            response.StatusCode);
+            response.StatusCode,
+            GraphMailClient.RetryAfterOf(response));
     }
 
     private static async Task<byte[]> ReadBoundedAsync(
