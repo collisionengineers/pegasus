@@ -164,7 +164,7 @@ replaces”:
    mileage; it never changes a mileage, unit or source the Case already
    has, and any other figure that arrives later replaces it (operator,
    17 December 2026: “no, our own estimate should never replace the
-   mileage”).
+   mileage”). Of two of our own estimates, the one filed first stands.
 
 A file typed CE estimate by staff or the Automation Actor after its figure
 was read as an outside estimate's moves to rung 6: the figure the Case had

@@ -949,6 +949,74 @@ public sealed partial class DocumentCustodyDurabilityTests
     }
 
     /// <summary>
+    /// Our own estimate A fills the empty mileage; estimate B, read as an
+    /// outside firm's, replaces it; B typed later as ours gives the Case A's
+    /// figure and source back, the earlier of our own two estimates.
+    /// </summary>
+    [Fact]
+    public async Task AnEstimateTypedOursLaterGivesBackOurEarlierEstimatesFigure()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var database = await LocalDbTestDatabase.CreateAsync(localArtifactRootFactory: _ => root);
+            var caseId = await SeedCaseAsync(database, "audit");
+            await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: null);
+            var ours = await SeedCurrentDocumentAsync(
+                database, caseId, 0, "ce-estimate.pdf",
+                role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
+            var oursCandidate = await EstimateCandidateAsync(database, ours);
+            await using (var seed = await database.CreateContextAsync())
+            {
+                (await seed.Set<DocumentVersionEntity>().SingleAsync(item => item.Id == oursCandidate.VersionId))
+                    .CreatedAtUtc = DateTimeOffset.UtcNow.AddHours(-1);
+                await seed.SaveChangesAsync();
+            }
+            await RecordReadingAsync(database, oursCandidate,
+                new FiledEstimateReading(DocumentSemanticRole.CeEstimate, null, 24000, "miles"));
+            var later = await SeedCurrentDocumentAsync(
+                database, caseId, 1, "estimate.pdf",
+                role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
+            var laterCandidate = await EstimateCandidateAsync(database, later);
+            await RecordReadingAsync(database, laterCandidate,
+                new FiledEstimateReading(DocumentSemanticRole.ExternalEstimate, null, 36194, "miles"));
+            await using (var read = await database.CreateContextAsync())
+            {
+                Assert.Equal("36194", await read.CaseDataFields
+                    .Where(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileage)
+                    .Select(item => item.Value).SingleAsync());
+            }
+
+            await using var scope = database.CreateAsyncScope();
+            var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+            var lease = await ClaimLeaseAsync(database, scope.ServiceProvider, caseId, actor);
+            await scope.ServiceProvider.GetRequiredService<ISetDocumentType>().ExecuteAsync(
+                new SetDocumentTypeCommand(
+                    caseId, later, laterCandidate.VersionId, DocumentSemanticRole.CeEstimate, actor,
+                    "This is our own estimate too.", $"document-type:{Guid.NewGuid():N}", lease.Version, lease.Token),
+                CancellationToken.None);
+
+            await using var verification = await database.CreateContextAsync();
+            var fields = await verification.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            var mileage = Assert.Single(fields, item => item.FieldName == CaseDataFieldNames.VehicleMileage);
+            Assert.Equal("24000", mileage.Value);
+            Assert.Equal(oursCandidate.VersionId.ToString("D"), mileage.SourceIdentity);
+            Assert.Equal("ce-estimate.pdf", mileage.SourceLabel);
+            Assert.Equal(CaseVehicleMileageSourcePolicy.OwnEstimatePolicyKey, mileage.PolicyKey);
+            Assert.Equal(
+                CaseVehicleMileageSourcePolicy.OnlineData,
+                EfVehicleLookupWorkStore.ReportVehicleDependencies(fields).MileageSource);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>
     /// Our own estimate, typed later as an outside firm's estimate, is one:
     /// its figure moves to the documents rung and replaces the lookup's, as
     /// an outside estimate's does, and the report it puts out of date is
