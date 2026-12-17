@@ -100,37 +100,42 @@ internal static class WorkMileageOwnEstimate
     }
 
     /// <summary>
-    /// The kept figure that stood on the work just before a moved figure that
-    /// stands now, by the ledger's own Standing decisions, when it can still
-    /// stand; none when no moved figure stands or none stood before it.
+    /// The kept figure a moved figure displaced when it was selected and
+    /// still stands over: the ledger writes the moved figure's Standing
+    /// decision and the displaced figure's Replaced one at the same time on an
+    /// arrival (<see cref="WorkMileageWriter.OfferAsync"/>), and Standing and
+    /// Held on a recheck (<see cref="WorkMileageRejudge.ApplyAsync"/>). None
+    /// when no moved figure stands, when it filled an empty box, or when the
+    /// displaced figure can no longer stand.
     /// </summary>
     private static async Task<Guid?> StandingBeforeAsync(
         PegasusDbContext context, Guid workId, HashSet<Guid> movedIds, CancellationToken cancellationToken)
     {
         var ledger = await WorkMileageLedger.LoadAsync(context, workId, cancellationToken);
-        var standingSince = ledger.Candidates
+        var selectedAt = ledger.Candidates
             .Where(item => movedIds.Contains(item.Id))
             .Select(item => ledger.Latest(item.Id))
             .Where(latest => latest?.Decision == "Standing")
-            .Select(latest => (DateTimeOffset?)latest!.DecidedAtUtc)
-            .Max();
-        if (standingSince is not { } since)
+            .Select(latest => latest!.DecidedAtUtc)
+            .ToHashSet();
+        if (selectedAt.Count == 0)
         {
             return null;
         }
 
         return ledger.Candidates
             .Where(item => !movedIds.Contains(item.Id)
-                && ledger.Latest(item.Id) is { } latest && WorkMileageWriter.EligibleForSelection(latest))
-            .Select(item => (item.Id, Stood: ledger.Decisions
-                .Where(decision => decision.CandidateId == item.Id && decision.Decision == "Standing"
-                    && decision.DecidedAtUtc <= since)
-                .OrderByDescending(decision => decision.DecidedAtUtc)
-                .ThenByDescending(decision => decision.Sequence)
-                .FirstOrDefault()))
-            .Where(item => item.Stood is not null)
-            .OrderByDescending(item => item.Stood!.DecidedAtUtc)
+                && ledger.Latest(item.Id) is { } latest && WorkMileageWriter.EligibleForSelection(latest)
+                && Displaced(ledger.Decisions.Where(decision => decision.CandidateId == item.Id)
+                    .OrderBy(decision => decision.Sequence).ToList()))
             .Select(item => (Guid?)item.Id)
             .FirstOrDefault();
+
+        bool Displaced(List<WorkMileageDecisionEntity> history) =>
+            history.Select((decision, index) => (decision, index)).Any(pair =>
+                pair.index > 0
+                && pair.decision.Decision is "Replaced" or "Held"
+                && selectedAt.Contains(pair.decision.DecidedAtUtc)
+                && history[pair.index - 1].Decision == "Standing");
     }
 }
