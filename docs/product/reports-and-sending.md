@@ -68,10 +68,13 @@ names and sending rules.
   suggested recipients or Principal's report sending rules changed, the report
   is no longer ready, or a selected attachment changed or is unavailable.
   Changed means changed by a person since the booking: a member of staff in
-  Pegasus, Pegasus Desktop or their connector. Pegasus's own background work
-  (reading a filed estimate, a vehicle lookup, an automatic fill, a Principal
-  API submission) holds a booking only through the other reasons, such as a
-  fill that makes the report no longer ready. A change Pegasus cannot
+  Pegasus, Pegasus Desktop or their connector. Anything else holds a booking
+  only through the other reasons, such as a fill that makes the report no
+  longer ready. That includes Pegasus's own background work (reading a filed
+  estimate, a vehicle lookup, an automatic fill) and a Principal API
+  submission. It also includes what the Sent poll does by itself in a
+  sender's name: the after-send tasks of a Sent item it links, and a query
+  marked done when the reply is seen in Sent Items. A change Pegasus cannot
   attribute counts as a person's.
   All applicable reasons are shown; closed or on hold replaces the general
   Case-changed reason. Addresses that did not match a suggestion stay as typed;

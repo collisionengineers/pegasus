@@ -1,5 +1,7 @@
 using Pegasus.Core.Identity;
+using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.Tests.Operations;
 
@@ -60,4 +62,17 @@ public sealed class ScheduledMailChangesTests
     [Fact]
     public void ACaseVersionBelowTheBookingHolds() =>
         Assert.True(ScheduledMailChanges.HoldsBooking(7, 6, []));
+
+    [Fact]
+    public void WorkTheSentPollWritesInASendersNameDoesNotHold() =>
+        Assert.False(ScheduledMailChanges.HoldsBooking(7, 10,
+        [
+            new(7, 8, ActorKind.SystemWorker, PollSentEvidence.AutoLinkOperationKeyPrefix + "ABC"),
+            new(8, 9, ActorKind.Staff, PollSentEvidence.AutoLinkOperationKeyPrefix + "ABC:task:0"),
+            new(9, 10, ActorKind.Staff, CaseQueryRules.ObservedReplyOperationKeyPrefix + "0123"),
+        ]));
+
+    [Fact]
+    public void ATaskAPersonAddsHolds() =>
+        Assert.True(ScheduledMailChanges.HoldsBooking(7, 8, [new(7, 8, ActorKind.Staff, "mcp:add-task")]));
 }

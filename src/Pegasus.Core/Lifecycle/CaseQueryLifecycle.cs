@@ -19,6 +19,12 @@ namespace Pegasus.Core.Lifecycle;
 public static class CaseQueryRules
 {
     public const int MaximumOperationKeyLength = 100;
+
+    /// <summary>
+    /// The start of the key a query resolved by an observed Sent reply
+    /// carries. The Sent poll writes it, in the reply's sender's name.
+    /// </summary>
+    public const string ObservedReplyOperationKeyPrefix = "query-reply:";
     public const string ReportNotSentRefusal = "A query can be opened only once the report is sent.";
 
     /// <summary>A query may be opened only once the report is sent, on a Case that is not archived.</summary>

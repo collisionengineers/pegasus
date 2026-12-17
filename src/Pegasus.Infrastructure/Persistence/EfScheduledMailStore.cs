@@ -335,7 +335,8 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
     /// query as the Worker's and the link as the person's), and the Case
     /// history, which some system work writes alone (custody, as "system"),
     /// where a step is a person's when its actor is a member of staff. A step
-    /// any record gives to a person holds.
+    /// any record gives to a person holds, unless its operation key is one
+    /// the Sent poll writes by itself.
     /// </summary>
     private static async Task<bool> ChangedSinceBookingAsync(PegasusDbContext db, Guid caseId, long bookedVersion,
         long currentVersion, CancellationToken cancellationToken)
@@ -343,7 +344,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         var events = await db.CaseWorkflowEvents.AsNoTracking()
             .Where(step => step.CaseId == caseId && step.AfterVersion > bookedVersion
                 && step.BeforeVersion < currentVersion && step.AfterVersion > step.BeforeVersion)
-            .Select(step => new { step.BeforeVersion, step.AfterVersion, step.ActorKind })
+            .Select(step => new { step.BeforeVersion, step.AfterVersion, step.ActorKind, step.OperationKey })
             .ToListAsync(cancellationToken);
         var intake = await db.IntakeMutationHistory.AsNoTracking()
             .Where(step => step.CaseId == caseId && step.BeforeCaseVersion != null && step.AfterCaseVersion != null
@@ -351,13 +352,14 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 && step.AfterCaseVersion > step.BeforeCaseVersion)
             .Select(step => new
             {
-                BeforeVersion = step.BeforeCaseVersion!.Value, AfterVersion = step.AfterCaseVersion!.Value, step.ActorKind
+                BeforeVersion = step.BeforeCaseVersion!.Value, AfterVersion = step.AfterCaseVersion!.Value, step.ActorKind,
+                step.OperationKey
             })
             .ToListAsync(cancellationToken);
         var history = await db.CaseHistory.AsNoTracking()
             .Where(step => step.CaseId == caseId && step.BeforeVersion != null && step.AfterVersion > bookedVersion
                 && step.BeforeVersion < currentVersion && step.AfterVersion > step.BeforeVersion)
-            .Select(step => new { BeforeVersion = step.BeforeVersion!.Value, step.AfterVersion, step.Actor })
+            .Select(step => new { BeforeVersion = step.BeforeVersion!.Value, step.AfterVersion, step.Actor, step.OperationKey })
             .ToListAsync(cancellationToken);
         var actorIds = history.Select(step => Guid.TryParse(step.Actor, out var id) ? id : Guid.Empty)
             .Where(id => id != Guid.Empty).Distinct().ToArray();
@@ -367,10 +369,11 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 .Select(user => user.Id).ToListAsync(cancellationToken)).ToHashSet();
         static ActorKind? KindOf(string value) =>
             Enum.TryParse<ActorKind>(value, out var kind) && Enum.IsDefined(kind) ? kind : null;
-        var steps = events.ConvertAll(step => new CaseVersionStep(step.BeforeVersion, step.AfterVersion, KindOf(step.ActorKind)));
-        steps.AddRange(intake.Select(step => new CaseVersionStep(step.BeforeVersion, step.AfterVersion, KindOf(step.ActorKind))));
+        var steps = events.ConvertAll(step => new CaseVersionStep(step.BeforeVersion, step.AfterVersion, KindOf(step.ActorKind), step.OperationKey));
+        steps.AddRange(intake.Select(step => new CaseVersionStep(step.BeforeVersion, step.AfterVersion, KindOf(step.ActorKind), step.OperationKey)));
         steps.AddRange(history.Select(step => new CaseVersionStep(step.BeforeVersion, step.AfterVersion,
-            Guid.TryParse(step.Actor, out var id) && staff.Contains(id) ? ActorKind.Staff : ActorKind.SystemWorker)));
+            Guid.TryParse(step.Actor, out var id) && staff.Contains(id) ? ActorKind.Staff : ActorKind.SystemWorker,
+            step.OperationKey)));
         return ScheduledMailChanges.HoldsBooking(bookedVersion, currentVersion, steps);
     }
 

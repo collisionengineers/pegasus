@@ -479,6 +479,15 @@ public sealed class StaffMailSendPersistenceTests
         await StepCaseHistoryAsync(factory, fixture.CaseId, "system", booked + 3, booked + 4, "custody_confirmed");
         Assert.Empty(await store.HoldReasonsAsync(rescheduled, CancellationToken.None));
 
+        // The Sent poll's own work in the sender's name: an after-send task of
+        // a link it made, and a query an observed reply resolved.
+        await StepCaseAsync(factory, fixture.CaseId, ActorKind.Staff, booked + 4, booked + 5, "case_task_created",
+            $"{PollSentEvidence.AutoLinkOperationKeyPrefix}{fixture.CaseId:N}:task:0");
+        await StepCaseAsync(factory, fixture.CaseId, ActorKind.Staff, booked + 5, booked + 6, "case_query_resolved",
+            $"{Pegasus.Core.Lifecycle.CaseQueryRules.ObservedReplyOperationKeyPrefix}{fixture.CaseId:N}");
+        Assert.Empty(await store.HoldReasonsAsync(rescheduled, CancellationToken.None));
+        booked += 2; // The steps below follow these two.
+
         // A change made by a person holds it, even where another record of
         // the same step names the Worker: a step the Case history records in
         // a member of staff's name, and one made through their connector.
@@ -551,13 +560,13 @@ public sealed class StaffMailSendPersistenceTests
     }
 
     private static async Task StepCaseAsync(IDbContextFactory<PegasusDbContext> factory, Guid caseId, ActorKind actor,
-        long beforeVersion, long afterVersion, string eventType)
+        long beforeVersion, long afterVersion, string eventType, string? operationKey = null)
     {
         await using var db = await factory.CreateDbContextAsync();
         db.CaseWorkflowEvents.Add(new CaseWorkflowEventEntity
         {
             Id = Guid.NewGuid(), CaseId = caseId, EventType = eventType,
-            OperationKey = $"{eventType}:{afterVersion}", RequestHash = new string('0', 64),
+            OperationKey = operationKey ?? $"{eventType}:{afterVersion}", RequestHash = new string('0', 64),
             ActorKind = actor.ToString(), ViaConnector = actor == ActorKind.Staff, ActorSubjectId = "hold-person",
             ActorRolesJson = "[]", OccurredAtUtc = DateTimeOffset.UtcNow,
             BeforeVersion = beforeVersion, AfterVersion = afterVersion

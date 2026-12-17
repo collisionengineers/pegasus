@@ -1567,7 +1567,7 @@ public sealed partial class EfCaseWorkflowStore(
         StaffAuthorization.Require(request.Actor, StaffAccessRight.ExecuteSystemWork);
         if (request.Actor.Kind != ActorKind.SystemWorker
             || request.Actor.SubjectId is not ("sent-evidence-poll" or "approved-sent-notification")
-            || !request.OperationKey.StartsWith("report-auto-link:", StringComparison.Ordinal))
+            || !request.OperationKey.StartsWith(PollSentEvidence.AutoLinkOperationKeyPrefix, StringComparison.Ordinal))
         {
             throw new UnauthorizedAccessException("Report link recovery requires the Sent poll actor and operation.");
         }
