@@ -316,6 +316,17 @@ run's Azurite queue, and the Worker receives each timer schedule and offline
 mailbox setting it binds, with the values in
 `src/Pegasus.Worker/local.settings.example.json` and run-scoped paths.
 
+The Functions host keeps its lease blobs in a second, in-memory Azurite blob
+store (`azuriteHostBlob` in the manifest). Azurite saves its whole blob index
+whenever one entry changes, and the host renews a lease every few seconds, so
+in one store with the run's files an idle run rewrites that index all day. The
+run's own store (`azurite/`) is then written only when a file in it changes.
+It is kept in bounds by the Worker's cache cleanup, 50 expired copies a minute
+([caches](product/documents.md#caches)); received files (`sha256/`) are kept
+for as long as the run. "Document content cache cleanup failed for 50 of 50
+candidates" every minute in the Worker's log means the cleanup is stuck and
+the store is growing.
+
 ### Status and smoke
 
 ```powershell
