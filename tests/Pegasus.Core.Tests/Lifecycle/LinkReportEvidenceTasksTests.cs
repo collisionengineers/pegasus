@@ -169,5 +169,8 @@ public sealed class LinkReportEvidenceTasksTests
 
         public Task<CaseWorkflowRecord> AssignQueryAsync(AssignCaseQueryRequest request, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+
+        public Task<CaseWorkflowRecord> ChangeQueryCategoryAsync(ChangeCaseQueryCategoryRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 }

@@ -470,6 +470,9 @@ public sealed class AssignCaseEngineerTests
 
         public Task<CaseWorkflowRecord> AssignQueryAsync(AssignCaseQueryRequest request, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+
+        public Task<CaseWorkflowRecord> ChangeQueryCategoryAsync(ChangeCaseQueryCategoryRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 
     private sealed class FixedWorkflowConfiguration : ICaseWorkflowConfiguration

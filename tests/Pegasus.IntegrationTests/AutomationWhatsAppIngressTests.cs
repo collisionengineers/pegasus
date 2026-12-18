@@ -952,7 +952,9 @@ public sealed class AutomationWhatsAppIngressTests
             (new { caseId, messageIds = new[] { first }, operationKey = "mcp:wa-noversion", fileAs = "image" }, "need expectedVersion"),
             (new { caseId, messageIds = new[] { first }, operationKey = "mcp:wa-shape", fileAs = "video", expectedVersion = 1 }, "image or document"),
             (new { caseId, messageIds = new[] { first }, operationKey = "mcp:wa-both", openQuery = true, recordChase = true, expectedVersion = 1 }, "at most one of"),
-            (new { caseId, messageIds = new[] { first }, operationKey = "mcp:wa-chase", recordChase = true, expectedVersion = 1 }, "chaseRecipient and chaseOutcome")
+            (new { caseId, messageIds = new[] { first }, operationKey = "mcp:wa-chase", recordChase = true, expectedVersion = 1 }, "chaseRecipient and chaseOutcome"),
+            (new { caseId, messageIds = new[] { first }, operationKey = "mcp:wa-query-nocat", openQuery = true }, "categoryType is required"),
+            (new { caseId, messageIds = new[] { first }, operationKey = "mcp:wa-query-badcat", openQuery = true, queryCategoryType = "ClientQuery", queryCategory = "Consistency" }, "not allowed")
         };
         var id = 1;
         foreach (var (arguments, sentence) in refusals)

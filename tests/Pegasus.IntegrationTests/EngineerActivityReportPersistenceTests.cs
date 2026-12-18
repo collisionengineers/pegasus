@@ -871,6 +871,7 @@ public sealed class EngineerActivityReportPersistenceTests
             Source = "Staff",
             Channel = "Phone",
             Details = "A query.",
+            CategoryType = "Miscellaneous",
             RaisedAtUtc = raisedAtUtc,
             RaisedByKind = "Staff",
             RaisedBySubjectId = Guid.NewGuid().ToString("D"),

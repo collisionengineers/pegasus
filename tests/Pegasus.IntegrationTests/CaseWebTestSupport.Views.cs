@@ -89,7 +89,8 @@ internal static partial class CaseWebTestSupport
         IOpenCaseQuery,
         IMarkCaseQueryDone,
         IReopenCaseQuery,
-        IAssignCaseQuery
+        IAssignCaseQuery,
+        IChangeCaseQueryCategory
     {
         public bool HasOpenQuery { get; set; }
 
@@ -107,6 +108,8 @@ internal static partial class CaseWebTestSupport
         public List<CaseQueryActRequest> QueryReopens { get; } = [];
 
         public List<AssignCaseQueryRequest> QueryAssignments { get; } = [];
+
+        public List<ChangeCaseQueryCategoryRequest> QueryCategoryChanges { get; } = [];
 
         Task<CaseQueriesSection?> IGetCaseQueriesSection.ExecuteAsync(
             GetCaseSectionQuery query,
@@ -143,6 +146,13 @@ internal static partial class CaseWebTestSupport
         {
             ThrowNextFailure();
             QueryAssignments.Add(request);
+            return Task.FromResult(CreateWorkflow());
+        }
+
+        Task<CaseWorkflowRecord> IChangeCaseQueryCategory.ExecuteAsync(ChangeCaseQueryCategoryRequest request, CancellationToken cancellationToken)
+        {
+            ThrowNextFailure();
+            QueryCategoryChanges.Add(request);
             return Task.FromResult(CreateWorkflow());
         }
     }

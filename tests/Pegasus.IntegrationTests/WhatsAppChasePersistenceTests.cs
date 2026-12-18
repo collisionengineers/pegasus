@@ -231,7 +231,9 @@ public sealed class WhatsAppChasePersistenceTests
         await ApplyAsync(database, query ? Message("same", At, "Any update?") : Outbound("same", At, "Chasing the garage"));
         var messageId = await MessageIdAsync(database, "same");
         await LinkAsync(database, caseId, messageId);
-        var open = new OpenCaseQueryRequest(caseId, Staff, "record-query", null, CaseQueryChannel.WhatsApp, "Any update?")
+        var open = new OpenCaseQueryRequest(
+            caseId, Staff, "record-query", null, CaseQueryChannel.WhatsApp, "Any update?",
+            CaseQueryCategoryType.ClientQuery, CaseQueryCategory.Pav)
             { WhatsAppMessageId = messageId };
 
         // Hold the message on a third connection. With the old order the

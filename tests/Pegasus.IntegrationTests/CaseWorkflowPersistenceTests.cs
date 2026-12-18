@@ -1733,7 +1733,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         await SetStateAsync(harness, harness.CaseId, CaseLifecycleState.ReportSent);
 
         var queryId = await harness.Store.OpenQueryAsync(
-            new(harness.CaseId, actor, "log-phone-query", null, CaseQueryChannel.Phone, "  Asked about the labour rate.  "),
+            new(harness.CaseId, actor, "log-phone-query", null, CaseQueryChannel.Phone, "  Asked about the labour rate.  ",
+                CaseQueryCategoryType.TpiQuery, CaseQueryCategory.RepairCosts),
             CancellationToken.None);
         var raised = await harness.Store.GetAsync(harness.CaseId, CancellationToken.None)
             ?? throw new InvalidOperationException("The case was not found.");
@@ -1749,6 +1750,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.Equal(nameof(CaseQuerySource.Staff), query.Source);
         Assert.Equal(nameof(CaseQueryChannel.Phone), query.Channel);
         Assert.Equal("Asked about the labour rate.", query.Details);
+        Assert.Equal(nameof(CaseQueryCategoryType.TpiQuery), query.CategoryType);
+        Assert.Equal(nameof(CaseQueryCategory.RepairCosts), query.Category);
         Assert.Null(query.IntakeReceiptId);
         Assert.Null(query.ClosedAtUtc);
         Assert.Null(query.ClosedAs);
@@ -1766,7 +1769,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => harness.Store.OpenQueryAsync(
-            new(harness.CaseId, actor, "log-review-query", null, CaseQueryChannel.Email, null),
+            new(harness.CaseId, actor, "log-review-query", null, CaseQueryChannel.Email, null,
+                CaseQueryCategoryType.Miscellaneous, null),
             CancellationToken.None));
 
         var persisted = await harness.Store.GetAsync(harness.CaseId, CancellationToken.None);
@@ -1836,7 +1840,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         await RefusedAsync(
             "A query can be opened only once the report is sent.",
             () => new OpenCaseQuery(harness.Store).ExecuteAsync(
-                new(caseId, actor, "open-in-review", null, CaseQueryChannel.Phone, null), default));
+                new(caseId, actor, "open-in-review", null, CaseQueryChannel.Phone, null,
+                    CaseQueryCategoryType.Miscellaneous, null), default));
         await RefusedAsync(
             "Only a terminal case can be archived.",
             () => new ArchiveCase(harness.Store).ExecuteAsync(
@@ -1966,7 +1971,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         foreach (var (key, channel) in new[] { ("log-email-query", CaseQueryChannel.Email), ("log-whatsapp-query", CaseQueryChannel.WhatsApp) })
         {
             await harness.Store.OpenQueryAsync(
-                new(harness.CaseId, actor, key, null, channel, null),
+                new(harness.CaseId, actor, key, null, channel, null, CaseQueryCategoryType.Miscellaneous, null),
                 CancellationToken.None);
             version = (await harness.Store.GetAsync(harness.CaseId, CancellationToken.None))!.Version;
             await AssertOpenQueryMarkMatchesRowsAsync(harness, harness.CaseId);
@@ -2017,6 +2022,225 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         await AssertOpenQueryMarkMatchesRowsAsync(harness, harness.CaseId);
     }
 
+    /// <summary>
+    /// Category change works on an open or Done query of a non-archived Case,
+    /// writes a case_query_category_changed history entry, replays idempotently,
+    /// and is refused on a withdrawn query or an archived Case.
+    /// </summary>
+    [Fact]
+    public async Task ChangeQueryCategoryUpdatesOpenAndDoneQueriesAndRecordsHistory()
+    {
+        await using var harness = await WorkflowHarness.CreateAsync(database);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await SetStateAsync(harness, harness.CaseId, CaseLifecycleState.ReportSent);
+        var queryId = await harness.Store.OpenQueryAsync(
+            new(harness.CaseId, actor, "open-for-cat-change", null, CaseQueryChannel.Phone, "Asked about value.",
+                CaseQueryCategoryType.Miscellaneous, null),
+            CancellationToken.None);
+
+        var openChange = new ChangeCaseQueryCategoryRequest(
+            queryId, actor, "cat-change-1", CaseQueryCategoryType.ClientQuery, CaseQueryCategory.Pav);
+        var afterFirst = await new ChangeCaseQueryCategory(harness.Store).ExecuteAsync(openChange, CancellationToken.None);
+        var replayed = await new ChangeCaseQueryCategory(harness.Store).ExecuteAsync(openChange, CancellationToken.None);
+        Assert.Equal(afterFirst.Version, replayed.Version);
+
+        await harness.Store.MarkQueryDoneAsync(new(queryId, actor, "done-before-cat-change"), CancellationToken.None);
+        await new ChangeCaseQueryCategory(harness.Store).ExecuteAsync(
+            new(queryId, actor, "cat-change-2", CaseQueryCategoryType.TpiQuery, CaseQueryCategory.Consistency),
+            CancellationToken.None);
+
+        await using (var verify = await harness.Factory.CreateDbContextAsync())
+        {
+            var row = await verify.CaseQueries.AsNoTracking().SingleAsync(item => item.Id == queryId);
+            Assert.Equal(nameof(CaseQueryCategoryType.TpiQuery), row.CategoryType);
+            Assert.Equal(nameof(CaseQueryCategory.Consistency), row.Category);
+
+            var events = await verify.CaseWorkflowEvents.AsNoTracking()
+                .Where(item => item.CaseId == harness.CaseId && item.EventType == "case_query_category_changed")
+                .OrderBy(item => item.AfterVersion)
+                .ToListAsync();
+            Assert.Collection(events,
+                first => Assert.Equal("Changed from Miscellaneous to Client Query · PAV", first.Reason),
+                second => Assert.Equal("Changed from Client Query · PAV to TPI Query · Consistency", second.Reason));
+        }
+
+        // Withdrawn query is refused.
+        var withdrawnId = Guid.NewGuid();
+        await using (var seed = await harness.Factory.CreateDbContextAsync())
+        {
+            seed.CaseQueries.Add(new()
+            {
+                Id = withdrawnId,
+                CaseId = harness.CaseId,
+                Source = nameof(CaseQuerySource.Staff),
+                Channel = nameof(CaseQueryChannel.Phone),
+                Details = "Withdrawn fixture",
+                CategoryType = nameof(CaseQueryCategoryType.Miscellaneous),
+                RaisedAtUtc = harness.TimeProvider.GetUtcNow(),
+                RaisedByKind = nameof(ActorKind.Staff),
+                RaisedBySubjectId = actor.SubjectId,
+                RaisedOperationKey = "withdrawn-cat-fixture",
+                ClosedAs = nameof(CaseQueryClosure.Withdrawn),
+                ClosedAtUtc = harness.TimeProvider.GetUtcNow(),
+                ClosedByKind = nameof(ActorKind.Staff),
+                ClosedBySubjectId = actor.SubjectId
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new ChangeCaseQueryCategory(harness.Store).ExecuteAsync(
+                new(withdrawnId, actor, "cat-change-withdrawn", CaseQueryCategoryType.TpiQuery, CaseQueryCategory.Pav),
+                CancellationToken.None));
+
+        // Archived Case is refused.
+        await using (var archive = await harness.Factory.CreateDbContextAsync())
+        {
+            var workflow = await archive.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.ArchivedAtUtc = harness.TimeProvider.GetUtcNow();
+            workflow.ArchivedByKind = nameof(ActorKind.Staff);
+            workflow.ArchivedBySubjectId = actor.SubjectId;
+            workflow.ArchiveReason = "Archived for test.";
+            await archive.SaveChangesAsync();
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new ChangeCaseQueryCategory(harness.Store).ExecuteAsync(
+                new(queryId, actor, "cat-change-archived", CaseQueryCategoryType.Miscellaneous, null),
+                CancellationToken.None));
+    }
+
+    /// <summary>
+    /// Verifies the exact back-fill rule against rows inserted in the pre-migration
+    /// NULL state: a criterion-opened query becomes Client Query / PAV, every other
+    /// existing query becomes Miscellaneous, and a second run changes nothing.
+    /// </summary>
+    [Fact]
+    public async Task QueryCategoryBackfillAssignsPavCriterionRowsAndMiscellaneousIdempotently()
+    {
+        await using var isolated = await LocalDbTestDatabase.CreateAsync();
+        await using var harness = await WorkflowHarness.CreateAsync(isolated);
+        await SetStateAsync(harness, harness.CaseId, CaseLifecycleState.ReportSent);
+
+        var receiptId = Guid.NewGuid();
+        var manualReceiptId = Guid.NewGuid();
+        var criterionQueryId = Guid.NewGuid();
+        var manualMailQueryId = Guid.NewGuid();
+        var staffQueryId = Guid.NewGuid();
+        var nowUtc = harness.TimeProvider.GetUtcNow();
+
+        await using (var db = await isolated.CreateContextAsync())
+        {
+            db.IntakeReceipts.AddRange(
+                new()
+                {
+                    Id = receiptId,
+                    SourceFileName = "pav-dispute.eml",
+                    MediaType = "message/rfc822",
+                    SourceLength = 100,
+                    SourceHash = new string('B', 64),
+                    SourceChannel = "mailbox",
+                    ExternalReceiptToken = $"backfill-token:{receiptId:N}",
+                    ReceivedAtUtc = nowUtc,
+                    ProcessedAtUtc = nowUtc,
+                    SourceReaderKey = "test",
+                    SourceReaderVersion = "1",
+                    ExtractionPolicyKey = "test",
+                    ExtractionPolicyVersion = 1,
+                    Version = 0,
+                    Decision = "case_created",
+                    DecisionReason = "backfill fixture",
+                    EvidenceJson = "{\"version\":1,\"data\":[]}",
+                    FieldsJson = "{\"version\":1,\"data\":[]}",
+                    OcrCandidatesJson = "{\"version\":1,\"data\":[]}"
+                },
+                new()
+                {
+                    Id = manualReceiptId,
+                    SourceFileName = "manual-query.eml",
+                    MediaType = "message/rfc822",
+                    SourceLength = 100,
+                    SourceHash = new string('C', 64),
+                    SourceChannel = "mailbox",
+                    ExternalReceiptToken = $"backfill-token:{manualReceiptId:N}",
+                    ReceivedAtUtc = nowUtc,
+                    ProcessedAtUtc = nowUtc,
+                    SourceReaderKey = "test",
+                    SourceReaderVersion = "1",
+                    ExtractionPolicyKey = "test",
+                    ExtractionPolicyVersion = 1,
+                    Version = 0,
+                    Decision = "case_created",
+                    DecisionReason = "backfill manual fixture",
+                    EvidenceJson = "{\"version\":1,\"data\":[]}",
+                    FieldsJson = "{\"version\":1,\"data\":[]}",
+                    OcrCandidatesJson = "{\"version\":1,\"data\":[]}"
+                });
+            await db.SaveChangesAsync();
+
+            // Simulate the mid-migration state: nullable CategoryType/QueryCategoryType before check constraints.
+            await db.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE [dbo].[CaseQueries] DROP CONSTRAINT [CK_CaseQueries_Category]; "
+                + "ALTER TABLE [dbo].[CaseQueries] ALTER COLUMN [CategoryType] nvarchar(30) NULL; "
+                + "ALTER TABLE [dbo].[IntakeMailClassificationDecisions] DROP CONSTRAINT [CK_IntakeMailClassificationDecisions_QueryCategory];");
+
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO [dbo].[IntakeMailClassificationDecisions]
+                    ([IntakeReceiptId], [Outcome], [Category], [IsReplyContext], [OpensQuery], [PredicatesJson], [Reason], [PolicyKey], [PolicyVersion], [DecidedByActor], [DecidedAtUtc], [Version], [ConcurrencyToken])
+                VALUES
+                    ({receiptId}, N'unclassified', NULL, 0, 1, N'{{"version":1,"data":[]}}', N'PAV dispute', N'principal_mail_classification', 13, N'system-worker', {nowUtc}, 1, {Guid.NewGuid()});
+
+                INSERT INTO [dbo].[CaseQueries]
+                    ([Id], [CaseId], [Source], [IntakeReceiptId], [Channel], [Details], [CategoryType], [Category], [RaisedAtUtc], [RaisedByKind], [RaisedBySubjectId], [RaisedOperationKey])
+                VALUES
+                    ({criterionQueryId}, {harness.CaseId}, N'Mail', {receiptId}, NULL, NULL, NULL, NULL, {nowUtc}, N'SystemWorker', N'system-worker:query-criteria', N'backfill-criterion'),
+                    ({manualMailQueryId}, {harness.CaseId}, N'Mail', {manualReceiptId}, NULL, NULL, NULL, NULL, {nowUtc.AddMinutes(1)}, N'Staff', N'staff-1', N'backfill-manual-mail'),
+                    ({staffQueryId}, {harness.CaseId}, N'Staff', NULL, N'Phone', N'Called in', NULL, NULL, {nowUtc.AddMinutes(2)}, N'Staff', N'staff-1', N'backfill-staff');
+                """);
+
+            const string backfillSql = """
+                UPDATE [dbo].[CaseQueries]
+                SET [CategoryType] = N'ClientQuery', [Category] = N'Pav'
+                WHERE [CategoryType] IS NULL
+                  AND [Source] = N'Mail'
+                  AND [RaisedByKind] = N'SystemWorker'
+                  AND [RaisedBySubjectId] = N'system-worker:query-criteria';
+
+                UPDATE [dbo].[CaseQueries]
+                SET [CategoryType] = N'Miscellaneous', [Category] = NULL
+                WHERE [CategoryType] IS NULL;
+
+                UPDATE [dbo].[IntakeMailClassificationDecisions]
+                SET [QueryCategoryType] = N'ClientQuery', [QueryCategory] = N'Pav'
+                WHERE [OpensQuery] = 1
+                  AND [QueryCategoryType] IS NULL;
+                """;
+
+            var firstRunAffected = await db.Database.ExecuteSqlRawAsync(backfillSql);
+            Assert.Equal(4, firstRunAffected);
+
+            var secondRunAffected = await db.Database.ExecuteSqlRawAsync(backfillSql);
+            Assert.Equal(0, secondRunAffected);
+
+            var criterion = await db.CaseQueries.AsNoTracking().SingleAsync(item => item.Id == criterionQueryId);
+            Assert.Equal(nameof(CaseQueryCategoryType.ClientQuery), criterion.CategoryType);
+            Assert.Equal(nameof(CaseQueryCategory.Pav), criterion.Category);
+
+            var manualMail = await db.CaseQueries.AsNoTracking().SingleAsync(item => item.Id == manualMailQueryId);
+            Assert.Equal(nameof(CaseQueryCategoryType.Miscellaneous), manualMail.CategoryType);
+            Assert.Null(manualMail.Category);
+
+            var staff = await db.CaseQueries.AsNoTracking().SingleAsync(item => item.Id == staffQueryId);
+            Assert.Equal(nameof(CaseQueryCategoryType.Miscellaneous), staff.CategoryType);
+            Assert.Null(staff.Category);
+
+            var decision = await db.IntakeMailClassificationDecisions.AsNoTracking()
+                .SingleAsync(item => item.IntakeReceiptId == receiptId);
+            Assert.Equal(nameof(CaseQueryCategoryType.ClientQuery), decision.QueryCategoryType);
+            Assert.Equal(nameof(CaseQueryCategory.Pav), decision.QueryCategory);
+        }
+    }
+
     /// <summary>A hold the migration left on a Report sent Case still releases back to Report sent, its open query untouched.</summary>
     [Fact]
     public async Task AHoldMigratedFromReportSentStillReleases()
@@ -2025,7 +2249,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
         await SetStateAsync(harness, harness.CaseId, CaseLifecycleState.ReportSent);
         await harness.Store.OpenQueryAsync(
-            new(harness.CaseId, actor, "log-before-hold", null, CaseQueryChannel.Other, "By letter."),
+            new(harness.CaseId, actor, "log-before-hold", null, CaseQueryChannel.Other, "By letter.",
+                CaseQueryCategoryType.Miscellaneous, null),
             CancellationToken.None);
         var logged = await harness.Store.GetAsync(harness.CaseId, CancellationToken.None)
             ?? throw new InvalidOperationException("The case was not found.");

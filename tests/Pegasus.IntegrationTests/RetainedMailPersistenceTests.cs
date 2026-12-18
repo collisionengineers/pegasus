@@ -996,6 +996,8 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
                 CaseId = caseId,
                 Source = "Mail",
                 IntakeReceiptId = linked.Id,
+                CategoryType = nameof(Pegasus.Core.Workflow.CaseQueryCategoryType.ClientQuery),
+                Category = nameof(Pegasus.Core.Workflow.CaseQueryCategory.Pav),
                 RaisedAtUtc = ReceivedAtUtc,
                 RaisedByKind = "SystemWorker",
                 RaisedBySubjectId = "system-worker:query-criteria",
