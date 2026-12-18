@@ -83,8 +83,8 @@ public sealed class ShellAndStatusPageWebTests
         using var authenticated = IntakeWebDriver.CreateClient(factory);
         var frames = new[]
         {
-            (Route: "/", Asset: "pegasus-mark-refined-128.png", Hash: "1D6758A5F9D90EA4539DBB498BF0171A93C23B85E9C3868BDDC7D6ABC724A1CB", Client: authenticated),
-            (Route: "/Account/AccessDenied", Asset: "pegasus-mark-refined-256.png", Hash: "E3C9712DE05E18D93BD21857F3961A8832941D91D942FA1E34F513944B545E1D", Client: authenticated)
+            (Route: "/", Asset: "pegasus-mark-refined-128.png", Hash: "C0DC190BE46512B79E0B1F363B1BBDA5FF5C1E2E23CEECBCD8EBCBC30E639BE0", Client: authenticated),
+            (Route: "/Account/AccessDenied", Asset: "pegasus-mark-refined-256.png", Hash: "F5C5C9E1EE51979D098488203C798EA999D9AC465C7CEB1E35DC8E101F789054", Client: authenticated)
         };
 
         foreach (var frame in frames)

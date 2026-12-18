@@ -379,8 +379,14 @@ use the master; it uses the two refined Pegasus marks, copied byte for byte:
 
 | Asset | Source and SHA-256 | Web copy and SHA-256 | Used by |
 | --- | --- | --- | --- |
-| Refined mark, 128px | `docs/design/brand/logos/pegasus-mark-refined-128.png`<br>`1D6758A5F9D90EA4539DBB498BF0171A93C23B85E9C3868BDDC7D6ABC724A1CB` | `src/Pegasus.Web/wwwroot/images/pegasus-mark-refined-128.png`<br>`1D6758A5F9D90EA4539DBB498BF0171A93C23B85E9C3868BDDC7D6ABC724A1CB` | `_Layout`, the rail brand at 52px |
-| Refined mark, 256px | `docs/design/brand/logos/pegasus-mark-refined-256.png`<br>`E3C9712DE05E18D93BD21857F3961A8832941D91D942FA1E34F513944B545E1D` | `src/Pegasus.Web/wwwroot/images/pegasus-mark-refined-256.png`<br>`E3C9712DE05E18D93BD21857F3961A8832941D91D942FA1E34F513944B545E1D` | `_LayoutAuth`, the identity panel at 96px |
+| Refined mark, 128px | `docs/design/brand/logos/pegasus-mark-refined-128.png`<br>`C0DC190BE46512B79E0B1F363B1BBDA5FF5C1E2E23CEECBCD8EBCBC30E639BE0` | `src/Pegasus.Web/wwwroot/images/pegasus-mark-refined-128.png`<br>`C0DC190BE46512B79E0B1F363B1BBDA5FF5C1E2E23CEECBCD8EBCBC30E639BE0` | `_Layout`, the rail brand at 52px |
+| Refined mark, 256px | `docs/design/brand/logos/pegasus-mark-refined-256.png`<br>`F5C5C9E1EE51979D098488203C798EA999D9AC465C7CEB1E35DC8E101F789054` | `src/Pegasus.Web/wwwroot/images/pegasus-mark-refined-256.png`<br>`F5C5C9E1EE51979D098488203C798EA999D9AC465C7CEB1E35DC8E101F789054` | `_LayoutAuth`, the identity panel at 96px |
+
+The original non-seasonal refined marks are preserved alongside the durable
+source as `docs/design/brand/logos/pegasus-mark-refined-128-original.png`
+(`1D6758A5F9D90EA4539DBB498BF0171A93C23B85E9C3868BDDC7D6ABC724A1CB`) and
+`docs/design/brand/logos/pegasus-mark-refined-256-original.png`
+(`E3C9712DE05E18D93BD21857F3961A8832941D91D942FA1E34F513944B545E1D`).
 
 - Never redraw the gear, extract it from a screenshot, recolour the master
   or invent another mark.
