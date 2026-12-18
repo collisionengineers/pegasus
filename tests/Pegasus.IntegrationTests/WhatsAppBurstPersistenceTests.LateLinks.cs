@@ -335,14 +335,17 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     /// <summary>
-    /// A second Case on every picture by an eligible system link still competes
-    /// in the listing, even where staff linked the first Case or the typed
-    /// registration names it. Ending the second Case's links lists the set.
+    /// The late link check follows the rule a set files by when it arrives. A
+    /// second Case that only system links put on every picture does not
+    /// compete: the set is listed for the Case staff linked every picture to,
+    /// or, with system links alone, for the Case that carries the typed
+    /// registration. Two Cases staff linked every picture to leave the choice
+    /// to the typed registration, and without one nothing is listed.
     /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ASecondCaseOnEveryPictureBySystemLinksKeepsTheSetOffTheLateLinkList(bool typed)
+    public async Task ASecondCaseOnEveryPictureBySystemLinksDoesNotCompeteOnTheLateLinkList(bool typed)
     {
         using var host = new IntakeWebApplicationFactory("Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
         await using var scope = host.Services.CreateAsyncScope();
@@ -368,12 +371,22 @@ public sealed partial class WhatsAppBurstPersistenceTests
                 .SetProperty(row => row.TypedRegistration, "MJ68WFB"));
         }
         var store = services.GetRequiredService<ILinkedWhatsAppBurstStore>();
-        Assert.Empty(await store.ListLinkedBurstsAsync(5, default));
-
-        await db.Set<WhatsAppMessageCaseLinkEntity>().Where(row => row.CaseId == second)
-            .ExecuteUpdateAsync(set => set.SetProperty(row => row.UnlinkedAtUtc, At.AddMinutes(1))
-                .SetProperty(row => row.UnlinkedByActor, "staff-1").SetProperty(row => row.UnlinkReason, "wrong Case"));
         Assert.Equal(first, Assert.Single(await store.ListLinkedBurstsAsync(5, default)).CaseId);
+
+        // Staff link both Cases on every picture: two Cases by staff, so staff
+        // links choose neither, and only a typed registration decides.
+        await db.Set<WhatsAppMessageCaseLinkEntity>().ExecuteUpdateAsync(set => set
+            .SetProperty(row => row.LinkedByActor, "staff-1")
+            .SetProperty(row => row.LinkReason, "staff"));
+        var listed = await store.ListLinkedBurstsAsync(5, default);
+        if (typed)
+        {
+            Assert.Equal(first, Assert.Single(listed).CaseId);
+        }
+        else
+        {
+            Assert.Empty(listed);
+        }
     }
 
     private sealed class SweepClock : TimeProvider

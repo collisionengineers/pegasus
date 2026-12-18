@@ -72,9 +72,10 @@ public sealed partial class EfImageIntakeStore
         var facts = await WhatsAppDestinationLinks.ReadAsync(
             db, judgedRows.Select(row => row.MessageId).Distinct().ToArray(), cancellationToken);
 
-        // The filing owners decide, as the write rechecks. Another Case that any
-        // eligible link puts on every judged picture still competes here, so the
-        // set is listed only when the one common Case is also the owners' choice.
+        // The filing owners decide, exactly as the write rechecks: one rule
+        // whenever the links are made. A set staff chose by hand goes by any
+        // eligible link; an automatic one by a link staff or Automation made
+        // on every picture, or else by its typed registration.
         Guid? Destination(Guid claimId, bool staffChosen, string? typedRegistration)
         {
             var rows = judged[claimId].ToArray();
@@ -84,13 +85,11 @@ public sealed partial class EfImageIntakeStore
             }
 
             Guid[] ids = [.. rows.Select(row => row.MessageId)];
-            var common = WhatsAppBurstIntake.DeclaredCase(
-                [.. ids.Select(id => (IReadOnlyCollection<Guid>)(facts.Linked.GetValueOrDefault(id) ?? []))]);
-            var chosen = staffChosen
-                ? common
+            return staffChosen
+                ? WhatsAppBurstIntake.DeclaredCase(
+                    [.. ids.Select(id => (IReadOnlyCollection<Guid>)(facts.Linked.GetValueOrDefault(id) ?? []))])
                 : WhatsAppVehicleGrouping.DestinationOf(
                     typedRegistration, ids, facts.Linked, facts.Staff, facts.Registrations).DeclaredCaseId;
-            return chosen == common ? common : null;
         }
 
         var candidates = new List<LinkedWhatsAppBurst>();
@@ -107,7 +106,7 @@ public sealed partial class EfImageIntakeStore
         }
 
         // Do not let an archive or an edit make an ambiguous choice unique:
-        // the competing Case was judged above, before this.
+        // the Cases were judged above, before this.
         var caseIds = candidates.Select(row => row.CaseId).Distinct().ToArray();
         var held = (await db.CaseWorkflows.AsNoTracking()
             .Where(row => EF.Parameter(caseIds).Contains(row.CaseId)
