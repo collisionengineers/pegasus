@@ -121,6 +121,7 @@ internal sealed partial class QuestPdfAssessmentReportRenderer(
                 {
                     timing!.SetTag("photo.cache_hits", counts.Hits);
                     timing.SetTag("photo.cache_misses", counts.Misses);
+                    timing.SetTag("photo.kept_hits", counts.KeptHits);
                 }
             }
         }
@@ -204,8 +205,10 @@ internal sealed partial class QuestPdfAssessmentReportRenderer(
                 }
                 else
                 {
-                    // Served from the cache without its source being read.
+                    // Served from the cache without its source being read:
+                    // a cache hit, and among them a kept-picture hit.
                     DocumentReadTelemetry.RecordPhotoCache(hit: true);
+                    DocumentReadTelemetry.RecordPhotoKept();
                 }
                 if (leads)
                 {

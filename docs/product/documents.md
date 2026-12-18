@@ -757,7 +757,9 @@ whole and verified.
   queued work item or one reconciliation run) are skipped.
 - A cached file is kept 14 days after its last use, a plain gallery
   thumbnail and a Word rendering 30 days, a rotated or cropped thumbnail
-  24 hours.
+  24 hours. A photograph's picture prepared for a report is kept as long as
+  the file it is made from, 14 days after its last use, and a release keeps
+  these pictures unless it changes how a picture is prepared.
 - The Worker's minute sweep makes the plain thumbnail of each newly filed
   image, and of its saved rotation and crop, a few at a time. An image it
   cannot render gets its thumbnail on first view.

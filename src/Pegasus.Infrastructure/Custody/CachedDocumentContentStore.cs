@@ -90,9 +90,10 @@ internal sealed partial class CachedDocumentContentStore(
     /// <summary>
     /// How long an original is kept after it was last read or filed. A file is
     /// cached when it is filed, so the first view of anything filed in the last
-    /// two weeks is a hit even if nobody has opened it since.
+    /// two weeks is a hit even if nobody has opened it since. A report's print
+    /// picture made from it is kept as long (<see cref="DocumentThumbnailCache"/>).
     /// </summary>
-    private static readonly TimeSpan IdleLifetime = TimeSpan.FromDays(14);
+    internal static readonly TimeSpan IdleLifetime = TimeSpan.FromDays(14);
 
     /// <summary>
     /// How long cleanup holds the entry it has claimed. Only cleanup takes
@@ -1626,16 +1627,25 @@ internal sealed class DocumentThumbnailCache(
 
     /// <summary>
     /// How long any other derived copy is kept unused: a prepared-region
-    /// thumbnail, or a report's print picture
-    /// (<see cref="Reports.ReportPhotoPreparation.KeptPrefix"/>).
+    /// thumbnail. A report's print picture
+    /// (<see cref="Reports.ReportPhotoPreparation.KeptPrefix"/>) is kept as
+    /// long as the cached original it is made from
+    /// (<see cref="CachedDocumentContentStore.IdleLifetime"/>), so a Case
+    /// reported again within that time prints without preparing it again.
     /// </summary>
     internal static readonly TimeSpan PreparedIdleLifetime = TimeSpan.FromHours(24);
 
+    /// <summary>
+    /// The idle lifetime a variant is written with and pushed out by on a
+    /// read: one rule for both, so a touch never shortens a write.
+    /// </summary>
     private static TimeSpan IdleLifetimeOf(string variant) =>
         string.Equals(variant, Variant, StringComparison.Ordinal)
         || string.Equals(variant, CaseDocumentPreviews.RenditionVariant, StringComparison.Ordinal)
             ? PlainIdleLifetime
-            : PreparedIdleLifetime;
+            : variant.StartsWith(Reports.ReportPhotoPreparation.KeptPrefix, StringComparison.Ordinal)
+                ? CachedDocumentContentStore.IdleLifetime
+                : PreparedIdleLifetime;
 
     /// <summary>
     /// The cached rendering, or <c>null</c> when there is none to serve.

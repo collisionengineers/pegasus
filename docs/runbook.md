@@ -1575,8 +1575,12 @@ read counts as lower bounds.
   measures the final wait once per request batch outside the artifacts,
   with no artifact kind. Read the weekly groups with
   `AppDependencies | where DependencyType == "Pegasus.Report" | summarize n=count(), p50=percentile(DurationMs,50), p95=percentile(DurationMs,95) by Name, tostring(Properties["artifact.kind"])`.
-  Photo preparation properties include `photo.count`, `photo.cache_hits` and
-  `photo.cache_misses`; a miss is a cache outcome, not a count of Box requests.
+  Photo preparation properties include `photo.count`, `photo.cache_hits`,
+  `photo.cache_misses` and `photo.kept_hits`; a miss is a cache outcome, not a
+  count of Box requests. `photo.kept_hits` counts the photos printed from kept
+  print pictures without their source being read; each is also one of
+  `photo.cache_hits`, so the rest of the hits are originals read from the
+  content cache.
   Preview records `report.photos.prepare` and `report.pdf.generate` as events;
   `report.renderer.initialize` fires once per process as an event. Query:
   `AppEvents | where Name == "Pegasus.Document.Read" and tostring(Properties.phase) in ("report.photos.prepare", "report.pdf.generate", "report.renderer.initialize") | project TimeGenerated, Properties, Measurements`.

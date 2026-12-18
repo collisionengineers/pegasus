@@ -113,7 +113,8 @@ public sealed class DocumentReadTelemetryBridge : IDisposable
         telemetryClient.TrackDependency(telemetry);
     }
 
-    private static readonly string[] PhotoCountKeys = ["photo.count", "photo.cache_hits", "photo.cache_misses"];
+    private static readonly string[] PhotoCountKeys =
+        ["photo.count", "photo.cache_hits", "photo.cache_misses", "photo.kept_hits"];
 
     public void Dispose() => listener.Dispose();
 }

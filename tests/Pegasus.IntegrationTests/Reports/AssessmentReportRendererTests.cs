@@ -1132,6 +1132,7 @@ public sealed partial class AssessmentReportRendererTests
             Assert.Equal(1, photos.GetTagItem("photo.count"));
             Assert.Equal(0, photos.GetTagItem("photo.cache_hits"));
             Assert.Equal(0, photos.GetTagItem("photo.cache_misses"));
+            Assert.Equal(0, photos.GetTagItem("photo.kept_hits"));
             Assert.All(stopped.Where(activity => activity.DisplayName != "report.renderer.initialize"), activity =>
                 Assert.Equal("AssessmentReport", activity.GetTagItem("artifact.kind")));
             stopped.Clear();

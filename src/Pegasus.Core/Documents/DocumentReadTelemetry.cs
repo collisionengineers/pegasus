@@ -244,18 +244,25 @@ public static class DocumentReadTelemetry
         return null;
     }
 
-    /// <summary>Counts cache outcomes for the current report photo preparation.</summary>
+    /// <summary>
+    /// Counts cache outcomes for the current report photo preparation, and
+    /// among its hits the photos printed from kept print pictures without
+    /// their source being read.
+    /// </summary>
     public sealed class PhotoCounts
     {
         private int hits;
         private int misses;
+        private int keptHits;
         public void Record(bool hit)
         {
             if (hit) Interlocked.Increment(ref hits);
             else Interlocked.Increment(ref misses);
         }
+        public void RecordKept() => Interlocked.Increment(ref keptHits);
         public int Hits => Volatile.Read(ref hits);
         public int Misses => Volatile.Read(ref misses);
+        public int KeptHits => Volatile.Read(ref keptHits);
     }
 
     public static void RecordPhotoCache(bool hit)
@@ -265,6 +272,22 @@ public static class DocumentReadTelemetry
             if (parent.GetCustomProperty("report.photo.counts") is PhotoCounts counts)
             {
                 counts.Record(hit);
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Counts a photo the current report printed from its kept print pictures,
+    /// its source not read. The photo is a cache hit as well.
+    /// </summary>
+    public static void RecordPhotoKept()
+    {
+        for (var parent = Activity.Current; parent is not null; parent = parent.Parent)
+        {
+            if (parent.GetCustomProperty("report.photo.counts") is PhotoCounts counts)
+            {
+                counts.RecordKept();
                 return;
             }
         }
