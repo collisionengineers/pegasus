@@ -7,6 +7,7 @@ using Azure.Core;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using System.Data.Common;
+using System.Data.SqlTypes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -3173,11 +3174,12 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The thumbnail sweep's candidate read is one statement on a tick: with
-    /// nothing to make, with a plain and a saved candidate (the saved
-    /// rotations and the cached variants ride the one statement), and after
-    /// an edit to a photograph whose variant the sweep already made, which is
-    /// left to the page's redraw and does not fill a page that asks for more.
+    /// The thumbnail sweep's candidate read is one statement on a tick with
+    /// nothing to make, and after an edit to a photograph whose variant the
+    /// sweep already made, which is left to the page's redraw and does not
+    /// fill a page that asks for more. A tick with a plain and a saved
+    /// candidate adds the reads of that page's versions alone: their Case and
+    /// content, the saved rotations and the cached variants (#2860).
     /// </summary>
     [Fact]
     public async Task TheThumbnailCandidateReadIsOneStatementOnATick()
@@ -3241,7 +3243,7 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
             }
             commands.Reset();
             Assert.Equal(2, (await candidates.ListAsync(5, CancellationToken.None)).Count);
-            Assert.Equal(1, commands.Count);
+            Assert.True(commands.Count <= 4, commands.Describe());
 
             // Both thumbnails made, then the photograph is edited: the redraw
             // renders the new variant, and the sweep neither lists it nor
@@ -3272,6 +3274,173 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
             Assert.Equal(1, commands.Count);
         }
     }
+
+    /// <summary>
+    /// A tick with nothing to make costs one statement that returns no row,
+    /// however many photographs were filed within the plain thumbnail's
+    /// lifetime and however large the run: every one of them has its plain
+    /// thumbnail, and the recent ones with a saved rotation already have its
+    /// thumbnail too. Nothing is read for them one by one.
+    /// </summary>
+    [Fact]
+    public async Task ATickWithEveryThumbnailMadeIsOneStatementThatReturnsNoRow()
+    {
+        var image = TransparentPng(width: 960, height: 480);
+        var estate = await Estate.CreateDocumentAsync(image, "image/png");
+        await using (estate)
+        {
+            var now = estate.Clock.GetUtcNow();
+            var rotated = CaseDocumentThumbnails.VariantToken(CaseAssetRotation.Clockwise90, null);
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).CreatedAtUtc = now.AddHours(-1);
+                db.Add(LiveThumbnail(estate, estate.Request.VersionId!.Value, DocumentThumbnailCache.Variant));
+                await db.SaveChangesAsync();
+            }
+            for (var ordinal = 10; ordinal < 50; ordinal++)
+            {
+                // Spread over the 30 days, the first two within the last day.
+                var versionId = await AddImageVersionAsync(
+                    estate, ordinal, now.AddHours(-1 - ((ordinal - 10) * 17)), withPlainThumbnail: true);
+                if (ordinal < 12)
+                {
+                    await using var db = await estate.Database.CreateContextAsync();
+                    db.Add(new DocumentOccurrenceEntity
+                    {
+                        Id = Guid.NewGuid(), CaseId = estate.Request.CaseId!.Value,
+                        DocumentId = await db.Set<DocumentVersionEntity>()
+                            .Where(version => version.Id == versionId)
+                            .Select(version => version.DocumentId)
+                            .SingleAsync(),
+                        VersionId = versionId, Ordinal = 1,
+                        SourceOccurrenceIdentity = $"made-{ordinal}", OperationKey = $"made-{ordinal}",
+                        SemanticRole = DocumentSemanticRole.Image, Source = DocumentSource.StaffUpload,
+                        RecordedAtUtc = now.AddHours(-1), PreparedAtUtc = now.AddHours(-1),
+                        RotationDegrees = 90
+                    });
+                    db.Add(LiveThumbnail(estate, versionId, rotated));
+                    await db.SaveChangesAsync();
+                }
+            }
+            var commands = new SqlStatementCounter();
+            var candidates = new EfDocumentThumbnailCandidates(
+                new PooledDbContextFactory<PegasusDbContext>(
+                    new DbContextOptionsBuilder<PegasusDbContext>()
+                        .UseSqlServer(estate.Database.ConnectionString)
+                        .AddInterceptors(commands)
+                        .Options),
+                estate.Clock);
+
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+            Assert.True(commands.Count <= 1, commands.Describe());
+            Assert.All(commands.Reads, read => Assert.Equal(0, read.Rows));
+
+            commands.Reset();
+            Assert.Empty(await candidates.ListAsync(50, CancellationToken.None));
+            Assert.True(commands.Count <= 1, commands.Describe());
+        }
+    }
+
+    /// <summary>
+    /// The versions with no plain thumbnail come first, newest first, and two
+    /// filed at the same moment in SQL Server's order of their identities;
+    /// then a newer version that has its plain thumbnail and a saved rotation
+    /// still to make. A deferred version gives its place to the next ones.
+    /// </summary>
+    [Fact]
+    public async Task VersionsWithNoPlainThumbnailComeNewestFirstAheadOfASavedVariant()
+    {
+        var image = TransparentPng(width: 960, height: 480);
+        var estate = await Estate.CreateDocumentAsync(image, "image/png");
+        await using (estate)
+        {
+            var now = estate.Clock.GetUtcNow();
+            var saved = estate.Request.VersionId!.Value;
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).CreatedAtUtc = now.AddHours(-1);
+                db.Add(LiveThumbnail(estate, saved, DocumentThumbnailCache.Variant));
+                db.Add(new DocumentOccurrenceEntity
+                {
+                    Id = Guid.NewGuid(), CaseId = estate.Request.CaseId!.Value,
+                    DocumentId = estate.Request.DocumentId!.Value, VersionId = saved,
+                    Ordinal = 1, SourceOccurrenceIdentity = "saved-order", OperationKey = "saved-order",
+                    SemanticRole = DocumentSemanticRole.Image, Source = DocumentSource.StaffUpload,
+                    RecordedAtUtc = now.AddHours(-1), PreparedAtUtc = now.AddHours(-1),
+                    RotationDegrees = 90
+                });
+                await db.SaveChangesAsync();
+            }
+            var newest = await AddImageVersionAsync(estate, 10, now.AddHours(-3), withPlainThumbnail: false);
+            var sameMomentA = await AddImageVersionAsync(estate, 11, now.AddHours(-5), withPlainThumbnail: false);
+            var sameMomentB = await AddImageVersionAsync(estate, 12, now.AddHours(-5), withPlainThumbnail: false);
+            var oldest = await AddImageVersionAsync(estate, 13, now.AddDays(-2), withPlainThumbnail: false);
+            var (first, second) = new SqlGuid(sameMomentA).CompareTo(new SqlGuid(sameMomentB)) < 0
+                ? (sameMomentA, sameMomentB)
+                : (sameMomentB, sameMomentA);
+            await using var scope = estate.Database.CreateAsyncScope();
+            var candidates = new EfDocumentThumbnailCandidates(
+                scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                estate.Clock);
+
+            var listed = await candidates.ListAsync(10, CancellationToken.None);
+
+            Assert.Equal([newest, first, second, oldest, saved], listed.Select(candidate => candidate.VersionId));
+            Assert.Equal(
+                [CaseAssetRotation.None, CaseAssetRotation.None, CaseAssetRotation.None,
+                    CaseAssetRotation.None, CaseAssetRotation.Clockwise90],
+                listed.Select(candidate => candidate.Rotation));
+            Assert.Equal(
+                [newest, first],
+                (await candidates.ListAsync(2, CancellationToken.None)).Select(candidate => candidate.VersionId));
+
+            candidates.Defer(newest);
+            Assert.Equal(
+                [first, second, oldest, saved],
+                (await candidates.ListAsync(4, CancellationToken.None)).Select(candidate => candidate.VersionId));
+        }
+    }
+
+    /// <summary>
+    /// Adds a confirmed image version, in a document of its own, to the
+    /// estate's Case, filed at the given time, with a live plain thumbnail when
+    /// asked.
+    /// </summary>
+    private static async Task<Guid> AddImageVersionAsync(
+        Estate estate, int ordinal, DateTimeOffset filedAtUtc, bool withPlainThumbnail)
+    {
+        var documentId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        await using var db = await estate.Database.CreateContextAsync();
+        db.Add(new CaseDocumentEntity
+        {
+            Id = documentId, CaseId = estate.Request.CaseId!.Value, Ordinal = ordinal,
+            SourceOccurrenceIdentity = $"thumbnail-candidate-{ordinal}"
+        });
+        db.Add(new DocumentVersionEntity
+        {
+            Id = versionId, DocumentId = documentId, Version = 1, FileName = $"photo-{ordinal}.png",
+            MediaType = "image/png", ContentLength = estate.Request.ExpectedContentLength,
+            Sha256 = estate.Request.ExpectedSha256, BoxFileId = $"box-file-{ordinal}",
+            BoxVersionId = $"box-version-{ordinal}", CustodyStatus = DocumentCustodyStatus.Confirmed,
+            CreatedAtUtc = filedAtUtc, CreatedBy = "test", IsCurrent = true
+        });
+        if (withPlainThumbnail)
+        {
+            db.Add(LiveThumbnail(estate, versionId, DocumentThumbnailCache.Variant));
+        }
+        await db.SaveChangesAsync();
+        return versionId;
+    }
+
+    /// <summary>A thumbnail of the version under the given variant, live for a day from now.</summary>
+    private static DocumentContentCacheEntryEntity LiveThumbnail(Estate estate, Guid versionId, string variant) => new()
+    {
+        Id = Guid.NewGuid(), DocumentVersionId = versionId, Variant = variant,
+        BlobIdentity = $"made-{Guid.NewGuid():N}", VerifiedSha256 = estate.Request.ExpectedSha256,
+        VerifiedSize = 64, ExpiresAtUtc = estate.Clock.GetUtcNow().AddHours(24),
+        ConcurrencyToken = Guid.NewGuid()
+    };
 
     /// <summary>
     /// The Worker's estimate sweep reads a filed PDF once, as the system

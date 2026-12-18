@@ -18,6 +18,8 @@ using Pegasus.Infrastructure.Email;
 using Pegasus.Infrastructure.Transport;
 using Pegasus.Infrastructure.Custody;
 using Pegasus.Infrastructure.Persistence;
+using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.ExceptionServices;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Logging;
@@ -621,6 +623,10 @@ public sealed partial class StagedArtifactReconciliationFunction(
     /// time. The sweep runs every minute and each Case is one short transaction.
     /// </summary>
     private const int GarageWaitsPerRun = 25;
+    // A run this long writes one line naming the steps that took at least
+    // SlowStep. A run with nothing to do takes well under a second.
+    private static readonly TimeSpan SlowRun = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan SlowStep = TimeSpan.FromMilliseconds(250);
 
     /// <summary>How many Cases a relaxed requirement held one run reads at a time.</summary>
     private const int RelaxedRequirementsPerRun = 25;
@@ -698,7 +704,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
         // Steps 1 to 3 and 5 to 15 each run under RunStepAsync: a step that throws
         // is logged and the steps after it still run, then the tick fails after
         // the last step so the failed request reaches the exception alert.
-        var failures = new List<ExceptionDispatchInfo>();
+        var run = new StepRun(Stopwatch.GetTimestamp());
 
         await RunStepAsync("staged artifacts", async () =>
         {
@@ -726,7 +732,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
                     result.UnmatchedKept,
                     result.Failures);
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         await RunStepAsync("document cache cleanup", async () =>
         {
@@ -738,7 +744,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
                     cache.Failures,
                     cache.Candidates);
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         await RunStepAsync("pending custody", async () =>
         {
@@ -753,7 +759,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
                     pendingArtifacts.Candidates,
                     pendingArtifacts.FirstFailure);
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         // A generated report whose file was filed after its request ended
         // is recorded as stored, so nobody has to press Generate report
@@ -797,13 +803,13 @@ public sealed partial class StagedArtifactReconciliationFunction(
                     groupedImageResult.Escaped,
                     groupedImageResult.Failures);
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         // Separate budget, before receipt replay and automatic plate pairing.
         await RunStepAsync("linked WhatsApp bursts", () =>
             reconcileLinkedWhatsAppBursts.ExecuteAsync(WhatsAppBurstsPerRun,
                 (group, error) => LogBurstLinkFailure(logger, error, group), cancellationToken),
-            failures, cancellationToken);
+            run, cancellationToken);
 
         // Links a No Case Found e-mail whose own mailbox conversation has come
         // to hold a Case since it was processed, within two hours (#1831). It runs before the Case filings so what it links files in
@@ -821,7 +827,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
                     siblings.Associated,
                     siblings.Failures);
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         // Files the evidence of a receipt associated with a Case whose filing
         // waited for an editor or failed, calling the filer directly, within
@@ -842,12 +848,12 @@ public sealed partial class StagedArtifactReconciliationFunction(
                     caseFilings.Failures,
                     caseFilings.Exhausted);
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         await RunStepAsync("failed image moves", () =>
             replayCaseFilings.ResolveFailedImageMovesAsync(50,
                 (id, error) => LogImageMoveCheckFailed(logger, error, id), cancellationToken),
-            failures, cancellationToken);
+            run, cancellationToken);
 
         // Records an original report recognised while an editor held its
         // Case, once the lease has ended (#1981).
@@ -865,7 +871,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
                     deferred.Waiting,
                     deferred.Failures);
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         await RunStepAsync("image pairing", async () =>
         {
@@ -875,7 +881,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
                 var pairingLevel = FailureLevel(pairing.Failures);
                 LogImageIntakePairing(logger, pairingLevel, pairing.Candidates, pairing.Merged, pairing.Failures, pairing.FirstFailure);
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         await RunStepAsync("Triage pairing", async () =>
         {
@@ -886,7 +892,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
                 LogTriageCasePairing(logger, triageLevel, triagePairing.Candidates, triagePairing.Linked,
                     triagePairing.Failures, triagePairing.FirstFailure);
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         // Resolves an open Unidentified item whose origin receipt
         // was promoted outside its own processing pass (a sibling group
@@ -909,7 +915,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
                     unidentifiedResult.Resolved,
                     unidentifiedResult.Failures);
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         // Any active case whose current registration has never been
         // looked up gets one automatic vehicle lookup enqueued; the existing
@@ -922,7 +928,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
             {
                 LogAutomaticVehicleLookups(logger, vehicleLookups);
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         // Repairs the staged-receipt back-reference and the missing
         // first Accepted history row after a process loss between the
@@ -947,7 +953,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
                     principalSubmissions.Failures,
                     principalSubmissions.FirstFailure);
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         // Work Centre D10: personal notifications past their 30-day retention drop
         // off. Reads already filter on the window, so this is housekeeping on the
@@ -962,7 +968,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
                     LogStaffNotificationPurge(logger, purgedNotifications);
                 }
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         // A document staged in parts lives 24 hours; each staged
         // object older than that is deleted, one listing page about hourly.
@@ -985,7 +991,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
                         swept.Failures);
                 }
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         // WhatsApp messages past the retention days that no Case link and no
         // Image Intake item names are deleted, up to 500 an hour, with the staged
@@ -1001,7 +1007,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
                     LogWhatsAppRetentionPurge(logger, purged.DeletedMessages, purged.DeletedFiles);
                 }
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         // Chats are matched to the contacts their numbers and names point at and
         // offered to staff as Suggested links, up to 500 an hour. Same existing
@@ -1017,7 +1023,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
                     LogWhatsAppContactSuggestions(logger, added);
                 }
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         // A few retained WhatsApp messages with no Case link are read for the one
         // Case their text and their neighbours point at, and linked to it. Same
@@ -1031,7 +1037,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
             {
                 LogWhatsAppCaseAssociation(logger, associated.Linked, associated.Read);
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         // Images a chat whose files Pegasus wants sent together are filed as one
         // intake submission once they are quiet. Same existing timer trigger
@@ -1048,7 +1054,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
             {
                 LogWhatsAppImagesSkipped(logger, settled.Skipped);
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         // A Case's empty Claim Source or Repairer is filled from the confirmed
         // contact of the chats its WhatsApp messages stand linked from. Same
@@ -1061,7 +1067,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
             {
                 LogWhatsAppPartyFill(logger, filled.Filled, filled.Read);
             }
-        }, failures, cancellationToken);
+        }, run, cancellationToken);
 
         // Plain gallery thumbnails of newly filed photographs, and the PDF
         // rendering of one newly filed Word document, made before the first
@@ -1178,7 +1184,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
         await RunStepAsync(
             "garage wait reconciliation",
             () => reconcileGarageWaits.ExecuteAsync(GarageWaitsPerRun, cancellationToken),
-            failures,
+            run,
             cancellationToken);
 
         // A Not ready Case that a Workflow configuration save left with
@@ -1186,19 +1192,33 @@ public sealed partial class StagedArtifactReconciliationFunction(
         await RunStepAsync(
             "relaxed requirement reconciliation",
             () => reconcileRelaxedRequirements.ExecuteAsync(RelaxedRequirementsPerRun, cancellationToken),
-            failures,
+            run,
             cancellationToken);
 
-        if (failures.Count == 1)
+        // One line for a slow run, naming the steps that took the time, so a
+        // run that grows can be read by step without a database trace (#2860).
+        var elapsed = Stopwatch.GetElapsedTime(run.StartedAt);
+        if (elapsed >= SlowRun)
         {
-            failures[0].Throw();
+            if (logger.IsEnabled(LogLevel.Information))
+            {
+                var slowSteps = string.Join("; ", run.SlowSteps.Select(step =>
+                    string.Create(CultureInfo.InvariantCulture, $"{step.Step} {(long)step.Elapsed.TotalMilliseconds} ms")));
+                var elapsedMilliseconds = (long)elapsed.TotalMilliseconds;
+                LogSlowReconciliation(logger, elapsedMilliseconds, slowSteps);
+            }
         }
 
-        if (failures.Count > 1)
+        if (run.Failures.Count == 1)
+        {
+            run.Failures[0].Throw();
+        }
+
+        if (run.Failures.Count > 1)
         {
             throw new AggregateException(
                 "More than one step of the staged-artifact reconciliation failed.",
-                failures.Select(failure => failure.SourceException));
+                run.Failures.Select(failure => failure.SourceException));
         }
     }
 
@@ -1209,9 +1229,10 @@ public sealed partial class StagedArtifactReconciliationFunction(
     private async Task RunStepAsync(
         string step,
         Func<Task> work,
-        List<ExceptionDispatchInfo> failures,
+        StepRun run,
         CancellationToken cancellationToken)
     {
+        var startedAt = Stopwatch.GetTimestamp();
         try
         {
             await work();
@@ -1219,9 +1240,33 @@ public sealed partial class StagedArtifactReconciliationFunction(
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             LogReconciliationStepFailed(logger, exception, step);
-            failures.Add(ExceptionDispatchInfo.Capture(exception));
+            run.Failures.Add(ExceptionDispatchInfo.Capture(exception));
+        }
+
+        var elapsed = Stopwatch.GetElapsedTime(startedAt);
+        if (elapsed >= SlowStep)
+        {
+            run.SlowSteps.Add((step, elapsed));
         }
     }
+
+    /// <summary>What one invocation keeps across its steps: the failures to rethrow and the steps that were slow.</summary>
+    private sealed class StepRun(long startedAt)
+    {
+        public long StartedAt { get; } = startedAt;
+
+        public List<ExceptionDispatchInfo> Failures { get; } = [];
+
+        public List<(string Step, TimeSpan Elapsed)> SlowSteps { get; } = [];
+    }
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        Message = "The staged-artifact reconciliation took {ElapsedMilliseconds} ms. Slow steps: {SlowSteps}")]
+    private static partial void LogSlowReconciliation(
+        ILogger logger,
+        long elapsedMilliseconds,
+        string slowSteps);
 
     [LoggerMessage(
         Level = LogLevel.Error,
