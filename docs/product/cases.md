@@ -459,16 +459,29 @@ A query is a record on a Case, never a state: from the Principal, a
 third-party insurer or the claimant, a dispute or amendment request
 included.
 
+**Categories.** Every query carries a required category type, and for TPI
+Query and Client Query one of its allowed categories:
+
+| Category type | Categories |
+| --- | --- |
+| TPI Query | PAV, Salvage, Repair Costs, Consistency |
+| Client Query (the claimant's query, not the Principal's) | PAV, Salvage, Repair Costs |
+| Miscellaneous | none |
+
 **Opening**, only while the Case is Report sent and not archived:
 
 - a received e-mail whose classification sets Opens query (a criterion, not
   a mail category: [mailbox](mailbox.md)) joining the Case by automatic
   association or staff link, unless that message holds a non-withdrawn
-  query; recorded as "Matched query criteria";
+  query; recorded as "Matched query criteria" with the category carried by
+  that criterion (Client Query, PAV for the QDOS pre-accident-value dispute
+  sentence);
 - **Open query** on a received e-mail holding no non-withdrawn query, so a
-  message holds at most one;
+  message holds at most one, choosing its category;
+- **Open query** on a linked inbound WhatsApp message holding no query on
+  the Case, choosing its category and optional details;
 - **Log query** (Actions menu or `pegasus_case_query`): channel (E-mail,
-  Phone, WhatsApp, Other) and details.
+  Phone, WhatsApp, Other), category and details.
 
 An e-mail joining a Case whose report is not sent opens no query. A
 classification correction neither opens nor withdraws one.
@@ -478,6 +491,10 @@ classification correction neither opens nor withdraws one.
 - A new query is Unassigned until taken or assigned. Assign and Take need no
   lease, version or reason; the assignee must be enabled and, if not the
   actor, is notified ([work-centre](work-centre.md)).
+- Staff and the Automation Actor (`pegasus_case_query` `change_category`)
+  may change the category of any open or Done (non-withdrawn) query on a
+  Case that is not archived, with no edit lease, expected version or reason;
+  the change is recorded in the Case's history.
 - While any query is open the Case reads Query and the Next action is
   **Answer query** ([case-workspace](case-workspace.md)), whatever the
   state, including after the Case leaves Report sent.

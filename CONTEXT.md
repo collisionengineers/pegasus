@@ -206,11 +206,14 @@ there is no Completed state.
 _Avoid_: Completed, Complete, Post-report, Closed
 
 **Query**:
-A record on a Case, opened once the report is sent: a linked e-mail, or a
-query staff logged with its channel and details. While any query is open the
-Case reads Query, whatever its stored state. A dispute (a challenge to a
-delivered report or finding) and an amendment request are queries; there is
-no separate dispute type.
+A record on a Case, opened once the report is sent: a linked e-mail, a linked
+WhatsApp message, or a query staff logged with its channel and details. Every
+query carries a required category type: **TPI Query** (PAV, Salvage, Repair
+Costs or Consistency), **Client Query** (the claimant's query, not the
+Principal's: PAV, Salvage or Repair Costs), or **Miscellaneous** (no
+sub-category). While any query is open the Case reads Query, whatever its
+stored state. A dispute (a challenge to a delivered report or finding) and an
+amendment request are queries; there is no separate dispute type.
 _Avoid_: Query state, Dispute as its own category
 
 **Repair spec**:

@@ -519,7 +519,7 @@ the same words is not the tell. Nested messages are excluded.
 | Attached letter with "Triage Only Request", "Our Ref", "Our Client", "Registration", the line asking for an initial assessment of whether the vehicle is roadworthy and repairable, and "official inspection instruction will follow" | attachment | Triage request |
 | "AUDIT REPORT NOTIFICATION" | attached document | New instruction, standalone Audit |
 | "ENGINEER NOTIFICATION", with or without "REPORT + AUDIT REPORT" | attached document | New instruction, Inspection and Audit |
-| "The client has confirmed that they do not agree with the figure for the pre-accident value of their vehicle." | current body only | opens a Query; not a category |
+| "The client has confirmed that they do not agree with the figure for the pre-accident value of their vehicle." | current body only | opens a Query (Client Query, PAV); not a mail category |
 
 - Every QDOS "ENGINEER NOTIFICATION" instruction is an Inspection and Audit Case.
 - An automated route never creates a QDOS e-mail as a plain Inspection. Automatic allocation and the Automation Actor's accept make it Inspection and Audit, including retries of an item they first attempted. A member of staff's own choice and its retries stand; the Principal API keeps its declared type. Existing Cases are never retyped.
