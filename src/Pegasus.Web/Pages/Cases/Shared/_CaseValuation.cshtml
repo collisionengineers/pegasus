@@ -74,19 +74,17 @@
         Url.Page("/Cases/Details", "GetValuation", new { id = caseId, source, view = Model.ViewRoute })!;
     string Figure(decimal? value) => value?.ToString("0.00", CultureInfo.InvariantCulture) ?? string.Empty;
     string Month(DateOnly? month) => month?.ToString("MMM yyyy", CultureInfo.InvariantCulture) ?? ValuationLabels.AbsentGuideMonth;
+    var today = Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow);
+    var incidentDate = (section?.Data.Accident.IncidentDate.Confirmed ?? section?.Data.Accident.IncidentDate.Fact)?.Value;
     // The accident month a guide card offers when it holds no month: only on a
     // Case with an accepted accident date, and as Get valuation asks it.
-    string? AccidentMonth(ValuationSource source)
-    {
-        var incident = section?.Data.Accident.IncidentDate;
-        return section is not null && (incident?.Confirmed ?? incident?.Fact) is not null
-            ? GuideValuationFetchPolicy.DefaultMonth(
-                source, section.Data, Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow))
+    string? AccidentMonth(ValuationSource source) =>
+        section is not null && incidentDate is not null
+            ? GuideValuationFetchPolicy.DefaultMonth(source, section.Data, today)
                 .ToString("yyyy-MM", CultureInfo.InvariantCulture)
             : null;
-    }
     // The month a card valued only as it stands today is recorded for.
-    var currentMonth = Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow).ToString("yyyy-MM", CultureInfo.InvariantCulture);
+    var currentMonth = today.ToString("yyyy-MM", CultureInfo.InvariantCulture);
 
     // What a recorded research card was asked with: its month, mileage and date.
     string CardMeta(CaseValuation valuation) =>
@@ -138,6 +136,13 @@
                     }
                     <div class="valuation-card-head">
                         <h3>@ValuationLabels.SourceLabel(source)</h3>
+                        @if (ValuationPolicy.IsTodayOnlyIncidentMonthMismatch(source, incidentDate, recorded?.Details.GuideMonth, today))
+                        {
+                            var warningText = ValuationLabels.TodayOnlyIncidentMonthMismatch(source);
+                            <span class="valuation-card-warn" role="img" aria-label="@warningText" title="@warningText" data-valuation-month-mismatch>
+                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+                            </span>
+                        }
                         @if (editable && canBeBasis && recorded is not null)
                         {
                             <label class="pick sr-only">

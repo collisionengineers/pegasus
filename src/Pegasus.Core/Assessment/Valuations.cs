@@ -153,6 +153,29 @@ public static class ValuationPolicy
     public static DateOnly? GuideMonthToRecord(ValuationSource source, DateOnly? entered, DateOnly today) =>
         ValuationSources.IsValuedTodayOnly(source) ? new DateOnly(today.Year, today.Month, 1) : entered;
 
+    /// <summary>
+    /// Whether a guide card valued only as it stands today (CAP) stands for a
+    /// different month from the Case's accepted incident date (operator,
+    /// 18 December 2026). Compares the recorded card's guide month when
+    /// present, else the current month, against the incident month; with no
+    /// accepted incident date, or for any other source, returns false.
+    /// </summary>
+    public static bool IsTodayOnlyIncidentMonthMismatch(
+        ValuationSource source,
+        DateOnly? incidentDate,
+        DateOnly? recordedGuideMonth,
+        DateOnly today)
+    {
+        if (!ValuationSources.IsValuedTodayOnly(source) || incidentDate is null)
+        {
+            return false;
+        }
+
+        var effective = recordedGuideMonth ?? today;
+        return effective.Year != incidentDate.Value.Year
+            || effective.Month != incidentDate.Value.Month;
+    }
+
     public static ValuationDetails ValidateDetails(ValuationDetails details)
     {
         ArgumentNullException.ThrowIfNull(details);
