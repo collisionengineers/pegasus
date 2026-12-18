@@ -1,4 +1,5 @@
 using Pegasus.Core.Cases;
+using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.Intake;
@@ -99,7 +100,44 @@ public sealed record MailClassificationResult(
     CaseQueryCategoryType? QueryCategoryType = null,
     CaseQueryCategory? QueryCategory = null)
 {
+    public bool OpensQuery { get; init; } = ValidateQueryCategory(OpensQuery, QueryCategoryType, QueryCategory);
+
     public bool IsClassified => Outcome == MailClassificationOutcome.Classified && Category is not null;
+
+    private static bool ValidateQueryCategory(
+        bool opensQuery,
+        CaseQueryCategoryType? queryCategoryType,
+        CaseQueryCategory? queryCategory)
+    {
+        if (!opensQuery)
+        {
+            if (queryCategoryType is not null)
+            {
+                throw new ArgumentException(
+                    "A classification result that does not open a query cannot carry a query category type.",
+                    nameof(queryCategoryType));
+            }
+
+            if (queryCategory is not null)
+            {
+                throw new ArgumentException(
+                    "A classification result that does not open a query cannot carry a query category.",
+                    nameof(queryCategory));
+            }
+
+            return false;
+        }
+
+        if (queryCategoryType is null)
+        {
+            throw new ArgumentException(
+                "A classification result that opens a query requires a query category type.",
+                nameof(queryCategoryType));
+        }
+
+        CaseQueryRules.ValidateCategory(queryCategoryType.Value, queryCategory);
+        return true;
+    }
 
     public bool Is(MailCategory category) => IsClassified && Category == category;
 

@@ -2003,7 +2003,9 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
                 "Fixture classification.",
                 "query-test",
                 1,
-                opensQuery);
+                opensQuery,
+                opensQuery ? Pegasus.Core.Workflow.CaseQueryCategoryType.ClientQuery : null,
+                opensQuery ? Pegasus.Core.Workflow.CaseQueryCategory.Pav : null);
         MailClassificationResult Cancellation() =>
             MailClassificationResult.Classified(
                 MailCategory.Cancellation,
