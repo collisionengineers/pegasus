@@ -2183,11 +2183,12 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             await db.Database.ExecuteSqlRawAsync(
                 "ALTER TABLE [dbo].[IntakeMailClassificationDecisions] DROP CONSTRAINT [CK_IntakeMailClassificationDecisions_QueryCategory];");
 
+            const string emptyPredicates = """{"version":1,"data":[]}""";
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO [dbo].[IntakeMailClassificationDecisions]
                     ([IntakeReceiptId], [Outcome], [Category], [IsReplyContext], [OpensQuery], [PredicatesJson], [Reason], [PolicyKey], [PolicyVersion], [DecidedByActor], [DecidedAtUtc], [Version], [ConcurrencyToken])
                 VALUES
-                    ({receiptId}, N'unclassified', NULL, 0, 1, N'{{"version":1,"data":[]}}', N'PAV dispute', N'principal_mail_classification', 13, N'system-worker', {nowUtc}, 1, {Guid.NewGuid()});
+                    ({receiptId}, N'unclassified', NULL, 0, 1, {emptyPredicates}, N'PAV dispute', N'principal_mail_classification', 13, N'system-worker', {nowUtc}, 1, {Guid.NewGuid()});
 
                 INSERT INTO [dbo].[CaseQueries]
                     ([Id], [CaseId], [Source], [IntakeReceiptId], [Channel], [Details], [RaisedAtUtc], [RaisedByKind], [RaisedBySubjectId], [RaisedOperationKey])
