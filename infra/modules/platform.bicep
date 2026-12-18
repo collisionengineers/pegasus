@@ -273,7 +273,7 @@ resource sqlDatabase 'Microsoft.Sql/servers/databases@2023-08-01-preview' = {
   name: 'pegasus'
   location: location
   tags: tags
-  sku: { name: 'S0', tier: 'Standard', capacity: 10 }
+  sku: { name: 'S1', tier: 'Standard', capacity: 20 }
   properties: { maxSizeBytes: 268435456000, zoneRedundant: false }
 }
 
