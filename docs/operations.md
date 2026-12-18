@@ -12,13 +12,13 @@ earlier dated record is one row in [operations history](operations-history.md).
 
 | Fact | Value |
 | --- | --- |
-| Release | `1.28.0`, tag `v1.28.0`, source `d81db3c5438ec51570892f948ff523a4ba6a8828`, which `main` holds |
-| Migration head | `20261215230000_DocumentVersionSha256Index` |
+| Release | `1.29.0`, tag `v1.29.0`, source `6d47aa0e7ee76f594ef44ed3c3da5cd5e1215842`, which `main` holds |
+| Migration head | `20261218110000_AddFrozenOutcome` |
 | WhatsApp | On since release 1.25.0 (15 December 2026). Readers `cealex_may25` on `CEALEX-MAY25` and `ce_lisa_oct2025` on `CE-LISA-OCT2025` (and `ce_ben`, below), each PC's `PegasusWhatsAppSyncProduction` task, posting since 08:25Z and 08:28Z on 15 December 2026; their tokens are the Key Vault secrets `whatsapp-reader-cealex-may25-token` and `whatsapp-reader-ce-lisa-oct2025-token`. The `pegasus-prod` azd environment holds `PEGASUS_WHATSAPP_READERS` and `PEGASUS_WHATSAPP_OWN_NUMBERS` (two numbers, the test instance's). **Automatic image intake** was unticked at the release (operator, 15 December 2026: *"unticked."*) and ticked by the operator afterwards (*"yes it is ticked"*; read on at 09:05Z, with no chat linked to a contact and none switched on, so nothing filed yet). On 15 and 16 December 2026 the 146 chat links suggested by a phone number match were confirmed in one run through the application's own link decision, under the operator's account (operator: *"I want to enable all the contacts that match by phone number"*, then *"One-off run by the lead"* and *"Approve, start tonight"* for the exact list): 157 links read Confirmed afterwards, and the one chat where two contacts share a number is left for the operator. A third reader, `ce_ben` on the office PC `PGUSER` (ce-ben, on the office network, not on Tailscale), is live since release 1.27.0: its Key Vault secret `whatsapp-reader-ce-ben-token` and the Web identity's grant at that secret exist since 23:51Z on 15 December 2026, the release's provision set its token setting, and its `PegasusWhatsAppSyncProduction` task started at 22:36:36Z on 16 December 2026 (operator: *"ensure ce-ben is getting enabled on this release with readers"*) |
 | Estate | Live Cases, not a disposable estate: a wipe or a destructive migration destroys real work |
 | Azure target | Listed in the [release skill](../.agents/skills/pegasus-release/SKILL.md). The Web runs on one Linux B2 instance with Always On and the `/health/warm` start-up ping: the operator's chosen warm settings, not a minimum |
 | Secrets | The Web and the Worker resolve them server-side through app-setting Key Vault references, each with its own managed identity |
-| Database | Azure SQL Standard S1 (20 DTU) in UK South, raised from S0 (10 DTU) by the release that carries this size. Two settings are on since 13:35Z on 11 December 2026: statistics refresh in the background (`AUTO_UPDATE_STATISTICS_ASYNC`), and identical statements arriving together share one plan build (`OPTIMIZED_SP_EXECUTESQL`). Neither is declared in `infra/`, so a rebuilt or restored-into-new database needs them set again |
+| Database | Azure SQL Standard S1 (20 DTU) in UK South, raised from S0 (10 DTU) at 12:52Z on 18 December 2026, during Release 1.29.0. Two settings are on since 13:35Z on 11 December 2026: statistics refresh in the background (`AUTO_UPDATE_STATISTICS_ASYNC`), and identical statements arriving together share one plan build (`OPTIMIZED_SP_EXECUTESQL`). Neither is declared in `infra/`, so a rebuilt or restored-into-new database needs them set again |
 
 ## Hosted test instance
 
@@ -156,20 +156,23 @@ Handlers: the 1.5.1 column is from the unsampled `AppServiceHTTPLogs`
 In the week every page and handler above is over its budget. The reading's
 per-request statement counts and Query Store comparison are in its history row.
 
-## Release 1.28.0 - 17 December 2026 (deployment live)
+## Release 1.29.0 - 18 December 2026 (deployment live)
 
-Release 1.28.0 deployed `dev` at the merge of #2856: missing items named one at a time (#2846), a later instruction filling its Case's empty details (#2847), the Scheduled emails panel and the Cases list's scheduled-send tags, scheduled sends no longer held by the early timer (#2823) or an automatic estimate read (#2824), the Principal API's Case reads (#2821), and the rest of #2834, #2845, #2853 and #2854. Normal route; no migration; no provision; the maintenance screen stood from 18:27:02Z to 18:33:27Z.
+Release 1.29.0 deployed `dev` at the merge of #2872: the once-a-minute reconciliation's lookups and listings reshaped, with two indexes (#2863, #2865), the report outcome read from its own index (#2864), a report's prepared pictures kept across releases for 14 days (#2869), one press of Generate report making its documents together (#2871), the slow-run line as a warning (#2872), and the database at Standard S1 (#2870). Normal route after two additive migrations, with provision. The first run's migration timed out on S0, the database was raised to S1 by hand and the same line resumed; the maintenance screen stood from 12:40Z to 13:05:35Z, and the Web App was stopped from 12:57:20Z to about 13:01Z.
 
 | Observation | Value |
 | --- | --- |
-| Source | `d81db3c5438ec51570892f948ff523a4ba6a8828`, promoted from `ae9ae6e9998511a2d02bf8a76e9a665799108de8` after the smoke; `main` and the annotated tag `v1.28.0` read it back |
-| Packages | manifest `4AAB261F7ADC8307A078E30275B50222680F3D772EAE9756899CABA96597D6D5`; `web.zip` `0A8058953C2229B225A7B77EB30AEAD690A3B9609E668B7A18C53084D3C6DCB0`; `worker.zip` `250A3095DA3E261D3B1CE4636E64891C1EB842A1DEDF57828160583EEEBC2004`; `classifier.zip` `0E3D77C71C0A8F29BAF836855A90DC8B3C7FD6BF6F6D8C6EC9535647902BE5E0`; `efbundle` `3A6283123E06256CDA0F35D00BD04EA09B992F46B8B89E47EAA2E89416990210` |
-| Candidate CI | dev push run 50074563952 green; every pull request in the range green; nothing was waived. The test instance served the candidate |
-| Migration | none (head `20261215230000_DocumentVersionSha256Index`) |
-| Deployment | on the operator's approval of 17 December 2026 (*"yes, release 1.28.0 approved"*); the 15 minute shutdown countdown completed; Web OneDeploy `9240f043-02ad-44ac-9ec2-274290fe1695`; Worker `3777bfbb-4674-417f-851c-5a3c8f817a41`; classifier `bad9a410-5511-46c6-92e3-e3d4dfd28162` |
-| Smoke | passed at 18:33:27Z; the maintenance schedule was cleared at 18:33:27Z |
-| Focused check | `/diagnostics/version` read 1.28.0 at the SHA. At 18:34Z: no exception since 18:20Z, every Worker timer running each minute, and 17 start-up 503s on `/health/warm` between 18:28:48Z and 18:29:06Z. The changed pages were not walked in a browser |
-| Evidence | `artifacts/releases/release-1.28.0-d81db3c5` and `artifacts/performance/query-store-before-1.28.0-20261217T1811Z.json` on `cemattypc-1` |
+| Source | `6d47aa0e7ee76f594ef44ed3c3da5cd5e1215842`, promoted from `d81db3c5438ec51570892f948ff523a4ba6a8828` after the smoke; `main` and the annotated tag `v1.29.0` read it back |
+| Packages | manifest `259D9A1197D5F7CB4DD36AC93D8B5A47636F880321F14929B6040AA5BAA0CFD9`; `web.zip` `D655AEE55819BFDFE3ACFF42407408FB3ACE49C522DE343036972449C6D3CFE7`; `worker.zip` `6B7640C5D097BECB03EC892A387FED537896C7363679F663FA59F296A39F9F9F`; `classifier.zip` `97FD771EE9E8175CA7CD2ECD602723B47B1F21450C8E9E74F0FDC7F9DB813261`; `efbundle` `C5B24B107AC0E8A77E2C48505130E0FEF5114292EDD2A93D7505962B2416C375` |
+| Candidate CI | dev push run 50294200796 green; every pull request in the range green; nothing was waived. The test instance served the candidate |
+| Approval | the operator's message of 18 December 2026, given before the read-only run had printed the SHA and the manifest hash (*"run /pegasus-release on a 5min countdown - include the upgrade to s1 database on this release run / i approve the release run now"*); the read-only run matched it and the run went ahead on it. The 5 minute shutdown countdown completed |
+| Migration | additive: `20261218100000_SweepLookupIndexes` (two indexes) and `20261218110000_AddFrozenOutcome` (a computed column and its index); head `20261218110000_AddFrozenOutcome`, read back |
+| First run | restore point 2026-12-18T12:40:08Z. `SweepLookupIndexes` applied; `CREATE INDEX IX_CaseReportGenerations_Id_FrozenOutcome` reached the bundle's 600 s command limit on S0 (it reads 174 MB of stored report data once, waiting on disk reads) and rolled back at 12:50:16Z. Nothing was deployed; 1.28.0 stayed serving behind the maintenance screen. On the operator's word (*"upgrade to s1 now then resume the release"*), `az sql db update --service-objective S1` ran from 12:50:56Z to 12:52:18Z and read back S1 (20 DTU) with both database settings still on |
+| Resumed run | no second countdown; restore point 2026-12-18T12:55:53Z (`earliestRestoreDate` 2026-12-11T12:55:53Z); the index built in about a minute on S1; provision found the database at the template's size |
+| Deployment | Web stopped at 12:57:20Z; Web OneDeploy `96c58c14-bb7c-40e5-a7b4-8f6c0f8822aa`; `azd provision` succeeded in 101 s; Worker `ceeb7927-5889-41cd-bc08-cc015e971a97`; classifier `e680b7bb-7314-4c59-8b5e-a43b11011470` |
+| Smoke | passed at 13:05:34Z; the maintenance schedule was cleared at 13:05:35Z |
+| Focused check | at 13:07Z: `/diagnostics/version` read 1.29.0 at the SHA; the database read S1 with the three new indexes; Worker and classifier `Running`; no exception since 13:05:30Z and one 503 on `GET /Cases/Details` at 13:06:12Z; the slow-run line arrived from the Worker (4,176 ms at 13:06:04Z, 3,129 ms at 13:07:03Z). The changed pages were not walked in a browser on production |
+| Evidence | `artifacts/releases/release-1.29.0-6d47aa0e` and `artifacts/performance/query-store-range-before-1.29.0-20261218T1203Z.tsv` on `cemattypc-1` |
 | Owed | the Query Store after window and the checks of the pull requests it carries, as rows on #2668 |
 
 ## Retained evidence and recovery basis
