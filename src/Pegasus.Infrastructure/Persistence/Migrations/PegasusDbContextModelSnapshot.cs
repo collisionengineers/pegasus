@@ -3755,6 +3755,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("DocumentVersionId", "Variant"), new[] { "ExpiresAtUtc" });
 
+                    b.HasIndex("ExpiresAtUtc");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("ExpiresAtUtc"), new[] { "ReadLeaseExpiresAtUtc" });
+
                     b.HasIndex("IntakeAssetId", "Variant")
                         .IsUnique()
                         .HasFilter("[IntakeAssetId] IS NOT NULL");
@@ -6267,6 +6271,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex("DeclaredCaseId");
 
                     b.HasIndex("SourceHash");
+
+                    b.HasIndex("StorageKey");
 
                     b.HasIndex("SourceChannel", "ExternalReceiptToken")
                         .IsUnique();

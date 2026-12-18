@@ -174,6 +174,8 @@ internal static class V1FoundationModelConfiguration
             // expiry, so the thumbnail sweep's live-entry probes seek it
             // instead of scanning the table once per image version (#2003).
             e.HasIndex(x => new { x.DocumentVersionId, x.Variant }).IsUnique().IncludeProperties(x => new { x.ExpiresAtUtc }); e.HasIndex(x => new { x.IntakeAssetId, x.Variant }).IsUnique();
+            // The clean-up asks for the oldest expired entries once a minute; without this it reads every entry (#2860).
+            e.HasIndex(x => x.ExpiresAtUtc).IncludeProperties(x => new { x.ReadLeaseExpiresAtUtc });
             e.Property(x => x.Variant).HasMaxLength(64).IsRequired();
             e.Property(x => x.VerifiedSha256).HasMaxLength(64).IsFixedLength(); e.Property(x => x.Version).IsConcurrencyToken();
             e.Property(x => x.ConcurrencyToken).IsConcurrencyToken().ValueGeneratedNever();

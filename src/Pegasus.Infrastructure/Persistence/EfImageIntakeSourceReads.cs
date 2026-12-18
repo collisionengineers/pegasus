@@ -274,11 +274,16 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
     /// <summary>
     /// Active confirmed Repairer and Claim Source contacts (with an address)
     /// from the WhatsApp chats whose messages supplied Vehicle images records
-    /// that completed a merge into <paramref name="caseId"/>. Runs as a single
-    /// SQL query: every burst belongs to one chat, so each merged WhatsApp
-    /// record's origin receipt resolves its chat through a union of the
-    /// <c>IntakeReceiptId</c> index (post-link) and the filtered
-    /// <c>MediaBurstKey</c> index (pre-link).
+    /// that completed a merge into <paramref name="caseId"/>. Every burst
+    /// belongs to one chat, so each merged WhatsApp record's origin receipt
+    /// resolves its chat through a union of the <c>IntakeReceiptId</c> index
+    /// (post-link) and the filtered <c>MediaBurstKey</c> index (pre-link).
+    /// The chats are read first, from the Case, and the contacts only when
+    /// there is one: as one statement the read was planned from every
+    /// confirmed chat link and walked each of those chats' messages on every
+    /// Case page, about 17,000 page reads a call on production (#2861). A
+    /// Case with no merged WhatsApp record, which is nearly every Case, still
+    /// costs one statement.
     /// </summary>
     internal static async Task<IReadOnlyList<ImageSourceInspectionAddress>> ReadConfirmedAddressesForMergedCaseAsync(
         PegasusDbContext context,
@@ -302,15 +307,18 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
                 on intake.ExternalReceiptToken equals message.MediaBurstKey
             where message.IntakeReceiptId == null
             select message.ChatId;
-        var chatIds = chatIdsByReceipt.Union(chatIdsByToken);
+        var chatIds = await chatIdsByReceipt.Union(chatIdsByToken).ToListAsync(cancellationToken);
+        if (chatIds.Count == 0)
+        {
+            return [];
+        }
 
         var contacts = await (
-                from chatId in chatIds
-                join link in context.Set<WhatsAppChatContactLinkEntity>().AsNoTracking()
-                    on chatId equals link.ChatId
+                from link in context.Set<WhatsAppChatContactLinkEntity>().AsNoTracking()
                 join organization in context.Organizations.AsNoTracking()
                     on link.OrganizationId equals organization.Id
-                where link.State == WhatsAppLinkStates.Confirmed
+                where EF.Parameter(chatIds).Contains(link.ChatId)
+                    && link.State == WhatsAppLinkStates.Confirmed
                     && organization.Active
                     && (organization.Role == "repairer" || organization.Role == "claim_source")
                 select new
