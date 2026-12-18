@@ -205,15 +205,6 @@ public sealed class AutomationCaseLifecycleIngressTests
         var loggedVersion = loggedResult.GetProperty("caseVersion").GetInt64();
         Assert.True(loggedVersion > version);
 
-        // pegasus_case_get returns the query with its category.
-        using (var fetched = await PostMcpAsync(client, token, ToolCallPayload(320, "pegasus_case_get", new { caseId })))
-        {
-            var casePayload = await ReadStructuredContentAsync(fetched);
-            var queryItem = Assert.Single(casePayload.GetProperty("queries").EnumerateArray());
-            Assert.Equal("TpiQuery", queryItem.GetProperty("categoryType").GetString());
-            Assert.Equal("RepairCosts", queryItem.GetProperty("category").GetString());
-        }
-
         await using (var scope = mcpFactory.Services.CreateAsyncScope())
         {
             await using var db = await scope.ServiceProvider

@@ -41,15 +41,7 @@ internal sealed record MailToolSummary(
     public Guid? ImageIntakeId { get; init; }
     public string? ImageIntakeReference { get; init; }
     public string? ImageIntakeState { get; init; }
-    public MailToolQuerySummary? Query { get; init; }
 }
-
-internal sealed record MailToolQuerySummary(
-    Guid Id,
-    bool IsOpen,
-    string? AssignedTo,
-    string CategoryType,
-    string? Category);
 
 internal sealed record MailToolPage(
     IReadOnlyList<MailToolSummary> Items,
@@ -972,15 +964,7 @@ internal sealed class MailMcpTools(
     {
         ImageIntakeId = summary.ImageIntakeId,
         ImageIntakeReference = summary.ImageIntakeReference,
-        ImageIntakeState = summary.ImageIntakeState?.ToString(),
-        Query = summary.Query is { } query
-            ? new MailToolQuerySummary(
-                query.Id,
-                query.IsOpen,
-                query.AssignedTo,
-                query.CategoryType.ToString(),
-                query.Category?.ToString())
-            : null
+        ImageIntakeState = summary.ImageIntakeState?.ToString()
     };
 
     private static MailToolClassification Map(MailClassificationDossier dossier) => new(
