@@ -2111,9 +2111,9 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     /// <summary>
-    /// Verifies the exact back-fill rule against rows inserted in the pre-migration
-    /// NULL state: a criterion-opened query becomes Client Query / PAV, every other
-    /// existing query becomes Miscellaneous, and a second run changes nothing.
+    /// Runs the migration's own back-fill over rows as its new columns first hold
+    /// them: a criterion-opened query becomes Client Query / PAV, every other
+    /// existing query stays Miscellaneous, and a second run changes nothing.
     /// </summary>
     [Fact]
     public async Task QueryCategoryBackfillAssignsPavCriterionRowsAndMiscellaneousIdempotently()
@@ -2178,11 +2178,10 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 });
             await db.SaveChangesAsync();
 
-            // Simulate the mid-migration state: nullable CategoryType/QueryCategoryType before check constraints.
+            // The state the migration's AddColumn leaves before its back-fill: every query
+            // Miscellaneous by the column default, and no category yet on a decision that opens a query.
             await db.Database.ExecuteSqlRawAsync(
-                "ALTER TABLE [dbo].[CaseQueries] DROP CONSTRAINT [CK_CaseQueries_Category]; "
-                + "ALTER TABLE [dbo].[CaseQueries] ALTER COLUMN [CategoryType] nvarchar(30) NULL; "
-                + "ALTER TABLE [dbo].[IntakeMailClassificationDecisions] DROP CONSTRAINT [CK_IntakeMailClassificationDecisions_QueryCategory];");
+                "ALTER TABLE [dbo].[IntakeMailClassificationDecisions] DROP CONSTRAINT [CK_IntakeMailClassificationDecisions_QueryCategory];");
 
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO [dbo].[IntakeMailClassificationDecisions]
@@ -2191,33 +2190,17 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                     ({receiptId}, N'unclassified', NULL, 0, 1, N'{{"version":1,"data":[]}}', N'PAV dispute', N'principal_mail_classification', 13, N'system-worker', {nowUtc}, 1, {Guid.NewGuid()});
 
                 INSERT INTO [dbo].[CaseQueries]
-                    ([Id], [CaseId], [Source], [IntakeReceiptId], [Channel], [Details], [CategoryType], [Category], [RaisedAtUtc], [RaisedByKind], [RaisedBySubjectId], [RaisedOperationKey])
+                    ([Id], [CaseId], [Source], [IntakeReceiptId], [Channel], [Details], [RaisedAtUtc], [RaisedByKind], [RaisedBySubjectId], [RaisedOperationKey])
                 VALUES
-                    ({criterionQueryId}, {harness.CaseId}, N'Mail', {receiptId}, NULL, NULL, NULL, NULL, {nowUtc}, N'SystemWorker', N'system-worker:query-criteria', N'backfill-criterion'),
-                    ({manualMailQueryId}, {harness.CaseId}, N'Mail', {manualReceiptId}, NULL, NULL, NULL, NULL, {nowUtc.AddMinutes(1)}, N'Staff', N'staff-1', N'backfill-manual-mail'),
-                    ({staffQueryId}, {harness.CaseId}, N'Staff', NULL, N'Phone', N'Called in', NULL, NULL, {nowUtc.AddMinutes(2)}, N'Staff', N'staff-1', N'backfill-staff');
+                    ({criterionQueryId}, {harness.CaseId}, N'Mail', {receiptId}, NULL, NULL, {nowUtc}, N'SystemWorker', N'system-worker:query-criteria', N'backfill-criterion'),
+                    ({manualMailQueryId}, {harness.CaseId}, N'Mail', {manualReceiptId}, NULL, NULL, {nowUtc.AddMinutes(1)}, N'Staff', N'staff-1', N'backfill-manual-mail'),
+                    ({staffQueryId}, {harness.CaseId}, N'Staff', NULL, N'Phone', N'Called in', {nowUtc.AddMinutes(2)}, N'Staff', N'staff-1', N'backfill-staff');
                 """);
 
-            const string backfillSql = """
-                UPDATE [dbo].[CaseQueries]
-                SET [CategoryType] = N'ClientQuery', [Category] = N'Pav'
-                WHERE [CategoryType] IS NULL
-                  AND [Source] = N'Mail'
-                  AND [RaisedByKind] = N'SystemWorker'
-                  AND [RaisedBySubjectId] = N'system-worker:query-criteria';
-
-                UPDATE [dbo].[CaseQueries]
-                SET [CategoryType] = N'Miscellaneous', [Category] = NULL
-                WHERE [CategoryType] IS NULL;
-
-                UPDATE [dbo].[IntakeMailClassificationDecisions]
-                SET [QueryCategoryType] = N'ClientQuery', [QueryCategory] = N'Pav'
-                WHERE [OpensQuery] = 1
-                  AND [QueryCategoryType] IS NULL;
-                """;
+            const string backfillSql = Pegasus.Infrastructure.Persistence.Migrations.AddCaseQueryCategories.BackfillSql;
 
             var firstRunAffected = await db.Database.ExecuteSqlRawAsync(backfillSql);
-            Assert.Equal(4, firstRunAffected);
+            Assert.Equal(2, firstRunAffected);
 
             var secondRunAffected = await db.Database.ExecuteSqlRawAsync(backfillSql);
             Assert.Equal(0, secondRunAffected);

@@ -2386,6 +2386,15 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CaseId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("Category")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("CategoryType")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
                     b.Property<string>("Channel")
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
@@ -2452,6 +2461,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.ToTable("CaseQueries", null, t =>
                         {
+                            t.HasCheckConstraint("CK_CaseQueries_Category", "([CategoryType] = 'TpiQuery' AND [Category] IN ('Pav', 'Salvage', 'RepairCosts', 'Consistency')) OR ([CategoryType] = 'ClientQuery' AND [Category] IN ('Pav', 'Salvage', 'RepairCosts')) OR ([CategoryType] = 'Miscellaneous' AND [Category] IS NULL)");
+
                             t.HasCheckConstraint("CK_CaseQueries_Channel", "[Channel] IS NULL OR [Channel] IN ('Email', 'Phone', 'WhatsApp', 'Other')");
 
                             t.HasCheckConstraint("CK_CaseQueries_Closure", "([ClosedAs] IS NULL AND [ClosedAtUtc] IS NULL AND [ClosedByKind] IS NULL AND [ClosedBySubjectId] IS NULL AND [ResolvedByMailOperationId] IS NULL) OR ([ClosedAs] IN ('Resolved', 'Withdrawn') AND [ClosedAtUtc] IS NOT NULL AND [ClosedByKind] IS NOT NULL AND [ClosedBySubjectId] IS NOT NULL)");
@@ -2829,13 +2840,13 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Id"), new[] { "FrozenAgreedFee" });
 
-                    b.HasIndex(new[] { "Id" }, "IX_CaseReportGenerations_Id_FrozenOutcome");
-
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Id" }, "IX_CaseReportGenerations_Id_FrozenOutcome"), new[] { "FrozenOutcome" });
-
                     b.HasIndex("WorkId", "SnapshotHash")
                         .IsUnique()
                         .HasFilter("[State] <> N'Stale'");
+
+                    b.HasIndex(new[] { "Id" }, "IX_CaseReportGenerations_Id_FrozenOutcome");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Id" }, "IX_CaseReportGenerations_Id_FrozenOutcome"), new[] { "FrozenOutcome" });
 
                     b.ToTable("CaseReportGenerations", (string)null);
                 });
@@ -3758,15 +3769,15 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ExpiresAtUtc");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("ExpiresAtUtc"), new[] { "ReadLeaseExpiresAtUtc" });
+
                     b.HasIndex("DocumentVersionId", "Variant")
                         .IsUnique()
                         .HasFilter("[DocumentVersionId] IS NOT NULL");
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("DocumentVersionId", "Variant"), new[] { "ExpiresAtUtc" });
-
-                    b.HasIndex("ExpiresAtUtc");
-
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("ExpiresAtUtc"), new[] { "ReadLeaseExpiresAtUtc" });
 
                     b.HasIndex("IntakeAssetId", "Variant")
                         .IsUnique()
@@ -4003,6 +4014,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("CustodyStatus"), new[] { "PendingContentStorageKey" });
 
+                    b.HasIndex("Sha256");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Sha256"), new[] { "DocumentId", "CustodyStatus" });
+
                     b.HasIndex("CreatedAtUtc", "Id")
                         .HasFilter("[CustodyStatus] = N'Confirmed' AND [IsCurrent] = 1 AND [IsLogicallyRemoved] = 0");
 
@@ -4010,10 +4025,6 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("DocumentId", "Version")
                         .IsUnique();
-
-                    b.HasIndex("Sha256");
-
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Sha256"), new[] { "DocumentId", "CustodyStatus" });
 
                     b.ToTable("DocumentVersions", null, t =>
                         {
@@ -5535,6 +5546,14 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("QueryCategory")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("QueryCategoryType")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
                     b.Property<string>("Reason")
                         .IsRequired()
                         .HasMaxLength(500)
@@ -5554,7 +5573,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.HasKey("IntakeReceiptId");
 
-                    b.ToTable("IntakeMailClassificationDecisions", (string)null);
+                    b.ToTable("IntakeMailClassificationDecisions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_IntakeMailClassificationDecisions_QueryCategory", "([OpensQuery] = 0 AND [QueryCategoryType] IS NULL AND [QueryCategory] IS NULL) OR ([OpensQuery] = 1 AND (([QueryCategoryType] = 'TpiQuery' AND [QueryCategory] IN ('Pav', 'Salvage', 'RepairCosts', 'Consistency')) OR ([QueryCategoryType] = 'ClientQuery' AND [QueryCategory] IN ('Pav', 'Salvage', 'RepairCosts')) OR ([QueryCategoryType] = 'Miscellaneous' AND [QueryCategory] IS NULL)))");
+                        });
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.IntakeMailClassificationHistoryEntity", b =>
@@ -8225,6 +8247,77 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.ToTable("RetainedWhatsAppMessages", (string)null);
                 });
 
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.ScheduledMailEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ActorSubjectId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTimeOffset?>("BookedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("BookingEvidenceJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("CaseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("CheckNotBeforeUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("CheckRequestedUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("DueUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("HoldReasonsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("MailboxId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("OperationKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ReasonCode")
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("TidyEligibilityJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CaseId");
+
+                    b.HasIndex("State", "DueUtc");
+
+                    b.HasIndex("ActorSubjectId", "MailboxId", "OperationKey")
+                        .IsUnique();
+
+                    b.ToTable("ScheduledMail", (string)null);
+                });
+
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.SecurityEventEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8367,77 +8460,6 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_SentEmailEvidence_Version", "[Version] >= 0");
                         });
-                });
-
-            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.ScheduledMailEntity", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("ActorSubjectId")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("nvarchar(200)");
-
-                    b.Property<DateTimeOffset?>("BookedAtUtc")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<string>("BookingEvidenceJson")
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<Guid>("CaseId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset?>("CheckNotBeforeUtc")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<DateTimeOffset?>("CheckRequestedUtc")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<DateTimeOffset>("DueUtc")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<string>("HoldReasonsJson")
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<Guid>("MailboxId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("OperationKey")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
-
-                    b.Property<string>("Payload")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("ReasonCode")
-                        .HasMaxLength(60)
-                        .HasColumnType("nvarchar(60)");
-
-                    b.Property<string>("State")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("nvarchar(20)");
-
-                    b.Property<string>("TidyEligibilityJson")
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<long>("Version")
-                        .HasColumnType("bigint");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("CaseId");
-
-                    b.HasIndex("State", "DueUtc");
-
-                    b.HasIndex("ActorSubjectId", "MailboxId", "OperationKey")
-                        .IsUnique();
-
-                    b.ToTable("ScheduledMail", (string)null);
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.StaffMailSendOperationEntity", b =>
