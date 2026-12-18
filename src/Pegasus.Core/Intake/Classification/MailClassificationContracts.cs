@@ -1,4 +1,5 @@
 using Pegasus.Core.Cases;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.Intake;
 
@@ -81,7 +82,8 @@ public sealed record StandaloneAuditReportEvaluation(
 /// names the candidates: no winner is invented. A reply carries the category of
 /// what it replies about, with <paramref name="IsReplyContext"/> set.
 /// <paramref name="OpensQuery"/> is a deterministic query criterion, not a
-/// category: linking the message to a Case whose report is sent opens a query.
+/// category: linking the message to a Case whose report is sent opens a query
+/// with <paramref name="QueryCategoryType"/> and <paramref name="QueryCategory"/>.
 /// </summary>
 public sealed record MailClassificationResult(
     MailClassificationOutcome Outcome,
@@ -93,7 +95,9 @@ public sealed record MailClassificationResult(
     CaseType? CaseType = null,
     StandaloneAuditReportEvaluation? StandaloneAuditReport = null,
     bool IsReplyContext = false,
-    bool OpensQuery = false)
+    bool OpensQuery = false,
+    CaseQueryCategoryType? QueryCategoryType = null,
+    CaseQueryCategory? QueryCategory = null)
 {
     public bool IsClassified => Outcome == MailClassificationOutcome.Classified && Category is not null;
 
@@ -110,7 +114,9 @@ public sealed record MailClassificationResult(
         CaseType? caseType = null,
         StandaloneAuditReportEvaluation? standaloneAuditReport = null,
         bool isReplyContext = false,
-        bool opensQuery = false)
+        bool opensQuery = false,
+        CaseQueryCategoryType? queryCategoryType = null,
+        CaseQueryCategory? queryCategory = null)
     {
         if (!Enum.IsDefined(category))
         {
@@ -126,7 +132,9 @@ public sealed record MailClassificationResult(
             caseType,
             standaloneAuditReport,
             isReplyContext,
-            opensQuery);
+            opensQuery,
+            queryCategoryType,
+            queryCategory);
     }
 
     public static MailClassificationResult Unclassified(
@@ -134,7 +142,9 @@ public sealed record MailClassificationResult(
         string reason,
         string policyKey,
         int policyVersion,
-        bool opensQuery = false) =>
+        bool opensQuery = false,
+        CaseQueryCategoryType? queryCategoryType = null,
+        CaseQueryCategory? queryCategory = null) =>
         new(
             MailClassificationOutcome.Unclassified,
             null,
@@ -142,7 +152,9 @@ public sealed record MailClassificationResult(
             reason,
             policyKey,
             policyVersion,
-            OpensQuery: opensQuery);
+            OpensQuery: opensQuery,
+            QueryCategoryType: queryCategoryType,
+            QueryCategory: queryCategory);
 
     /// <summary>
     /// The decision for a received mail message no Principal policy classified:

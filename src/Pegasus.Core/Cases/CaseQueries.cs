@@ -257,13 +257,36 @@ public sealed record CaseCorrespondenceEmail(
     /// resolved reads Done. Absent when the message holds no such query.
     /// </summary>
     public CaseQuerySummary? Query { get; init; }
+
+    /// <summary>The cleaned opening excerpt of the message body, as retained mail previews produce it.</summary>
+    public string? BodyExcerpt { get; init; }
 }
+
+/// <summary>
+/// The WhatsApp message a query was opened from, read through the message's
+/// link so the Queries section shows what raised it and links back to it.
+/// </summary>
+public sealed record CaseQueryWhatsAppMessage(
+    Guid MessageId,
+    Guid ChatId,
+    string ChatName,
+    bool FromMe,
+    bool IsCollisionEngineersSender,
+    string? SenderName,
+    string? SenderPhone,
+    DateTimeOffset TimestampUtc,
+    string MessageType,
+    string? Body,
+    string? Caption,
+    string? FileName,
+    bool Revoked);
 
 /// <summary>
 /// One query on a Case (see docs/product/cases.md): a linked e-mail,
 /// shown through its message, or a staff-logged query with its channel and
-/// details. Open while <see cref="ClosedAs"/> is null. A new query is
-/// Unassigned until taken or assigned.
+/// details (including one opened from a linked WhatsApp message). Every query
+/// carries its category type and, when required, its category. Open while
+/// <see cref="ClosedAs"/> is null. A new query is Unassigned until taken or assigned.
 /// </summary>
 public sealed record CaseQueryItem(
     Guid Id,
@@ -277,7 +300,9 @@ public sealed record CaseQueryItem(
     CaseQueryClosure? ClosedAs,
     DateTimeOffset? ClosedAtUtc,
     string? ClosedByKind,
-    string? ClosedBy)
+    string? ClosedBy,
+    CaseQueryCategoryType CategoryType = CaseQueryCategoryType.Miscellaneous,
+    CaseQueryCategory? Category = null)
 {
     public bool IsOpen => ClosedAs is null;
 
@@ -290,6 +315,9 @@ public sealed record CaseQueryItem(
 
     /// <summary>That person's name, resolved on read; null while Unassigned.</summary>
     public string? AssignedTo { get; init; }
+
+    /// <summary>The WhatsApp message that raised this query, when opened from one.</summary>
+    public CaseQueryWhatsAppMessage? WhatsAppMessage { get; init; }
 }
 
 /// <summary>
@@ -300,9 +328,14 @@ public sealed record CaseOpenQueryRoute(Guid QueryId, CaseQuerySource Source, Gu
 
 /// <summary>
 /// A message's non-withdrawn query, as Correspondence and the Inbox read it:
-/// open or done, and who holds it.
+/// open or done, who holds it, and its category.
 /// </summary>
-public sealed record CaseQuerySummary(Guid Id, bool IsOpen, string? AssignedTo);
+public sealed record CaseQuerySummary(
+    Guid Id,
+    bool IsOpen,
+    string? AssignedTo,
+    CaseQueryCategoryType CategoryType = CaseQueryCategoryType.Miscellaneous,
+    CaseQueryCategory? Category = null);
 
 /// <summary>
 /// The record-level notes shown read-only on a Case's Overview beside the Case's own:

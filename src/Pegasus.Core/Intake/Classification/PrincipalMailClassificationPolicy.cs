@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Intake.ThirdPartyReports;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.Intake;
 
@@ -138,6 +139,8 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         // The dispute tell is matched case-exactly with only line wrapping tolerated, on the
         // current body alone: a notice quoted under a later reply is not fresh work.
         var hasPavDispute = bodyTexts.Any(text => PavDisputeLetterRegex().IsMatch(text));
+        var queryCategoryType = hasPavDispute ? CaseQueryCategoryType.ClientQuery : (CaseQueryCategoryType?)null;
+        var queryCategory = hasPavDispute ? CaseQueryCategory.Pav : (CaseQueryCategory?)null;
 
         MailClassificationPredicateResult[] predicates =
         [
@@ -202,7 +205,9 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                 "The subject carries the generated 'Automatic reply:' prefix; an automatic reply is not classified.",
                 Key,
                 Version,
-                hasPavDispute);
+                hasPavDispute,
+                queryCategoryType,
+                queryCategory);
         }
 
         var candidates = new List<ClassificationCandidate>();
@@ -241,7 +246,9 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                 "No accepted classification predicate matched; the message fails closed for staff review.",
                 Key,
                 Version,
-                hasPavDispute);
+                hasPavDispute,
+                queryCategoryType,
+                queryCategory);
         }
 
         if (candidates.Count > 1)
@@ -252,7 +259,9 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                 $"Predicates for more than one category matched simultaneously; no winner is invented. Candidates: {names}.",
                 Key,
                 Version,
-                hasPavDispute);
+                hasPavDispute,
+                queryCategoryType,
+                queryCategory);
         }
 
         var candidate = candidates[0];
@@ -272,7 +281,9 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
             caseType,
             standaloneAuditReport,
             isReplyPrefixed,
-            hasPavDispute);
+            hasPavDispute,
+            queryCategoryType,
+            queryCategory);
     }
 
     private static string CandidateName(

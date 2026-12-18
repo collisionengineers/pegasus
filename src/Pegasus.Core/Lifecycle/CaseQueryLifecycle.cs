@@ -27,6 +27,75 @@ public static class CaseQueryRules
     public const string ObservedReplyOperationKeyPrefix = "query-reply:";
     public const string ReportNotSentRefusal = "A query can be opened only once the report is sent.";
 
+    private static readonly CaseQueryCategory[] TpiCategories =
+    [
+        CaseQueryCategory.Pav,
+        CaseQueryCategory.Salvage,
+        CaseQueryCategory.RepairCosts,
+        CaseQueryCategory.Consistency
+    ];
+
+    private static readonly CaseQueryCategory[] ClientCategories =
+    [
+        CaseQueryCategory.Pav,
+        CaseQueryCategory.Salvage,
+        CaseQueryCategory.RepairCosts
+    ];
+
+    /// <summary>The categories permitted under the given category type; empty for Miscellaneous.</summary>
+    public static IReadOnlyList<CaseQueryCategory> AllowedCategories(CaseQueryCategoryType categoryType) =>
+        categoryType switch
+        {
+            CaseQueryCategoryType.TpiQuery => TpiCategories,
+            CaseQueryCategoryType.ClientQuery => ClientCategories,
+            CaseQueryCategoryType.Miscellaneous => [],
+            _ => throw new ArgumentOutOfRangeException(nameof(categoryType), categoryType, "The query category type is invalid.")
+        };
+
+    /// <summary>Whether the category type and optional category form a permitted pair.</summary>
+    public static bool IsAllowedCategory(CaseQueryCategoryType categoryType, CaseQueryCategory? category) =>
+        categoryType switch
+        {
+            CaseQueryCategoryType.TpiQuery => category is { } value && TpiCategories.Contains(value),
+            CaseQueryCategoryType.ClientQuery => category is { } value && ClientCategories.Contains(value),
+            CaseQueryCategoryType.Miscellaneous => category is null,
+            _ => false
+        };
+
+    /// <summary>Validates that the query category type and category are defined and permitted together.</summary>
+    public static void ValidateCategory(CaseQueryCategoryType categoryType, CaseQueryCategory? category)
+    {
+        if (!Enum.IsDefined(categoryType))
+        {
+            throw new ArgumentOutOfRangeException(nameof(categoryType), categoryType, "The query category type is invalid.");
+        }
+
+        if (categoryType == CaseQueryCategoryType.Miscellaneous)
+        {
+            if (category is not null)
+            {
+                throw new ArgumentException("A Miscellaneous query takes no category.", nameof(category));
+            }
+
+            return;
+        }
+
+        if (category is null)
+        {
+            throw new ArgumentException("A query category is required.", nameof(category));
+        }
+
+        if (!Enum.IsDefined(category.Value))
+        {
+            throw new ArgumentOutOfRangeException(nameof(category), category, "The query category is invalid.");
+        }
+
+        if (!IsAllowedCategory(categoryType, category))
+        {
+            throw new ArgumentException("The query category is not allowed for this query type.", nameof(category));
+        }
+    }
+
     /// <summary>A query may be opened only once the report is sent, on a Case that is not archived.</summary>
     public static bool CanOpen(CaseWorkflowRecord workflow)
     {
@@ -69,6 +138,18 @@ public static class CaseQueryRules
         if (!CanReopen(isResolvedNotWithdrawn, archived, closed))
         {
             throw new InvalidOperationException("The query cannot be reopened.");
+        }
+    }
+
+    /// <summary>Category change is live on any open or Done query (not withdrawn) of a Case that is not archived.</summary>
+    public static bool CanChangeCategory(bool isNotWithdrawn, bool archived) => isNotWithdrawn && !archived;
+
+    /// <summary><see cref="CanChangeCategory"/> asked of the facts the store reads under its lock.</summary>
+    public static void RequireCanChangeCategory(bool isNotWithdrawn, bool archived)
+    {
+        if (!CanChangeCategory(isNotWithdrawn, archived))
+        {
+            throw new InvalidOperationException("The query category cannot be changed.");
         }
     }
 
@@ -163,6 +244,21 @@ public static class CaseQueryRules
         {
             throw new ArgumentException("A message query has no details.", nameof(request));
         }
+
+        ValidateCategory(request.CategoryType, request.Category);
+    }
+
+    /// <summary>Changing a query's category names the query, the actor, an operation key and a valid category.</summary>
+    public static void ValidateChangeCategory(ChangeCaseQueryCategoryRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.QueryId == Guid.Empty)
+        {
+            throw new ArgumentException("A query identifier is required.", nameof(request));
+        }
+
+        ValidateActor(request.Actor, request.OperationKey);
+        ValidateCategory(request.CategoryType, request.Category);
     }
 
     /// <summary>A query act names the query, the actor and an operation key. Nothing else.</summary>
@@ -250,5 +346,17 @@ public sealed class AssignCaseQuery(ICaseWorkflowStore store) : IAssignCaseQuery
     {
         CaseQueryRules.ValidateAssign(request);
         return _store.AssignQueryAsync(request, cancellationToken);
+    }
+}
+
+/// <summary>Changes the category of one open or Done query on a non-archived Case.</summary>
+public sealed class ChangeCaseQueryCategory(ICaseWorkflowStore store) : IChangeCaseQueryCategory
+{
+    private readonly ICaseWorkflowStore _store = store ?? throw new ArgumentNullException(nameof(store));
+
+    public Task<CaseWorkflowRecord> ExecuteAsync(ChangeCaseQueryCategoryRequest request, CancellationToken cancellationToken)
+    {
+        CaseQueryRules.ValidateChangeCategory(request);
+        return _store.ChangeQueryCategoryAsync(request, cancellationToken);
     }
 }
