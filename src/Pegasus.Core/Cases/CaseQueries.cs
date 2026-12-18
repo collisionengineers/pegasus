@@ -301,8 +301,8 @@ public sealed record CaseQueryItem(
     DateTimeOffset? ClosedAtUtc,
     string? ClosedByKind,
     string? ClosedBy,
-    CaseQueryCategoryType CategoryType = CaseQueryCategoryType.Miscellaneous,
-    CaseQueryCategory? Category = null)
+    CaseQueryCategoryType CategoryType,
+    CaseQueryCategory? Category)
 {
     public bool IsOpen => ClosedAs is null;
 
@@ -334,8 +334,8 @@ public sealed record CaseQuerySummary(
     Guid Id,
     bool IsOpen,
     string? AssignedTo,
-    CaseQueryCategoryType CategoryType = CaseQueryCategoryType.Miscellaneous,
-    CaseQueryCategory? Category = null);
+    CaseQueryCategoryType CategoryType,
+    CaseQueryCategory? Category);
 
 /// <summary>
 /// The record-level notes shown read-only on a Case's Overview beside the Case's own:
