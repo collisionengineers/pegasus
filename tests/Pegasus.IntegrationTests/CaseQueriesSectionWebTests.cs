@@ -112,10 +112,10 @@ public sealed class CaseQueriesSectionWebTests
         Assert.Contains("data-dialog-open=\"case-query-category-dialog\"", mail.Markup, StringComparison.Ordinal);
         Assert.Contains($">{QueryLabels.Channel(CaseQueryChannel.Email)}<", mail.Markup, StringComparison.Ordinal);
         Assert.Contains($"data-mail-row=\"{messageId:D}\"", mail.Markup, StringComparison.OrdinalIgnoreCase);
-        var subject = Regex.Match(mail.Markup, "<a[^>]*query-subject-link[^>]*>");
+        var subject = Regex.Match(mail.Markup, $"<a[^>]*href=\"/Inbox/{messageId:D}\"[^>]*>", RegexOptions.IgnoreCase);
         Assert.True(subject.Success, "An open mail query does not link its message.");
         Assert.Contains("data-mail-open", subject.Value, StringComparison.Ordinal);
-        Assert.Contains($"href=\"/Inbox/{messageId:D}\"", subject.Value, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("query-subject-link", subject.Value, StringComparison.Ordinal);
         var reply = Regex.Match(mail.Markup, "<a[^>]*data-query-reply=\"[^\"]+\"[^>]*>");
         Assert.True(reply.Success, "An open mail query offers no Reply.");
         Assert.Contains("data-mail-open", reply.Value, StringComparison.Ordinal);
@@ -198,6 +198,10 @@ public sealed class CaseQueriesSectionWebTests
         Assert.Contains("Asked to review salvage", row.Markup, StringComparison.Ordinal);
         Assert.Contains($"data-query-wa-open=\"{waMessageId:D}\"", row.Markup, StringComparison.OrdinalIgnoreCase);
         Assert.Contains($"/WhatsApp?chatId={chatId:D}&messageId={waMessageId:D}#wa-msg-{waMessageId:D}", row.Markup, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("class=\"btn btn--small\"", row.Markup, StringComparison.Ordinal);
+        Assert.Contains("#icon-message-square", row.Markup, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.WhatsApp.OpenInWhatsApp, row.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("query-wa-link", row.Markup, StringComparison.Ordinal);
     }
 
     /// <summary>

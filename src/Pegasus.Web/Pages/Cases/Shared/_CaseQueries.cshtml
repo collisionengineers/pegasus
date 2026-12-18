@@ -96,7 +96,7 @@
                                                 <span class="query-source-sender">@(message.EffectiveSenderAddress ?? message.SenderDisplayName ?? message.SenderAddress)</span>
                                                 <time class="query-source-time" datetime="@message.ReceivedAtUtc.ToString("O")">@OperatorLabels.OfficeTime(message.ReceivedAtUtc)</time>
                                             </div>
-                                            <a class="query-subject-link" asp-page="/Mail/Message" asp-route-id="@message.RetainedMessageId" data-mail-open>@(string.IsNullOrWhiteSpace(message.Subject) ? OperatorLabels.CaseWorkspace.AbsentValue : message.Subject)</a>
+                                            <a asp-page="/Mail/Message" asp-route-id="@message.RetainedMessageId" data-mail-open>@(string.IsNullOrWhiteSpace(message.Subject) ? OperatorLabels.CaseWorkspace.AbsentValue : message.Subject)</a>
                                             @if (!string.IsNullOrWhiteSpace(message.BodyExcerpt))
                                             {
                                                 <p class="query-excerpt" data-query-excerpt>@message.BodyExcerpt</p>
@@ -119,7 +119,10 @@
                                             {
                                                 <p class="query-details" data-query-details>@query.Details</p>
                                             }
-                                            <a class="query-wa-link" asp-page="/WhatsApp/Index" asp-route-chatId="@wa.ChatId" asp-route-messageId="@wa.MessageId" asp-fragment="wa-msg-@wa.MessageId" data-query-wa-open="@wa.MessageId">@QueryLabels.OpenInWhatsApp</a>
+                                            <a class="btn btn--small" asp-page="/WhatsApp/Index" asp-route-chatId="@wa.ChatId" asp-route-messageId="@wa.MessageId" asp-fragment="wa-msg-@wa.MessageId" data-query-wa-open="@wa.MessageId">
+                                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-message-square")" /></svg>
+                                                <span>@WaLabels.OpenInWhatsApp</span>
+                                            </a>
                                         </div>
                                     }
                                     else

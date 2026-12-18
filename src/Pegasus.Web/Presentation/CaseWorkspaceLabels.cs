@@ -1925,7 +1925,6 @@ public static class CaseWorkspaceLabels
         public const string Reopen = "Reopen";
         public const string Open = "Query";
         public const string Message = "Message";
-        public const string OpenInWhatsApp = "Open in WhatsApp";
         public const string Opened = "The query was opened.";
         public const string Logged = "The query was logged.";
         public const string MarkedDone = "The query was marked done.";
