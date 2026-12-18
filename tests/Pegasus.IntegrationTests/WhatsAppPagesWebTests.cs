@@ -4735,6 +4735,76 @@ public sealed class WhatsAppPagesWebTests
         Assert.Contains($"\"filedCases\":[\"{caseId:D}\"]", WebUtility.HtmlDecode(historicalCard), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task JumpingToAnOlderMessageRendersAWindowWithNewestMessagesLink()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.UseSetting("WhatsApp:Readers:alex:Token", "test-whatsapp-pages-token"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        Guid chatId;
+        Guid olderMessageId;
+        Guid newestMessageId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            var chat = new WhatsAppChatEntity
+            {
+                Id = Guid.NewGuid(),
+                ChatJid = "wa-window-jump@g.us",
+                DisplayName = "Window Jump Garage",
+                IsGroup = true,
+                UpdatedAtUtc = At
+            };
+            context.Add(chat);
+            chatId = chat.Id;
+
+            var messages = new List<RetainedWhatsAppMessageEntity>();
+            for (var number = 1; number <= 65; number++)
+            {
+                var message = new RetainedWhatsAppMessageEntity
+                {
+                    Id = Guid.NewGuid(),
+                    ChatId = chat.Id,
+                    ProviderMessageId = $"wa-window-jump-{number}",
+                    FromMe = false,
+                    TimestampUtc = At.AddMinutes(number),
+                    MessageType = "chat",
+                    Body = $"Window message {number}",
+                    TriageDisposition = "Undecided",
+                    RetainedAtUtc = At,
+                    UpdatedAtUtc = At
+                };
+                messages.Add(message);
+                context.Add(message);
+            }
+
+            await context.SaveChangesAsync();
+            olderMessageId = messages[4].Id;
+            newestMessageId = messages[^1].Id;
+        }
+
+        var windowHtml = await IntakeWebDriver.GetHtmlAsync(
+            client, $"/WhatsApp?chatId={chatId:D}&messageId={olderMessageId:D}");
+
+        Assert.Contains($"data-wa-message=\"{olderMessageId:D}\"", windowHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain($"data-wa-message=\"{newestMessageId:D}\"", windowHtml, StringComparison.OrdinalIgnoreCase);
+        var newestLink = Regex.Match(
+            windowHtml,
+            $"<a[^>]*>{Regex.Escape(OperatorLabels.WhatsApp.NewestMessages)}</a>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        Assert.True(newestLink.Success, "Expected the Newest messages link when viewing a message window.");
+        Assert.Contains($"chatId={chatId:D}", newestLink.Value, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("messageId=", newestLink.Value, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("beforeUtc=", newestLink.Value, StringComparison.OrdinalIgnoreCase);
+
+        var latestHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/WhatsApp?chatId={chatId:D}");
+        Assert.Contains($"data-wa-message=\"{newestMessageId:D}\"", latestHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain($">{OperatorLabels.WhatsApp.NewestMessages}</a>", latestHtml, StringComparison.Ordinal);
+    }
+
     private static string MessageCardHtml(string html, Guid messageId)
     {
         var match = Regex.Match(

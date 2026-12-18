@@ -127,7 +127,8 @@ public sealed class IndexModel(
     public bool HasMoreChats => IsSuggestedLinksScope
         ? ChatSkip + SuggestedLinkPage.Links.Count < SuggestedLinkPage.Total
         : ChatSkip + ChatPage.Chats.Count < ChatPage.Total;
-    public bool IsViewingEarlierPage => BeforeUtc is not null && BeforeId is not null;
+    public bool IsViewingMessageWindow { get; private set; }
+    public bool IsViewingEarlierPage => (BeforeUtc is not null && BeforeId is not null) || IsViewingMessageWindow;
     public bool HasEarlierMessages { get; private set; }
     public DateTimeOffset? OldestMessageUtc { get; private set; }
     public Guid? OldestMessageId { get; private set; }
@@ -239,6 +240,7 @@ public sealed class IndexModel(
                             chronological = [.. window.Messages];
                             slice = [.. window.Messages.AsEnumerable().Reverse()];
                             HasEarlierMessages = true;
+                            IsViewingMessageWindow = true;
                         }
                     }
 
