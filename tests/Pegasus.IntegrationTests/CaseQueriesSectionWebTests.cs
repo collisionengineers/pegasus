@@ -416,7 +416,6 @@ public sealed class CaseQueriesSectionWebTests
             .Select(match => (match.Groups["id"].Value, match.Groups["open"].Value == "true", match.Value))
     ];
 
-    /// <summary>The Files section's Correspondence table.</summary>
     [Theory]
     [InlineData("int-type", "0", null, null)]
     [InlineData("int-pair", "0:0", null, null)]
@@ -431,6 +430,7 @@ public sealed class CaseQueriesSectionWebTests
         Assert.False(QueryLabels.TryParseCategory(selection, categoryType, category, out _, out _));
     }
 
+    /// <summary>The Files section's Correspondence table.</summary>
     private static string Correspondence(string html)
     {
         var start = html.IndexOf("data-correspondence>", StringComparison.Ordinal);
