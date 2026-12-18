@@ -1297,19 +1297,21 @@ public sealed class CaseEditModeWebTests
 
     /// <summary>
     /// Generate report makes the separate fee note too (operator, 7 October
-    /// 2026): once the report is confirmed the handler generates the fee note
-    /// from the generation the report confirmed, under the one lease it
-    /// claimed, and releases that lease once after both. Both run inside one
-    /// custody batch, so the Case folder is proved once for the two (#1952).
+    /// 2026), together with the report (operator, 18 December 2026): the
+    /// handler makes the fee note from the generation the report froze, even
+    /// while the report is still being filed, under the one lease it claimed,
+    /// and releases that lease once after both. Both run inside one custody
+    /// batch, so the Case folder is proved once for the two (#1952).
     /// </summary>
     [Fact]
     public async Task GenerateReportOutsideEditModeMakesTheFeeNoteUnderTheSameLease()
     {
         var store = new RecordingCaseDetailsStore { State = CaseLifecycleState.ReportPreparation };
-        var generation = new AssessmentReportDraftWebTests.FakeCurrentGeneration(store.CaseId).Record;
+        var generation = new AssessmentReportDraftWebTests.FakeCurrentGeneration(
+            store.CaseId, reportStatus: CaseReportArtifactStatus.Pending, reportFiled: true).Record;
         var generator = new RecordingGenerateReport
         {
-            Outcome = CaseReportGenerationOutcome.Generated,
+            Outcome = CaseReportGenerationOutcome.Pending,
             Generation = generation,
         };
         using var workspace = await OpenEngineerWorkspaceAsync(store, services =>

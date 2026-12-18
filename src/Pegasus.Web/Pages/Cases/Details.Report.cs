@@ -7,6 +7,7 @@ using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 using Pegasus.Web.Presentation;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -518,20 +519,6 @@ public sealed partial class DetailsModel
     public string SendReportOperationKey { get; private set; } = NewOperationKey();
 
     /// <summary>
-    /// The operation keys of what a report request goes on to make: its fee
-    /// note, the Principal's own invoice and the companions the
-    /// Principal's rules require. A missing key makes none of that kind.
-    /// </summary>
-    private sealed record FollowOnKeys(
-        string? FeeNote,
-        string? PrincipalInvoice,
-        string? ImagePack,
-        string? RepairSpec)
-    {
-        public static FollowOnKeys None { get; } = new(null, null, null, null);
-    }
-
-    /// <summary>
     /// The report's wording blocks for a Case whose report can be projected:
     /// the snapshot the blocks compose from, and every block the section
     /// offers. A Case that cannot yet be projected has neither.
@@ -618,12 +605,12 @@ public sealed partial class DetailsModel
     /// renderer, one artifact per request. The draft handlers above stay for
     /// the labelled ungenerated working preview; this is the real report.
     /// The report always ends with its fee note, and the same button makes
-    /// the separate fee note from the same frozen snapshot once the report is
-    /// confirmed (operator, 7 October 2026). A report still being filed to
-    /// Box makes its fee note on the next Generate report. After the fee note
-    /// it makes the Principal's own invoice for a Principal whose setting asks
-    /// for one, the same way, and then each companion document the
-    /// Principal's rules require, so Send report has them.
+    /// the separate fee note from the same frozen snapshot (operator, 7
+    /// October 2026), the Principal's own invoice for a Principal whose
+    /// setting asks for one, and each companion document the Principal's
+    /// rules require, so Send report has them. They are made together with
+    /// the report from the one frozen generation, and each stands or fails on
+    /// its own (operator, 18 December 2026).
     /// </summary>
     public Task<IActionResult> OnPostGenerateReportAsync(
         Guid id,
@@ -639,7 +626,16 @@ public sealed partial class DetailsModel
             id, operationKey, editLeaseToken, expectedCaseVersion,
             CaseReportArtifactKind.AssessmentReport,
             targetGenerationId: null, cancellationToken,
-            new(feeNoteOperationKey, principalInvoiceOperationKey, imagePackOperationKey, repairSpecOperationKey));
+            new(
+                feeNoteOperationKey,
+                principalInvoiceOperationKey,
+                // A form without the keys of both required companions makes neither.
+                string.IsNullOrEmpty(imagePackOperationKey) || string.IsNullOrEmpty(repairSpecOperationKey)
+                    ? null
+                    : imagePackOperationKey,
+                string.IsNullOrEmpty(imagePackOperationKey) || string.IsNullOrEmpty(repairSpecOperationKey)
+                    ? null
+                    : repairSpecOperationKey));
 
     /// <summary>
     /// The two companion documents a delivery may attach (v28 P22). Each is a
@@ -676,8 +672,8 @@ public sealed partial class DetailsModel
     /// September 2026) and its companion documents (issue 912, 28 September
     /// 2026). Without a lease the handler claims one for the generation.
     /// Posted from the Inspection view, it makes the Inspection report of a
-    /// Case that has its Audit (operator, 1 October 2026). The report's
-    /// separate fee note runs under the same lease.
+    /// Case that has its Audit (operator, 1 October 2026). The documents made
+    /// with the report run under the same lease.
     /// </summary>
     private async Task<IActionResult> GenerateArtifactAsync(
         Guid id,
@@ -687,9 +683,9 @@ public sealed partial class DetailsModel
         CaseReportArtifactKind kind,
         Guid? targetGenerationId,
         CancellationToken cancellationToken,
-        FollowOnKeys? followOnKeys = null)
+        CaseReportCompanionKeys? companionKeys = null)
     {
-        var keys = followOnKeys ?? FollowOnKeys.None;
+        var keys = companionKeys ?? CaseReportCompanionKeys.None;
         if (string.IsNullOrWhiteSpace(editLeaseToken))
         {
             return await GenerateWithOneOffLeaseAsync(
@@ -723,7 +719,7 @@ public sealed partial class DetailsModel
         long expectedCaseVersion,
         CaseReportArtifactKind kind,
         Guid? targetGenerationId,
-        FollowOnKeys keys,
+        CaseReportCompanionKeys keys,
         CancellationToken cancellationToken)
     {
         var guard = await GuardSectionCommandAsync(
@@ -761,12 +757,12 @@ public sealed partial class DetailsModel
     }
 
     /// <summary>
-    /// The generation itself, once guarded. The report goes on to make its
-    /// separate fee note from the generation it confirmed (operator, 7 October
-    /// 2026); a report not yet confirmed leaves the fee note to the next
-    /// Generate report, which replays the report's operation key. The
-    /// Principal's own invoice follows the fee note in the same way,
-    /// and then each companion document the Principal's rules require.
+    /// The generation itself, once guarded. A report request is one press of
+    /// Generate report (<see cref="CaseReportActs.GenerateReportAsync"/>): the
+    /// report, its separate fee note (operator, 7 October 2026), the
+    /// Principal's own invoice and each companion document the Principal's
+    /// rules require, made together from the one frozen generation, each
+    /// standing or failing on its own. Any other kind is the one document.
     /// </summary>
     private async Task<IActionResult> GenerateAsync(
         ActionActor actor,
@@ -776,97 +772,85 @@ public sealed partial class DetailsModel
         long expectedCaseVersion,
         CaseReportArtifactKind kind,
         Guid? targetGenerationId,
-        FollowOnKeys keys,
+        CaseReportCompanionKeys keys,
         CancellationToken cancellationToken)
     {
-        // One custody batch around the report and its companions: the Case
-        // folder is proved once for them all (#1952). Opened here, in the
-        // flow that awaits both generations, so it reaches each filing.
-        var generator = HttpContext.RequestServices.GetRequiredService<IGenerateCaseReport>();
-        await using var batch = generator.BeginBatch();
         var request = CaseReportActs.RequestFor(
             actor, id, expectedCaseVersion, editLeaseToken, operationKey, kind, targetGenerationId, WorkSelector);
-        var (result, outcome) = await GenerateOneAsync(generator, request, cancellationToken);
-        if (outcome is not null)
-        {
-            return outcome;
-        }
-        var latest = result!;
-        if (!string.IsNullOrWhiteSpace(keys.FeeNote)
-            && CaseReportActs.FeeNoteRequestAfter(request, latest, keys.FeeNote) is { } feeNoteRequest)
-        {
-            // The report stands whatever the fee note's outcome; a fee note
-            // that is not generated says so beside the report's confirmation.
-            var (feeNoteResult, feeNoteOutcome) = await GenerateOneAsync(
-                generator, feeNoteRequest, cancellationToken, followOn: true);
-            if (feeNoteOutcome is ForbidResult or NotFoundResult)
-            {
-                return feeNoteOutcome;
-            }
-            latest = feeNoteResult ?? latest;
-        }
-        // The Principal's own invoice follows the fee note from the latest
-        // generation, and stands or fails on its own as the fee note does.
-        if (!string.IsNullOrWhiteSpace(keys.PrincipalInvoice)
-            && CaseReportActs.PrincipalInvoiceRequestAfter(request, latest, keys.PrincipalInvoice) is { } invoiceRequest)
-        {
-            var (invoiceResult, invoiceOutcome) = await GenerateOneAsync(
-                generator, invoiceRequest, cancellationToken, followOn: true);
-            if (invoiceOutcome is ForbidResult or NotFoundResult)
-            {
-                return invoiceOutcome;
-            }
-            latest = invoiceResult ?? latest;
-        }
-        // Then each companion Send report would require and is not yet
-        // generated, each standing or failing on its own. A form
-        // without their keys makes none.
-        if (keys.ImagePack is { Length: > 0 } imagePackKey && keys.RepairSpec is { Length: > 0 } repairSpecKey)
+        if (kind == CaseReportArtifactKind.AssessmentReport)
         {
             var reportActs = HttpContext.RequestServices.GetRequiredService<CaseReportActs>();
-            var companions = await reportActs.RequiredCompanionRequestsAfterAsync(
-                request,
-                latest,
-                companion => companion == CaseReportArtifactKind.ImagePack ? imagePackKey : repairSpecKey,
-                cancellationToken);
-            foreach (var companionRequest in companions)
+            var documents = await reportActs.GenerateReportAsync(request, keys, cancellationToken);
+            return PresentPress(id, documents);
+        }
+
+        // One custody batch around the document's filing, as for a press.
+        var generator = HttpContext.RequestServices.GetRequiredService<IGenerateCaseReport>();
+        await using var batch = generator.BeginBatch();
+        CaseReportPressDocument document;
+        try
+        {
+            document = new(request, await generator.ExecuteAsync(request, cancellationToken), null);
+        }
+        catch (Exception exception) when (exception is StaffAuthorizationException || IsGenerationFailure(exception))
+        {
+            document = new(request, null, exception);
+        }
+        return Present(document, followOn: false) ?? RedirectToReport(id);
+    }
+
+    /// <summary>
+    /// How a press of Generate report reads back. A refusal of authority ends
+    /// the request as forbidden, and a fault that is not a generation failure
+    /// goes on as it is, as each did for the one document it came from. A
+    /// document not found ends the request too. Otherwise each document says
+    /// its own outcome: the documents made with the report first, in the order
+    /// they were made, and the report last, so its own message is the one a
+    /// failure of both leaves. A companion's outcome leaves the report's
+    /// standing.
+    /// </summary>
+    private IActionResult PresentPress(Guid id, IReadOnlyList<CaseReportPressDocument> documents)
+    {
+        foreach (var document in documents)
+        {
+            if (document.Failure is StaffAuthorizationException)
             {
-                var (_, companionOutcome) = await GenerateOneAsync(
-                    generator, companionRequest, cancellationToken, followOn: true);
-                if (companionOutcome is ForbidResult or NotFoundResult)
-                {
-                    return companionOutcome;
-                }
+                return Forbid();
             }
+            if (document.Failure is { } failure && !IsGenerationFailure(failure))
+            {
+                ExceptionDispatchInfo.Throw(failure);
+            }
+        }
+        for (var index = 1; index < documents.Count; index++)
+        {
+            if (Present(documents[index], followOn: true) is NotFoundResult notFound)
+            {
+                return notFound;
+            }
+        }
+        if (documents.Count > 0 && Present(documents[0], followOn: false) is NotFoundResult reportNotFound)
+        {
+            return reportNotFound;
         }
         return RedirectToReport(id);
     }
 
     /// <summary>
-    /// One artifact's generation: the request, and how each outcome reads
-    /// back. A generated artifact answers its result and no action; every
-    /// other outcome answers the action that ends the request. One that
-    /// follows its report (<paramref name="followOn"/>) leaves the report's
-    /// confirmation standing.
+    /// How one document's generation reads back. A generated document answers
+    /// no action; every other outcome answers the action that ends the
+    /// request. One made with its report (<paramref name="followOn"/>) leaves
+    /// the report's confirmation standing.
     /// </summary>
-    private async Task<(CaseReportGenerationResult? Result, IActionResult? Outcome)> GenerateOneAsync(
-        IGenerateCaseReport generator,
-        GenerateCaseReportRequest request,
-        CancellationToken cancellationToken,
-        bool followOn = false)
+    private IActionResult? Present(CaseReportPressDocument document, bool followOn)
     {
-        var id = request.CaseId;
-        var kind = request.Kind;
-        CaseReportGenerationResult result;
-        try
+        var id = document.Request.CaseId;
+        var kind = document.Request.Kind;
+        if (document.Failure is StaffAuthorizationException)
         {
-            result = await generator.ExecuteAsync(request, cancellationToken);
+            return Forbid();
         }
-        catch (StaffAuthorizationException)
-        {
-            return (null, Forbid());
-        }
-        catch (Exception exception) when (IsGenerationFailure(exception))
+        if (document.Failure is { } exception)
         {
             LogCaseCommandFailed(logger, id, "generate_report", exception);
             TempData["CaseError"] = exception switch
@@ -879,27 +863,29 @@ public sealed partial class DetailsModel
                     Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.NotStoredInBox(kind),
                 _ => MutationRefusalMessage(exception, NotGenerated(kind)),
             };
-            return (null, RedirectToReport(id));
+            return RedirectToReport(id);
         }
 
+        var result = document.Result
+            ?? throw new InvalidOperationException("A generated document answers its result.");
         switch (result.Outcome)
         {
             case CaseReportGenerationOutcome.NotFound:
-                return (result, NotFound());
+                return NotFound();
             case CaseReportGenerationOutcome.NotReady:
                 TempData["CaseError"] = string.Join(
                     " ",
                     Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerationNotReady + ":",
                     string.Join("; ", result.Reasons.Select(reason =>
                         $"{reason.Requirement}: {reason.WhyOutstanding}")));
-                return (result, RedirectToReport(id));
+                return RedirectToReport(id);
             case CaseReportGenerationOutcome.Pending:
                 // Not yet stored is not success: the page says so in amber.
                 TempData["CaseWarning"] = Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerationPending;
-                return (result, RedirectToReport(id));
+                return RedirectToReport(id);
             case CaseReportGenerationOutcome.Failed:
                 TempData["CaseError"] = NotGenerated(kind);
-                return (result, RedirectToReport(id));
+                return RedirectToReport(id);
             default:
                 ClearLeaseState();
                 if (kind == CaseReportArtifactKind.AssessmentReport
@@ -912,7 +898,7 @@ public sealed partial class DetailsModel
                     TempData[OpenReportKey] = stored.Id.ToString("D");
                 }
                 // The fee note, the Principal's own invoice and the companions
-                // that follow their report leave its confirmation standing.
+                // made with their report leave its confirmation standing.
                 if (!followOn && kind is not (CaseReportArtifactKind.FeeNote or CaseReportArtifactKind.PrincipalInvoice))
                 {
                     TempData["CaseStatus"] = kind switch
@@ -924,7 +910,7 @@ public sealed partial class DetailsModel
                         _ => Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.ImagesGenerated,
                     };
                 }
-                return (result, null);
+                return null;
         }
     }
 

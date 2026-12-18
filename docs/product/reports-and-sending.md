@@ -250,21 +250,28 @@ Settlement (Contract Repair on a contract repair) and Salvage.
 role while the Case is writable and nothing blocks. Outside edit mode it
 takes the edit lease for that one generation (a colleague's live lease
 refuses it); in edit mode it saves first. The Automation Actor's
-`generate_report` runs the same command. In order it makes:
+`generate_report` runs the same command. One press makes, from one frozen
+generation:
 
 1. the report, which ends with its fee note in the same file;
-2. once the report is confirmed, the separate fee note from the same frozen
-   date and fee;
+2. the separate fee note, from the same frozen date and fee;
 3. the ULA Invoice where due ([below](#the-ula-invoice));
 4. each companion the Principal's sending rules would require at send, the
    images document before the figure breakdown.
 
-Each later step stands or fails alone, and Generate report is offered again
-while one is outstanding (a report still being filed leaves them to the next
-one, which replays the report). The section menu's Generate makes the Repair
-Spec or images alone. A fee note failing after its report shows beside the
+The documents are made together: each is
+drawn in that order and goes to Box while the next is drawn, and the press
+ends once every filing has. A report that cannot be frozen or drawn makes
+none of the others. Each document stands or fails alone, and Generate report
+is offered again while one is outstanding. The section menu's Generate makes
+the Repair Spec or images alone. A companion that fails shows beside the
 report's success; the Automation call fails.
 
+- **Report filing fails, companion filed.** The report reads Storing or
+  Storage failed with the usual sentences and cannot be sent: a generation is
+  confirmed only once its report is stored. A companion filed beside it stays
+  filed. The next Generate report replays the report's key and makes nothing
+  twice.
 - **Companions.** The Repair Spec (figure breakdown) is drawn from the
   estimate the generation pinned and fails closed if that has moved on. The
   images document is the report's images alone, in its rows and page style.
@@ -317,9 +324,9 @@ of the overall one, Total Disc their sum, and the Labour rate 0.00%.
 ### The ULA Invoice
 
 A Principal whose "Principal's own invoice" setting is ULA Invoice gets it
-after the fee note, from the same generation, on a Repairable or Contract
-repair outcome with a claim reference and something to bill; an initial
-report has none. A failure leaves the report standing: "The ULA Invoice
+with the report and its fee note, from the same generation, on a Repairable
+or Contract repair outcome with a claim reference and something to bill; an
+initial report has none. A failure leaves the report standing: "The ULA Invoice
 could not be generated."
 
 - It reproduces the draft invoice's layout, logo and footer banner as

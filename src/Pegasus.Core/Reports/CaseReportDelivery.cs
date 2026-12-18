@@ -724,7 +724,8 @@ public static class CaseReportDeliveryPolicy
 
     /// <summary>
     /// A generation is deliverable only while it is its work's current one,
-    /// fully confirmed, and at the version the caller last saw. The Inspection
+    /// Confirmed (its report's filing is confirmed), and at the version the
+    /// caller last saw. The Inspection
     /// report of a Case that has its Audit stays deliverable on its own work
     /// (operator, 1 October 2026).
     /// </summary>

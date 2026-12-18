@@ -1,8 +1,34 @@
+using System.Runtime.ExceptionServices;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 
 namespace Pegasus.Core.Reports;
+
+/// <summary>
+/// The operation keys of the documents one press of Generate report may make
+/// besides the report: its fee note, the Principal's own invoice and the
+/// companions the Principal's rules require. A missing key makes none of
+/// that kind.
+/// </summary>
+public sealed record CaseReportCompanionKeys(
+    string? FeeNote,
+    string? PrincipalInvoice,
+    string? ImagePack,
+    string? RepairSpec)
+{
+    public static CaseReportCompanionKeys None { get; } = new(null, null, null, null);
+}
+
+/// <summary>
+/// One document of a press of Generate report: its request, and either the
+/// result it answered or the exception it ended with. One document's failure
+/// never hides another's result.
+/// </summary>
+public sealed record CaseReportPressDocument(
+    GenerateCaseReportRequest Request,
+    CaseReportGenerationResult? Result,
+    Exception? Failure);
 
 /// <summary>Whether a Case's report may be generated or sent for the named work.</summary>
 public enum CaseReportActAccess
@@ -15,20 +41,20 @@ public enum CaseReportActAccess
 
 /// <summary>
 /// What the Case page's Generate and the Automation Actor's report acts share:
-/// the reason each artifact's request records, the fee
-/// note, the Principal's own invoice and the companion documents the
-/// Principal's rules require a report request goes on to make, and
-/// the Automation Actor's gate
-/// for generating or sending a report. Each caller opens the generation's
-/// custody batch itself (<see cref="IGenerateCaseReport.BeginBatch"/> is an
-/// ambient scope that must be opened in the caller's own flow) and presents
-/// each outcome its own way; a fee note that fails after its report
-/// succeeded is the caller's to present.
+/// the reason each artifact's request records, a press of Generate report
+/// (<see cref="GenerateReportAsync"/>: the report with the fee note, the
+/// Principal's own invoice and the companion documents the Principal's rules
+/// require, made together from one frozen generation), and the Automation
+/// Actor's gate for generating or sending a report. Each caller presents each
+/// document's outcome its own way; a companion that fails beside a report
+/// that succeeded, or succeeds beside one that did not, is the caller's to
+/// present.
 /// </summary>
 public sealed class CaseReportActs(
     IGetAssessmentAccess getAssessmentAccess,
     IReportRecipientSuggestionQueries dispatchFacts,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IGenerateCaseReport generator)
 {
     private readonly IGetAssessmentAccess getAssessmentAccess =
         getAssessmentAccess ?? throw new ArgumentNullException(nameof(getAssessmentAccess));
@@ -36,6 +62,8 @@ public sealed class CaseReportActs(
         dispatchFacts ?? throw new ArgumentNullException(nameof(dispatchFacts));
     private readonly TimeProvider timeProvider =
         timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+    private readonly IGenerateCaseReport generator =
+        generator ?? throw new ArgumentNullException(nameof(generator));
 
     /// <summary>The reason one artifact's generation records.</summary>
     public static string ReasonFor(CaseReportArtifactKind kind) => kind switch
@@ -69,11 +97,10 @@ public sealed class CaseReportActs(
             work);
 
     /// <summary>
-    /// The fee note a report request goes on to make, under the same lease and
+    /// The fee note a report request makes with it, under the same lease and
     /// version, from the generation <see cref="GenerateCaseReport.FeeNoteTargetOf"/>
-    /// pairs it with; null when it pairs none. A report not yet confirmed
-    /// leaves the fee note to the next Generate report, which replays the
-    /// report's operation key.
+    /// pairs it with; null when it pairs none, as for a report that could not
+    /// be frozen or drawn.
     /// </summary>
     public static GenerateCaseReportRequest? FeeNoteRequestAfter(
         GenerateCaseReportRequest report,
@@ -90,12 +117,11 @@ public sealed class CaseReportActs(
     }
 
     /// <summary>
-    /// The Principal's own invoice (the ULA Invoice) a report request goes on
-    /// to make after its fee note, under the same lease and version, from the
+    /// The Principal's own invoice (the ULA Invoice) a report request makes
+    /// with it after its fee note, under the same lease and version, from the
     /// generation <see cref="GenerateCaseReport.PrincipalInvoiceTargetOf"/>
     /// pairs it with; null when it pairs none. <paramref name="result"/>
-    /// is the latest generation result: the fee note's when one was made, so
-    /// the invoice reads the generation as the fee note left it.
+    /// holds the generation the report froze or replayed.
     /// </summary>
     public static GenerateCaseReportRequest? PrincipalInvoiceRequestAfter(
         GenerateCaseReportRequest report,
@@ -112,16 +138,16 @@ public sealed class CaseReportActs(
     }
 
     /// <summary>
-    /// The companion documents a report request goes on to make after its fee
+    /// The companion documents a report request makes with it after its fee
     /// note and the Principal's own invoice, under the same lease and version:
     /// each one Send report would require and is not yet confirmed, as
     /// <see cref="ReportDispatchPolicy.Plan"/> reads the Principal's rules for
     /// the Case now, the images before the Repair Spec. None unless
     /// <paramref name="report"/> asked for the report and
-    /// <paramref name="result"/>, the latest generation result, holds it
-    /// confirmed: a report still being filed leaves them to the next Generate
-    /// report, which replays the report's operation key. Images are not asked
-    /// of a generation that froze none.
+    /// <paramref name="result"/> holds the generation the report froze or
+    /// replayed (<see cref="GenerateCaseReport.CarriesItsReport"/>), whether
+    /// or not the report's filing is confirmed yet. Images are not asked of a
+    /// generation that froze none.
     /// </summary>
     public async Task<IReadOnlyList<GenerateCaseReportRequest>> RequiredCompanionRequestsAfterAsync(
         GenerateCaseReportRequest report,
@@ -134,7 +160,7 @@ public sealed class CaseReportActs(
         ArgumentNullException.ThrowIfNull(operationKeyFor);
         var generation = result.Generation;
         if (report.Kind != CaseReportArtifactKind.AssessmentReport
-            || !GenerateCaseReport.HasConfirmedReport(generation))
+            || !GenerateCaseReport.CarriesItsReport(generation))
         {
             return [];
         }
@@ -160,6 +186,198 @@ public sealed class CaseReportActs(
                 .Select(kind => CompanionAfter(report, kind, generation.Id, operationKeyFor(kind))!)
         ];
     }
+
+    /// <summary>
+    /// One press of Generate report. The report is prepared first: frozen,
+    /// looked up in custody and drawn as any request is. A report that is not
+    /// frozen or not drawn answers alone, and makes no companion. Once it is
+    /// drawn (or answered from a generation it froze or replayed), its filing
+    /// goes on as its own task while each companion due with it is prepared in
+    /// turn, the fee note, then the Principal's own invoice, then the required
+    /// companions with the images before the Repair Spec, each one's filing
+    /// going on as its own task once it is drawn. Which companions are due is
+    /// read from the generation the report froze or replayed. The press then
+    /// waits for every filing and answers one document per request in that
+    /// order, each with its own result or the exception it ended with: a
+    /// failure never cancels or hides another document. A missing key in
+    /// <paramref name="keys"/> makes none of that kind.
+    /// </summary>
+    /// <remarks>
+    /// The press opens the custody batch its filings share, in its own flow,
+    /// and leaves it only after every filing has ended. A fault reading the
+    /// dispatch facts is thrown once every filing already started has ended.
+    /// </remarks>
+    public async Task<IReadOnlyList<CaseReportPressDocument>> GenerateReportAsync(
+        GenerateCaseReportRequest report,
+        CaseReportCompanionKeys keys,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(keys);
+        if (report.Kind != CaseReportArtifactKind.AssessmentReport)
+        {
+            throw new ArgumentException("A press of Generate report starts with the report.", nameof(report));
+        }
+
+        // One custody batch around the report and its companions: the Case
+        // folder is proved once for them all (#1952) and their document
+        // numbers are taken in turn.
+        await using var batch = generator.BeginBatch();
+        var started = new List<StartedDocument>(5);
+        ExceptionDispatchInfo? stopped = null;
+        try
+        {
+            var generation = await StartAsync(report, started, cancellationToken).ConfigureAwait(false);
+            if (GenerateCaseReport.CarriesItsReport(generation))
+            {
+                var frozen = new CaseReportGenerationResult(CaseReportGenerationOutcome.Pending, generation, []);
+                if (KeyFor(generation, CaseReportArtifactKind.FeeNote, keys.FeeNote) is { } feeNoteKey
+                    && FeeNoteRequestAfter(report, frozen, feeNoteKey) is { } feeNote)
+                {
+                    await StartAsync(feeNote, started, cancellationToken).ConfigureAwait(false);
+                }
+                if (KeyFor(generation, CaseReportArtifactKind.PrincipalInvoice, keys.PrincipalInvoice) is { } invoiceKey
+                    && PrincipalInvoiceRequestAfter(report, frozen, invoiceKey) is { } invoice)
+                {
+                    await StartAsync(invoice, started, cancellationToken).ConfigureAwait(false);
+                }
+                if (!string.IsNullOrWhiteSpace(keys.ImagePack) || !string.IsNullOrWhiteSpace(keys.RepairSpec))
+                {
+                    var companions = await RequiredCompanionRequestsAfterAsync(
+                        report,
+                        frozen,
+                        kind => KeyFor(
+                            generation,
+                            kind,
+                            kind == CaseReportArtifactKind.ImagePack ? keys.ImagePack : keys.RepairSpec) ?? string.Empty,
+                        cancellationToken).ConfigureAwait(false);
+                    foreach (var companion in companions)
+                    {
+                        if (!string.IsNullOrWhiteSpace(companion.OperationKey))
+                        {
+                            await StartAsync(companion, started, cancellationToken).ConfigureAwait(false);
+                        }
+                    }
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            stopped = ExceptionDispatchInfo.Capture(exception);
+        }
+
+        var documents = new CaseReportPressDocument[started.Count];
+        for (var index = 0; index < started.Count; index++)
+        {
+            var document = started[index];
+            try
+            {
+                documents[index] = new(document.Request, await document.Run.ConfigureAwait(false), null);
+            }
+            catch (Exception exception)
+            {
+                documents[index] = new(document.Request, null, exception);
+            }
+        }
+        stopped?.Throw();
+        return documents;
+    }
+
+    /// <summary>
+    /// The key a companion of a press is made under, or null when the caller
+    /// passed none (that kind is not made). A companion the generation already
+    /// holds unconfirmed (an earlier press filed its report late, or not at
+    /// all) is made again under the key it was frozen with, which is its
+    /// recovery identity; a caller cannot know that key until the report is
+    /// confirmed.
+    /// </summary>
+    private static string? KeyFor(
+        CaseReportGenerationRecord generation, CaseReportArtifactKind kind, string? passed) =>
+        string.IsNullOrWhiteSpace(passed)
+            ? null
+            : generation.Artifacts.FirstOrDefault(artifact =>
+                artifact.Kind == kind && artifact.Status != CaseReportArtifactStatus.Confirmed)?.OperationKey
+                ?? passed;
+
+    /// <summary>
+    /// The generation a press left, as its documents' results read it: the
+    /// first generation answered, with each document's own artifact as that
+    /// document's result holds it. The documents file together, so each
+    /// result reads the generation as it stood when that one ended.
+    /// </summary>
+    public static CaseReportGenerationRecord? GenerationAfter(IReadOnlyList<CaseReportPressDocument> documents)
+    {
+        ArgumentNullException.ThrowIfNull(documents);
+        CaseReportGenerationRecord? merged = null;
+        foreach (var document in documents)
+        {
+            if (document.Result?.Generation is not { } generation)
+            {
+                continue;
+            }
+            if (merged is null)
+            {
+                merged = generation;
+                continue;
+            }
+            var own = generation.Id == merged.Id
+                ? generation.Artifacts.FirstOrDefault(artifact => artifact.Kind == document.Request.Kind)
+                : null;
+            if (own is null)
+            {
+                continue;
+            }
+            merged = merged with
+            {
+                Artifacts =
+                [
+                    .. merged.Artifacts
+                        .Where(artifact => artifact.Kind != own.Kind)
+                        .Append(own)
+                        .OrderBy(artifact => artifact.Kind)
+                ],
+            };
+        }
+        return merged;
+    }
+
+    /// <summary>
+    /// Starts one document of a press and waits until it is drawn, or has
+    /// answered without drawing. Answers the generation it froze or replayed,
+    /// or null when it ended without one; its filing goes on in
+    /// <paramref name="started"/>.
+    /// </summary>
+    private async Task<CaseReportGenerationRecord?> StartAsync(
+        GenerateCaseReportRequest request,
+        List<StartedDocument> started,
+        CancellationToken cancellationToken)
+    {
+        var drawn = new TaskCompletionSource<CaseReportGenerationRecord>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<CaseReportGenerationResult> run;
+        try
+        {
+            run = generator.ExecuteAsync(request, generation => drawn.TrySetResult(generation), cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            run = Task.FromException<CaseReportGenerationResult>(exception);
+        }
+        started.Add(new(request, run));
+        await Task.WhenAny(drawn.Task, run).ConfigureAwait(false);
+        if (drawn.Task.IsCompletedSuccessfully)
+        {
+            return await drawn.Task.ConfigureAwait(false);
+        }
+        return run.IsCompletedSuccessfully
+            ? (await run.ConfigureAwait(false)).Generation
+            : null;
+    }
+
+    /// <summary>One document a press started, with the task that ends when its filing does.</summary>
+    private sealed record StartedDocument(
+        GenerateCaseReportRequest Request,
+        Task<CaseReportGenerationResult> Run);
 
     /// <summary>
     /// Of the companions a plan finds missing, the ones a report request makes,

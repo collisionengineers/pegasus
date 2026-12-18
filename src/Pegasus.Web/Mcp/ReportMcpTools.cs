@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using ModelContextProtocol;
@@ -107,9 +108,9 @@ internal sealed record ReportActionToolResult(
 
 /// <summary>
 /// Automation Actor report tools: the Case's report
-/// generations, and the acts staff take on them — Generate report (which goes
-/// on to make the separate fee note, then the Principal's own invoice for a
-/// Principal whose setting asks for it, then the companions the
+/// generations, and the acts staff take on them — Generate report (which makes
+/// with the report the separate fee note, the Principal's own invoice for a
+/// Principal whose setting asks for it, and the companions the
 /// Principal's rules require), the Repair Spec and images companion
 /// documents, recording report approval, and linking or unlinking retained
 /// report-Sent evidence — through the same Core commands, lease and version
@@ -245,7 +246,7 @@ internal sealed class ReportMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Takes one report act a member of staff takes on the Case page: generate_report (freezes the Case's accepted facts and renders the immutable report, filed to the Case; once it is confirmed the separate fee note is made from the same generation, then the Principal's own invoice (the ULA Invoice), made after the report for a Principal whose setting asks for it, on a Repairable or Contract repair outcome, then the images document and the Repair Spec when the Principal's rules require them at send; a Garage authorisation and invoice Audit's initial report, made once the garage is authorised and before the repairer's invoice, makes no ULA Invoice), generate_repair_spec or generate_image_pack (a companion document of a confirmed generation, generationId defaulting to the work's current one), record_approval (records approval of one stored generated artifact, artifactId from pegasus_report_list; while the Case is With Engineer, or on the primary report of a Case that has its Audit; this is not a send), mark_report_sent (Mark the selected report sent by e-mail or WhatsApp. For e-mail, choose the sending mailbox. A matching detected e-mail links to the report. If several match, choose one by time sent. If none match, record the mark. Use the unlink action to remove a mark with a reason.), link_sent_evidence (links retained report-Sent evidence, evidenceId from pegasus_report_list; the current work's report moves the Case to Post report) or unlink_sent_evidence (reason; the currently linked evidence unless evidenceId names it, or declarationId names the active mark). Nothing here sends a report; pegasus_report_send does. A generation that is not ready answers outcome NotReady with the reasons and records nothing. Needs the expected case version. A generation keeps the lease; approval and the evidence acts end it.")]
+    [Description("Takes one report act a member of staff takes on the Case page: generate_report (freezes the Case's accepted facts and renders the immutable report, filed to the Case; with it the separate fee note is made from the same generation, then the Principal's own invoice (the ULA Invoice), made after the report for a Principal whose setting asks for it, on a Repairable or Contract repair outcome, then the images document and the Repair Spec when the Principal's rules require them at send; a Garage authorisation and invoice Audit's initial report, made once the garage is authorised and before the repairer's invoice, makes no ULA Invoice), generate_repair_spec or generate_image_pack (a companion document of a confirmed generation, generationId defaulting to the work's current one), record_approval (records approval of one stored generated artifact, artifactId from pegasus_report_list; while the Case is With Engineer, or on the primary report of a Case that has its Audit; this is not a send), mark_report_sent (Mark the selected report sent by e-mail or WhatsApp. For e-mail, choose the sending mailbox. A matching detected e-mail links to the report. If several match, choose one by time sent. If none match, record the mark. Use the unlink action to remove a mark with a reason.), link_sent_evidence (links retained report-Sent evidence, evidenceId from pegasus_report_list; the current work's report moves the Case to Post report) or unlink_sent_evidence (reason; the currently linked evidence unless evidenceId names it, or declarationId names the active mark). Nothing here sends a report; pegasus_report_send does. A generation that is not ready answers outcome NotReady with the reasons and records nothing. Needs the expected case version. A generation keeps the lease; approval and the evidence acts end it.")]
     public async Task<ReportActionToolResult> ActAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
@@ -326,11 +327,12 @@ internal sealed class ReportMcpTools(
 
     /// <summary>
     /// One Generate, as the Case page's: the Case must be open in a state its
-    /// assessment can be read in. The report goes on to
-    /// make its separate fee note from the generation it confirmed, under the
-    /// same lease, and then the Principal's own invoice; a report not
-    /// yet confirmed leaves both to the next generate_report, which replays
-    /// the report's operation key.
+    /// assessment can be read in. generate_report is one press of Generate
+    /// report (<see cref="CaseReportActs.GenerateReportAsync"/>): the report,
+    /// its separate fee note, the Principal's own invoice and each companion
+    /// the Principal's rules require, made together from the one frozen
+    /// generation under the same lease. The call fails on the first document,
+    /// in that order, that was not found or ended in a fault.
     /// </summary>
     private async Task<ActOutcome> GenerateAsync(
         AutomationActorContext context,
@@ -362,67 +364,54 @@ internal sealed class ReportMcpTools(
             key,
             async token =>
             {
-                // One custody batch around the report and its companions: the
-                // Case folder is proved once for them all (#1952).
-                await using var batch = generateReport.BeginBatch();
                 var request = CaseReportActs.RequestFor(
                     actor, caseId, expectedVersion, token, key, kind, targetGenerationId, selector);
-                var result = await GenerateOneAsync(request, cancellationToken);
+                if (kind != CaseReportArtifactKind.AssessmentReport)
+                {
+                    // One custody batch around the document's filing, as for a press.
+                    await using var batch = generateReport.BeginBatch();
+                    var single = Answered(new(request, await GenerateOneAsync(request, cancellationToken), null));
+                    return new ActOutcome(
+                        single.Outcome.ToString(), single.Generation, single.Reasons, null, null);
+                }
+
+                var documents = await reportActs.GenerateReportAsync(
+                    request,
+                    new CaseReportCompanionKeys(
+                        OneCommandEditAuthority.DeriveOperationKey(key, ":fee-note"),
+                        OneCommandEditAuthority.DeriveOperationKey(key, ":principal-invoice"),
+                        OneCommandEditAuthority.DeriveOperationKey(key, ":image-pack"),
+                        OneCommandEditAuthority.DeriveOperationKey(key, ":repair-spec")),
+                    cancellationToken);
+                // Every document's outcome is read in the order they were made,
+                // so the first not found or faulted fails the call.
+                var report = Answered(documents[0]);
                 string? feeNote = null;
-                if (CaseReportActs.FeeNoteRequestAfter(
-                    request, result, OneCommandEditAuthority.DeriveOperationKey(key, ":fee-note")) is { } feeNoteRequest)
-                {
-                    // The report stands whatever the fee note's outcome (a
-                    // fee note's failure still fails this call, as it did).
-                    var feeNoteResult = await GenerateOneAsync(feeNoteRequest, cancellationToken);
-                    feeNote = feeNoteResult.Outcome.ToString();
-                    if (feeNoteResult.Generation is { } withFeeNote)
-                    {
-                        result = result with { Generation = withFeeNote };
-                    }
-                }
-                // The Principal's own invoice follows the fee note from the
-                // generation as the fee note left it.
                 string? principalInvoice = null;
-                if (CaseReportActs.PrincipalInvoiceRequestAfter(
-                    request, result, OneCommandEditAuthority.DeriveOperationKey(key, ":principal-invoice")) is { } invoiceRequest)
-                {
-                    var invoiceResult = await GenerateOneAsync(invoiceRequest, cancellationToken);
-                    principalInvoice = invoiceResult.Outcome.ToString();
-                    if (invoiceResult.Generation is { } withInvoice)
-                    {
-                        result = result with { Generation = withInvoice };
-                    }
-                }
-                // Then each companion the Principal's rules require at send,
-                // from the generation as the invoice left it.
                 string? imagePack = null;
                 string? repairSpec = null;
-                var companions = await reportActs.RequiredCompanionRequestsAfterAsync(
-                    request,
-                    result,
-                    companion => OneCommandEditAuthority.DeriveOperationKey(
-                        key, companion == CaseReportArtifactKind.ImagePack ? ":image-pack" : ":repair-spec"),
-                    cancellationToken);
-                foreach (var companionRequest in companions)
+                foreach (var document in documents.Skip(1))
                 {
-                    var companionResult = await GenerateOneAsync(companionRequest, cancellationToken);
-                    if (companionRequest.Kind == CaseReportArtifactKind.ImagePack)
+                    var outcome = Answered(document).Outcome.ToString();
+                    switch (document.Request.Kind)
                     {
-                        imagePack = companionResult.Outcome.ToString();
-                    }
-                    else
-                    {
-                        repairSpec = companionResult.Outcome.ToString();
-                    }
-                    if (companionResult.Generation is { } withCompanion)
-                    {
-                        result = result with { Generation = withCompanion };
+                        case CaseReportArtifactKind.FeeNote:
+                            feeNote = outcome;
+                            break;
+                        case CaseReportArtifactKind.PrincipalInvoice:
+                            principalInvoice = outcome;
+                            break;
+                        case CaseReportArtifactKind.ImagePack:
+                            imagePack = outcome;
+                            break;
+                        default:
+                            repairSpec = outcome;
+                            break;
                     }
                 }
                 return new ActOutcome(
-                    result.Outcome.ToString(), result.Generation, result.Reasons, feeNote, principalInvoice,
-                    imagePack, repairSpec);
+                    report.Outcome.ToString(), CaseReportActs.GenerationAfter(documents), report.Reasons,
+                    feeNote, principalInvoice, imagePack, repairSpec);
             },
             cancellationToken);
     }
@@ -431,16 +420,34 @@ internal sealed class ReportMcpTools(
         GenerateCaseReportRequest request,
         CancellationToken cancellationToken)
     {
-        CaseReportGenerationResult result;
         try
         {
-            result = await generateReport.ExecuteAsync(request, cancellationToken);
+            return await generateReport.ExecuteAsync(request, cancellationToken);
         }
         catch (ReportRenderRejectedException refusal)
         {
             // A render refusal says what stopped it, as the Case page shows it.
             throw new McpException(refusal.Message);
         }
+    }
+
+    /// <summary>
+    /// One document's answer, or the fault that fails the call: a render
+    /// refusal says what stopped it, as the Case page shows it; a document
+    /// not found says so; any other fault goes on as it is.
+    /// </summary>
+    private static CaseReportGenerationResult Answered(CaseReportPressDocument document)
+    {
+        switch (document.Failure)
+        {
+            case ReportRenderRejectedException refusal:
+                throw new McpException(refusal.Message);
+            case { } failure:
+                ExceptionDispatchInfo.Throw(failure);
+                break;
+        }
+        var result = document.Result
+            ?? throw new InvalidOperationException("A generated document answers its result.");
         return result.Outcome == CaseReportGenerationOutcome.NotFound
             ? throw new McpException("The case or report generation was not found.")
             : result;

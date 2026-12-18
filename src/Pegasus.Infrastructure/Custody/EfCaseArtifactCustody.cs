@@ -294,13 +294,21 @@ internal sealed partial class EfCaseArtifactCustody(
             ? null
             : await VerifyExistingCaseVersionAsync(caseId, request, staged.Content, cancellationToken);
         RecordedCaseVersion recorded;
+        // Within a batch the filings one flow makes together take turns at
+        // the record step, which reads the Case's next document ordinal and
+        // inserts under it; outside a batch a lost ordinal race is retried.
+        var batch = filingBatch.Value;
         using (var recordTiming = DocumentReadTelemetry.StartReportPhase("report.custody.record"))
         {
             try
             {
                 recorded = await EfDocumentCustodyStore.AwaitImageClaimAsync(
                     ct => StoreConcurrencyRetry.ExecuteAsync(
-                        token => RecordPendingCaseVersionAsync(caseId, request, pendingContentStorageKey, proof, token),
+                        token => batch is null
+                            ? RecordPendingCaseVersionAsync(caseId, request, pendingContentStorageKey, proof, token)
+                            : batch.RecordAsync(
+                                () => RecordPendingCaseVersionAsync(caseId, request, pendingContentStorageKey, proof, token),
+                                token),
                         ct, StoreConcurrencyRetry.IsDeadlockOrKeyCollision),
                     cancellationToken);
             }
@@ -1183,8 +1191,28 @@ internal sealed partial class EfCaseArtifactCustody(
         private const int MaximumConcurrentPublishes = 4;
 
         private readonly SemaphoreSlim slots = new(MaximumConcurrentPublishes);
+        private readonly SemaphoreSlim records = new(1, 1);
         private readonly List<Task> publishes = [];
         private int ended;
+
+        /// <summary>
+        /// Runs one filing's record step while no other filing of the batch
+        /// is at it. The step reads the Case's next document ordinal and
+        /// inserts under it, so documents filed together take distinct
+        /// ordinals in turn instead of colliding on the unique index.
+        /// </summary>
+        public async Task<T> RecordAsync<T>(Func<Task<T>> record, CancellationToken cancellationToken)
+        {
+            await records.WaitAsync(cancellationToken);
+            try
+            {
+                return await record();
+            }
+            finally
+            {
+                records.Release();
+            }
+        }
 
         public async ValueTask<bool> TryStartAsync(Func<Task> publish)
         {
@@ -1231,6 +1259,7 @@ internal sealed partial class EfCaseArtifactCustody(
             if (pending.Length == 0)
             {
                 slots.Dispose();
+                records.Dispose();
                 return ValueTask.CompletedTask;
             }
             return new(EndAsync(pending));
@@ -1245,6 +1274,7 @@ internal sealed partial class EfCaseArtifactCustody(
             finally
             {
                 slots.Dispose();
+                records.Dispose();
             }
         }
     }
