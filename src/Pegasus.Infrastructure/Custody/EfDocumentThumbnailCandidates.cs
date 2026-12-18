@@ -42,23 +42,32 @@ internal sealed class EfDocumentThumbnailCandidates(
     private readonly HashSet<Guid> retrying = [];
 
     /// <summary>
-    /// One statement, driven from the versions filed within the plain
-    /// thumbnail's idle lifetime: a version is returned when it has no live
-    /// plain thumbnail or, filed within the prepared thumbnail's idle
-    /// lifetime, has an image occurrence with a saved rotation or crop. An
-    /// occurrence counts from the time it was recorded on the Case (filing an
-    /// image copies the preparation of Image Intake onto the Case, so the
-    /// filing is when its variant is first wanted), and is left out in SQL when
-    /// a prepared thumbnail (other than the original content, which filing and
-    /// any read publish to the same table) was written since that time; an
-    /// edit after the filing is left to the page's own redraw. Versions with no plain
-    /// thumbnail come first, newest first, so the plain thumbnails fill the
-    /// run before any saved variant does. The cached variants of the rows that
-    /// come back are compared in memory, because the token is formatted by
-    /// Core and not by SQL; rows that give nothing there (and the deferred
-    /// ones) are replaced by the next rows in order, so the run is filled while
-    /// candidates remain.
+    /// A version is returned when it has no live plain thumbnail or, filed
+    /// within the prepared thumbnail's idle lifetime, has an image occurrence
+    /// with a saved rotation or crop. An occurrence counts from the time it
+    /// was recorded on the Case (filing an image copies the preparation of
+    /// Image Intake onto the Case, so the filing is when its variant is first
+    /// wanted), and is left out in SQL when a prepared thumbnail (other than
+    /// the original content, which filing and any read publish to the same
+    /// table) was written since that time; an edit after the filing is left to
+    /// the page's own redraw. Versions with no plain thumbnail come first,
+    /// newest first, so the plain thumbnails fill the run before any saved
+    /// variant does.
     /// </summary>
+    /// <remarks>
+    /// The first statement reads only the identity and filing time of the
+    /// versions waiting: those filed within the plain thumbnail's idle
+    /// lifetime that have no live plain thumbnail, and those filed within the
+    /// prepared thumbnail's idle lifetime that have an occurrence waiting,
+    /// in their order and with no row limit, so each version's plain thumbnail
+    /// is looked for once and a tick with nothing to make ends there. The run
+    /// then takes them a page at a time, and reads the Case, the
+    /// content, the saved rotations and the cached variants of that page's
+    /// versions alone, by their identities. The cached variants are compared
+    /// in memory, because the token is formatted by Core and not by SQL; rows
+    /// that give nothing there (and the deferred ones) are replaced by the
+    /// next rows in order, so the run is filled while candidates remain.
+    /// </remarks>
     public async Task<IReadOnlyList<DocumentThumbnailCandidate>> ListAsync(
         int maximumItems,
         CancellationToken cancellationToken)
@@ -90,19 +99,9 @@ internal sealed class EfDocumentThumbnailCandidates(
                     // A report's print picture of the version is no thumbnail.
                     && !entry.Variant.StartsWith(printPrefix)
                     && entry.ExpiresAtUtc > occurrence.RecordedAtUtc.AddHours(preparedIdleHours))
-            select new
-            {
-                occurrence.VersionId,
-                occurrence.RotationDegrees,
-                occurrence.CropLeft,
-                occurrence.CropTop,
-                occurrence.CropWidth,
-                occurrence.CropHeight
-            };
-        var query =
+            select occurrence;
+        var images =
             from version in db.Set<DocumentVersionEntity>().AsNoTracking()
-            join document in db.Set<CaseDocumentEntity>().AsNoTracking()
-                on version.DocumentId equals document.Id
             where version.CustodyStatus == DocumentCustodyStatus.Confirmed
                 && version.IsCurrent
                 && !version.IsLogicallyRemoved
@@ -111,54 +110,73 @@ internal sealed class EfDocumentThumbnailCandidates(
                 && version.ContentLength <= maximumLength
                 && EF.Functions.Like(version.MediaType, "image/%")
                 && !EF.Functions.Like(version.MediaType, "image/svg%")
-            let hasPlain = db.Set<DocumentContentCacheEntryEntity>().Any(entry =>
+            select version;
+        var withoutPlain =
+            from version in images
+            where !db.Set<DocumentContentCacheEntryEntity>().Any(entry =>
                 entry.DocumentVersionId == version.Id
                 && entry.Variant == plainVariant
                 && entry.ExpiresAtUtc > now)
-            where !hasPlain
-                || (version.CreatedAtUtc > savedAfter
-                    && wanting.Any(saved => saved.VersionId == version.Id))
-            orderby hasPlain ? 1 : 0, version.CreatedAtUtc descending, version.Id
-            select new
+            select new ThumbnailKey
             {
-                document.CaseId,
-                version.DocumentId,
                 VersionId = version.Id,
-                version.Sha256,
-                version.ContentLength,
-                version.MediaType,
-                HasPlain = hasPlain,
-                Saved = wanting
-                    .Where(saved => saved.VersionId == version.Id && version.CreatedAtUtc > savedAfter)
-                    .ToList(),
-                Cached = db.Set<DocumentContentCacheEntryEntity>()
-                    .Where(entry => entry.DocumentVersionId == version.Id
-                        && entry.Variant != plainVariant
-                        && entry.Variant != originalVariant
-                        && entry.ExpiresAtUtc > now)
-                    .Select(entry => entry.Variant)
-                    .ToList()
+                CreatedAtUtc = version.CreatedAtUtc,
+                HasPlain = 0,
+                Recent = version.CreatedAtUtc > savedAfter ? 1 : 0
             };
+        // Started from the versions filed within the prepared thumbnail's idle
+        // lifetime, whose occurrences are reached by their version.
+        var savedWanting =
+            from version in images
+            where version.CreatedAtUtc > savedAfter
+                && wanting.Any(occurrence => occurrence.VersionId == version.Id)
+            select new ThumbnailKey
+            {
+                VersionId = version.Id,
+                CreatedAtUtc = version.CreatedAtUtc,
+                HasPlain = 1,
+                Recent = 1
+            };
+        var keys = await withoutPlain
+            .Concat(savedWanting)
+            .OrderBy(key => key.HasPlain)
+            .ThenByDescending(key => key.CreatedAtUtc)
+            .ThenBy(key => key.VersionId)
+            .ToListAsync(cancellationToken);
+
+        // A version with no plain thumbnail and a saved variant waiting is read
+        // by both parts; it keeps its first place, with no plain thumbnail.
+        var once = new HashSet<Guid>();
+        List<ThumbnailKey> ordered = [];
+        foreach (var key in keys)
+        {
+            if (once.Add(key.VersionId))
+            {
+                ordered.Add(key);
+            }
+        }
 
         // Deferred versions are skipped here rather than sent to SQL: each
-        // page asks for enough rows to fill the run past every one of them.
+        // page takes enough rows to fill the run past every one of them.
         List<DocumentThumbnailCandidate> listed = [];
         var seen = new HashSet<(Guid VersionId, string Variant)>();
         var offset = 0;
         while (listed.Count < maximumItems)
         {
             var take = maximumItems - listed.Count + skipped.Count;
-            var page = await query.Skip(offset).Take(take).ToArrayAsync(cancellationToken);
+            var page = ordered.Skip(offset).Take(take).ToArray();
             offset += page.Length;
+            var rows = await ReadPageAsync(
+                db, wanting, page, skipped, plainVariant, originalVariant, now, cancellationToken);
             // A page holds every version without a plain thumbnail before any
             // other, so its plain candidates come ahead of its saved variants.
-            foreach (var row in page)
+            foreach (var row in rows)
             {
                 if (listed.Count >= maximumItems)
                 {
                     return listed;
                 }
-                if (!row.HasPlain && !skipped.Contains(row.VersionId))
+                if (!row.HasPlain)
                 {
                     listed.Add(new DocumentThumbnailCandidate(
                         row.CaseId,
@@ -169,12 +187,8 @@ internal sealed class EfDocumentThumbnailCandidates(
                         row.MediaType));
                 }
             }
-            foreach (var row in page)
+            foreach (var row in rows)
             {
-                if (skipped.Contains(row.VersionId))
-                {
-                    continue;
-                }
                 foreach (var saved in row.Saved)
                 {
                     if (listed.Count >= maximumItems)
@@ -212,6 +226,107 @@ internal sealed class EfDocumentThumbnailCandidates(
             }
         }
         return listed;
+    }
+
+    /// <summary>
+    /// The rows of one page, in its order, for the versions in it that are not
+    /// deferred: the Case and the content of each, by its identity; the saved
+    /// rotations and crops still waiting, only for those filed within the
+    /// prepared thumbnail's idle lifetime; and the live cached variants, only
+    /// for those with a saved rotation or crop. A version no longer held is
+    /// left out, as a row that gives nothing.
+    /// </summary>
+    private static async Task<List<ThumbnailRow>> ReadPageAsync(
+        PegasusDbContext db,
+        IQueryable<DocumentOccurrenceEntity> wanting,
+        ThumbnailKey[] page,
+        HashSet<Guid> skipped,
+        string plainVariant,
+        string originalVariant,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var ids = page
+            .Where(key => !skipped.Contains(key.VersionId))
+            .Select(key => key.VersionId)
+            .ToArray();
+        if (ids.Length == 0)
+        {
+            return [];
+        }
+        var versions = await (
+                from version in db.Set<DocumentVersionEntity>().AsNoTracking()
+                join document in db.Set<CaseDocumentEntity>().AsNoTracking()
+                    on version.DocumentId equals document.Id
+                where EF.Parameter(ids).Contains(version.Id)
+                select new
+                {
+                    document.CaseId,
+                    version.DocumentId,
+                    VersionId = version.Id,
+                    version.Sha256,
+                    version.ContentLength,
+                    version.MediaType
+                })
+            .ToDictionaryAsync(row => row.VersionId, cancellationToken);
+
+        var recent = page
+            .Where(key => key.Recent == 1 && versions.ContainsKey(key.VersionId))
+            .Select(key => key.VersionId)
+            .ToArray();
+        List<SavedPreparation> saved = [];
+        if (recent.Length > 0)
+        {
+            saved = await wanting
+                .Where(occurrence => EF.Parameter(recent).Contains(occurrence.VersionId))
+                .OrderBy(occurrence => occurrence.Id)
+                .Select(occurrence => new SavedPreparation(
+                    occurrence.VersionId,
+                    occurrence.RotationDegrees,
+                    occurrence.CropLeft,
+                    occurrence.CropTop,
+                    occurrence.CropWidth,
+                    occurrence.CropHeight))
+                .ToListAsync(cancellationToken);
+        }
+
+        var withSaved = saved
+            .Select(item => (Guid?)item.VersionId)
+            .Distinct()
+            .ToArray();
+        List<CachedVariant> cachedRows = [];
+        if (withSaved.Length > 0)
+        {
+            cachedRows = await db.Set<DocumentContentCacheEntryEntity>().AsNoTracking()
+                .Where(entry => entry.DocumentVersionId != null
+                    && EF.Parameter(withSaved).Contains(entry.DocumentVersionId)
+                    && entry.Variant != plainVariant
+                    && entry.Variant != originalVariant
+                    && entry.ExpiresAtUtc > now)
+                .Select(entry => new CachedVariant(entry.DocumentVersionId, entry.Variant))
+                .ToListAsync(cancellationToken);
+        }
+
+        var savedByVersion = saved.ToLookup(item => item.VersionId);
+        var cached = cachedRows.ToLookup(entry => entry.VersionId, entry => entry.Variant);
+        List<ThumbnailRow> rows = [];
+        foreach (var key in page)
+        {
+            if (versions.TryGetValue(key.VersionId, out var held))
+            {
+                rows.Add(new ThumbnailRow(
+                    held.CaseId,
+                    held.DocumentId,
+                    held.VersionId,
+                    held.Sha256,
+                    held.ContentLength,
+                    held.MediaType,
+                    key.HasPlain == 1,
+                    savedByVersion[key.VersionId],
+                    cached[key.VersionId]));
+            }
+        }
+        return rows;
     }
 
     /// <summary>
@@ -345,6 +460,44 @@ internal sealed class EfDocumentThumbnailCandidates(
         Guid caseId, Guid occurrenceId, Guid documentId, Guid versionId,
         string fileName, string mediaType, string sha256, long contentLength, bool isRetry) =>
         new(caseId, occurrenceId, documentId, versionId, fileName, mediaType, sha256, contentLength, isRetry);
+
+    /// <summary>A version waiting for a thumbnail, as the first statement reads it.</summary>
+    private sealed class ThumbnailKey
+    {
+        public Guid VersionId { get; init; }
+
+        public DateTimeOffset CreatedAtUtc { get; init; }
+
+        /// <summary>0 for a version with no live plain thumbnail, 1 for one read for a saved variant alone.</summary>
+        public int HasPlain { get; init; }
+
+        /// <summary>1 for a version filed within the prepared thumbnail's idle lifetime, 0 otherwise.</summary>
+        public int Recent { get; init; }
+    }
+
+    /// <summary>A saved rotation and crop of one image occurrence, still waiting for its thumbnail.</summary>
+    private sealed record SavedPreparation(
+        Guid VersionId,
+        short RotationDegrees,
+        decimal? CropLeft,
+        decimal? CropTop,
+        decimal? CropWidth,
+        decimal? CropHeight);
+
+    /// <summary>A live cached variant of a version, other than its plain thumbnail and its content.</summary>
+    private sealed record CachedVariant(Guid? VersionId, string Variant);
+
+    /// <summary>One version of a page, with what the run needs to list it.</summary>
+    private sealed record ThumbnailRow(
+        Guid CaseId,
+        Guid DocumentId,
+        Guid VersionId,
+        string Sha256,
+        long ContentLength,
+        string MediaType,
+        bool HasPlain,
+        IEnumerable<SavedPreparation> Saved,
+        IEnumerable<string> Cached);
 }
 
 /// <summary>

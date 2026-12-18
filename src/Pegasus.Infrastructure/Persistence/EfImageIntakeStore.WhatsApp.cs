@@ -26,84 +26,118 @@ public sealed partial class EfImageIntakeStore
                 && !db.ImageIntakes.Any(image => image.SubmissionGroupId == row.OriginId))
             .Select(row => new { GroupId = row.OriginId, ImageId = (Guid?)null, row.Version });
 
-        // Start at open records. Only a link on the first surviving member
-        // can be common to the whole set. Check that member's choices against
-        // this claim's other members, without grouping the history of every chat.
-        var members = from member in db.Set<WhatsAppBurstClaimMemberEntity>()
-                      join message in db.Set<RetainedWhatsAppMessageEntity>() on member.MessageId equals message.Id
-                      where message.RevokedAtUtc == null
-                      select member;
-        var links = WhatsAppDestinationLinks.Query(db);
+        // Start at open records whose Submitted claim is due. They are few, so
+        // the cost follows them and not the history of every chat. SQL Server
+        // orders the rows, uniqueidentifier included; every step below keeps that order.
         var retryBefore = now - ReconcileLinkedWhatsAppBursts.RetryDelay;
-        return await (
+        var due = await (
             from open in images.Concat(items)
             join submission in db.IntakeSubmissionGroups on open.GroupId equals submission.Id
             join claim in db.Set<WhatsAppBurstClaimEntity>()
                 on EF.Functions.Collate(submission.SubmissionToken, PegasusDbContext.BinaryCollation) equals claim.SubmissionToken
-            join destination in links on members.Where(member => member.FirstMessageId == claim.FirstMessageId)
-                .OrderBy(member => member.Ordinal).Select(member => (Guid?)member.MessageId).FirstOrDefault()
-                equals (Guid?)destination.MessageId
             where claim.State == WhatsAppBurstClaimStates.Submitted && submission.SourceChannel == "whatsapp"
                 && (claim.LastAttemptedAtUtc == null || claim.LastAttemptedAtUtc <= retryBefore)
                 && submission.DiscardedAtUtc == null
-                && !members.Any(member => member.FirstMessageId == claim.FirstMessageId
-                    && !links.Any(link => link.MessageId == member.MessageId && link.CaseId == destination.CaseId))
-                // A set staff chose by hand goes by any eligible link. An automatic set
-                // goes to a Case staff or Automation linked every picture to; a link the
-                // system made alone files nothing, except for a set the sender typed a
-                // registration for when the Case carries it.
-                && (claim.StaffChosen
-                    || (claim.TypedRegistration != null
-                        && db.CaseMatchIndex.Any(index => index.CaseId == destination.CaseId
-                            && index.NormalizedVrm == claim.TypedRegistration))
-                    || !members.Any(member => member.FirstMessageId == claim.FirstMessageId
-                        && !links.Any(link => link.MessageId == member.MessageId && link.CaseId == destination.CaseId
-                            && link.LinkedByActor != WhatsAppCaseAssociationPolicy.SystemActorId)))
-                // A size cut is transport, not grouping: a part of a cut run is filed
-                // only when the link stands on every surviving picture of the whole run.
-                && (claim.RunKey == null
-                    || !members.Any(runMember =>
-                        db.Set<WhatsAppBurstClaimEntity>().Any(sibling => sibling.RunKey == claim.RunKey
-                            && sibling.FirstMessageId == runMember.FirstMessageId)
-                        && !links.Any(link => link.MessageId == runMember.MessageId && link.CaseId == destination.CaseId)))
-                && (claim.RunKey == null || claim.StaffChosen
-                    || (claim.TypedRegistration != null
-                        && db.CaseMatchIndex.Any(index => index.CaseId == destination.CaseId
-                            && index.NormalizedVrm == claim.TypedRegistration))
-                    || !members.Any(runMember =>
-                        db.Set<WhatsAppBurstClaimEntity>().Any(sibling => sibling.RunKey == claim.RunKey
-                            && sibling.FirstMessageId == runMember.FirstMessageId)
-                        && !links.Any(link => link.MessageId == runMember.MessageId && link.CaseId == destination.CaseId
-                            && link.LinkedByActor != WhatsAppCaseAssociationPolicy.SystemActorId)))
-                // Another Case competes only if it too stands on every picture judged
-                // together: the claim's own, or for a cut run every part's.
-                && !links.Any(other => other.MessageId == destination.MessageId && other.CaseId != destination.CaseId
-                    && ((claim.RunKey == null
-                            && !members.Any(member => member.FirstMessageId == claim.FirstMessageId
-                                && !links.Any(link => link.MessageId == member.MessageId && link.CaseId == other.CaseId)))
-                        || (claim.RunKey != null
-                            && !members.Any(runMember =>
-                                db.Set<WhatsAppBurstClaimEntity>().Any(sibling => sibling.RunKey == claim.RunKey
-                                    && sibling.FirstMessageId == runMember.FirstMessageId)
-                                && !links.Any(link => link.MessageId == runMember.MessageId && link.CaseId == other.CaseId)))))
-                // Do not let an archive or an edit make an ambiguous choice unique.
-                && !db.CaseWorkflows.Any(row => row.CaseId == destination.CaseId
-                    && (row.ArchivedAtUtc != null || row.EditLeaseExpiresAtUtc > now))
-                && !(from member in db.IntakeSubmissionGroupMembers
-                     join work in db.IntakeWorkItems on member.StagedReceiptId equals work.StagedReceiptId
-                     where member.GroupId == submission.Id
-                     // Registration stamps the origin too. A sibling
-                     // outside that record keeps its own decision.
-                     let decided = db.IntakeManualAssociations.Any(link => link.IntakeReceiptId == work.ProcessedReceiptId)
-                         || db.CaseIntakeLinks.Any(link => link.IntakeReceiptId == work.ProcessedReceiptId)
-                     let belongs = open.ImageId == null || db.IntakeMutationHistory.Any(history =>
-                         history.IntakeReceiptId == work.ProcessedReceiptId && history.EventType == "image_intake_registered")
-                     where work.State != "completed" || work.ProcessedReceiptId == null || (decided && belongs)
-                     select member).Any()
             orderby claim.LastAttemptedAtUtc, claim.FirstTimestampUtc, claim.FirstMessageId
-            select new LinkedWhatsAppBurst(claim.FirstMessageId, submission.Id, destination.CaseId,
-                open.ImageId, open.Version))
-            .Take(maximumItems).ToArrayAsync(cancellationToken);
+            select new
+            {
+                claim.FirstMessageId, GroupId = submission.Id, open.ImageId, open.Version,
+                claim.StaffChosen, claim.TypedRegistration
+            })
+            .AsNoTracking().ToArrayAsync(cancellationToken);
+        if (due.Length == 0)
+        {
+            return [];
+        }
+
+        // A size cut is transport, not grouping: the parts of a cut run are judged
+        // on every surviving picture of the whole run, any other claim on its own.
+        var claimIds = due.Select(row => row.FirstMessageId).Distinct().ToArray();
+        var judgedRows = await (
+            from claim in db.Set<WhatsAppBurstClaimEntity>()
+            where EF.Parameter(claimIds).Contains(claim.FirstMessageId)
+            from part in db.Set<WhatsAppBurstClaimEntity>()
+            where part.FirstMessageId == claim.FirstMessageId || (claim.RunKey != null && part.RunKey == claim.RunKey)
+            join member in db.Set<WhatsAppBurstClaimMemberEntity>() on part.FirstMessageId equals member.FirstMessageId
+            join message in db.Set<RetainedWhatsAppMessageEntity>() on member.MessageId equals message.Id
+            where message.RevokedAtUtc == null
+            select new { ClaimId = claim.FirstMessageId, PartId = part.FirstMessageId, member.MessageId })
+            .AsNoTracking().ToArrayAsync(cancellationToken);
+        if (judgedRows.Length == 0)
+        {
+            return [];
+        }
+
+        var judged = judgedRows.ToLookup(row => row.ClaimId);
+        var facts = await WhatsAppDestinationLinks.ReadAsync(
+            db, judgedRows.Select(row => row.MessageId).Distinct().ToArray(), cancellationToken);
+
+        // The filing owners decide, as the write rechecks. Another Case that any
+        // eligible link puts on every judged picture still competes here, so the
+        // set is listed only when the one common Case is also the owners' choice.
+        Guid? Destination(Guid claimId, bool staffChosen, string? typedRegistration)
+        {
+            var rows = judged[claimId].ToArray();
+            if (!rows.Any(row => row.PartId == claimId))
+            {
+                return null;
+            }
+
+            Guid[] ids = [.. rows.Select(row => row.MessageId)];
+            var common = WhatsAppBurstIntake.DeclaredCase(
+                [.. ids.Select(id => (IReadOnlyCollection<Guid>)(facts.Linked.GetValueOrDefault(id) ?? []))]);
+            var chosen = staffChosen
+                ? common
+                : WhatsAppVehicleGrouping.DestinationOf(
+                    typedRegistration, ids, facts.Linked, facts.Staff, facts.Registrations).DeclaredCaseId;
+            return chosen == common ? common : null;
+        }
+
+        var candidates = new List<LinkedWhatsAppBurst>();
+        foreach (var open in due)
+        {
+            if (Destination(open.FirstMessageId, open.StaffChosen, open.TypedRegistration) is { } caseId)
+            {
+                candidates.Add(new(open.FirstMessageId, open.GroupId, caseId, open.ImageId, open.Version));
+            }
+        }
+        if (candidates.Count == 0)
+        {
+            return [];
+        }
+
+        // Do not let an archive or an edit make an ambiguous choice unique:
+        // the competing Case was judged above, before this.
+        var caseIds = candidates.Select(row => row.CaseId).Distinct().ToArray();
+        var held = (await db.CaseWorkflows.AsNoTracking()
+            .Where(row => EF.Parameter(caseIds).Contains(row.CaseId)
+                && (row.ArchivedAtUtc != null || row.EditLeaseExpiresAtUtc > now))
+            .Select(row => row.CaseId).ToArrayAsync(cancellationToken)).ToHashSet();
+
+        // A receipt still settling, or one already decided, holds the record.
+        // Registration stamps the origin too. A sibling outside that record
+        // keeps its own decision.
+        var groupIds = candidates.Select(row => row.GroupId).Distinct().ToArray();
+        var holding = await (
+            from member in db.IntakeSubmissionGroupMembers
+            join work in db.IntakeWorkItems on member.StagedReceiptId equals work.StagedReceiptId
+            where EF.Parameter(groupIds).Contains(member.GroupId)
+            let settling = work.State != "completed" || work.ProcessedReceiptId == null
+            let decided = db.IntakeManualAssociations.Any(link => link.IntakeReceiptId == work.ProcessedReceiptId)
+                || db.CaseIntakeLinks.Any(link => link.IntakeReceiptId == work.ProcessedReceiptId)
+            where settling || decided
+            select new
+            {
+                member.GroupId,
+                Settling = settling,
+                Registered = db.IntakeMutationHistory.Any(history =>
+                    history.IntakeReceiptId == work.ProcessedReceiptId && history.EventType == "image_intake_registered")
+            })
+            .AsNoTracking().ToArrayAsync(cancellationToken);
+        return [.. candidates.Where(candidate => !held.Contains(candidate.CaseId)
+                && !holding.Any(row => row.GroupId == candidate.GroupId
+                    && (row.Settling || candidate.ImageIntakeId is null || row.Registered)))
+            .Take(maximumItems)];
     }
 
     public async Task<Guid?> LinkBurstAsync(LinkedWhatsAppBurst burst, CancellationToken cancellationToken)

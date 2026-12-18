@@ -266,6 +266,116 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Empty(refused);
     }
 
+    /// <summary>
+    /// The listing runs every minute. Its cost follows the open sets, not the
+    /// history: a fixed few statements however many sets wait, a cut run among them.
+    /// </summary>
+    [Fact]
+    public async Task TheLateLinkListingSendsAFixedFewStatementsForSeveralOpenSetsAndACutRun()
+    {
+        var statements = new SqlStatementCounter();
+        using var host = new IntakeWebApplicationFactory("Development", true,
+            recognitionEngine: new FakeVrmRecognitionEngine(), commandInterceptor: statements);
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var first = await CreateDestinationAsync(services, "MJ68WFB");
+        var second = await CreateDestinationAsync(services, "AB12CDE");
+        await SettlePicturesAsync(database, services, separate: true);
+        await LinkAsync(database, first, "shot-0");
+        await LinkAsync(database, second, "shot-1");
+
+        // The second set becomes one part of a run cut by size. The run's other
+        // part holds a picture nobody has linked yet.
+        await using var db = await database.CreateContextAsync();
+        var shot = await MessageIdAsync(database, "shot-1");
+        var runKey = await db.Set<WhatsAppBurstClaimMemberEntity>().Where(row => row.MessageId == shot)
+            .Select(row => row.FirstMessageId).SingleAsync();
+        var claim = await db.Set<WhatsAppBurstClaimEntity>().AsNoTracking().SingleAsync(row => row.FirstMessageId == runKey);
+        await ApplyAsync(database, Image("shot-2", At.AddSeconds(500)));
+        var part = await MessageIdAsync(database, "shot-2");
+        await db.Set<WhatsAppBurstClaimEntity>().Where(row => row.FirstMessageId == runKey)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.RunKey, runKey));
+        db.Set<WhatsAppBurstClaimEntity>().Add(new WhatsAppBurstClaimEntity
+        {
+            FirstMessageId = part,
+            ChatId = claim.ChatId,
+            SubmissionToken = "run-part",
+            State = WhatsAppBurstClaimStates.Submitted,
+            FirstTimestampUtc = At.AddSeconds(500),
+            ClaimedAtUtc = At.AddMinutes(1),
+            RunKey = runKey
+        });
+        db.Set<WhatsAppBurstClaimMemberEntity>().Add(new WhatsAppBurstClaimMemberEntity
+        {
+            MessageId = part,
+            FirstMessageId = part,
+            Ordinal = 0,
+            MemberToken = "run-part-member",
+            TimestampUtc = At.AddSeconds(500),
+            StagedBlobKey = "run-part-key",
+            MimeType = "image/jpeg",
+            FileName = "shot-2.jpg"
+        });
+        await db.SaveChangesAsync();
+        var store = services.GetRequiredService<ILinkedWhatsAppBurstStore>();
+
+        statements.Reset();
+        var listed = await store.ListLinkedBurstsAsync(5, default);
+        Assert.True(statements.Count <= 6, statements.Describe());
+        Assert.Equal(first, Assert.Single(listed).CaseId);
+
+        await LinkAsync(database, second, "shot-2");
+        statements.Reset();
+        listed = await store.ListLinkedBurstsAsync(5, default);
+        Assert.True(statements.Count <= 6, statements.Describe());
+        Assert.Equal(2, listed.Count);
+        Assert.Contains(listed, row => row.CaseId == first);
+        Assert.Contains(listed, row => row.CaseId == second && row.FirstMessageId == runKey);
+    }
+
+    /// <summary>
+    /// A second Case on every picture by an eligible system link still competes
+    /// in the listing, even where staff linked the first Case or the typed
+    /// registration names it. Ending the second Case's links lists the set.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASecondCaseOnEveryPictureBySystemLinksKeepsTheSetOffTheLateLinkList(bool typed)
+    {
+        using var host = new IntakeWebApplicationFactory("Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var first = await CreateDestinationAsync(services, "MJ68WFB");
+        var second = await CreateDestinationAsync(services, "AB12CDE");
+        await SettlePicturesAsync(database, services);
+        await LinkAsync(database, first, "shot-0");
+        await LinkAsync(database, first, "shot-1");
+        await LinkAsync(database, second, "shot-0", operationKey: "second-shot-0");
+        await LinkAsync(database, second, "shot-1", operationKey: "second-shot-1");
+        await using var db = await database.CreateContextAsync();
+        await db.Set<WhatsAppMessageCaseLinkEntity>().Where(row => typed || row.CaseId == second)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(row => row.LinkedByActor, WhatsAppCaseAssociationPolicy.SystemActorId)
+                .SetProperty(row => row.LinkReason, "quoted_reply"));
+        if (typed)
+        {
+            await db.Set<CaseMatchIndexEntity>().Where(row => row.CaseId == first).ExecuteDeleteAsync();
+            await IndexAsync(database, first, "MJ68WFB");
+            await db.Set<WhatsAppBurstClaimEntity>().ExecuteUpdateAsync(set => set
+                .SetProperty(row => row.TypedRegistration, "MJ68WFB"));
+        }
+        var store = services.GetRequiredService<ILinkedWhatsAppBurstStore>();
+        Assert.Empty(await store.ListLinkedBurstsAsync(5, default));
+
+        await db.Set<WhatsAppMessageCaseLinkEntity>().Where(row => row.CaseId == second)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.UnlinkedAtUtc, At.AddMinutes(1))
+                .SetProperty(row => row.UnlinkedByActor, "staff-1").SetProperty(row => row.UnlinkReason, "wrong Case"));
+        Assert.Equal(first, Assert.Single(await store.ListLinkedBurstsAsync(5, default)).CaseId);
+    }
+
     private sealed class SweepClock : TimeProvider
     {
         private DateTimeOffset now = At.AddMinutes(10);
