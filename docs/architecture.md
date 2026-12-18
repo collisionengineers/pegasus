@@ -393,12 +393,16 @@ Where a change belongs:
   rest of its scope after one failure; cleanup runs in batches; a video seek
   reads only its range, pinned to the ETag verified at publication. A report's
   print picture of a photograph is kept there too, beside its version, under its
-  rotation, crop, size and the build that made it; a render that finds it reads
+  rotation, crop and size, the preparation's own version (raised by hand when
+  the preparation changes what a picture comes out as, and guarded by a test
+  that pins the preparation file), the imaging library's version and the
+  output settings; a render that finds it reads
   no source and writes what it made after it has printed (one writer at a time;
-  a render that finds it busy keeps nothing), and an unused picture
-  goes after 24 hours, as a prepared thumbnail does. **Why.** The cache never
-  fails or stalls a filing, a slice cannot be checked against the whole file's
-  hash, and a repeat render need not decode the same photograph again.
+  a render that finds it busy keeps nothing), and an unused picture goes
+  14 days after its last use, as the cached original does. **Why.** The cache
+  never fails or stalls a filing, a slice cannot be checked against the whole
+  file's hash, a repeat render need not decode the same photograph again, and a
+  release that leaves the preparation alone keeps the pictures.
 - **Decision.** MimeKit, PdfPig, the Open XML SDK, an OpenDocument Text
   (`.odt` and OpenDocument-as-`.doc`) reader and an in-house
   `.doc`/`.msg` reader sit behind one Core reader contract with fixed bounds

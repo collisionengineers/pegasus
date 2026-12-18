@@ -376,13 +376,48 @@ public sealed class ReportPhotoPreparationTests
     /// A render keeps the pictures it makes, each exactly what a preparation
     /// of the source makes; the next render prints them in the same places
     /// without opening an image, and an image with one picture missing is
-    /// opened once for that one.
+    /// opened once for that one. The photo phase counts each photo printed
+    /// from kept pictures, among its cache hits, and a render that makes
+    /// them counts none.
     /// </summary>
     [Fact]
     public async Task ARenderKeepsItsPicturesAndTheNextPrintsThemWithoutOpeningAnImage()
     {
         await using var provider = RendererProvider();
         var renderer = provider.GetRequiredService<IAssessmentReportRenderer>();
+        var stopped = new List<System.Diagnostics.Activity>();
+        using var scope = new System.Diagnostics.Activity(
+                nameof(ARenderKeepsItsPicturesAndTheNextPrintsThemWithoutOpeningAnImage))
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C)
+            .Start();
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = source => source.Name == DocumentReadTelemetry.ActivitySourceName,
+            Sample = static (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
+                System.Diagnostics.ActivitySamplingResult.AllData,
+            ActivityStopped = activity =>
+            {
+                if (activity.TraceId == scope.TraceId && activity.DisplayName == "report.photos.prepare")
+                {
+                    lock (stopped)
+                    {
+                        stopped.Add(activity);
+                    }
+                }
+            },
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
+        // The last render's photo phase: its kept-picture hits and cache hits.
+        (int Kept, int Hits) Counted()
+        {
+            lock (stopped)
+            {
+                var photos = stopped[^1];
+                return (
+                    Assert.IsType<int>(photos.GetTagItem("photo.kept_hits")),
+                    Assert.IsType<int>(photos.GetTagItem("photo.cache_hits")));
+            }
+        }
         var kept = new ConcurrentDictionary<(int Photo, string Variant), byte[]>();
         var opens = new ConcurrentQueue<int>();
         byte[][] sources =
@@ -419,8 +454,14 @@ public sealed class ReportPhotoPreparationTests
                 Photo(2, CaseAssetReportRole.Supporting),
             ],
         };
-        Task<RenderedReportArtifact> Render() =>
-            renderer.RenderAsync(snapshot, CaseReportArtifactKind.AssessmentReport, CancellationToken.None);
+        async Task<RenderedReportArtifact> Render()
+        {
+            using (DocumentReadTelemetry.StartReportArtifact("AssessmentReport"))
+            {
+                return await renderer.RenderAsync(
+                    snapshot, CaseReportArtifactKind.AssessmentReport, CancellationToken.None);
+            }
+        }
         (int, string) Entry(int index, float? slot) => (index, ReportPhotoPreparation.KeptVariant(
             Convert.ToHexStringLower(SHA256.HashData(sources[index])),
             CaseAssetRotation.None, CaseAssetCrop.Full, slot));
@@ -428,6 +469,7 @@ public sealed class ReportPhotoPreparationTests
         var cold = await Render();
 
         Assert.Equal([0, 1, 2], opens.Order());
+        Assert.Equal((0, 0), Counted());
         // The Overview's slot and page pictures, and one for each of the others.
         Assert.Equal(4, kept.Count);
         foreach (var (index, slot) in new (int, float?)[]
@@ -443,6 +485,7 @@ public sealed class ReportPhotoPreparationTests
         var warm = await Render();
 
         Assert.Empty(opens);
+        Assert.Equal((3, 3), Counted());
         // Every picture of every page, page 1's slot included, byte for byte.
         Assert.Equal(EmbeddedPictures(cold.Pdf), EmbeddedPictures(warm.Pdf));
         Assert.Equal(cold.PageCount, warm.PageCount);
@@ -451,6 +494,7 @@ public sealed class ReportPhotoPreparationTests
         await Render();
 
         Assert.Equal([0], opens.Order());
+        Assert.Equal((2, 2), Counted());
         Assert.Equal(4, kept.Count);
     }
 
@@ -565,7 +609,9 @@ public sealed class ReportPhotoPreparationTests
 
     /// <summary>
     /// Another rotation, crop, size or content is another kept picture; the
-    /// same ones, however the numbers were written, name one.
+    /// same ones, however the numbers were written, name one. The name is the
+    /// same every time it is made and holds nothing of the build, so a
+    /// release that leaves the preparation alone keeps its pictures.
     /// </summary>
     [Fact]
     public void TheKeptPicturesNameHoldsEverythingThatChangesThePicture()
@@ -581,8 +627,14 @@ public sealed class ReportPhotoPreparationTests
             Name(sha, CaseAssetRotation.Clockwise90, CaseAssetCrop.Full, null),
             Name(sha, CaseAssetRotation.None, new CaseAssetCrop(0.1m, 0m, 0.5m, 1m), null),
             Name(sha, CaseAssetRotation.None, CaseAssetCrop.Full, ReportChrome.LeadSlotHeight),
+            Name(sha, CaseAssetRotation.None, CaseAssetCrop.Full, ReportChrome.LeadSlotHeight + 1f),
             Name(new string('b', 64), CaseAssetRotation.None, CaseAssetCrop.Full, null),
         ];
+
+        Assert.Equal(page, Name(sha, CaseAssetRotation.None, CaseAssetCrop.Full, null));
+        var build = typeof(ReportPhotoPreparation).Module.ModuleVersionId
+            .ToString("N", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.All(names, name => Assert.DoesNotContain(build, name, StringComparison.OrdinalIgnoreCase));
 
         Assert.Equal(names.Length, names.Distinct(StringComparer.Ordinal).Count());
         Assert.All(names, name =>

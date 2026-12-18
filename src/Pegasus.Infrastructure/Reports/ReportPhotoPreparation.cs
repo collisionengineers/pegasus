@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -54,23 +55,43 @@ internal static class ReportPhotoPreparation
     /// <summary>How the content cache's name for a kept print picture begins.</summary>
     internal const string KeptPrefix = "print-";
 
-    // Changes whenever this assembly, which holds the preparation, or anything
-    // it references changes, so a release that could prepare a picture
-    // differently never prints one an earlier release kept.
-    private static readonly Guid Build = typeof(ReportPhotoPreparation).Module.ModuleVersionId;
+    /// <summary>
+    /// The version of how this file prepares a picture, part of every kept
+    /// picture's name. Raise it whenever a change to this file changes the
+    /// pixels or bytes a picture comes out as, so no render prints a picture
+    /// an earlier preparation kept. A release that leaves it, the imaging
+    /// library and the output settings alone keeps every kept picture.
+    /// </summary>
+    internal const int PrintPictureVersion = 1;
+
+    // What makes a picture beyond its own image, rotation, crop and size: the
+    // preparation's version, the library that decodes and encodes (its
+    // informational version names the patch release, which its assembly
+    // version does not), and the output settings, so changing one of them
+    // names new pictures without anyone remembering to raise the version.
+    private static readonly string Preparer = PreparerOf(
+        typeof(SKBitmap).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? typeof(SKBitmap).Assembly.GetName().Version?.ToString()
+            ?? string.Empty);
+
+    private static string PreparerOf(string imagingVersion) => string.Create(
+        CultureInfo.InvariantCulture,
+        $"{PrintPictureVersion}|{imagingVersion}|{FullPagePixels}|{SlotPixels}|{ReportChrome.SlotWidth}|{ScanlineFromPixels}|{PhotoJpegQuality}");
 
     /// <summary>
     /// The content cache's name, beside one version, for the picture
     /// <see cref="Prepare"/> makes of it: everything that changes the picture
-    /// is in it. Another rotation, crop or size is another entry, and another
-    /// version has entries of its own.
+    /// is in it. Another rotation, crop or size is another entry, another
+    /// version has entries of its own, and another
+    /// <see cref="PrintPictureVersion"/>, imaging library or output setting
+    /// names every picture anew.
     /// </summary>
     internal static string KeptVariant(
         string sourceSha256, CaseAssetRotation rotation, CaseAssetCrop crop, float? slotHeight) =>
         KeptPrefix + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Create(
             CultureInfo.InvariantCulture,
             // G29 drops trailing zeros, so 0.5 and 0.5000000 name one picture.
-            $"{Build:N}|{sourceSha256.ToUpperInvariant()}|{(int)rotation}|{crop.Left:G29}|{crop.Top:G29}|{crop.Width:G29}|{crop.Height:G29}|{slotHeight}")))
+            $"{Preparer}|{sourceSha256.ToUpperInvariant()}|{(int)rotation}|{crop.Left:G29}|{crop.Top:G29}|{crop.Width:G29}|{crop.Height:G29}|{slotHeight}")))
             .AsSpan(0, 16));
 
     /// <summary>The prepared JPEG for one image, ready to embed.</summary>

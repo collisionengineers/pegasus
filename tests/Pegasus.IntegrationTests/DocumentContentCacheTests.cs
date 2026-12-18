@@ -2429,8 +2429,10 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
     /// A prepared handle reads a cached original into memory, and offers
     /// derived copies of its own version only: none where the version is not
     /// served under the identity asked for. A kept copy is read back under its
-    /// own version and name, and lives a day unread. What is kept is loaded
-    /// with the other lookups, so a copy that is not held costs no call.
+    /// own version and name, and lives unread as long as the cached original it
+    /// is made from: still there a day and a minute later, gone once that
+    /// lifetime has passed since it was last read. What is kept is loaded with
+    /// the other lookups, so a copy that is not held costs no call.
     /// </summary>
     [Fact]
     public async Task APreparedHandleReadsACachedOriginalIntoMemoryAndKeepsCopiesForItsOwnVersion()
@@ -2506,7 +2508,8 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                 var entry = await db.Set<DocumentContentCacheEntryEntity>()
                     .SingleAsync(value => value.Variant == "print-one");
                 Assert.Equal(first.VersionId, entry.DocumentVersionId);
-                Assert.Equal(estate.Clock.GetUtcNow().AddHours(24), entry.ExpiresAtUtc);
+                Assert.Equal(
+                    estate.Clock.GetUtcNow().Add(CachedDocumentContentStore.IdleLifetime), entry.ExpiresAtUtc);
             }
             // The original is untouched by what is kept beside it.
             await using (var content = await prepared[0].OpenAsync(CancellationToken.None))
@@ -2514,6 +2517,19 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                 Assert.Equal(images[0].Bytes, await ReadAsync(content.Content));
             }
             Assert.Equal(0, estate.Box.Downloads);
+
+            // A prepared thumbnail's day is not the print picture's lifetime.
+            estate.Clock.Advance(TimeSpan.FromDays(1).Add(TimeSpan.FromMinutes(1)));
+            Assert.Equal(
+                picture,
+                await store.DerivedCopiesOf(first.Actor, [first.VersionId!.Value])[first.VersionId!.Value]
+                    .ReadAsync("print-one", CancellationToken.None));
+            // That read pushed its expiry out by the original's lifetime, and
+            // once the lifetime has passed unread it is gone.
+            estate.Clock.Advance(CachedDocumentContentStore.IdleLifetime);
+            Assert.Null(
+                await store.DerivedCopiesOf(first.Actor, [first.VersionId!.Value])[first.VersionId!.Value]
+                    .ReadAsync("print-one", CancellationToken.None));
         }
     }
 
@@ -2548,7 +2564,9 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                     Id = Guid.NewGuid(), DocumentVersionId = versionId,
                     Variant = ReportPhotoPreparation.KeptPrefix + "picture",
                     BlobIdentity = "print-picture", VerifiedSha256 = estate.Request.ExpectedSha256,
-                    VerifiedSize = 64, ExpiresAtUtc = now.Add(DocumentThumbnailCache.PreparedIdleLifetime),
+                    // Written now, it lives as long as a cached original, past
+                    // a prepared thumbnail's day: still no thumbnail.
+                    VerifiedSize = 64, ExpiresAtUtc = now.Add(CachedDocumentContentStore.IdleLifetime),
                     ConcurrencyToken = Guid.NewGuid()
                 });
                 await db.SaveChangesAsync();
