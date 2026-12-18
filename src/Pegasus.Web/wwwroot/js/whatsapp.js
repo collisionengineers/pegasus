@@ -452,10 +452,12 @@
         dialog.querySelector('[data-wa-action-failure]')?.remove();
         const idInput = dialog.querySelector('[data-wa-query-msg-id]');
         const casesSelect = dialog.querySelector('[data-wa-query-cases]');
+        const categorySelect = dialog.querySelector('[data-wa-query-category]');
         const detailsInput = dialog.querySelector('[data-wa-query-details]');
         const summary = dialog.querySelector('[data-wa-query-summary]');
         if (idInput) idInput.value = queryBtn.dataset.waMsgId || '';
         populateCaseSelect(casesSelect, parseJsonAttr(queryBtn.dataset.waCases));
+        if (categorySelect) categorySelect.value = '';
         if (detailsInput) detailsInput.value = '';
         renderDialogSummary(
           summary,

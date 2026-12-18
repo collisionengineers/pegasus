@@ -304,6 +304,35 @@
                 select.value = current;
             }
         }
+        var openQuery = event.target.closest && event.target.closest('[data-open-query]');
+        var openQueryForm = openQuery ? document.querySelector('[data-open-query-form]') : null;
+        if (openQueryForm) {
+            var messageId = openQueryForm.querySelector('[name="retainedMessageId"]');
+            if (messageId) {
+                messageId.value = openQuery.getAttribute('data-open-query') || '';
+            }
+            var subjectEl = openQueryForm.querySelector('[data-open-query-subject]');
+            if (subjectEl) {
+                subjectEl.textContent = openQuery.getAttribute('data-open-query-subject') || '';
+            }
+            var openCategory = openQueryForm.querySelector('[name="queryCategory"]');
+            if (openCategory) {
+                openCategory.value = '';
+            }
+        }
+        var editCategory = event.target.closest && event.target.closest('[data-query-category-edit]');
+        var editCategoryForm = editCategory ? document.querySelector('[data-query-category-form]') : null;
+        if (editCategoryForm) {
+            var categoryQueryId = editCategoryForm.querySelector('[name="queryId"]');
+            if (categoryQueryId) {
+                categoryQueryId.value = editCategory.getAttribute('data-query-category-edit') || '';
+            }
+            var categorySelect = editCategoryForm.querySelector('[name="queryCategory"]');
+            var currentCategory = editCategory.getAttribute('data-query-category-current');
+            if (categorySelect) {
+                categorySelect.value = currentCategory || '';
+            }
+        }
         var opener = event.target.closest && event.target.closest('[data-dialog-open="case-tasks-dialog"]');
         var body = opener ? document.querySelector('[data-case-tasks-body][data-lazy-tasks]') : null;
         if (!body || body.dataset.lazyState === 'loading') {

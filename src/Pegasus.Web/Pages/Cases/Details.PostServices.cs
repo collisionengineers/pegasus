@@ -53,6 +53,7 @@ public sealed partial class DetailsModel
     private IMarkCaseQueryDone markCaseQueryDone => field ??= PostService<IMarkCaseQueryDone>();
     private IReopenCaseQuery reopenCaseQuery => field ??= PostService<IReopenCaseQuery>();
     private IAssignCaseQuery assignCaseQuery => field ??= PostService<IAssignCaseQuery>();
+    private IChangeCaseQueryCategory changeCaseQueryCategory => field ??= PostService<IChangeCaseQueryCategory>();
     private IStartMarketResearch startMarketResearch => field ??= PostService<IStartMarketResearch>();
     private IPreviewValuationCalculation previewValuation => field ??= PostService<IPreviewValuationCalculation>();
     private FileWhatsAppMediaToCase fileWhatsAppMediaToCase => field ??= PostService<FileWhatsAppMediaToCase>();

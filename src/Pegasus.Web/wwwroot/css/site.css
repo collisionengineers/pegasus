@@ -1661,3 +1661,32 @@ th a:hover { text-decoration: underline; }
 .note-row-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:18px}
 :where(.case-record,.intake-record) .empty-line{padding:6px 9px;min-height:36px;display:flex;align-items:center;color:var(--muted);font-size:13.5px;border:0;background:none;text-align:left;margin:0}
 .correspondence{display:grid;gap:8px}
+.queries-table{table-layout:fixed;width:100%}
+.queries-table td{vertical-align:top;padding-top:8px;padding-bottom:8px;height:auto}
+.queries-col-state{width:112px}
+.queries-col-category{width:162px}
+.queries-col-raised{width:124px}
+.queries-col-assigned{width:130px}
+.queries-col-actions{width:120px}
+.query-meta{display:grid;gap:2px;font-size:12px;line-height:1.35;color:var(--muted)}
+.queries-cell-state .query-meta{margin-top:4px}
+.query-meta time{color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
+.query-category-btn{max-width:100%;justify-content:space-between;text-align:left;height:auto;min-height:28px;padding:4px 8px;white-space:normal;line-height:1.25}
+.query-category-btn span{min-width:0;overflow-wrap:anywhere}
+.query-category-btn .icon{flex:0 0 auto}
+.query-category-text{display:block;font-size:12.5px;line-height:1.35;color:var(--ink)}
+.query-source{display:grid;gap:4px;min-width:0}
+.query-source-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 6px;font-size:12px;line-height:1.3;color:var(--muted)}
+.query-source-chat{font-weight:600;color:var(--ink)}
+.query-source-sender{overflow-wrap:anywhere}
+.query-source-time{font-variant-numeric:tabular-nums;white-space:nowrap}
+.query-subject-link{font-weight:600;color:var(--ink);text-decoration:none;overflow-wrap:anywhere}
+.query-subject-link:hover{color:var(--red);text-decoration:underline}
+.query-excerpt{margin:0;font-size:12.5px;line-height:1.4;color:var(--muted);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;white-space:pre-line}
+.query-details{margin:0;font-size:12.5px;line-height:1.4;color:var(--ink);overflow-wrap:anywhere;white-space:pre-line}
+.query-wa-link{justify-self:start;font-size:12px;font-weight:600;color:var(--red);text-decoration:none}
+.query-wa-link:hover{text-decoration:underline}
+.query-assignee-control{display:grid;gap:4px;justify-items:start}
+.query-assignee-control .btn{max-width:100%}
+.queries-cell-actions .cluster{flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:980px){.queries-table{table-layout:auto}}

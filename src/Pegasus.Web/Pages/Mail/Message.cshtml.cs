@@ -1623,7 +1623,10 @@ public sealed class MessageModel(
     public async Task<IActionResult> OnPostOpenQueryAsync(
         Guid id,
         string? operationKey,
-        CancellationToken cancellationToken)
+        string? queryCategory = null,
+        string? categoryType = null,
+        string? category = null,
+        CancellationToken cancellationToken = default)
     {
         if (!TryGetActor(out var actor))
         {
@@ -1632,6 +1635,13 @@ public sealed class MessageModel(
         if (!TryParseListContext(out _))
         {
             return NotFound();
+        }
+
+        if (!CaseWorkspaceLabels.Queries.TryParseCategory(
+                queryCategory, categoryType, category, out var parsedType, out var parsedCategory))
+        {
+            ModelState.AddModelError(string.Empty, CaseWorkspaceLabels.Queries.CategoryRequired);
+            return await ReloadAsync(actor, id, cancellationToken);
         }
 
         try
@@ -1644,14 +1654,14 @@ public sealed class MessageModel(
             await AcceptReturnAsync(actor, detail.Summary, cancellationToken);
 
             await openCaseQuery.ExecuteAsync(
-                new(caseId, actor, string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey, id, null, null),
+                new(caseId, actor, string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey, id, null, null, parsedType, parsedCategory),
                 cancellationToken);
         }
         catch (StaffAuthorizationException)
         {
             return Forbid();
         }
-        catch (InvalidOperationException exception)
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
         {
             ModelState.AddModelError(string.Empty, exception.Message);
             return await ReloadAsync(actor, id, cancellationToken);

@@ -1910,6 +1910,9 @@ public static class CaseWorkspaceLabels
     {
         public const string Empty = "No active queries on this case";
         public const string State = "State";
+        public const string Category = "Category";
+        public const string ChangeCategory = "Change category";
+        public const string SaveCategory = "Save";
         public const string Raised = "Raised";
         public const string RaisedBy = "Raised by";
         public const string Done = "Done";
@@ -1922,12 +1925,15 @@ public static class CaseWorkspaceLabels
         public const string Reopen = "Reopen";
         public const string Open = "Query";
         public const string Message = "Message";
+        public const string OpenInWhatsApp = "Open in WhatsApp";
         public const string Opened = "The query was opened.";
         public const string Logged = "The query was logged.";
         public const string MarkedDone = "The query was marked done.";
         public const string Reopened = "The query was reopened.";
         public const string Assigned = "The query was assigned.";
+        public const string CategoryChanged = "The query category was updated.";
         public const string AssigneeRequired = "Choose who the query is assigned to.";
+        public const string CategoryRequired = "Choose a query category.";
 
         public static string Channel(CaseQueryChannel channel) => channel switch
         {
@@ -1937,6 +1943,89 @@ public static class CaseWorkspaceLabels
             CaseQueryChannel.Other => "Other",
             _ => channel.ToString()
         };
+
+        public static string CategoryType(CaseQueryCategoryType type) => type switch
+        {
+            CaseQueryCategoryType.TpiQuery => "TPI Query",
+            CaseQueryCategoryType.ClientQuery => "Client Query",
+            CaseQueryCategoryType.Miscellaneous => "Miscellaneous",
+            _ => type.ToString()
+        };
+
+        public static string CategoryName(CaseQueryCategory category) => category switch
+        {
+            CaseQueryCategory.Pav => "PAV",
+            CaseQueryCategory.Salvage => "Salvage",
+            CaseQueryCategory.RepairCosts => "Repair Costs",
+            CaseQueryCategory.Consistency => "Consistency",
+            _ => category.ToString()
+        };
+
+        public static string CategorySummary(CaseQueryCategoryType type, CaseQueryCategory? category) =>
+            category is { } value
+                ? $"{CategoryType(type)} · {CategoryName(value)}"
+                : CategoryType(type);
+
+        public static string CategorySelectionValue(CaseQueryCategoryType type, CaseQueryCategory? category) =>
+            category is { } value
+                ? $"{type}:{value}"
+                : type.ToString();
+
+        /// <summary>
+        /// Parses either a combined select value (<c>TpiQuery:Pav</c>, <c>Miscellaneous</c>)
+        /// or explicit <paramref name="categoryType"/> and <paramref name="category"/> fields.
+        /// Rejects any undefined or disallowed pair.
+        /// </summary>
+        public static bool TryParseCategory(
+            string? selection,
+            string? categoryType,
+            string? category,
+            out CaseQueryCategoryType parsedType,
+            out CaseQueryCategory? parsedCategory)
+        {
+            parsedType = default;
+            parsedCategory = null;
+            if (!string.IsNullOrWhiteSpace(selection))
+            {
+                var trimmed = selection.Trim();
+                var separator = trimmed.IndexOf(':');
+                var rawType = separator >= 0 ? trimmed[..separator] : trimmed;
+                var rawCategory = separator >= 0 ? trimmed[(separator + 1)..] : null;
+                return TryParsePair(rawType, rawCategory, out parsedType, out parsedCategory);
+            }
+
+            if (string.IsNullOrWhiteSpace(categoryType))
+            {
+                return false;
+            }
+
+            return TryParsePair(categoryType.Trim(), string.IsNullOrWhiteSpace(category) ? null : category.Trim(), out parsedType, out parsedCategory);
+        }
+
+        private static bool TryParsePair(
+            string rawType,
+            string? rawCategory,
+            out CaseQueryCategoryType parsedType,
+            out CaseQueryCategory? parsedCategory)
+        {
+            parsedCategory = null;
+            if (!Enum.TryParse(rawType, ignoreCase: true, out parsedType) || !Enum.IsDefined(parsedType))
+            {
+                return false;
+            }
+
+            if (rawCategory is not null)
+            {
+                if (!Enum.TryParse<CaseQueryCategory>(rawCategory, ignoreCase: true, out var cat) || !Enum.IsDefined(cat))
+                {
+                    return false;
+                }
+
+                parsedCategory = cat;
+            }
+
+            return CaseQueryRules.IsAllowedCategory(parsedType, parsedCategory);
+        }
     }
 
     /// <summary>

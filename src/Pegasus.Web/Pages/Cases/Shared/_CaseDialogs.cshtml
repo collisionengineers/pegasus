@@ -115,7 +115,7 @@
     }
     @if (Model.CanOpenQuery)
     {
-        @* Log query: the channel the query came by and what it is. No lease. *@
+        @* Log query: the channel the query came by, its category and what it is. No lease. *@
         <div id="case-log-query-dialog" class="dialog-backdrop" data-dialog="case-log-query-dialog" hidden>
             <section class="dialog dialog--compact" role="dialog" aria-modal="true" aria-labelledby="case-log-query-dialog-title">
                 <div class="dialog-head">
@@ -137,6 +137,12 @@
                             </select>
                         </div>
                         <div class="field">
+                            <label class="req" for="case-log-query-category">@CaseWorkspaceLabels.Queries.Category</label>
+                            <select id="case-log-query-category" name="queryCategory" required>
+                                <partial name="Shared/_QueryCategoryOptions" model="@((string?)null)" />
+                            </select>
+                        </div>
+                        <div class="field">
                             <label for="case-log-query-details">@Frame.Details</label>
                             <textarea id="case-log-query-details" name="details" rows="4"></textarea>
                         </div>
@@ -144,6 +150,64 @@
                     <div class="dialog-foot">
                         <button type="button" class="btn" data-dialog-close>Cancel</button>
                         <button type="submit" data-busy-label="@OperatorLabels.Busy.Logging" class="btn btn--primary">@Frame.LogQuery</button>
+                    </div>
+                </form>
+            </section>
+        </div>
+        @* Open query on a received e-mail from Correspondence: asks for its category. No lease. *@
+        <div id="case-open-query-dialog" class="dialog-backdrop" data-dialog="case-open-query-dialog" hidden>
+            <section class="dialog dialog--compact" role="dialog" aria-modal="true" aria-labelledby="case-open-query-dialog-title">
+                <div class="dialog-head">
+                    <h2 id="case-open-query-dialog-title" tabindex="-1">@Frame.OpenQuery</h2>
+                    <button type="button" class="dialog-close" data-dialog-close aria-label="Close dialog">
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-x")" /></svg>
+                    </button>
+                </div>
+                <form method="post" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-page-handler="OpenQuery" data-open-query-form>
+                    <input type="hidden" name="retainedMessageId" value="" />
+                    <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                    <input type="hidden" name="section" value="files" />
+                    <div class="dialog-body stack">
+                        <p class="muted" data-open-query-subject></p>
+                        <div class="field">
+                            <label class="req" for="case-open-query-category">@CaseWorkspaceLabels.Queries.Category</label>
+                            <select id="case-open-query-category" name="queryCategory" required data-dialog-initial-focus>
+                                <partial name="Shared/_QueryCategoryOptions" model="@((string?)null)" />
+                            </select>
+                        </div>
+                    </div>
+                    <div class="dialog-foot">
+                        <button type="button" class="btn" data-dialog-close>Cancel</button>
+                        <button type="submit" data-busy-label="@OperatorLabels.Busy.Saving" class="btn btn--primary">@Frame.OpenQuery</button>
+                    </div>
+                </form>
+            </section>
+        </div>
+    }
+    @if (workflow.Archive is null)
+    {
+        <div id="case-query-category-dialog" class="dialog-backdrop" data-dialog="case-query-category-dialog" hidden>
+            <section class="dialog dialog--compact" role="dialog" aria-modal="true" aria-labelledby="case-query-category-dialog-title">
+                <div class="dialog-head">
+                    <h2 id="case-query-category-dialog-title" tabindex="-1">@CaseWorkspaceLabels.Queries.ChangeCategory</h2>
+                    <button type="button" class="dialog-close" data-dialog-close aria-label="Close dialog">
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-x")" /></svg>
+                    </button>
+                </div>
+                <form method="post" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-page-handler="ChangeQueryCategory" data-query-category-form>
+                    <input type="hidden" name="queryId" value="" />
+                    <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                    <div class="dialog-body stack">
+                        <div class="field">
+                            <label class="req" for="case-query-category-select">@CaseWorkspaceLabels.Queries.Category</label>
+                            <select id="case-query-category-select" name="queryCategory" required data-dialog-initial-focus>
+                                <partial name="Shared/_QueryCategoryOptions" model="@((string?)null)" />
+                            </select>
+                        </div>
+                    </div>
+                    <div class="dialog-foot">
+                        <button type="button" class="btn" data-dialog-close>Cancel</button>
+                        <button type="submit" class="btn btn--primary" data-busy-label="@OperatorLabels.Busy.Saving">@CaseWorkspaceLabels.Queries.SaveCategory</button>
                     </div>
                 </form>
             </section>

@@ -152,6 +152,12 @@
                                             <input type="hidden" name="messageId" value="@msg.MessageId" />
                                             <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
                                             <div class="field">
+                                                <label class="req" for="wa-query-category-@msg.MessageId">@CaseWorkspaceLabels.Queries.Category</label>
+                                                <select id="wa-query-category-@msg.MessageId" name="queryCategory" required>
+                                                    <partial name="Shared/_QueryCategoryOptions" model="@((string?)null)" />
+                                                </select>
+                                            </div>
+                                            <div class="field">
                                                 <label for="wa-query-details-@msg.MessageId">@CaseWorkspaceLabels.Frame.Details</label>
                                                 <input id="wa-query-details-@msg.MessageId" name="details" />
                                             </div>
