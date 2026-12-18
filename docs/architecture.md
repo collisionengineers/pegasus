@@ -13,7 +13,7 @@ procedures in the [runbook](runbook.md) and skills; estate facts in
 - One .NET 10 modular monolith: Core holds policy and ports, Infrastructure
   implements the ports, Web and Worker compose both.
 - Production is Azure only, in UK South: a B2 App Service for Web, two Flex
-  Consumption apps (Worker, classifier agent), one Azure SQL S0 database,
+  Consumption apps (Worker, classifier agent), one Azure SQL S1 database,
   Storage, Key Vault, Document Intelligence and Communication Services.
 - SQL holds state and history, Box holds files, and Blob holds only
   transient bytes and rebuildable caches.
@@ -38,7 +38,7 @@ All in `rg-pegasus-prod`; names and identities are in
 | Resource | Configuration |
 | --- | --- |
 | Web plan and Web App | Linux B2, Always On, HTTPS only, TLS 1.2, health check `/health/ready`, warm-up path `/health/warm`, run from package, SCM and FTP basic auth off |
-| Azure SQL database `pegasus` | Standard S0 (10 DTU), Entra-only authentication, not zone redundant, firewall admits Azure services. The Web keeps 64 connections to it open and ready (`Min Pool Size=64` in its connection string); the Worker keeps none |
+| Azure SQL database `pegasus` | Standard S1 (20 DTU), Entra-only authentication, not zone redundant, firewall admits Azure services. The Web keeps 64 connections to it open and ready (`Min Pool Size=64` in its connection string); the Worker keeps none |
 | Transport storage | Queues `intake-work` and `intake-work-poison`; Worker host storage and package |
 | Custody storage | `transient-intake` (intake staging, staged MCP uploads under `uploads/`, read cache under `cache/`); `authentication-ring` (the Web's Data Protection key ring) |
 | Classifier storage | Host storage and package; tables `reviewed` and `runs` (the test instance reads `runs` live) |
