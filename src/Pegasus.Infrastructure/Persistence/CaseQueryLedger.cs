@@ -26,6 +26,7 @@ internal static class CaseQueryLedger
     internal const string QueryResolvedEvent = "case_query_resolved";
     internal const string QueryReopenedEvent = "case_query_reopened";
     internal const string QueryAssignedEvent = "case_query_assigned";
+    internal const string QueryCategoryChangedEvent = "case_query_category_changed";
 
     /// <summary>The actor a matched query criterion records. Not a staff member.</summary>
     internal const string QueryCriteriaActor = "system-worker:query-criteria";
@@ -74,9 +75,12 @@ internal static class CaseQueryLedger
         Guid retainedMessageId,
         ActionActor actor,
         string operationKey,
+        CaseQueryCategoryType categoryType,
+        CaseQueryCategory? category,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken)
     {
+        CaseQueryRules.ValidateCategory(categoryType, category);
         var receiptId = await ReceiptOfMessageAsync(context, retainedMessageId, cancellationToken)
             ?? throw new InvalidOperationException("The message is not a retained receipt.");
         if (!await IsLinkedToCaseAsync(context, receiptId, workflow.CaseId, cancellationToken))
@@ -102,6 +106,8 @@ internal static class CaseQueryLedger
             Workflow = workflow,
             Source = nameof(CaseQuerySource.Mail),
             IntakeReceiptId = receiptId,
+            CategoryType = categoryType.ToString(),
+            Category = category?.ToString(),
             RaisedAtUtc = occurredAtUtc,
             RaisedByKind = actor.Kind.ToString(),
             RaisedBySubjectId = actor.SubjectId,
@@ -118,6 +124,7 @@ internal static class CaseQueryLedger
         OpenCaseQueryRequest request,
         DateTimeOffset occurredAtUtc)
     {
+        CaseQueryRules.ValidateCategory(request.CategoryType, request.Category);
         var id = Guid.NewGuid();
         context.CaseQueries.Add(new()
         {
@@ -127,6 +134,8 @@ internal static class CaseQueryLedger
             Source = nameof(CaseQuerySource.Staff),
             Channel = request.Channel!.Value.ToString(),
             Details = string.IsNullOrWhiteSpace(request.Details) ? null : request.Details.Trim(),
+            CategoryType = request.CategoryType.ToString(),
+            Category = request.Category?.ToString(),
             RaisedAtUtc = occurredAtUtc,
             RaisedByKind = request.Actor.Kind.ToString(),
             RaisedBySubjectId = request.Actor.SubjectId,
@@ -134,6 +143,48 @@ internal static class CaseQueryLedger
         });
         workflow.HasOpenQuery = true;
         return id;
+    }
+
+    /// <summary>
+    /// Updates a query's category and returns the history reason:
+    /// "Changed from {before} to {after}".
+    /// </summary>
+    internal static string ChangeCategory(
+        CaseQueryEntity query,
+        CaseQueryCategoryType categoryType,
+        CaseQueryCategory? category)
+    {
+        CaseQueryRules.ValidateCategory(categoryType, category);
+        var beforeType = Enum.Parse<CaseQueryCategoryType>(query.CategoryType);
+        var beforeCategory = query.Category is null ? (CaseQueryCategory?)null : Enum.Parse<CaseQueryCategory>(query.Category);
+        query.CategoryType = categoryType.ToString();
+        query.Category = category?.ToString();
+        return $"Changed from {FormatCategory(beforeType, beforeCategory)} to {FormatCategory(categoryType, category)}";
+    }
+
+    private static string FormatCategory(CaseQueryCategoryType type, CaseQueryCategory? category)
+    {
+        var typeText = type switch
+        {
+            CaseQueryCategoryType.TpiQuery => "TPI Query",
+            CaseQueryCategoryType.ClientQuery => "Client Query",
+            CaseQueryCategoryType.Miscellaneous => "Miscellaneous",
+            _ => type.ToString()
+        };
+        if (category is not { } cat)
+        {
+            return typeText;
+        }
+
+        var categoryText = cat switch
+        {
+            CaseQueryCategory.Pav => "PAV",
+            CaseQueryCategory.Salvage => "Salvage",
+            CaseQueryCategory.RepairCosts => "Repair Costs",
+            CaseQueryCategory.Consistency => "Consistency",
+            _ => cat.ToString()
+        };
+        return $"{typeText} · {categoryText}";
     }
 
     /// <summary>Marks one open query done and recomputes the open-query mark from the rows that remain.</summary>

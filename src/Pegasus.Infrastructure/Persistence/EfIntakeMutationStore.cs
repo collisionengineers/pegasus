@@ -1570,7 +1570,8 @@ internal sealed class EfIntakeMutationStore(
             return false;
         }
 
-        var opensQuery = receipt.MailClassificationDecision?.OpensQuery == true;
+        var decision = receipt.MailClassificationDecision;
+        var opensQuery = decision?.OpensQuery == true;
         var reportIsSent = EfCaseWorkflowStore.ReportIsSent(workflow);
         var withdrawn = nameof(CaseQueryClosure.Withdrawn);
         var messageHasQuery = await context.CaseQueries.AnyAsync(
@@ -1592,12 +1593,21 @@ internal sealed class EfIntakeMutationStore(
             return false;
         }
 
+        var categoryType = decision!.QueryCategoryType is { } storedType
+            ? Enum.Parse<CaseQueryCategoryType>(storedType)
+            : throw new InvalidDataException("A classification decision that opens a query must name its query category type.");
+        var category = decision.QueryCategory is { } storedCategory
+            ? Enum.Parse<CaseQueryCategory>(storedCategory)
+            : (CaseQueryCategory?)null;
+
         await CaseQueryLedger.OpenForMessageAsync(
             context,
             workflow,
             retainedMessageId,
             ActionActor.SystemWorker(CaseQueryLedger.QueryCriteriaActor),
             operationKey,
+            categoryType,
+            category,
             occurredAtUtc,
             cancellationToken);
         return true;

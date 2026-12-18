@@ -801,6 +801,7 @@ public static class DependencyInjection
         services.AddScoped<IMarkCaseQueryDone, MarkCaseQueryDone>();
         services.AddScoped<IReopenCaseQuery, ReopenCaseQuery>();
         services.AddScoped<IAssignCaseQuery, AssignCaseQuery>();
+        services.AddScoped<IChangeCaseQueryCategory, ChangeCaseQueryCategory>();
         services.AddScoped<IArchiveCase, ArchiveCase>();
         services.AddScoped<IRecordManualCaseChase, RecordManualCaseChase>();
 

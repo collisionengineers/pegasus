@@ -90,12 +90,17 @@ internal static class CaseWorkflowModelConfiguration
                     "CK_CaseQueries_Channel",
                     "[Channel] IS NULL OR [Channel] IN ('Email', 'Phone', 'WhatsApp', 'Other')");
                 table.HasCheckConstraint(
+                    "CK_CaseQueries_Category",
+                    "([CategoryType] = 'TpiQuery' AND [Category] IN ('Pav', 'Salvage', 'RepairCosts', 'Consistency')) OR ([CategoryType] = 'ClientQuery' AND [Category] IN ('Pav', 'Salvage', 'RepairCosts')) OR ([CategoryType] = 'Miscellaneous' AND [Category] IS NULL)");
+                table.HasCheckConstraint(
                     "CK_CaseQueries_Closure",
                     "([ClosedAs] IS NULL AND [ClosedAtUtc] IS NULL AND [ClosedByKind] IS NULL AND [ClosedBySubjectId] IS NULL AND [ResolvedByMailOperationId] IS NULL) OR ([ClosedAs] IN ('Resolved', 'Withdrawn') AND [ClosedAtUtc] IS NOT NULL AND [ClosedByKind] IS NOT NULL AND [ClosedBySubjectId] IS NOT NULL)");
             });
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Source).HasMaxLength(20).IsRequired();
             entity.Property(item => item.Channel).HasMaxLength(20);
+            entity.Property(item => item.CategoryType).HasMaxLength(30).IsRequired();
+            entity.Property(item => item.Category).HasMaxLength(30);
             entity.Property(item => item.RaisedByKind).HasMaxLength(40).IsRequired();
             entity.Property(item => item.RaisedBySubjectId).HasMaxLength(200).IsRequired();
             entity.Property(item => item.RaisedOperationKey).HasMaxLength(100).IsRequired();

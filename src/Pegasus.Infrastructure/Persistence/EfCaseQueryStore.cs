@@ -1268,6 +1268,12 @@ public sealed class EfCaseQueryStore(
             context,
             rows.Where(item => item.IntakeReceiptId is not null).Select(item => item.IntakeReceiptId!.Value).ToArray(),
             cancellationToken);
+        var whatsAppMessages = await ReadWhatsAppMessagesByQueryAsync(
+            context,
+            rows.Where(item => item.Source == nameof(CaseQuerySource.Staff) && item.Channel == nameof(CaseQueryChannel.WhatsApp))
+                .Select(item => item.Id)
+                .ToArray(),
+            cancellationToken);
         return rows.Select(item => new CaseQueryItem(
                 item.Id,
                 Enum.Parse<CaseQuerySource>(item.Source),
@@ -1280,11 +1286,60 @@ public sealed class EfCaseQueryStore(
                 item.ClosedAs is null ? null : Enum.Parse<CaseQueryClosure>(item.ClosedAs),
                 item.ClosedAtUtc,
                 item.ClosedByKind,
-                item.ClosedBySubjectId)
+                item.ClosedBySubjectId,
+                Enum.Parse<CaseQueryCategoryType>(item.CategoryType),
+                item.Category is null ? null : Enum.Parse<CaseQueryCategory>(item.Category))
             {
-                AssigneeStaffId = item.AssigneeStaffId
+                AssigneeStaffId = item.AssigneeStaffId,
+                WhatsAppMessage = whatsAppMessages.GetValueOrDefault(item.Id)
             })
             .ToArray();
+    }
+
+    private static async Task<Dictionary<Guid, CaseQueryWhatsAppMessage>> ReadWhatsAppMessagesByQueryAsync(
+        PegasusDbContext context,
+        Guid[] queryIds,
+        CancellationToken cancellationToken)
+    {
+        if (queryIds.Length == 0)
+        {
+            return new Dictionary<Guid, CaseQueryWhatsAppMessage>();
+        }
+
+        var rows = await (
+            from link in context.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking()
+            where link.CaseQueryId != null && queryIds.Contains(link.CaseQueryId.Value)
+            join message in context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
+                on link.MessageId equals message.Id
+            join chat in context.Set<WhatsAppChatEntity>().AsNoTracking()
+                on message.ChatId equals chat.Id
+            select new
+            {
+                QueryId = link.CaseQueryId!.Value,
+                Message = new CaseQueryWhatsAppMessage(
+                    message.Id,
+                    chat.Id,
+                    chat.DisplayName,
+                    message.FromMe,
+                    message.IsCollisionEngineersSender,
+                    message.SenderDisplayName,
+                    message.SenderPhoneNormalized,
+                    message.TimestampUtc,
+                    message.MessageType,
+                    message.Body,
+                    message.Caption,
+                    message.FileName,
+                    message.RevokedAtUtc != null)
+            })
+            .ToArrayAsync(cancellationToken);
+
+        var result = new Dictionary<Guid, CaseQueryWhatsAppMessage>();
+        foreach (var row in rows)
+        {
+            result.TryAdd(row.QueryId, row.Message);
+        }
+
+        return result;
     }
 
     // The oldest open query decides the Next action's route (operator, 11
@@ -1338,7 +1393,11 @@ public sealed class EfCaseQueryStore(
                 item.Id,
                 item.ExternalReceiptToken,
                 Classification = item.MailClassificationDecision,
-                EffectiveSenderAddress = item.MailRouteDecision == null ? null : item.MailRouteDecision.EffectiveSenderAddress
+                EffectiveSenderAddress = item.MailRouteDecision == null ? null : item.MailRouteDecision.EffectiveSenderAddress,
+                BodyHead = item.SearchDocuments
+                    .Where(document => document.AttachmentFileName == null && document.Text != null)
+                    .Select(document => document.Text!.Substring(0, EfRetainedMailboxMessageStore.BodyHeadLength))
+                    .FirstOrDefault()
             })
             .ToArrayAsync(cancellationToken);
         var tokens = receipts.Select(item => item.ExternalReceiptToken).Distinct(StringComparer.Ordinal).ToArray();
@@ -1352,6 +1411,7 @@ public sealed class EfCaseQueryStore(
                 item.SenderDisplayName,
                 item.SenderAddress,
                 item.Subject,
+                item.BodyExcerpt,
                 item.SourceSha256
             })
             .ToArrayAsync(cancellationToken);
@@ -1366,13 +1426,16 @@ public sealed class EfCaseQueryStore(
             {
                 continue;
             }
+            var isStaffForward = receipt.EffectiveSenderAddress is { } effectiveSender
+                && !string.Equals(effectiveSender, message.SenderAddress, StringComparison.OrdinalIgnoreCase);
             result[receipt.Id] = new CaseCorrespondenceEmail(message.Id, message.ReceivedAtUtc, receipt.EffectiveSenderAddress,
                 message.SenderDisplayName, message.SenderAddress, message.Subject,
                 receipt.Classification is null ? null
                     : EfIntakeReceiptStore.MapMailClassificationDecision(receipt.Classification).Category,
                 message.SourceSha256)
             {
-                ClassificationVersion = receipt.Classification?.Version
+                ClassificationVersion = receipt.Classification?.Version,
+                BodyExcerpt = EfRetainedMailboxMessageStore.CleanedExcerpt(receipt.BodyHead, message.BodyExcerpt, isStaffForward)
             };
         }
         return result;
@@ -1431,7 +1494,7 @@ public sealed class EfCaseQueryStore(
             .Where(item => item.CaseId == caseId
                 && item.IntakeReceiptId != null
                 && item.ClosedAs != withdrawn)
-            .Select(item => new { item.Id, item.IntakeReceiptId, item.ClosedAtUtc, item.AssigneeStaffId })
+            .Select(item => new { item.Id, item.IntakeReceiptId, item.ClosedAtUtc, item.AssigneeStaffId, item.CategoryType, item.Category })
             .ToArrayAsync(cancellationToken);
         var assigneeIds = queryRows
             .Where(item => item.AssigneeStaffId is not null)
@@ -1455,7 +1518,9 @@ public sealed class EfCaseQueryStore(
                     return new CaseQuerySummary(
                         item.Id,
                         item.ClosedAtUtc is null,
-                        item.AssigneeStaffId is { } assignee && assigneeNames.TryGetValue(assignee, out var name) ? name : null);
+                        item.AssigneeStaffId is { } assignee && assigneeNames.TryGetValue(assignee, out var name) ? name : null,
+                        Enum.Parse<CaseQueryCategoryType>(item.CategoryType),
+                        item.Category is null ? null : Enum.Parse<CaseQueryCategory>(item.Category));
                 });
         return messages.Select(item =>
             {

@@ -87,6 +87,8 @@ internal sealed class CaseQueryEntity
     public Guid? IntakeReceiptId { get; set; }
     public string? Channel { get; set; }
     public string? Details { get; set; }
+    public required string CategoryType { get; set; }
+    public string? Category { get; set; }
     public DateTimeOffset RaisedAtUtc { get; set; }
     public required string RaisedByKind { get; set; }
     public required string RaisedBySubjectId { get; set; }

@@ -41,7 +41,7 @@ internal sealed class EfRetainedMailboxMessageStore(
     /// excerpt's length again as headroom for the forwarded header block it
     /// skips, so a long paragraph is still long enough to cut.
     /// </summary>
-    private const int BodyHeadLength = ExcerptLength * 2;
+    internal const int BodyHeadLength = ExcerptLength * 2;
     /// <summary>The retained column's length (<see cref="MailboxModelConfiguration"/>); the read paths excerpt the receipt's body head instead.</summary>
     internal const int StoredExcerptLength = 400;
     /// <summary>The pipeline's actor kind as <see cref="MailClassificationActor"/> packs it.</summary>
@@ -1540,6 +1540,8 @@ internal sealed class EfRetainedMailboxMessageStore(
         target.Category = source.Category is { } category ? MailCategories.Code(category) : null;
         target.IsReplyContext = source.IsReplyContext;
         target.OpensQuery = source.OpensQuery;
+        target.QueryCategoryType = source.QueryCategoryType?.ToString();
+        target.QueryCategory = source.QueryCategory?.ToString();
         target.CaseType = source.CaseType is { } caseType
             ? CaseTypeCodes.ToCode(caseType)
             : null;
@@ -1590,7 +1592,9 @@ internal sealed class EfRetainedMailboxMessageStore(
         int PolicyVersion,
         CaseType? CaseType,
         StandaloneAuditReportEvaluation? StandaloneAuditReport,
-        bool OpensQuery = false)
+        bool OpensQuery = false,
+        string? QueryCategoryType = null,
+        string? QueryCategory = null)
     {
         public static ClassificationSnapshot From(MailClassificationResult value) => new(
             value.Outcome,
@@ -1602,7 +1606,9 @@ internal sealed class EfRetainedMailboxMessageStore(
             value.PolicyVersion,
             value.CaseType,
             value.StandaloneAuditReport,
-            value.OpensQuery);
+            value.OpensQuery,
+            value.QueryCategoryType?.ToString(),
+            value.QueryCategory?.ToString());
 
         public MailClassificationResult ToResult() => new(
             Outcome,
@@ -1614,7 +1620,9 @@ internal sealed class EfRetainedMailboxMessageStore(
             CaseType,
             StandaloneAuditReport,
             IsReplyContext,
-            OpensQuery);
+            OpensQuery,
+            QueryCategoryType is null ? null : Enum.Parse<CaseQueryCategoryType>(QueryCategoryType),
+            QueryCategory is null ? null : Enum.Parse<CaseQueryCategory>(QueryCategory));
     }
 
     private async Task<bool> IsAlreadyRetainedAsync(
@@ -1870,7 +1878,9 @@ internal sealed class EfRetainedMailboxMessageStore(
                     query.CaseId,
                     ReceiptId = query.IntakeReceiptId!.Value,
                     IsOpen = query.ClosedAtUtc == null,
-                    AssignedTo = user == null ? null : user.UserName
+                    AssignedTo = user == null ? null : user.UserName,
+                    query.CategoryType,
+                    query.Category
                 })
                 .ToListAsync(cancellationToken);
         var queryByReceipt = queryRows
@@ -1923,7 +1933,12 @@ internal sealed class EfRetainedMailboxMessageStore(
                 var query = receipt is null ? null : queryByReceipt.GetValueOrDefault(receipt.Id);
                 var messageQuery = query is null || query.CaseId != caseId
                     ? null
-                    : new CaseQuerySummary(query.Id, query.IsOpen, query.AssignedTo);
+                    : new CaseQuerySummary(
+                        query.Id,
+                        query.IsOpen,
+                        query.AssignedTo,
+                        Enum.Parse<CaseQueryCategoryType>(query.CategoryType),
+                        query.Category is null ? null : Enum.Parse<CaseQueryCategory>(query.Category));
                 // MAIL-009: the route decision is authoritative but is written
                 // by intake processing, a later hop. Until it exists the same
                 // unwrap is applied to what retention already holds, so a
@@ -1934,22 +1949,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                         row.BodyHead);
                 var isStaffForward = effectiveSenderAddress is { } effectiveSender
                     && !string.Equals(effectiveSender, row.SenderAddress, StringComparison.OrdinalIgnoreCase);
-                // The preview line is the message as its sender wrote it: the
-                // receipt's cleaned body with the forwarded header skipped.
-                // Only when no receipt resolved does the stored raw excerpt
-                // stand in, cleaned of the forwarder wrapper.
-                var cleanedExcerpt = receipt?.BodyHead is { } bodyHead
-                    ? Excerpt(StaffForwardBodyCleaner.TrimPrincipalFooter(
-                        StaffForwardBodyCleaner.SplitForwardedHeader(bodyHead).Body))
-                    : row.BodyExcerpt is { } excerpt
-                        ? Excerpt(StaffForwardBodyCleaner.TrimPrincipalFooter(
-                            StaffForwardBodyCleaner.SplitForwardedHeader(
-                                StaffForwardBodyCleaner.Clean(excerpt, isStaffForward)).Body))
-                        : null;
-                if (string.IsNullOrWhiteSpace(cleanedExcerpt))
-                {
-                    cleanedExcerpt = null;
-                }
+                var cleanedExcerpt = CleanedExcerpt(receipt?.BodyHead, row.BodyExcerpt, isStaffForward);
 
                 return new RetainedMailSummary(
                     row.Id,
@@ -2163,6 +2163,25 @@ internal sealed class EfRetainedMailboxMessageStore(
                     OR [mcd].[Category] IS NULL
                     OR [mcd].[Category] <> {prePegasusCaseParameter})
             """;
+    }
+
+    /// <summary>
+    /// The preview line as the sender wrote it: the receipt's cleaned body head
+    /// with the forwarded header and Principal footer skipped, falling back to
+    /// the stored excerpt cleaned of the forwarder wrapper. Shared by the Inbox
+    /// list and the Case's Queries section so both produce the same excerpt.
+    /// </summary>
+    internal static string? CleanedExcerpt(string? receiptBodyHead, string? storedExcerpt, bool isStaffForward)
+    {
+        var cleaned = receiptBodyHead is { } bodyHead
+            ? Excerpt(StaffForwardBodyCleaner.TrimPrincipalFooter(
+                StaffForwardBodyCleaner.SplitForwardedHeader(bodyHead).Body))
+            : storedExcerpt is { } excerpt
+                ? Excerpt(StaffForwardBodyCleaner.TrimPrincipalFooter(
+                    StaffForwardBodyCleaner.SplitForwardedHeader(
+                        StaffForwardBodyCleaner.Clean(excerpt, isStaffForward)).Body))
+                : null;
+        return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
     }
 
     /// <summary>
