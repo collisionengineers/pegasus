@@ -207,7 +207,7 @@ report's own, a Held Case included; otherwise the first that applies:
 | Tasks | Always | |
 | Case alerts | Not closed or archived, and no colleague editing; no lease ([Case alerts](#case-alerts)) | Alert text |
 | Mark report sent | With Engineer, assigned Engineer and confirmed report generation; either the current or primary report view | Channel; approved sending mailbox for E-mail; choose among matching detected e-mails when several exist |
-| Log query | Report sent | Channel (E-mail, Phone, WhatsApp, Other), details |
+| Log query | Report sent | Channel (E-mail, Phone, WhatsApp, Other), Category (TPI Query: PAV, Salvage, Repair Costs, Consistency; Client Query: PAV, Salvage, Repair Costs; Miscellaneous), details |
 | Return to Review | With Engineer, Report sent | Reason |
 | Return to Engineer | Report sent | Reason |
 | Undo garage authorisation | Authorised Garage authorisation & invoice Audit, not closed or Held; a current initial report goes stale | Reason |
@@ -544,7 +544,8 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
 - Correspondence lists every e-mail linked to the Case; the subject opens
   the message dialog over the Case, where Reply, Reply all and Forward
   compose. Once the report is sent a received row with no query offers Open
-  query ([mailbox](mailbox.md)).
+  query (opening a compact dialog that asks for the query's category;
+  [mailbox](mailbox.md)).
 
 ### Notes
 
@@ -674,9 +675,20 @@ has an **Urgent** filter.
 
 - Every non-withdrawn query, open first. With none open: "No active queries
   on this case".
-- Each row shows State (Query or Done), Raised, Raised by, Channel, Message,
-  Assigned to (opening the assign dialog, with Take when the viewer does not
-  hold it) and Done.
+- Each row shows State (Query or Done, with the completion time and person
+  below the Done chip once resolved), Category (category type and category
+  together; clicking it on any non-archived Case opens the Change category
+  dialog), Message, Raised (time and who raised it together), Assigned to
+  (opening the assign dialog, with Take when the viewer does not hold it),
+  and its actions.
+- The Message column shows what raised the query:
+  - for an e-mail query: the E-mail tag, sender, received time, the subject
+    link (opening the Inbox e-mail dialog over the Case), and the opening
+    excerpt of its cleaned text;
+  - for a query opened from a WhatsApp message: the WhatsApp tag, chat name,
+    sender, message time, message text (plus any typed details), and an
+    **Open in WhatsApp** link to that message in `/WhatsApp`;
+  - for a staff-logged query: its channel tag and details.
 - Reply and Mark done on an open mail query while staff mail is available;
   Mark done on any other open query; Reopen on a Done query unless the Case
   is archived or closed. No edit session is needed.

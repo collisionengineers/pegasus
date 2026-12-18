@@ -249,7 +249,9 @@ public sealed record WhatsAppQueryOnMessage(
     Guid CaseId,
     Guid MessageId,
     string OperationKey,
-    string? Details);
+    string? Details,
+    CaseQueryCategoryType CategoryType,
+    CaseQueryCategory? Category = null);
 
 /// <summary>
 /// Staff open a query on a Case from a WhatsApp message linked to it. The
@@ -278,7 +280,9 @@ public sealed class OpenWhatsAppCaseQuery(
                 request.OperationKey.Trim(),
                 null,
                 CaseQueryChannel.WhatsApp,
-                request.Details) { WhatsAppMessageId = request.MessageId },
+                request.Details,
+                request.CategoryType,
+                request.Category) { WhatsAppMessageId = request.MessageId },
             cancellationToken);
     }
 }

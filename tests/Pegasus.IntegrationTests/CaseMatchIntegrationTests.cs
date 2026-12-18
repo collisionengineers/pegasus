@@ -359,6 +359,8 @@ public sealed class CaseMatchIntegrationTests
             .ToListAsync());
         Assert.Equal(nameof(CaseQuerySource.Mail), query.Source);
         Assert.Equal(receiptId, query.IntakeReceiptId);
+        Assert.Equal(nameof(CaseQueryCategoryType.ClientQuery), query.CategoryType);
+        Assert.Equal(nameof(CaseQueryCategory.Pav), query.Category);
         Assert.Null(query.ClosedAtUtc);
         Assert.Equal(nameof(ActorKind.SystemWorker), query.RaisedByKind);
         Assert.Equal("system-worker:query-criteria", query.RaisedBySubjectId);
@@ -1568,6 +1570,8 @@ public sealed class CaseMatchIntegrationTests
                 Outcome = "unclassified",
                 Category = null,
                 OpensQuery = true,
+                QueryCategoryType = nameof(CaseQueryCategoryType.ClientQuery),
+                QueryCategory = nameof(CaseQueryCategory.Pav),
                 IsReplyContext = false,
                 PredicatesJson = "{\"version\":1,\"data\":[]}",
                 Reason = "Matched query criteria.",

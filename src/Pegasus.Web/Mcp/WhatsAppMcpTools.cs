@@ -8,6 +8,7 @@ using Pegasus.Core.Documents;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.WhatsApp;
+using Pegasus.Core.Workflow;
 using Pegasus.Web.Presentation;
 
 namespace Pegasus.Web.Mcp;
@@ -545,6 +546,8 @@ internal sealed class WhatsAppMcpTools(
         [Description("recordChase: an optional note (at most 1000 characters).")] string? chaseNote = null,
         [Description("Follow-on: open a query on the Case from the one message.")] bool openQuery = false,
         [Description("openQuery: what the query asks (at most 1000 characters).")] string? queryDetails = null,
+        [Description("openQuery: " + CaseQueryMcpTools.CategoryTypeDescription)] string? queryCategoryType = null,
+        [Description("openQuery: " + CaseQueryMcpTools.CategoryDescription)] string? queryCategory = null,
         [Description("fileAs and recordChase: " + AutomationToolText.ExpectedCaseVersion)] long? expectedVersion = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
         [Description("Act only on what was read: each message is linked only while it still reads as it did (see expectedVersions), and none of fileAs, recordChase and openQuery may be asked. Off, every message goes on the Case or the whole request is refused.")] bool eligibleOnly = false,
@@ -602,6 +605,10 @@ internal sealed class WhatsAppMcpTools(
                 {
                     throw new McpException("The recordChase follow-on needs chaseRecipient and chaseOutcome.");
                 }
+
+                (CaseQueryCategoryType Type, CaseQueryCategory? Category)? parsedQueryCategory = openQuery
+                    ? CaseQueryMcpTools.ParseCategory(queryCategoryType, queryCategory)
+                    : null;
 
                 var versions = ExpectedVersions(expectedVersions, ids, eligibleOnly, "link");
 
@@ -666,10 +673,12 @@ internal sealed class WhatsAppMcpTools(
                 else if (openQuery)
                 {
                     followOn = "query";
+                    var (parsedType, parsedCategory) = parsedQueryCategory!.Value;
                     try
                     {
                         queryId = await Translate(() => openCaseQuery.ExecuteAsync(
-                            new(context.Actor, caseId, messageId, key + "-query", queryDetails), cancellationToken));
+                            new(context.Actor, caseId, messageId, key + "-query", queryDetails, parsedType, parsedCategory),
+                            cancellationToken));
                         alreadyDone = false;
                     }
                     catch (McpException exception) when (exception.Message == AlreadyRecordedSentence)

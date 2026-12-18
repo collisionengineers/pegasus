@@ -424,9 +424,9 @@ classification, association, read state, Case state or custody.
 
 **Settings menu.** The cog holds, in order: Case (the Case or None, with
 Link to Case, **Change** or Unlink), Type (one select), **Query** (Open query
-or Mark query done, the Case's own handlers), **Change case** (Place on Hold
-and Close case, only where the linked Case allows the act) and a Decided
-line. The menu holds no Case / PO field.
+with a required query category select, or Mark query done, the Case's own
+handlers), **Change case** (Place on Hold and Close case, only where the linked
+Case allows the act) and a Decided line. The menu holds no Case / PO field.
 
 - **Type** applies at once and records the fixed reason "Corrected from the
   Inbox"; no reason is typed. The New instruction options carry their work

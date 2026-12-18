@@ -1074,7 +1074,9 @@ public sealed class MailWorkspaceWebTests
                 "Matched query criteria.",
                 "principal_mail_classification",
                 4,
-                opensQuery: true));
+                opensQuery: true,
+                queryCategoryType: CaseQueryCategoryType.ClientQuery,
+                queryCategory: CaseQueryCategory.Pav));
         var receiptId = await ReceiptIdAsync(factory, FirstMailboxId, FirstMailboxId + "-0");
         var caseId = await ImageIntakeTestData.SeedCaseAsync(
             factory.Services,

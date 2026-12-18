@@ -1269,6 +1269,12 @@
                     <select id="wa-query-case" name="caseId" required data-wa-query-cases>@if (Model.DialogFailure is { Kind: "query" } failedQuery) { <option value="@failedQuery.CaseId">@failedQuery.CaseReference</option> }</select>
                 </div>
                 <div class="field">
+                    <label class="req" for="wa-query-category">@CaseWorkspaceLabels.Queries.Category</label>
+                    <select id="wa-query-category" name="queryCategory" required data-wa-query-category>
+                        <partial name="Shared/_QueryCategoryOptions" model="@(Model.DialogFailure?.Kind == "query" ? Model.DialogFailure.QueryCategory : null)" />
+                    </select>
+                </div>
+                <div class="field">
                     <label for="wa-query-details">@CaseWorkspaceLabels.Frame.Details</label>
                     <input id="wa-query-details" name="details" value="@(Model.DialogFailure?.Content)" maxlength="1000" placeholder="Optional" autocomplete="off" data-dialog-initial-focus data-wa-query-details />
                 </div>

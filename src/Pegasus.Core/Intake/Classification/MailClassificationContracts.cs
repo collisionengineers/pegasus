@@ -1,4 +1,6 @@
 using Pegasus.Core.Cases;
+using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.Intake;
 
@@ -81,7 +83,8 @@ public sealed record StandaloneAuditReportEvaluation(
 /// names the candidates: no winner is invented. A reply carries the category of
 /// what it replies about, with <paramref name="IsReplyContext"/> set.
 /// <paramref name="OpensQuery"/> is a deterministic query criterion, not a
-/// category: linking the message to a Case whose report is sent opens a query.
+/// category: linking the message to a Case whose report is sent opens a query
+/// with <paramref name="QueryCategoryType"/> and <paramref name="QueryCategory"/>.
 /// </summary>
 public sealed record MailClassificationResult(
     MailClassificationOutcome Outcome,
@@ -93,13 +96,49 @@ public sealed record MailClassificationResult(
     CaseType? CaseType = null,
     StandaloneAuditReportEvaluation? StandaloneAuditReport = null,
     bool IsReplyContext = false,
-    bool OpensQuery = false)
+    bool OpensQuery = false,
+    CaseQueryCategoryType? QueryCategoryType = null,
+    CaseQueryCategory? QueryCategory = null)
 {
     public bool IsClassified => Outcome == MailClassificationOutcome.Classified && Category is not null;
 
     public bool Is(MailCategory category) => IsClassified && Category == category;
 
     public bool IsTriageRequest => Is(MailCategory.TriageRequest);
+
+    private static void ValidateQueryCategory(
+        bool opensQuery,
+        CaseQueryCategoryType? queryCategoryType,
+        CaseQueryCategory? queryCategory)
+    {
+        if (!opensQuery)
+        {
+            if (queryCategoryType is not null)
+            {
+                throw new ArgumentException(
+                    "A classification result that does not open a query cannot carry a query category type.",
+                    nameof(queryCategoryType));
+            }
+
+            if (queryCategory is not null)
+            {
+                throw new ArgumentException(
+                    "A classification result that does not open a query cannot carry a query category.",
+                    nameof(queryCategory));
+            }
+
+            return;
+        }
+
+        if (queryCategoryType is null)
+        {
+            throw new ArgumentException(
+                "A classification result that opens a query requires a query category type.",
+                nameof(queryCategoryType));
+        }
+
+        CaseQueryRules.ValidateCategory(queryCategoryType.Value, queryCategory);
+    }
 
     public static MailClassificationResult Classified(
         MailCategory category,
@@ -110,12 +149,16 @@ public sealed record MailClassificationResult(
         CaseType? caseType = null,
         StandaloneAuditReportEvaluation? standaloneAuditReport = null,
         bool isReplyContext = false,
-        bool opensQuery = false)
+        bool opensQuery = false,
+        CaseQueryCategoryType? queryCategoryType = null,
+        CaseQueryCategory? queryCategory = null)
     {
         if (!Enum.IsDefined(category))
         {
             throw new ArgumentOutOfRangeException(nameof(category), category, "The mail category is not recognized.");
         }
+
+        ValidateQueryCategory(opensQuery, queryCategoryType, queryCategory);
         return new(
             MailClassificationOutcome.Classified,
             category,
@@ -126,7 +169,9 @@ public sealed record MailClassificationResult(
             caseType,
             standaloneAuditReport,
             isReplyContext,
-            opensQuery);
+            opensQuery,
+            queryCategoryType,
+            queryCategory);
     }
 
     public static MailClassificationResult Unclassified(
@@ -134,15 +179,22 @@ public sealed record MailClassificationResult(
         string reason,
         string policyKey,
         int policyVersion,
-        bool opensQuery = false) =>
-        new(
+        bool opensQuery = false,
+        CaseQueryCategoryType? queryCategoryType = null,
+        CaseQueryCategory? queryCategory = null)
+    {
+        ValidateQueryCategory(opensQuery, queryCategoryType, queryCategory);
+        return new(
             MailClassificationOutcome.Unclassified,
             null,
             predicates,
             reason,
             policyKey,
             policyVersion,
-            OpensQuery: opensQuery);
+            OpensQuery: opensQuery,
+            QueryCategoryType: queryCategoryType,
+            QueryCategory: queryCategory);
+    }
 
     /// <summary>
     /// The decision for a received mail message no Principal policy classified:

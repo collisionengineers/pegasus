@@ -138,12 +138,12 @@ public sealed class CaseQueryRulesTests
     public void OpenNamesAMessageOrAChannelNotBoth()
     {
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
-        CaseQueryRules.ValidateOpen(new(CaseId, actor, "open-message", Guid.NewGuid(), null, null));
-        CaseQueryRules.ValidateOpen(new(CaseId, actor, "open-channel", null, CaseQueryChannel.Phone, "Called."));
+        CaseQueryRules.ValidateOpen(new(CaseId, actor, "open-message", Guid.NewGuid(), null, null, CaseQueryCategoryType.Miscellaneous, null));
+        CaseQueryRules.ValidateOpen(new(CaseId, actor, "open-channel", null, CaseQueryChannel.Phone, "Called.", CaseQueryCategoryType.Miscellaneous, null));
         Assert.Throws<ArgumentException>(() =>
-            CaseQueryRules.ValidateOpen(new(CaseId, actor, "both", Guid.NewGuid(), CaseQueryChannel.Phone, null)));
+            CaseQueryRules.ValidateOpen(new(CaseId, actor, "both", Guid.NewGuid(), CaseQueryChannel.Phone, null, CaseQueryCategoryType.Miscellaneous, null)));
         Assert.Throws<ArgumentException>(() =>
-            CaseQueryRules.ValidateOpen(new(CaseId, actor, "neither", null, null, null)));
+            CaseQueryRules.ValidateOpen(new(CaseId, actor, "neither", null, null, null, CaseQueryCategoryType.Miscellaneous, null)));
     }
 
     internal static CaseWorkflowRecord Workflow(CaseLifecycleState state, bool hasOpenQuery, bool archived = false) => new(

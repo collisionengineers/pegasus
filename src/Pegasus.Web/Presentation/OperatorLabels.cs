@@ -938,6 +938,7 @@ public static partial class OperatorLabels
         "case_query_resolved" => "Query marked done",
         "case_query_reopened" => "Query reopened",
         "case_query_assigned" => "Query assigned",
+        "case_query_category_changed" => "Query category changed",
         // What the two sent-mail tidies did.
         "correspondence_moved_to_deleted_items" => StaffMail.CaseEmailsMoved,
         "correspondence_move_failed" => StaffMail.CaseEmailsNotMoved,

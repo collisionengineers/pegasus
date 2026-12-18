@@ -555,6 +555,9 @@ public sealed partial class DetailsModel
         Guid messageId,
         string? details,
         string? operationKey,
+        string? queryCategory = null,
+        string? categoryType = null,
+        string? category = null,
         CancellationToken cancellationToken = default)
     {
         if (!WhatsAppConfigured)
@@ -567,11 +570,25 @@ public sealed partial class DetailsModel
             return Forbid();
         }
 
+        if (!CaseWorkspaceLabels.Queries.TryParseCategory(
+                queryCategory, categoryType, category, out var parsedType, out var parsedCategory))
+        {
+            TempData[ErrorTempDataKey] = CaseWorkspaceLabels.Queries.CategoryRequired;
+            return RedirectToCaseWhatsApp(id, isTriage: false);
+        }
+
         try
         {
             var key = string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey.Trim();
             await openWhatsAppCaseQuery.ExecuteAsync(
-                new WhatsAppQueryOnMessage(actor, id, messageId, key, string.IsNullOrWhiteSpace(details) ? null : details.Trim()),
+                new WhatsAppQueryOnMessage(
+                    actor,
+                    id,
+                    messageId,
+                    key,
+                    string.IsNullOrWhiteSpace(details) ? null : details.Trim(),
+                    parsedType,
+                    parsedCategory),
                 cancellationToken);
             TempData[StatusTempDataKey] = OperatorLabels.WhatsApp.QueryOpenedNotice;
         }

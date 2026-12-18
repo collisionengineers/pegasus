@@ -61,6 +61,29 @@ public enum CaseQueryChannel
 }
 
 /// <summary>
+/// The required category type of every Case query (operator, 18 December 2026):
+/// third-party insurer, claimant (Client Query), or Miscellaneous.
+/// </summary>
+public enum CaseQueryCategoryType
+{
+    TpiQuery,
+    ClientQuery,
+    Miscellaneous
+}
+
+/// <summary>
+/// The specific category under a TPI Query or Client Query (operator, 18 December 2026).
+/// A Miscellaneous query takes none.
+/// </summary>
+public enum CaseQueryCategory
+{
+    Pav,
+    Salvage,
+    RepairCosts,
+    Consistency
+}
+
+/// <summary>
 /// How an open query closed: resolved by staff, Automation or a flagged reply,
 /// or withdrawn because its e-mail was untagged or unlinked before any resolution.
 /// </summary>
@@ -690,6 +713,8 @@ public sealed record ReturnCaseToEngineerRequest(
 /// Opens one query on a Report sent Case (operator, 27 October 2026). Exactly
 /// one of <paramref name="RetainedMessageId"/> and <paramref name="Channel"/>:
 /// a linked e-mail, or a query that reached the office outside Pegasus's mail.
+/// Every query carries a required <paramref name="CategoryType"/> and, for
+/// TPI Query and Client Query, one of its allowed categories.
 /// No edit lease, expected version or reason — a colleague editing the Case
 /// does not block it. A new query is Unassigned.
 /// </summary>
@@ -699,12 +724,25 @@ public sealed record OpenCaseQueryRequest(
     string OperationKey,
     Guid? RetainedMessageId,
     CaseQueryChannel? Channel,
-    string? Details)
+    string? Details,
+    CaseQueryCategoryType CategoryType,
+    CaseQueryCategory? Category = null)
 {
     /// <summary>The standing WhatsApp message link to update in the same transaction as the query.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Guid? WhatsAppMessageId { get; init; }
 }
+
+/// <summary>
+/// Changes the category of one open or Done query on a non-archived Case.
+/// No edit lease, expected version or reason.
+/// </summary>
+public sealed record ChangeCaseQueryCategoryRequest(
+    Guid QueryId,
+    ActionActor Actor,
+    string OperationKey,
+    CaseQueryCategoryType CategoryType,
+    CaseQueryCategory? Category = null);
 
 /// <summary>
 /// Marks one query done, or reopens one Done query. No edit lease, expected
@@ -912,6 +950,11 @@ public interface ICaseWorkflowStore : ICaseWorkflowQueries, ILeaseCaseForEdit
     Task<CaseWorkflowRecord> AssignQueryAsync(
         AssignCaseQueryRequest request,
         CancellationToken cancellationToken);
+
+    /// <summary>Changes the category of one open or Done query on a non-archived Case.</summary>
+    Task<CaseWorkflowRecord> ChangeQueryCategoryAsync(
+        ChangeCaseQueryCategoryRequest request,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -1081,5 +1124,12 @@ public interface IAssignCaseQuery
 {
     Task<CaseWorkflowRecord> ExecuteAsync(
         AssignCaseQueryRequest request,
+        CancellationToken cancellationToken);
+}
+
+public interface IChangeCaseQueryCategory
+{
+    Task<CaseWorkflowRecord> ExecuteAsync(
+        ChangeCaseQueryCategoryRequest request,
         CancellationToken cancellationToken);
 }

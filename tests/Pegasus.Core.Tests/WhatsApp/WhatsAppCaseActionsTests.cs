@@ -179,7 +179,8 @@ public sealed class WhatsAppCaseActionsTests
         var links = new FakeLinks(Linked());
         var queries = new FakeQuery();
         var open = new OpenWhatsAppCaseQuery(links, queries);
-        var request = new WhatsAppQueryOnMessage(Staff, CaseId, MessageId, " q-1 ", "details");
+        var request = new WhatsAppQueryOnMessage(
+            Staff, CaseId, MessageId, " q-1 ", "details", CaseQueryCategoryType.TpiQuery, CaseQueryCategory.Salvage);
 
         var id = await open.ExecuteAsync(request, CancellationToken.None);
 
@@ -189,6 +190,8 @@ public sealed class WhatsAppCaseActionsTests
         Assert.Null(sent.RetainedMessageId);
         Assert.Equal("q-1", sent.OperationKey);
         Assert.Equal(MessageId, sent.WhatsAppMessageId);
+        Assert.Equal(CaseQueryCategoryType.TpiQuery, sent.CategoryType);
+        Assert.Equal(CaseQueryCategory.Salvage, sent.Category);
 
         links.Message = Linked(query: Guid.NewGuid());
         queries.RefuseAlreadyRecorded = true;
@@ -218,7 +221,9 @@ public sealed class WhatsAppCaseActionsTests
         var links = new FakeLinks(Linked() with { IsOutbound = true });
         var queries = new FakeQuery();
         var command = new OpenWhatsAppCaseQuery(links, queries);
-        var error = await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => command.ExecuteAsync(new(Staff, CaseId, MessageId, "query", null), CancellationToken.None));
+        var error = await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => command.ExecuteAsync(
+            new(Staff, CaseId, MessageId, "query", null, CaseQueryCategoryType.Miscellaneous, null),
+            CancellationToken.None));
         Assert.Equal(WhatsAppCaseLinkError.ActionNotApplicable, error.Error);
         Assert.Empty(queries.Requests);
     }

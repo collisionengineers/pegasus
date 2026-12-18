@@ -67,6 +67,9 @@ public sealed class IndexModel(
     public Guid? ChatId { get; set; }
 
     [BindProperty(SupportsGet = true)]
+    public Guid? MessageId { get; set; }
+
+    [BindProperty(SupportsGet = true)]
     public int ChatSkip { get; set; }
 
     [BindProperty(SupportsGet = true)]
@@ -124,7 +127,8 @@ public sealed class IndexModel(
     public bool HasMoreChats => IsSuggestedLinksScope
         ? ChatSkip + SuggestedLinkPage.Links.Count < SuggestedLinkPage.Total
         : ChatSkip + ChatPage.Chats.Count < ChatPage.Total;
-    public bool IsViewingEarlierPage => BeforeUtc is not null && BeforeId is not null;
+    public bool IsViewingMessageWindow { get; private set; }
+    public bool IsViewingEarlierPage => (BeforeUtc is not null && BeforeId is not null) || IsViewingMessageWindow;
     public bool HasEarlierMessages { get; private set; }
     public DateTimeOffset? OldestMessageUtc { get; private set; }
     public Guid? OldestMessageId { get; private set; }
@@ -133,7 +137,7 @@ public sealed class IndexModel(
 
     public sealed record ActionDialogFailure(
         string Kind, Guid CaseId, string CaseReference, Guid MessageId, string Error,
-        string? Recipient, string? Outcome, string? Content);
+        string? Recipient, string? Outcome, string? Content, string? QueryCategory = null);
 
     public static IReadOnlyList<WhatsAppChatScope> AvailableScopes { get; } =
     [
@@ -217,15 +221,38 @@ public sealed class IndexModel(
                 {
                     HasEarlierMessages = raw.Messages.Count > DefaultMessageTake;
                     var slice = HasEarlierMessages ? raw.Messages.Take(DefaultMessageTake).ToList() : raw.Messages;
-                    SelectedThread = new WhatsAppThread(raw.Header, slice);
-                    if (slice.Count > 0)
+                    var chronological = slice.AsEnumerable().Reverse().ToList();
+                    // When jumping directly to a specific message (for example from a Case query row),
+                    // fall back to a window around it if it is older than the newest page.
+                    if (MessageId is { } targetMessageId
+                        && targetMessageId != Guid.Empty
+                        && BeforeUtc is null
+                        && !chronological.Any(item => item.Message.MessageId == targetMessageId))
                     {
-                        var oldest = slice[^1].Message;
+                        var window = await readChats.WindowAsync(
+                            actor,
+                            targetMessageId,
+                            WhatsAppMessageWindow.MaximumSide,
+                            WhatsAppMessageWindow.MaximumSide,
+                            cancellationToken);
+                        if (window is not null && window.ChatId == id && window.Messages.Count > 0)
+                        {
+                            chronological = [.. window.Messages];
+                            slice = [.. window.Messages.AsEnumerable().Reverse()];
+                            HasEarlierMessages = true;
+                            IsViewingMessageWindow = true;
+                        }
+                    }
+
+                    SelectedThread = new WhatsAppThread(raw.Header, slice);
+                    if (chronological.Count > 0)
+                    {
+                        var oldest = chronological[0].Message;
                         OldestMessageUtc = oldest.TimestampUtc;
                         OldestMessageId = oldest.MessageId;
                     }
 
-                    ChronologicalMessages = [.. slice.Reverse()];
+                    ChronologicalMessages = chronological;
                     ThreadItems = BuildThreadItems(ChronologicalMessages, raw.Header.Chat.Name);
                     ThreadGroups = BuildThreadGroups(ThreadItems, raw.Header.Chat.Name);
                     LinkedCaseWorkflows = await LoadLinkedCaseWorkflowsAsync(ChronologicalMessages, cancellationToken);
@@ -764,9 +791,10 @@ public sealed class IndexModel(
 
     private async Task<IActionResult> ShowActionFailureAsync(
         string kind, Guid caseId, string? caseReference, Guid messageId, string error,
-        string? recipient, string? outcome, string? content, CancellationToken cancellationToken)
+        string? recipient, string? outcome, string? content, CancellationToken cancellationToken,
+        string? queryCategory = null)
     {
-        DialogFailure = new(kind, caseId, caseReference ?? string.Empty, messageId, error, recipient, outcome, content);
+        DialogFailure = new(kind, caseId, caseReference ?? string.Empty, messageId, error, recipient, outcome, content, queryCategory);
         var page = await OnGetAsync(cancellationToken);
         if (DialogFailure is { CaseReference.Length: 0 } failure)
         {
@@ -901,7 +929,10 @@ public sealed class IndexModel(
         Guid messageId,
         string? details,
         string? operationKey,
-        CancellationToken cancellationToken)
+        string? queryCategory = null,
+        string? categoryType = null,
+        string? category = null,
+        CancellationToken cancellationToken = default)
     {
         if (!whatsAppBridge.IsConfigured)
         {
@@ -936,28 +967,36 @@ public sealed class IndexModel(
             var error = await getCaseKind.ExecuteAsync(caseId, cancellationToken) == CaseType.Triage
                 ? OperatorLabels.ActionNotApplied
                 : OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.CaseNotFound);
-            return await ShowActionFailureAsync("query", caseId, null, messageId, error, null, null, details, cancellationToken);
+            return await ShowActionFailureAsync("query", caseId, null, messageId, error, null, null, details, cancellationToken, queryCategory);
         }
 
         var caseRef = workflow.Identity.Reference;
+        if (!CaseWorkspaceLabels.Queries.TryParseCategory(
+                queryCategory, categoryType, category, out var parsedType, out var parsedCategory))
+        {
+            return await ShowActionFailureAsync(
+                "query", caseId, caseRef, messageId, CaseWorkspaceLabels.Queries.CategoryRequired,
+                null, null, details, cancellationToken, queryCategory);
+        }
+
         try
         {
             var key = string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey.Trim();
             var trimmedDetails = string.IsNullOrWhiteSpace(details) ? null : details.Trim();
             await openCaseQuery.ExecuteAsync(
-                new WhatsAppQueryOnMessage(actor, caseId, messageId, key, trimmedDetails),
+                new WhatsAppQueryOnMessage(actor, caseId, messageId, key, trimmedDetails, parsedType, parsedCategory),
                 cancellationToken);
             StatusMessage = OperatorLabels.WhatsApp.QueryOpenedOn(caseRef);
         }
         catch (WhatsAppCaseLinkException ex)
         {
             return await ShowActionFailureAsync("query", caseId, caseRef, messageId,
-                OperatorLabels.WhatsApp.CaseLinkErrorText(ex.Error), null, null, details, cancellationToken);
+                OperatorLabels.WhatsApp.CaseLinkErrorText(ex.Error), null, null, details, cancellationToken, queryCategory);
         }
         catch (InvalidOperationException ex) when (string.Equals(
             ex.Message, CaseQueryRules.ReportNotSentRefusal, StringComparison.Ordinal))
         {
-            return await ShowActionFailureAsync("query", caseId, caseRef, messageId, ex.Message, null, null, details, cancellationToken);
+            return await ShowActionFailureAsync("query", caseId, caseRef, messageId, ex.Message, null, null, details, cancellationToken, queryCategory);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException)
         {
@@ -1683,14 +1722,8 @@ public sealed class IndexModel(
     public static string MessageSnippet(WhatsAppMessageRow message)
     {
         ArgumentNullException.ThrowIfNull(message);
-        var raw = !string.IsNullOrWhiteSpace(message.Body)
-            ? message.Body
-            : !string.IsNullOrWhiteSpace(message.Caption)
-                ? message.Caption
-                : !string.IsNullOrWhiteSpace(message.FileName)
-                    ? message.FileName
-                    : OperatorLabels.WhatsApp.FallbackMessageTypeLabel(message.MessageType);
-        var trimmed = raw.Trim();
+        var trimmed = OperatorLabels.WhatsApp.MessageText(
+            message.Revoked, message.Body, message.Caption, message.FileName, message.MessageType);
         return trimmed.Length > 140 ? trimmed[..137] + "…" : trimmed;
     }
 

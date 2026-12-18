@@ -815,7 +815,7 @@ public sealed class CaseCustodyWebTests
                     "Repair query",
                     null)
                 {
-                    Query = new(Guid.NewGuid(), true, null)
+                    Query = new(Guid.NewGuid(), true, null, CaseQueryCategoryType.Miscellaneous, null)
                 },
                 new(
                     senderlessId,

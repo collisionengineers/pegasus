@@ -1849,7 +1849,7 @@ public sealed partial class EfCaseWorkflowStore(
         if (request.RetainedMessageId is { } messageId)
         {
             queryId = await CaseQueryLedger.OpenForMessageAsync(
-                context, workflow, messageId, request.Actor, operationKey, now, cancellationToken);
+                context, workflow, messageId, request.Actor, operationKey, request.CategoryType, request.Category, now, cancellationToken);
             eventType = CaseQueryLedger.QueryReceivedEvent;
             CaseQueryLedger.NotifyQueryReceived(context, workflow, request.Actor, now);
         }
@@ -1923,6 +1923,24 @@ public sealed partial class EfCaseWorkflowStore(
                 CaseQueryRules.RequireCanMarkDone(query.ClosedAtUtc is null, workflow.ArchivedAtUtc is not null);
                 return await CaseQueryLedger.AssignAsync(
                     context, workflow, query, request.Actor, request.AssigneeStaffId, now, cancellationToken);
+            },
+            cancellationToken);
+
+    public Task<CaseWorkflowRecord> ChangeQueryCategoryAsync(
+        ChangeCaseQueryCategoryRequest request,
+        CancellationToken cancellationToken) =>
+        ActOnQueryAsync(
+            request.QueryId,
+            request.Actor,
+            request.OperationKey,
+            request,
+            CaseQueryLedger.QueryCategoryChangedEvent,
+            (context, workflow, query, now) =>
+            {
+                var notWithdrawn = query.ClosedAs != nameof(CaseQueryClosure.Withdrawn);
+                CaseQueryRules.RequireCanChangeCategory(notWithdrawn, workflow.ArchivedAtUtc is not null);
+                return Task.FromResult<string?>(
+                    CaseQueryLedger.ChangeCategory(query, request.CategoryType, request.Category));
             },
             cancellationToken);
 

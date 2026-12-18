@@ -36,6 +36,8 @@ public sealed class PrincipalMailClassificationPolicyTests
         Assert.Equal(MailClassificationOutcome.Unclassified, result.Outcome);
         Assert.Null(result.Category);
         Assert.False(result.OpensQuery);
+        Assert.Null(result.QueryCategoryType);
+        Assert.Null(result.QueryCategory);
     }
 
     [Fact]
@@ -48,6 +50,8 @@ public sealed class PrincipalMailClassificationPolicyTests
         Assert.Equal(MailClassificationOutcome.Unclassified, result.Outcome);
         Assert.Null(result.Category);
         Assert.True(result.OpensQuery);
+        Assert.Equal(Pegasus.Core.Workflow.CaseQueryCategoryType.ClientQuery, result.QueryCategoryType);
+        Assert.Equal(Pegasus.Core.Workflow.CaseQueryCategory.Pav, result.QueryCategory);
         Assert.True(result.Predicates.Single(item => item.Key == "body.pav-dispute-letter").Matched);
     }
 

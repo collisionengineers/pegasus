@@ -165,6 +165,9 @@
                               asp-route-returnImages="@(Model.ReturnRecord?.ImageIntakeId)" asp-route-returnItem="@(Model.ReturnRecord?.UnidentifiedItemId)"
                               asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue">
                             <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                            <select class="select" name="queryCategory" aria-label="@CaseWorkspaceLabels.Queries.Category" required>
+                                <partial name="Shared/_QueryCategoryOptions" model="@((string?)null)" />
+                            </select>
                             <button class="btn btn--small" type="submit" data-busy-label="@OperatorLabels.Busy.Saving">@CaseWorkspaceLabels.Frame.OpenQuery</button>
                         </form>
                     }

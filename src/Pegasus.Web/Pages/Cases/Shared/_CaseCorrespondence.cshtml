@@ -62,12 +62,10 @@
                                 <span class="cluster">
                                     @if (offersOpen)
                                     {
-                                        <form method="post" asp-page="/Cases/Details" asp-route-id="@Model.OpenQueryCaseId" asp-page-handler="OpenQuery" class="inline-form" data-open-query="@row.RetainedMessageId">
-                                            <input type="hidden" name="retainedMessageId" value="@row.RetainedMessageId" />
-                                            <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
-                                            <input type="hidden" name="section" value="files" />
-                                            <button class="btn btn--small" type="submit" data-busy-label="@OperatorLabels.Busy.Saving">@Frame.OpenQuery</button>
-                                        </form>
+                                        <button type="button" class="btn btn--small"
+                                                data-dialog-open="case-open-query-dialog"
+                                                data-open-query="@row.RetainedMessageId"
+                                                data-open-query-subject="@(string.IsNullOrWhiteSpace(row.Subject) ? OperatorLabels.CaseWorkspace.AbsentValue : row.Subject)">@Frame.OpenQuery</button>
                                     }
                                 </span>
                             </td>

@@ -182,10 +182,16 @@ export class FixturePegasus implements ClassifierPegasus {
     return { caseId, ...found };
   }
 
-  async openQuery(args: { messageId: string; operationKey: string }): Promise<{ queryId: string }> {
+  async openQuery(args: {
+    messageId: string;
+    operationKey: string;
+    categoryType: string;
+    category?: string;
+  }): Promise<{ queryId: string }> {
     await this.require(args.messageId);
     const queryId = randomUUID();
-    this.writes.push({ kind: "query", messageId: args.messageId, detail: queryId });
+    const categoryLabel = args.category ? `${args.categoryType}:${args.category}` : args.categoryType;
+    this.writes.push({ kind: "query", messageId: args.messageId, detail: `${queryId} (${categoryLabel})` });
     return { queryId };
   }
 

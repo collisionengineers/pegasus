@@ -896,6 +896,7 @@ public sealed class WhatsAppPagesWebTests
             [
                 new KeyValuePair<string, string>("__RequestVerificationToken", queryToken),
                 new KeyValuePair<string, string>("messageId", keptInboundId.ToString("D")),
+                new KeyValuePair<string, string>("queryCategory", "TpiQuery:RepairCosts"),
                 new KeyValuePair<string, string>("details", "Asked for estimate breakdown"),
                 new KeyValuePair<string, string>("operationKey", "wa-actions-query-1")
             ]));
@@ -3950,6 +3951,7 @@ public sealed class WhatsAppPagesWebTests
                 new("ChatId", chatId.ToString("D")),
                 new("caseId", inspectionId.ToString("D")),
                 new("messageId", keptInboundId.ToString("D")),
+                new("queryCategory", "ClientQuery:Pav"),
                 new("details", "Early query"),
                 new("operationKey", "wa-v64-query-notready")
             ]));
@@ -4107,6 +4109,7 @@ public sealed class WhatsAppPagesWebTests
                 new("ChatId", chatId.ToString("D")),
                 new("caseId", inspectionId.ToString("D")),
                 new("messageId", engInboundQueryId.ToString("D")),
+                new("queryCategory", "TpiQuery:Salvage"),
                 new("details", "Yard queried figure"),
                 new("operationKey", "wa-v64-eng-query")
             ]));
@@ -4125,6 +4128,7 @@ public sealed class WhatsAppPagesWebTests
                 new("ChatId", chatId.ToString("D")),
                 new("caseId", inspectionId.ToString("D")),
                 new("messageId", engInboundQueryId.ToString("D")),
+                new("queryCategory", "TpiQuery:Salvage"),
                 new("details", "Duplicate query"),
                 new("operationKey", "wa-v64-eng-query-dup")
             ]));
@@ -4460,7 +4464,7 @@ public sealed class WhatsAppPagesWebTests
             try
             {
                 var id = await scope.ServiceProvider.GetRequiredService<OpenWhatsAppCaseQuery>()
-                    .ExecuteAsync(new(actor, caseId, messageId, key, "details"), CancellationToken.None);
+                    .ExecuteAsync(new(actor, caseId, messageId, key, "details", CaseQueryCategoryType.Miscellaneous, null), CancellationToken.None);
                 return (id, null);
             }
             catch (WhatsAppCaseLinkException ex)
@@ -4475,10 +4479,10 @@ public sealed class WhatsAppPagesWebTests
         var winningKey = concurrent[0].Id is not null ? "wa-v64-query-race-1" : "wa-v64-query-race-2";
         await using (var scope = factory.Services.CreateAsyncScope())
         {
-            var query = new OpenCaseQueryRequest(caseId, actor, winningKey, null, CaseQueryChannel.WhatsApp, "details") { WhatsAppMessageId = firstId };
+            var query = new OpenCaseQueryRequest(caseId, actor, winningKey, null, CaseQueryChannel.WhatsApp, "details", CaseQueryCategoryType.Miscellaneous, null) { WhatsAppMessageId = firstId };
             Assert.Equal(winner.Id, await scope.ServiceProvider.GetRequiredService<IOpenCaseQuery>().ExecuteAsync(query, CancellationToken.None));
             Assert.Equal(winner.Id, await scope.ServiceProvider.GetRequiredService<OpenWhatsAppCaseQuery>()
-                .ExecuteAsync(new(actor, caseId, firstId, winningKey, "details"), CancellationToken.None));
+                .ExecuteAsync(new(actor, caseId, firstId, winningKey, "details", CaseQueryCategoryType.Miscellaneous, null), CancellationToken.None));
         }
         await using (var scope = factory.Services.CreateAsyncScope())
         {
@@ -4501,7 +4505,7 @@ public sealed class WhatsAppPagesWebTests
         {
             await scope.ServiceProvider.GetRequiredService<UnlinkWhatsAppMessageFromCase>().ExecuteAsync(
                 new(actor, caseId, thirdId, "wrong Case", "wa-v64-query-already-unlinked"), CancellationToken.None);
-            var query = new OpenCaseQueryRequest(caseId, actor, "wa-v64-query-after-unlink", null, CaseQueryChannel.WhatsApp, "details") { WhatsAppMessageId = thirdId };
+            var query = new OpenCaseQueryRequest(caseId, actor, "wa-v64-query-after-unlink", null, CaseQueryChannel.WhatsApp, "details", CaseQueryCategoryType.Miscellaneous, null) { WhatsAppMessageId = thirdId };
             var refusal = await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => scope.ServiceProvider.GetRequiredService<IOpenCaseQuery>().ExecuteAsync(query, CancellationToken.None));
             Assert.Equal(WhatsAppCaseLinkError.LinkNotFound, refusal.Error);
         }
@@ -4729,6 +4733,76 @@ public sealed class WhatsAppPagesWebTests
             RegexOptions.Singleline | RegexOptions.CultureInvariant).Value;
         Assert.Contains(OperatorLabels.WhatsApp.FiledInImages, historicalCard, StringComparison.Ordinal);
         Assert.Contains($"\"filedCases\":[\"{caseId:D}\"]", WebUtility.HtmlDecode(historicalCard), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task JumpingToAnOlderMessageRendersAWindowWithNewestMessagesLink()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.UseSetting("WhatsApp:Readers:alex:Token", "test-whatsapp-pages-token"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        Guid chatId;
+        Guid olderMessageId;
+        Guid newestMessageId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            var chat = new WhatsAppChatEntity
+            {
+                Id = Guid.NewGuid(),
+                ChatJid = "wa-window-jump@g.us",
+                DisplayName = "Window Jump Garage",
+                IsGroup = true,
+                UpdatedAtUtc = At
+            };
+            context.Add(chat);
+            chatId = chat.Id;
+
+            var messages = new List<RetainedWhatsAppMessageEntity>();
+            for (var number = 1; number <= 65; number++)
+            {
+                var message = new RetainedWhatsAppMessageEntity
+                {
+                    Id = Guid.NewGuid(),
+                    ChatId = chat.Id,
+                    ProviderMessageId = $"wa-window-jump-{number}",
+                    FromMe = false,
+                    TimestampUtc = At.AddMinutes(number),
+                    MessageType = "chat",
+                    Body = $"Window message {number}",
+                    TriageDisposition = "Undecided",
+                    RetainedAtUtc = At,
+                    UpdatedAtUtc = At
+                };
+                messages.Add(message);
+                context.Add(message);
+            }
+
+            await context.SaveChangesAsync();
+            olderMessageId = messages[4].Id;
+            newestMessageId = messages[^1].Id;
+        }
+
+        var windowHtml = await IntakeWebDriver.GetHtmlAsync(
+            client, $"/WhatsApp?chatId={chatId:D}&messageId={olderMessageId:D}");
+
+        Assert.Contains($"data-wa-message=\"{olderMessageId:D}\"", windowHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain($"data-wa-message=\"{newestMessageId:D}\"", windowHtml, StringComparison.OrdinalIgnoreCase);
+        var newestLink = Regex.Match(
+            windowHtml,
+            $"<a[^>]*>{Regex.Escape(OperatorLabels.WhatsApp.NewestMessages)}</a>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        Assert.True(newestLink.Success, "Expected the Newest messages link when viewing a message window.");
+        Assert.Contains($"chatId={chatId:D}", newestLink.Value, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("messageId=", newestLink.Value, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("beforeUtc=", newestLink.Value, StringComparison.OrdinalIgnoreCase);
+
+        var latestHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/WhatsApp?chatId={chatId:D}");
+        Assert.Contains($"data-wa-message=\"{newestMessageId:D}\"", latestHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain($">{OperatorLabels.WhatsApp.NewestMessages}</a>", latestHtml, StringComparison.Ordinal);
     }
 
     private static string MessageCardHtml(string html, Guid messageId)

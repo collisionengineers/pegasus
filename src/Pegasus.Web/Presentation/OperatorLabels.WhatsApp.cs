@@ -148,6 +148,32 @@ public static partial class OperatorLabels
         public const string LinkChat = "Link a chat";
         public const string NoChatsLinkedToContact = "No WhatsApp chats linked to this contact.";
 
+        /// <summary>
+        /// The display text of a WhatsApp message: body, else caption, else file name,
+        /// else the message type's fallback label; a revoked message reads Message deleted.
+        /// </summary>
+        public static string MessageText(
+            bool revoked,
+            string? body,
+            string? caption,
+            string? fileName,
+            string messageType)
+        {
+            if (revoked)
+            {
+                return MessageDeleted;
+            }
+
+            var raw = !string.IsNullOrWhiteSpace(body)
+                ? body
+                : !string.IsNullOrWhiteSpace(caption)
+                    ? caption
+                    : !string.IsNullOrWhiteSpace(fileName)
+                        ? fileName
+                        : FallbackMessageTypeLabel(messageType);
+            return raw.Trim();
+        }
+
         public static string LinkedToCaseTab(int count) =>
             string.Create(CultureInfo.InvariantCulture, $"Linked to Case ({count})");
 

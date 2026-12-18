@@ -650,13 +650,17 @@ what they made.
   (*A manual chase can be recorded only while a case is Not ready.*), if a
   colleague is editing it, or if already recorded; eligible linked inbound
   messages offer an inline **Open query** button opening a modal (`Case`,
-  `Details`) that needs no edit lease and refuses cleanly if the report is not
-  sent (*A query can be opened only once the report is sent.*) or if already
-  recorded. Both act on linked messages only and offer a Case selector when
-  a message stands linked to more than one Case. The shared commands on both
-  the viewer and Case tab require an outbound message for a chase and an
-  inbound message for a query; the office account and configured own numbers
-  count as outbound.
+  required `Category`, optional `Details`) that needs no edit lease and
+  refuses cleanly if the report is not sent (*A query can be opened only once
+  the report is sent.*) or if already recorded. The Case page's Files ›
+  WhatsApp feed asks for the same required `Category` and optional `Details`
+  when opening a query from a linked inbound message. Both act on linked
+  messages only and offer a Case selector when a message stands linked to more
+  than one Case. The shared commands on both the viewer and Case tab require
+  an outbound message for a chase and an inbound message for a query; the
+  office account and configured own numbers count as outbound. A query opened
+  from a WhatsApp message links back to `/WhatsApp` at that message from the
+  Case's Queries section.
 - **Receipts raise no work.** Work Centre has no item for a WhatsApp chase
   that was delivered and not read, or read and not answered, and Management
   Reports has no WhatsApp responsiveness figures: both wait until staff have

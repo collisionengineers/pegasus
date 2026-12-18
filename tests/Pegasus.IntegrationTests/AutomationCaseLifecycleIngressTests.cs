@@ -180,6 +180,11 @@ public sealed class AutomationCaseLifecycleIngressTests
         {
             Assert.Contains("open needs channel", await ReadErrorTextAsync(noChannel), StringComparison.Ordinal);
         }
+        using (var noCategory = await PostMcpAsync(client, token, ToolCallPayload(310, "pegasus_case_query",
+            new { caseId, operationKey = "mcp:log-no-category", action = "open", channel = "Phone" })))
+        {
+            Assert.Contains("categoryType is required", await ReadErrorTextAsync(noCategory), StringComparison.Ordinal);
+        }
         Assert.Equal(version, await GetWorkflowVersionAsync(mcpFactory, caseId));
 
         using var logged = await PostMcpAsync(client, token, ToolCallPayload(32, "pegasus_case_query", new
@@ -188,11 +193,15 @@ public sealed class AutomationCaseLifecycleIngressTests
             operationKey = "mcp:log-query",
             action = "open",
             channel = "Phone",
+            categoryType = "TpiQuery",
+            category = "RepairCosts",
             details = "The handler rang about the labour rate.",
         }));
         var loggedResult = await ReadStructuredContentAsync(logged);
         Assert.Equal("open", loggedResult.GetProperty("action").GetString());
         Assert.True(loggedResult.GetProperty("hasOpenQuery").GetBoolean());
+        Assert.Equal("TpiQuery", loggedResult.GetProperty("categoryType").GetString());
+        Assert.Equal("RepairCosts", loggedResult.GetProperty("category").GetString());
         var loggedVersion = loggedResult.GetProperty("caseVersion").GetInt64();
         Assert.True(loggedVersion > version);
 
@@ -203,12 +212,27 @@ public sealed class AutomationCaseLifecycleIngressTests
             var query = await db.CaseQueries.AsNoTracking().SingleAsync(row => row.CaseId == caseId);
             Assert.Equal(nameof(CaseQuerySource.Staff), query.Source);
             Assert.Equal(nameof(CaseQueryChannel.Phone), query.Channel);
+            Assert.Equal(nameof(CaseQueryCategoryType.TpiQuery), query.CategoryType);
+            Assert.Equal(nameof(CaseQueryCategory.RepairCosts), query.Category);
             Assert.Equal("The handler rang about the labour rate.", query.Details);
             Assert.Equal(nameof(ActorKind.Automation), query.RaisedByKind);
             Assert.Equal(ClientId, query.RaisedBySubjectId);
             Assert.Null(query.ClosedAtUtc);
             Assert.True((await db.CaseWorkflows.AsNoTracking().SingleAsync(row => row.CaseId == caseId)).HasOpenQuery);
         }
+
+        using var recategorised = await PostMcpAsync(client, token, ToolCallPayload(325, "pegasus_case_query", new
+        {
+            queryId = loggedResult.GetProperty("queryId").GetGuid(),
+            operationKey = "mcp:change-query-cat",
+            action = "change_category",
+            categoryType = "ClientQuery",
+            category = "Pav",
+        }));
+        var recatResult = await ReadStructuredContentAsync(recategorised);
+        Assert.Equal("change_category", recatResult.GetProperty("action").GetString());
+        Assert.Equal("ClientQuery", recatResult.GetProperty("categoryType").GetString());
+        Assert.Equal("Pav", recatResult.GetProperty("category").GetString());
 
         using var resolved = await PostMcpAsync(client, token, ToolCallPayload(33, "pegasus_case_query", new
         {
@@ -266,6 +290,7 @@ public sealed class AutomationCaseLifecycleIngressTests
             operationKey = "mcp:reopen-open",
             action = "open",
             channel = "Email",
+            categoryType = "Miscellaneous",
             details = "Asked for the labour rate."
         }));
         var queryId = (await ReadStructuredContentAsync(logged)).GetProperty("queryId").GetGuid();
@@ -314,6 +339,7 @@ public sealed class AutomationCaseLifecycleIngressTests
                 Source = nameof(CaseQuerySource.Staff),
                 Channel = nameof(CaseQueryChannel.Phone),
                 Details = "Withdrawn.",
+                CategoryType = nameof(CaseQueryCategoryType.Miscellaneous),
                 RaisedAtUtc = DateTimeOffset.UtcNow,
                 RaisedByKind = nameof(ActorKind.Staff),
                 RaisedBySubjectId = Guid.NewGuid().ToString("D"),
@@ -361,6 +387,7 @@ public sealed class AutomationCaseLifecycleIngressTests
             operationKey = "mcp:assign-open",
             action = "open",
             channel = "WhatsApp",
+            categoryType = "Miscellaneous",
             details = "Who holds this?"
         }));
         var queryId = (await ReadStructuredContentAsync(logged)).GetProperty("queryId").GetGuid();

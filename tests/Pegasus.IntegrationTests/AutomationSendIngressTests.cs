@@ -1024,6 +1024,7 @@ public sealed class AutomationSendIngressTests
             CaseId = caseId,
             Source = nameof(Pegasus.Core.Workflow.CaseQuerySource.Mail),
             IntakeReceiptId = receiptId,
+            CategoryType = nameof(Pegasus.Core.Workflow.CaseQueryCategoryType.Miscellaneous),
             RaisedAtUtc = SeedUtcNow,
             RaisedByKind = nameof(ActorKind.Staff),
             RaisedBySubjectId = Guid.NewGuid().ToString("D"),

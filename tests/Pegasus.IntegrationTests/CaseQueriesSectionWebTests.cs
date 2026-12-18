@@ -107,12 +107,15 @@ public sealed class CaseQueriesSectionWebTests
         Assert.Contains($">{QueryLabels.Open}</span>", mail.Markup, StringComparison.Ordinal);
         Assert.Contains("handler@principal.example", mail.Markup, StringComparison.Ordinal);
         Assert.Contains("When is the supplementary due?", mail.Markup, StringComparison.Ordinal);
+        Assert.Contains("Please confirm when the supplementary report will be sent.", mail.Markup, StringComparison.Ordinal);
+        Assert.Contains("Client Query · PAV", mail.Markup, StringComparison.Ordinal);
+        Assert.Contains("data-dialog-open=\"case-query-category-dialog\"", mail.Markup, StringComparison.Ordinal);
         Assert.Contains($">{QueryLabels.Channel(CaseQueryChannel.Email)}<", mail.Markup, StringComparison.Ordinal);
         Assert.Contains($"data-mail-row=\"{messageId:D}\"", mail.Markup, StringComparison.OrdinalIgnoreCase);
-        var subject = Regex.Match(mail.Markup, "<a[^>]*query-subject-link[^>]*>");
+        var subject = Regex.Match(mail.Markup, $"<a[^>]*href=\"/Inbox/{messageId:D}\"[^>]*>", RegexOptions.IgnoreCase);
         Assert.True(subject.Success, "An open mail query does not link its message.");
         Assert.Contains("data-mail-open", subject.Value, StringComparison.Ordinal);
-        Assert.Contains($"href=\"/Inbox/{messageId:D}\"", subject.Value, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("query-subject-link", subject.Value, StringComparison.Ordinal);
         var reply = Regex.Match(mail.Markup, "<a[^>]*data-query-reply=\"[^\"]+\"[^>]*>");
         Assert.True(reply.Success, "An open mail query offers no Reply.");
         Assert.Contains("data-mail-open", reply.Value, StringComparison.Ordinal);
@@ -136,6 +139,89 @@ public sealed class CaseQueriesSectionWebTests
         Assert.Contains($">{QueryLabels.Done}</span>", rows[2].Markup, StringComparison.Ordinal);
         Assert.Contains($">{QueryLabels.Channel(CaseQueryChannel.WhatsApp)}<", rows[2].Markup, StringComparison.Ordinal);
         Assert.Contains("Claimant asked for a copy", rows[2].Markup, StringComparison.Ordinal);
+        Assert.Contains("Miscellaneous", rows[2].Markup, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A query opened from a WhatsApp message shows the chat, sender, time,
+    /// message text and a link to open that message in /WhatsApp.
+    /// </summary>
+    [Fact]
+    public async Task AWhatsAppQueryRowShowsItsMessageAndLinksToWhatsApp()
+    {
+        var chatId = Guid.NewGuid();
+        var waMessageId = Guid.NewGuid();
+        var waQuery = new CaseQueryItem(
+            Guid.NewGuid(),
+            CaseQuerySource.Staff,
+            CaseQueryChannel.WhatsApp,
+            "Asked to review salvage",
+            null,
+            RaisedAtUtc.AddHours(2),
+            "Staff",
+            "Sam Staff",
+            null,
+            null,
+            null,
+            null,
+            CaseQueryCategoryType.TpiQuery,
+            CaseQueryCategory.Salvage)
+        {
+            WhatsAppMessage = new(
+                waMessageId,
+                chatId,
+                "Oakwood Bodyshop",
+                FromMe: false,
+                IsCollisionEngineersSender: false,
+                SenderName: "Jamie Yard",
+                SenderPhone: "07700900123",
+                TimestampUtc: RaisedAtUtc.AddHours(1),
+                MessageType: "chat",
+                Body: "Can you double-check the salvage percentage on this one?",
+                Caption: null,
+                FileName: null,
+                Revoked: false)
+        };
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportSent,
+            HasOpenQuery = true,
+            Queries = [waQuery]
+        };
+
+        var row = Assert.Single(Rows(QueriesBody(await ReadQueriesAsync(store, fragment: false))));
+
+        Assert.Contains("TPI Query · Salvage", row.Markup, StringComparison.Ordinal);
+        Assert.Contains("Oakwood Bodyshop", row.Markup, StringComparison.Ordinal);
+        Assert.Contains("Jamie Yard", row.Markup, StringComparison.Ordinal);
+        Assert.Contains("Can you double-check the salvage percentage on this one?", row.Markup, StringComparison.Ordinal);
+        Assert.Contains("Asked to review salvage", row.Markup, StringComparison.Ordinal);
+        Assert.Contains($"data-query-wa-open=\"{waMessageId:D}\"", row.Markup, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains($"/WhatsApp?chatId={chatId:D}&messageId={waMessageId:D}#wa-msg-{waMessageId:D}", row.Markup, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("class=\"btn btn--small\"", row.Markup, StringComparison.Ordinal);
+        Assert.Contains("#icon-message-square", row.Markup, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.WhatsApp.OpenInWhatsApp, row.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("query-wa-link", row.Markup, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// On an archived Case the Queries section still shows each query's
+    /// category as plain text without the Change category dialog button.
+    /// </summary>
+    [Fact]
+    public async Task AnArchivedCaseShowsCategoryWithoutChangeButton()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.PrincipalCancelled,
+            Archive = new(RaisedAtUtc, ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]), "Archived"),
+            Queries = [StaffQuery(CaseQueryChannel.Phone, "Asked about PAV", resolved: true)]
+        };
+
+        var row = Assert.Single(Rows(QueriesBody(await ReadQueriesAsync(store, fragment: false))));
+
+        Assert.Contains("Miscellaneous", row.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-query-category-edit", row.Markup, StringComparison.Ordinal);
     }
 
     /// <summary>Without staff mail an open mail query's subject still opens the message, and the row offers no Reply.</summary>
@@ -230,14 +316,16 @@ public sealed class CaseQueriesSectionWebTests
         Assert.Equal(3, Regex.Count(correspondence, "data-open-query="));
         Assert.DoesNotContain($"data-open-query=\"{sentId:D}\"", correspondence, StringComparison.Ordinal);
         Assert.DoesNotContain("data-tag-as-query=", correspondence, StringComparison.Ordinal);
-        var form = Regex.Match(
+        var button = Regex.Match(
             correspondence,
-            $"<form[^>]*data-open-query=\"{generalId:D}\"[^>]*>.*?</form>",
+            $"<button[^>]*data-open-query=\"{generalId:D}\"[^>]*>.*?</button>",
             RegexOptions.Singleline | RegexOptions.CultureInvariant);
-        Assert.True(form.Success, "The received message offers no Open query.");
-        Assert.Contains("handler=OpenQuery", form.Value, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains($"name=\"retainedMessageId\" value=\"{generalId:D}\"", form.Value, StringComparison.Ordinal);
-        Assert.Contains($">{CaseWorkspaceLabels.Frame.OpenQuery}</button>", form.Value, StringComparison.Ordinal);
+        Assert.True(button.Success, "The received message offers no Open query.");
+        Assert.Contains("data-dialog-open=\"case-open-query-dialog\"", button.Value, StringComparison.Ordinal);
+        Assert.Contains($">{CaseWorkspaceLabels.Frame.OpenQuery}</button>", button.Value, StringComparison.Ordinal);
+        Assert.Contains("id=\"case-open-query-dialog\"", html, StringComparison.Ordinal);
+        Assert.Contains("handler=OpenQuery", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("name=\"queryCategory\"", html, StringComparison.Ordinal);
     }
 
     private static CaseQueryItem MailQuery(Guid messageId) => new(
@@ -247,14 +335,19 @@ public sealed class CaseQueriesSectionWebTests
         null,
         new(messageId, RaisedAtUtc, "handler@principal.example", "Handler", "handler@principal.example",
             "When is the supplementary due?",
-            MailCategory.Cancellation),
+            MailCategory.Cancellation)
+        {
+            BodyExcerpt = "Please confirm when the supplementary report will be sent."
+        },
         RaisedAtUtc.AddHours(1),
         "SystemWorker",
         "intake",
         null,
         null,
         null,
-        null);
+        null,
+        CaseQueryCategoryType.ClientQuery,
+        CaseQueryCategory.Pav);
 
     private static CaseQueryItem StaffQuery(CaseQueryChannel channel, string details, bool resolved) => new(
         Guid.NewGuid(),
@@ -268,7 +361,9 @@ public sealed class CaseQueriesSectionWebTests
         resolved ? CaseQueryClosure.Resolved : null,
         resolved ? RaisedAtUtc.AddHours(4) : null,
         resolved ? "Staff" : null,
-        resolved ? "Pat Resolver" : null);
+        resolved ? "Pat Resolver" : null,
+        resolved ? CaseQueryCategoryType.Miscellaneous : CaseQueryCategoryType.TpiQuery,
+        resolved ? null : CaseQueryCategory.RepairCosts);
 
     /// <summary>The Case read with the Queries section addressed, as the page or as the frame's fragment.</summary>
     private static async Task<string> ReadQueriesAsync(
@@ -320,6 +415,20 @@ public sealed class CaseQueriesSectionWebTests
                 RegexOptions.Singleline | RegexOptions.CultureInvariant)
             .Select(match => (match.Groups["id"].Value, match.Groups["open"].Value == "true", match.Value))
     ];
+
+    [Theory]
+    [InlineData("int-type", "0", null, null)]
+    [InlineData("int-pair", "0:0", null, null)]
+    [InlineData("int-category", "TpiQuery:0", null, null)]
+    [InlineData("comma-type", "TpiQuery,ClientQuery:Pav", null, null)]
+    [InlineData("comma-category", "TpiQuery:Pav,Salvage", null, null)]
+    [InlineData("int-explicit", null, "2", null)]
+    public void CategoryParserRefusesNumericAndCommaEnumValues(
+        string name, string? selection, string? categoryType, string? category)
+    {
+        Assert.NotEmpty(name);
+        Assert.False(QueryLabels.TryParseCategory(selection, categoryType, category, out _, out _));
+    }
 
     /// <summary>The Files section's Correspondence table.</summary>
     private static string Correspondence(string html)
