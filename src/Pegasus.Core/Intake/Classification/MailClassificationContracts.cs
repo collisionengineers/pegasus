@@ -100,11 +100,13 @@ public sealed record MailClassificationResult(
     CaseQueryCategoryType? QueryCategoryType = null,
     CaseQueryCategory? QueryCategory = null)
 {
-    public bool OpensQuery { get; init; } = ValidateQueryCategory(OpensQuery, QueryCategoryType, QueryCategory);
-
     public bool IsClassified => Outcome == MailClassificationOutcome.Classified && Category is not null;
 
-    private static bool ValidateQueryCategory(
+    public bool Is(MailCategory category) => IsClassified && Category == category;
+
+    public bool IsTriageRequest => Is(MailCategory.TriageRequest);
+
+    private static void ValidateQueryCategory(
         bool opensQuery,
         CaseQueryCategoryType? queryCategoryType,
         CaseQueryCategory? queryCategory)
@@ -125,7 +127,7 @@ public sealed record MailClassificationResult(
                     nameof(queryCategory));
             }
 
-            return false;
+            return;
         }
 
         if (queryCategoryType is null)
@@ -136,12 +138,7 @@ public sealed record MailClassificationResult(
         }
 
         CaseQueryRules.ValidateCategory(queryCategoryType.Value, queryCategory);
-        return true;
     }
-
-    public bool Is(MailCategory category) => IsClassified && Category == category;
-
-    public bool IsTriageRequest => Is(MailCategory.TriageRequest);
 
     public static MailClassificationResult Classified(
         MailCategory category,
@@ -160,6 +157,8 @@ public sealed record MailClassificationResult(
         {
             throw new ArgumentOutOfRangeException(nameof(category), category, "The mail category is not recognized.");
         }
+
+        ValidateQueryCategory(opensQuery, queryCategoryType, queryCategory);
         return new(
             MailClassificationOutcome.Classified,
             category,
@@ -182,8 +181,10 @@ public sealed record MailClassificationResult(
         int policyVersion,
         bool opensQuery = false,
         CaseQueryCategoryType? queryCategoryType = null,
-        CaseQueryCategory? queryCategory = null) =>
-        new(
+        CaseQueryCategory? queryCategory = null)
+    {
+        ValidateQueryCategory(opensQuery, queryCategoryType, queryCategory);
+        return new(
             MailClassificationOutcome.Unclassified,
             null,
             predicates,
@@ -193,6 +194,7 @@ public sealed record MailClassificationResult(
             OpensQuery: opensQuery,
             QueryCategoryType: queryCategoryType,
             QueryCategory: queryCategory);
+    }
 
     /// <summary>
     /// The decision for a received mail message no Principal policy classified:

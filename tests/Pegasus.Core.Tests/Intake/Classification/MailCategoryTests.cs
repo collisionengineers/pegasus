@@ -148,4 +148,21 @@ public sealed class MailCategoryTests
         Assert.Equal(queryCategoryType, result.QueryCategoryType);
         Assert.Equal(queryCategory, result.QueryCategory);
     }
+
+    [Fact]
+    public void RecordConstructorPreservesPreChangeHistoricalSnapshotWithoutQueryCategory()
+    {
+        var historical = new MailClassificationResult(
+            MailClassificationOutcome.Unclassified,
+            null,
+            [],
+            "Matched PAV dispute sentence.",
+            "principal_mail_classification",
+            4,
+            OpensQuery: true);
+
+        Assert.True(historical.OpensQuery);
+        Assert.Null(historical.QueryCategoryType);
+        Assert.Null(historical.QueryCategory);
+    }
 }

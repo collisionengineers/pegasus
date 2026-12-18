@@ -3008,6 +3008,67 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
     }
 
     [Fact]
+    public async Task PreChangeCorrectionHistoryWithOpensQueryAndNoCategoryReadsCleanly()
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var message = Message("message-prechange-history");
+        await RetainAsync(database, message);
+        var original = MailClassificationResult.Unclassified(
+            [new("pav-dispute", true, "Matched PAV dispute sentence.")],
+            "Matched pre-accident-value query criterion.",
+            "principal_mail_classification",
+            4,
+            opensQuery: true,
+            queryCategoryType: Pegasus.Core.Workflow.CaseQueryCategoryType.ClientQuery,
+            queryCategory: Pegasus.Core.Workflow.CaseQueryCategory.Pav);
+        await StoreClassifiedReceiptAsync(database, message, original);
+
+        Guid retainedId;
+        await using (var scope = database.CreateAsyncScope())
+        {
+            retainedId = Assert.Single((await scope.ServiceProvider
+                .GetRequiredService<IRetainedMailQueries>()
+                .ListAsync(
+                    new(null, MailFolderScope.Inbox, NoCaseFound: true),
+                    1,
+                    25,
+                    CancellationToken.None)).Items).Id;
+            var service = scope.ServiceProvider.GetRequiredService<CorrectRetainedMailClassification>();
+            await service.ExecuteAsync(
+                ActionActor.Staff(Guid.Parse("11111111-1111-1111-1111-111111111111"), [StaffRole.User]),
+                new(retainedId, 1, null, "Corrected from the Inbox."));
+        }
+
+        // Simulate a historical correction snapshot written before query categories existed.
+        const string preChangeBeforeJson =
+            """{"outcome":1,"category":null,"isReplyContext":false,"predicates":[{"key":"pav-dispute","matched":true,"detail":"Matched PAV dispute sentence."}],"reason":"Matched pre-accident-value query criterion.","policyKey":"principal_mail_classification","policyVersion":4,"caseType":null,"standaloneAuditReport":null,"opensQuery":true}""";
+        await using (var context = await database.CreateContextAsync())
+        {
+            var historyRow = await context.Set<IntakeMailClassificationHistoryEntity>().SingleAsync();
+            historyRow.BeforeJson = preChangeBeforeJson;
+            await context.SaveChangesAsync();
+        }
+
+        await using var readScope = database.CreateAsyncScope();
+        var dossier = Assert.IsType<MailClassificationDossier>(await readScope.ServiceProvider
+            .GetRequiredService<IRetainedMailClassificationStore>()
+            .GetClassificationAsync(retainedId, CancellationToken.None));
+        var historyEntry = Assert.Single(dossier.History);
+        Assert.True(historyEntry.Before.OpensQuery);
+        Assert.Null(historyEntry.Before.QueryCategoryType);
+        Assert.Null(historyEntry.Before.QueryCategory);
+
+        var detail = Assert.IsType<RetainedMailDetail>(await readScope.ServiceProvider
+            .GetRequiredService<IRetainedMailQueries>()
+            .GetAsync(retainedId, CancellationToken.None));
+        var detailEntry = Assert.Single(detail.Classification!.History);
+        Assert.True(detailEntry.Before.OpensQuery);
+        Assert.Null(detailEntry.Before.QueryCategoryType);
+        Assert.Null(detailEntry.Before.QueryCategory);
+    }
+
+    [Fact]
     public async Task ReevaluationNeverRemovesOrOverwritesACorrectedClassification()
     {
         var database = await shared.FreshAsync();
