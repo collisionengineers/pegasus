@@ -103,6 +103,24 @@ internal sealed record CaseGetDetailsToolItem(
     DateOnly? InspectionDeadline,
     Guid? SignOffEngineerId);
 
+internal sealed record CaseQueryToolItem(
+    Guid Id,
+    string Source,
+    string? Channel,
+    string CategoryType,
+    string? Category,
+    string? Details,
+    Guid? RetainedMessageId,
+    Guid? WhatsAppMessageId,
+    DateTimeOffset RaisedAtUtc,
+    string RaisedBy,
+    bool IsOpen,
+    string? ClosedAs,
+    DateTimeOffset? ClosedAtUtc,
+    string? ClosedBy,
+    Guid? AssigneeStaffId,
+    string? AssignedTo);
+
 internal sealed record CaseGetToolResult(
     CaseSearchToolItem Summary,
     long CaseVersion,
@@ -127,6 +145,9 @@ internal sealed record CaseGetToolResult(
 
     [Description("The third party's insurer as intake recognised it from the instruction; null when it recognised none. No tool writes it.")]
     public string? ThirdPartyInsurer { get; init; }
+
+    [Description("Every non-withdrawn query on the Case, open first, with its category type, category, source message link and assignment.")]
+    public IReadOnlyList<CaseQueryToolItem> Queries { get; init; } = [];
 }
 
 /// <summary>
@@ -156,6 +177,7 @@ internal sealed class CaseMcpTools(
     INotReadyCaseQueries notReadyCases,
     IListCaseDocumentsByCursor listDocuments,
     IListCaseHistoryByCursor listHistory,
+    IGetCaseQueriesSection getCaseQueries,
     Pegasus.Core.Identity.IStaffAccountQueries staffAccounts,
     AutomationActorResolver resolver,
     AutomationMcpAuditor auditor)
@@ -303,6 +325,27 @@ internal sealed class CaseMcpTools(
                     new(context.Actor, caseId, documentCursor, effectiveLimit), cancellationToken);
                 var historyPage = await listHistory.ExecuteAsync(
                     new(context.Actor, caseId, historyCursor, effectiveLimit), cancellationToken);
+                var queriesSection = await getCaseQueries.ExecuteAsync(
+                    new(caseId, context.Actor) { Frame = header.Frame }, cancellationToken);
+                var queries = (queriesSection?.Queries ?? [])
+                    .Select(item => new CaseQueryToolItem(
+                        item.Id,
+                        item.Source.ToString(),
+                        item.Channel?.ToString(),
+                        item.CategoryType.ToString(),
+                        item.Category?.ToString(),
+                        item.Details,
+                        item.Message?.RetainedMessageId,
+                        item.WhatsAppMessage?.MessageId,
+                        item.RaisedAtUtc,
+                        item.RaisedByDisplayName,
+                        item.IsOpen,
+                        item.ClosedAs?.ToString(),
+                        item.ClosedAtUtc,
+                        item.ClosedByDisplayName,
+                        item.AssigneeStaffId,
+                        item.AssignedTo))
+                    .ToArray();
                 var documents = documentPage.Items
                     .Select(document =>
                     {
@@ -362,6 +405,7 @@ internal sealed class CaseMcpTools(
                     AuditWorkflow = header.Workflow.AuditWorkflow.ToString(),
                     GarageAuthorisedAtUtc = header.Workflow.GarageAuthorisedAtUtc,
                     ThirdPartyInsurer = Accepted(data.Claim.ThirdPartyInsurer),
+                    Queries = queries,
                     Details = new(
                         Accepted(data.Claimant.Name),
                         Accepted(data.Claimant.ContactNumber),

@@ -41,7 +41,15 @@ internal sealed record MailToolSummary(
     public Guid? ImageIntakeId { get; init; }
     public string? ImageIntakeReference { get; init; }
     public string? ImageIntakeState { get; init; }
+    public MailToolQuerySummary? Query { get; init; }
 }
+
+internal sealed record MailToolQuerySummary(
+    Guid Id,
+    bool IsOpen,
+    string? AssignedTo,
+    string CategoryType,
+    string? Category);
 
 internal sealed record MailToolPage(
     IReadOnlyList<MailToolSummary> Items,
@@ -196,7 +204,9 @@ internal sealed record MailOpenQueryToolResult(
     Guid QueryId,
     Guid CaseId,
     Guid MessageId,
-    string OperationKey);
+    string OperationKey,
+    string CategoryType,
+    string? Category);
 
 internal enum MailLinkAction
 {
@@ -421,10 +431,12 @@ internal sealed class MailMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Opens a query on a retained message linked to a Report sent Case, as the Case's Open query does. The message must hold no non-withdrawn query. A new query is Unassigned. Needs a mcp:-prefixed operation key.")]
+    [Description("Opens a query on a retained message linked to a Report sent Case, as the Case's Open query does. The message must hold no non-withdrawn query. Requires categoryType (TpiQuery, ClientQuery or Miscellaneous) and category unless Miscellaneous. A new query is Unassigned. Needs a mcp:-prefixed operation key.")]
     public async Task<MailOpenQueryToolResult> OpenQueryAsync(
         [Description(MessageIdDescription)] Guid messageId,
         [Description(AutomationToolText.OperationKey)] string operationKey,
+        [Description(CaseQueryMcpTools.CategoryTypeDescription)] string categoryType,
+        [Description(CaseQueryMcpTools.CategoryDescription)] string? category = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -434,6 +446,7 @@ internal sealed class MailMcpTools(
             async (context, key) =>
             {
                 var id = AutomationMcpErrors.RequireId(messageId, "retained message identifier");
+                var (parsedType, parsedCategory) = CaseQueryMcpTools.ParseCategory(categoryType, category);
                 var detail = await getRetainedMail.ExecuteAsync(context.Actor, id, cancellationToken)
                     ?? throw new McpException("The retained message was not found.");
                 if (detail.Summary.CaseId is not { } caseId || detail.Summary.IsTriageCase)
@@ -442,9 +455,10 @@ internal sealed class MailMcpTools(
                 }
 
                 var queryId = await openCaseQuery.ExecuteAsync(
-                    new(caseId, context.Actor, key, id, null, null),
+                    new(caseId, context.Actor, key, id, null, null, parsedType, parsedCategory),
                     cancellationToken);
-                return new MailOpenQueryToolResult(queryId, caseId, id, key);
+                return new MailOpenQueryToolResult(
+                    queryId, caseId, id, key, parsedType.ToString(), parsedCategory?.ToString());
             },
             cancellationToken);
     }
@@ -958,7 +972,15 @@ internal sealed class MailMcpTools(
     {
         ImageIntakeId = summary.ImageIntakeId,
         ImageIntakeReference = summary.ImageIntakeReference,
-        ImageIntakeState = summary.ImageIntakeState?.ToString()
+        ImageIntakeState = summary.ImageIntakeState?.ToString(),
+        Query = summary.Query is { } query
+            ? new MailToolQuerySummary(
+                query.Id,
+                query.IsOpen,
+                query.AssignedTo,
+                query.CategoryType.ToString(),
+                query.Category?.ToString())
+            : null
     };
 
     private static MailToolClassification Map(MailClassificationDossier dossier) => new(

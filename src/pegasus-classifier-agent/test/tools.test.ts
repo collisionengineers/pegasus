@@ -683,17 +683,31 @@ describe("read_case and open_query's guard", () => {
   it("opens the query on a Case whose report is sent", async () => {
     const { run, id } = setup("ReportSent");
 
-    const result = await run.call("open_query", { messageId: id });
+    const result = await run.call("open_query", { messageId: id, categoryType: "ClientQuery", category: "Pav" });
 
     assert.equal(result.isError, false, result.text);
     assert.deepEqual(run.pegasus.writes.map((write) => write.kind), ["query"]);
+    assert.match(run.pegasus.writes[0]?.detail ?? "", /ClientQuery:Pav/);
     assert.ok(run.outcomes.verdicts.has(id));
+  });
+
+  it("refuses disallowed query category combinations before calling Pegasus", async () => {
+    const { run, id } = setup("ReportSent");
+
+    const missing = await run.call("open_query", { messageId: id, categoryType: "TpiQuery" });
+    const extra = await run.call("open_query", { messageId: id, categoryType: "Miscellaneous", category: "Pav" });
+    const wrong = await run.call("open_query", { messageId: id, categoryType: "ClientQuery", category: "Consistency" });
+
+    assert.equal(missing.isError, true);
+    assert.equal(extra.isError, true);
+    assert.equal(wrong.isError, true);
+    assert.deepEqual(run.pegasus.writes, []);
   });
 
   it("does not open a query on a Case whose report is not sent, and writes nothing", async () => {
     const { run, id } = setup("ReportPreparation");
 
-    const result = await run.call("open_query", { messageId: id });
+    const result = await run.call("open_query", { messageId: id, categoryType: "TpiQuery", category: "RepairCosts" });
 
     assert.equal(result.isError, true);
     assert.match(result.text, /QDOS26001 is at ReportPreparation, so its report is not sent/);
@@ -706,8 +720,8 @@ describe("read_case and open_query's guard", () => {
     const sent = setup("ReportSent", { dryRun: true });
     const notSent = setup("NotReady", { dryRun: true });
 
-    const would = await sent.run.call("open_query", { messageId: sent.id });
-    const refused = await notSent.run.call("open_query", { messageId: notSent.id });
+    const would = await sent.run.call("open_query", { messageId: sent.id, categoryType: "Miscellaneous" });
+    const refused = await notSent.run.call("open_query", { messageId: notSent.id, categoryType: "Miscellaneous" });
 
     assert.equal(would.text, "Dry run: would open a query.");
     assert.equal(refused.isError, true);
@@ -720,7 +734,7 @@ describe("read_case and open_query's guard", () => {
     const pegasus = new FixturePegasus({ candidates: [candidate(detail)] });
     const run = harness([candidate(detail)], { pegasus });
 
-    const result = await run.call("open_query", { messageId: detail.summary.id });
+    const result = await run.call("open_query", { messageId: detail.summary.id, categoryType: "TpiQuery", category: "Salvage" });
 
     assert.equal(result.isError, true);
     assert.match(result.text, /could not read the linked Case/);

@@ -1148,9 +1148,22 @@ export function createClassifierTools(options: ClassifierToolOptions) {
 
   const openQuery = tool(
     "open_query",
-    "Opens a Query record (not a mail category and not a Case state) on a listed e-mail linked to a Case whose report is sent (ReportSent), when the fresh text is a question about, dispute (challenge) of, or amendment request for the delivered report or finding.",
-    { messageId: z.guid().describe("messageId from list_eligible_emails") },
+    "Opens a Query record (not a mail category and not a Case state) on a listed e-mail linked to a Case whose report is sent (ReportSent), when the fresh text is a question about, dispute (challenge) of, or amendment request for the delivered report or finding. Requires categoryType (TpiQuery, ClientQuery — the claimant's query — or Miscellaneous) and category (TpiQuery: Pav, Salvage, RepairCosts or Consistency; ClientQuery: Pav, Salvage or RepairCosts; omit for Miscellaneous).",
+    {
+      messageId: z.guid().describe("messageId from list_eligible_emails"),
+      categoryType: z.enum(["TpiQuery", "ClientQuery", "Miscellaneous"]).describe("TpiQuery (third-party insurer), ClientQuery (claimant) or Miscellaneous"),
+      category: z.enum(["Pav", "Salvage", "RepairCosts", "Consistency"]).optional().describe("Required for TpiQuery (Pav, Salvage, RepairCosts, Consistency) and ClientQuery (Pav, Salvage, RepairCosts); omit for Miscellaneous"),
+    },
     async (args) => {
+      if (args.categoryType === "Miscellaneous" && args.category !== undefined) {
+        return text("A Miscellaneous query takes no category. Omit category and try again.", true);
+      }
+      if (args.categoryType !== "Miscellaneous" && args.category === undefined) {
+        return text(`${args.categoryType} requires a category. Provide category and try again.`, true);
+      }
+      if (args.categoryType === "ClientQuery" && args.category === "Consistency") {
+        return text("Consistency is only allowed for TpiQuery, not ClientQuery. Choose Pav, Salvage or RepairCosts, or TpiQuery.", true);
+      }
       const read = await reread(args.messageId);
       if (typeof read === "string") {
         return text(read, true);
@@ -1174,7 +1187,7 @@ export function createClassifierTools(options: ClassifierToolOptions) {
         log("open query refused: report not sent", { messageId: args.messageId, caseId: linked.caseId, state: found.state });
         return text(`The linked Case ${found.reference} is at ${found.state}, so its report is not sent. A query is opened only once the report is sent. Nothing was opened.`, true);
       }
-      log("open query", { messageId: args.messageId, dryRun });
+      log("open query", { messageId: args.messageId, categoryType: args.categoryType, category: args.category, dryRun });
       if (dryRun) {
         verdict(args.messageId);
         act(args.messageId, { action: "query_opened" });
@@ -1186,6 +1199,8 @@ export function createClassifierTools(options: ClassifierToolOptions) {
         const opened = await pegasus.openQuery({
           messageId: args.messageId,
           operationKey: operationKey("qry", args.messageId, read.expected.classificationVersion),
+          categoryType: args.categoryType,
+          ...(args.category !== undefined ? { category: args.category } : {}),
         });
         wrote(args.messageId);
         act(args.messageId, { action: "query_opened" });
