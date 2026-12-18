@@ -139,6 +139,13 @@ internal static class V1FoundationModelConfiguration
             e.Property(x => x.FrozenAgreedFee)
                 .HasComputedColumnSql(FrozenReportSnapshot.AgreedFeeColumnSql, stored: false);
             e.HasIndex(x => x.Id).IncludeProperties(x => new { x.FrozenAgreedFee });
+            // The frozen outcome, kept the same way for the Outcomes report
+            // (#2855). It has an index of its own because adding a column to
+            // the fee's index would drop and re-create that index, which is
+            // not an additive migration.
+            e.Property(x => x.FrozenOutcome)
+                .HasComputedColumnSql(FrozenReportSnapshot.OutcomeColumnSql, stored: false);
+            e.HasIndex(x => x.Id, FrozenReportSnapshot.OutcomeIndex).IncludeProperties(x => new { x.FrozenOutcome });
         });
         builder.Entity<GeneratedCaseArtifactEntity>(e =>
         {
