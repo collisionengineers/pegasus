@@ -1198,7 +1198,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
         // One line for a slow run, naming the steps that took the time, so a
         // run that grows can be read by step without a database trace (#2860).
         var elapsed = Stopwatch.GetElapsedTime(run.StartedAt);
-        if (elapsed >= SlowRun)
+        if (elapsed >= SlowRun && logger.IsEnabled(LogLevel.Information))
         {
             LogSlowReconciliation(
                 logger,
