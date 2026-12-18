@@ -2100,6 +2100,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             workflow.ArchivedAtUtc = harness.TimeProvider.GetUtcNow();
             workflow.ArchivedByKind = nameof(ActorKind.Staff);
             workflow.ArchivedBySubjectId = actor.SubjectId;
+            workflow.ArchivedByRolesJson = System.Text.Json.JsonSerializer.Serialize(
+                actor.Roles.OrderBy(role => role));
             workflow.ArchiveReason = "Archived for test.";
             await archive.SaveChangesAsync();
         }

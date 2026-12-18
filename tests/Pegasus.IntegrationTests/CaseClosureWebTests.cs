@@ -211,7 +211,7 @@ public sealed class CaseClosureWebTests
             "data-dialog-open=\"case-log-query-dialog\" data-log-query",
             RecordBar(html),
             StringComparison.Ordinal);
-        var dialog = Section(html, "case-log-query-dialog-title");
+        var dialog = System.Net.WebUtility.HtmlDecode(Section(html, "case-log-query-dialog-title"));
         Assert.Contains($"/Cases/{store.CaseId:D}?handler=LogQuery", dialog, StringComparison.OrdinalIgnoreCase);
         Assert.Matches("<select[^>]*name=\"channel\"", dialog);
         foreach (var channel in Enum.GetValues<CaseQueryChannel>())
