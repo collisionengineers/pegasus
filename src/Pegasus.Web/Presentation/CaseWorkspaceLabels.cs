@@ -1943,27 +1943,14 @@ public static class CaseWorkspaceLabels
             _ => channel.ToString()
         };
 
-        public static string CategoryType(CaseQueryCategoryType type) => type switch
-        {
-            CaseQueryCategoryType.TpiQuery => "TPI Query",
-            CaseQueryCategoryType.ClientQuery => "Client Query",
-            CaseQueryCategoryType.Miscellaneous => "Miscellaneous",
-            _ => type.ToString()
-        };
+        public static string CategoryType(CaseQueryCategoryType type) =>
+            CaseQueryRules.CategoryTypeLabel(type);
 
-        public static string CategoryName(CaseQueryCategory category) => category switch
-        {
-            CaseQueryCategory.Pav => "PAV",
-            CaseQueryCategory.Salvage => "Salvage",
-            CaseQueryCategory.RepairCosts => "Repair Costs",
-            CaseQueryCategory.Consistency => "Consistency",
-            _ => category.ToString()
-        };
+        public static string CategoryName(CaseQueryCategory category) =>
+            CaseQueryRules.CategoryLabel(category);
 
         public static string CategorySummary(CaseQueryCategoryType type, CaseQueryCategory? category) =>
-            category is { } value
-                ? $"{CategoryType(type)} · {CategoryName(value)}"
-                : CategoryType(type);
+            CaseQueryRules.FormatCategory(type, category);
 
         public static string CategorySelectionValue(CaseQueryCategoryType type, CaseQueryCategory? category) =>
             category is { } value
@@ -2008,14 +1995,14 @@ public static class CaseWorkspaceLabels
             out CaseQueryCategory? parsedCategory)
         {
             parsedCategory = null;
-            if (!Enum.TryParse(rawType, ignoreCase: true, out parsedType) || !Enum.IsDefined(parsedType))
+            if (!TryParseEnumName(rawType, out parsedType))
             {
                 return false;
             }
 
             if (rawCategory is not null)
             {
-                if (!Enum.TryParse<CaseQueryCategory>(rawCategory, ignoreCase: true, out var cat) || !Enum.IsDefined(cat))
+                if (!TryParseEnumName<CaseQueryCategory>(rawCategory, out var cat))
                 {
                     return false;
                 }
@@ -2024,6 +2011,21 @@ public static class CaseWorkspaceLabels
             }
 
             return CaseQueryRules.IsAllowedCategory(parsedType, parsedCategory);
+        }
+
+        private static bool TryParseEnumName<TEnum>(string? value, out TEnum parsed)
+            where TEnum : struct, Enum
+        {
+            var trimmed = value?.Trim();
+            if (string.IsNullOrEmpty(trimmed)
+                || trimmed.Contains(',', StringComparison.Ordinal)
+                || int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+            {
+                parsed = default;
+                return false;
+            }
+
+            return Enum.TryParse(trimmed, ignoreCase: true, out parsed) && Enum.IsDefined(parsed);
         }
     }
 

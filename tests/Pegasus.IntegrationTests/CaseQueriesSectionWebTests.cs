@@ -417,6 +417,20 @@ public sealed class CaseQueriesSectionWebTests
     ];
 
     /// <summary>The Files section's Correspondence table.</summary>
+    [Theory]
+    [InlineData("int-type", "0", null, null)]
+    [InlineData("int-pair", "0:0", null, null)]
+    [InlineData("int-category", "TpiQuery:0", null, null)]
+    [InlineData("comma-type", "TpiQuery,ClientQuery:Pav", null, null)]
+    [InlineData("comma-category", "TpiQuery:Pav,Salvage", null, null)]
+    [InlineData("int-explicit", null, "2", null)]
+    public void CategoryParserRefusesNumericAndCommaEnumValues(
+        string name, string? selection, string? categoryType, string? category)
+    {
+        Assert.NotEmpty(name);
+        Assert.False(QueryLabels.TryParseCategory(selection, categoryType, category, out _, out _));
+    }
+
     private static string Correspondence(string html)
     {
         var start = html.IndexOf("data-correspondence>", StringComparison.Ordinal);

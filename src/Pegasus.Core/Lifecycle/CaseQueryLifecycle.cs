@@ -52,6 +52,31 @@ public static class CaseQueryRules
             _ => throw new ArgumentOutOfRangeException(nameof(categoryType), categoryType, "The query category type is invalid.")
         };
 
+    /// <summary>Display name for a query category type, shared by Web presentation and history.</summary>
+    public static string CategoryTypeLabel(CaseQueryCategoryType categoryType) => categoryType switch
+    {
+        CaseQueryCategoryType.TpiQuery => "TPI Query",
+        CaseQueryCategoryType.ClientQuery => "Client Query",
+        CaseQueryCategoryType.Miscellaneous => "Miscellaneous",
+        _ => categoryType.ToString()
+    };
+
+    /// <summary>Display name for a query category, shared by Web presentation and history.</summary>
+    public static string CategoryLabel(CaseQueryCategory category) => category switch
+    {
+        CaseQueryCategory.Pav => "PAV",
+        CaseQueryCategory.Salvage => "Salvage",
+        CaseQueryCategory.RepairCosts => "Repair Costs",
+        CaseQueryCategory.Consistency => "Consistency",
+        _ => category.ToString()
+    };
+
+    /// <summary>Combined display text for a query category pair.</summary>
+    public static string FormatCategory(CaseQueryCategoryType categoryType, CaseQueryCategory? category) =>
+        category is { } value
+            ? $"{CategoryTypeLabel(categoryType)} · {CategoryLabel(value)}"
+            : CategoryTypeLabel(categoryType);
+
     /// <summary>Whether the category type and optional category form a permitted pair.</summary>
     public static bool IsAllowedCategory(CaseQueryCategoryType categoryType, CaseQueryCategory? category) =>
         categoryType switch

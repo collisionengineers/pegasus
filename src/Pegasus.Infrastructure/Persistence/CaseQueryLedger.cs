@@ -159,32 +159,7 @@ internal static class CaseQueryLedger
         var beforeCategory = query.Category is null ? (CaseQueryCategory?)null : Enum.Parse<CaseQueryCategory>(query.Category);
         query.CategoryType = categoryType.ToString();
         query.Category = category?.ToString();
-        return $"Changed from {FormatCategory(beforeType, beforeCategory)} to {FormatCategory(categoryType, category)}";
-    }
-
-    private static string FormatCategory(CaseQueryCategoryType type, CaseQueryCategory? category)
-    {
-        var typeText = type switch
-        {
-            CaseQueryCategoryType.TpiQuery => "TPI Query",
-            CaseQueryCategoryType.ClientQuery => "Client Query",
-            CaseQueryCategoryType.Miscellaneous => "Miscellaneous",
-            _ => type.ToString()
-        };
-        if (category is not { } cat)
-        {
-            return typeText;
-        }
-
-        var categoryText = cat switch
-        {
-            CaseQueryCategory.Pav => "PAV",
-            CaseQueryCategory.Salvage => "Salvage",
-            CaseQueryCategory.RepairCosts => "Repair Costs",
-            CaseQueryCategory.Consistency => "Consistency",
-            _ => cat.ToString()
-        };
-        return $"{typeText} · {categoryText}";
+        return $"Changed from {CaseQueryRules.FormatCategory(beforeType, beforeCategory)} to {CaseQueryRules.FormatCategory(categoryType, category)}";
     }
 
     /// <summary>Marks one open query done and recomputes the open-query mark from the rows that remain.</summary>
