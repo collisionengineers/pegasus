@@ -1447,6 +1447,72 @@ public sealed partial class CaseValuationSectionWebTests
     }
 
     /// <summary>
+    /// When the Case's accepted incident date is in an earlier month than the
+    /// CAP card's effective month, CAP shows the amber warning marker with the
+    /// approved wording in both read and edit modes; sibling guide cards do
+    /// not, and neither a current-month incident nor an absent incident date
+    /// shows it (issue #2859).
+    /// </summary>
+    [Fact]
+    public async Task TheCapCardWarnsWhenTheIncidentMonthDiffersFromItsEffectiveMonth()
+    {
+        var today = Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow);
+        var currentMonth = new DateOnly(today.Year, today.Month, 1);
+        var earlierMonth = currentMonth.AddMonths(-1);
+        var earlierIncident = earlierMonth.AddDays(10);
+        const string expectedText = "CAP values as of today, not the incident month.";
+
+        // Earlier incident + unrecorded CAP card -> warns in both read and edit.
+        var earlierStore = new RecordingCaseDetailsStore();
+        await GiveAccidentDateAsync(earlierStore, earlierIncident);
+        var earlierValuation = new RecordingValuationSection(earlierStore.CaseId);
+
+        var readEarlier = await ReadValuationAsync(earlierStore, earlierValuation);
+        AssertCapMonthWarning(EntryCard(readEarlier, "cap"), expectedText);
+        Assert.DoesNotContain("data-valuation-month-mismatch", EntryCard(readEarlier, "brego"), StringComparison.Ordinal);
+
+        using (var workspace = await EnterEngineerEditModeAsync(earlierStore, earlierValuation.Register))
+        {
+            var editEarlier = await GetHtmlAsync(workspace.Client, $"/Cases/{earlierStore.CaseId:D}?section=valuation");
+            AssertCapMonthWarning(EntryCard(editEarlier, "cap"), expectedText);
+            Assert.DoesNotContain("data-valuation-month-mismatch", EntryCard(editEarlier, "brego"), StringComparison.Ordinal);
+        }
+
+        // Recorded CAP card matching the earlier incident month -> no warning.
+        earlierValuation.AddGuide(ValuationSource.Cap, 9_500m, 8_000m, earlierMonth);
+        var readMatched = await ReadValuationAsync(earlierStore, earlierValuation);
+        Assert.DoesNotContain("data-valuation-month-mismatch", EntryCard(readMatched, "cap"), StringComparison.Ordinal);
+
+        // Recorded CAP card in the current month on an earlier incident -> warns.
+        earlierValuation.AddGuide(ValuationSource.Cap, 9_400m, 7_900m, currentMonth);
+        var readMismatched = await ReadValuationAsync(earlierStore, earlierValuation);
+        AssertCapMonthWarning(EntryCard(readMismatched, "cap"), expectedText);
+
+        // Current-month incident -> no warning.
+        var currentStore = new RecordingCaseDetailsStore();
+        await GiveAccidentDateAsync(currentStore, currentMonth);
+        var currentValuation = new RecordingValuationSection(currentStore.CaseId);
+        var readCurrent = await ReadValuationAsync(currentStore, currentValuation);
+        Assert.DoesNotContain("data-valuation-month-mismatch", EntryCard(readCurrent, "cap"), StringComparison.Ordinal);
+
+        // No incident date -> no warning.
+        var undatedStore = new RecordingCaseDetailsStore();
+        var undatedValuation = new RecordingValuationSection(undatedStore.CaseId);
+        var readUndated = await ReadValuationAsync(undatedStore, undatedValuation);
+        Assert.DoesNotContain("data-valuation-month-mismatch", EntryCard(readUndated, "cap"), StringComparison.Ordinal);
+    }
+
+    private static void AssertCapMonthWarning(string capCardHtml, string expectedText)
+    {
+        var marker = Regex.Match(capCardHtml, "<span[^>]*data-valuation-month-mismatch[^>]*>.*?</span>", RegexOptions.Singleline).Value;
+        Assert.NotEmpty(marker);
+        Assert.Contains("role=\"img\"", marker, StringComparison.Ordinal);
+        Assert.Contains($"title=\"{expectedText}\"", WebUtility.HtmlDecode(marker), StringComparison.Ordinal);
+        Assert.Contains($"aria-label=\"{expectedText}\"", WebUtility.HtmlDecode(marker), StringComparison.Ordinal);
+        Assert.Contains("icon-alert-triangle", marker, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A CAP card the Engineer left alone records nothing: a recorded
     /// card still showing its own month and figures, and an empty card whose
     /// greyed box holds only the current month, which is not staff's entry.

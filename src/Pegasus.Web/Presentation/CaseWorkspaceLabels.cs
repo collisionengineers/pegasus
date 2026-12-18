@@ -1006,6 +1006,15 @@ public static class CaseWorkspaceLabels
         /// </summary>
         public static string TodayOnlyMonth(ValuationSource source) =>
             SourceLabel(source) + " can only do valuations for the current day.";
+
+        /// <summary>
+        /// The warning marker tooltip and accessible label on a source valued
+        /// only as it stands today (CAP) when its effective month differs from
+        /// the Case's accepted incident month (operator, 18 December 2026):
+        /// "CAP values as of today, not the incident month."
+        /// </summary>
+        public static string TodayOnlyIncidentMonthMismatch(ValuationSource source) =>
+            SourceLabel(source) + " values as of today, not the incident month.";
         public const string AbsentGuideMonth = "Not recorded";
 
         // v26: the calculator (v25 decision 8) and the per-source Get valuation row.

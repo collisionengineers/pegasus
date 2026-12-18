@@ -267,7 +267,11 @@ untouched or blank card records nothing. A card opens holding only what is recor
 CAP's guide month is the one exception: CAP is valued only as it
 stands today, so while editing its month box is greyed and read-only, says "CAP can only do
 valuations for the current day." on hover, and holds the current month (a recorded card's own month
-until a figure is typed or fetched). Do not make it editable or hide it.
+until a figure is typed or fetched). Do not make it editable or hide it. When the Case holds an
+accepted incident date whose month differs from the CAP card's effective month (its recorded guide
+month when present, else the current London month), an amber `icon-alert-triangle` marker stands
+next to the CAP heading in both read and edit modes with the tooltip and accessible label "CAP
+values as of today, not the incident month."
 
 A click anywhere on a card is the decision to use it: its name, labels,
 figures, boxes and padding; only its own buttons and links do something else. The card takes the
