@@ -566,9 +566,10 @@ was remembered. The Box access token is renewed in the background.
   the trash.
 - A document filed on its own reads its folder and each folder above it up
   to the root. A batch of writes into one folder (such as a report and its
-  fee note) shares one read for that batch only. A Vehicle images fold shares
-  one read of each of its two folders for the fold only. Any fence failure
-  drops the shared read.
+  fee note) shares one read for that batch only; its documents are filed
+  together and take their Case document numbers in turn. A Vehicle images
+  fold shares one read of each of its two folders for the fold only. Any
+  fence failure drops the shared read.
 - An upload does not look for its name first. Box's answer must name the
   folder that was read as the parent. When Box refuses a name it already
   holds, Pegasus accepts the existing file only when it has the same length

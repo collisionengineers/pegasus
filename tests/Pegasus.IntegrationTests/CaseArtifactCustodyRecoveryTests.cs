@@ -2342,6 +2342,49 @@ public sealed class CaseArtifactCustodyRecoveryTests
             ordinal => Assert.Equal(3, ordinal));
     }
 
+    /// <summary>
+    /// Inside one batch the documents a flow files together take turns at the
+    /// record step: each reads the Case's next document ordinal after the one
+    /// before it has inserted, so three filed at once take three ordinals with
+    /// one insert each and no lost race to retry.
+    /// </summary>
+    [Fact]
+    public async Task DocumentsFiledTogetherInABatchTakeDistinctOrdinalsWithoutARetry()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var log = new OrdinalStepLog();
+        var custody = new EfCaseArtifactCustody(
+            InterceptedFactory(database, log),
+            new SuccessfulContentStore(),
+            new MemoryArtifactStore(),
+            TimeProvider.System);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+
+        CaseArtifactCustodyResult[] results;
+        await using (custody.BeginDocumentBatch())
+        {
+            results = await Task.WhenAll(
+                Task.Run(() => custody.RetainAsync(ArtifactRequest(actor, caseId, "batch report"u8.ToArray()), default)),
+                Task.Run(() => custody.RetainAsync(ArtifactRequest(actor, caseId, "batch fee note"u8.ToArray()), default)),
+                Task.Run(() => custody.RetainAsync(ArtifactRequest(actor, caseId, "batch invoice"u8.ToArray()), default)));
+        }
+
+        Assert.All(results, result => Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, result.Disposition));
+        // Each ordinal read is followed by its own insert before the next read.
+        Assert.Equal(["next", "insert", "next", "insert", "next", "insert"], log.Steps);
+        await using var db = await database.CreateContextAsync();
+        Assert.Collection(
+            await db.Set<CaseDocumentEntity>()
+                .Where(item => item.CaseId == caseId)
+                .OrderBy(item => item.Ordinal)
+                .Select(item => item.Ordinal)
+                .ToArrayAsync(),
+            ordinal => Assert.Equal(2, ordinal),
+            ordinal => Assert.Equal(3, ordinal),
+            ordinal => Assert.Equal(4, ordinal));
+    }
+
     [Fact]
     public async Task StatusPreservesDispositionAndSelectsExactOccurrenceWhenVersionIsShared()
     {
@@ -4865,6 +4908,70 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 allArrived.TrySetResult();
             }
             await allArrived.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Records, in order, each read of a Case's next document ordinal
+    /// ("next") and each insert of a Case document ("insert").
+    /// </summary>
+    private sealed class OrdinalStepLog : DbCommandInterceptor
+    {
+        private readonly List<string> steps = [];
+
+        public IReadOnlyList<string> Steps
+        {
+            get
+            {
+                lock (steps)
+                {
+                    return [.. steps];
+                }
+            }
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            Note(command);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<object> result,
+            CancellationToken cancellationToken = default)
+        {
+            Note(command);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            Note(command);
+            return ValueTask.FromResult(result);
+        }
+
+        private void Note(DbCommand command)
+        {
+            var text = command.CommandText;
+            var step = text.Contains("INSERT INTO [CaseDocuments]", StringComparison.Ordinal)
+                ? "insert"
+                : text.Contains("MAX(", StringComparison.Ordinal)
+                    && text.Contains("[Ordinal]", StringComparison.Ordinal)
+                    && text.Contains("FROM [CaseDocuments]", StringComparison.Ordinal)
+                    ? "next"
+                    : null;
+            if (step is null)
+            {
+                return;
+            }
+            lock (steps)
+            {
+                steps.Add(step);
+            }
         }
     }
 

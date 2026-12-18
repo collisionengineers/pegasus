@@ -449,9 +449,11 @@ public sealed class EfCaseReportGenerationStore(
                 && (item.Kind == nameof(CaseReportArtifactKind.AssessmentReport) || item.Kind == kind))
             .ToArrayAsync(cancellationToken)
             .ConfigureAwait(false);
-        var report = artifacts.SingleOrDefault(item => item.Kind == nameof(CaseReportArtifactKind.AssessmentReport));
-        if (generation.State != nameof(CaseReportGenerationState.Confirmed)
-            || report?.State != nameof(CaseReportArtifactStatus.Confirmed))
+        // The documents of one press of Generate report are made together
+        // from the one frozen generation, so a companion is made for a current
+        // generation that carries its report whether or not the report's own
+        // filing is confirmed yet.
+        if (!artifacts.Any(item => item.Kind == nameof(CaseReportArtifactKind.AssessmentReport)))
         {
             throw new InvalidOperationException("The case report generation is unavailable.");
         }
@@ -672,17 +674,19 @@ public sealed class EfCaseReportGenerationStore(
                 request.BoxVersionId,
             })));
 
-        var everyArtifactConfirmed = siblings
-            .All(item => item.Id == artifact.Id || item.State == nameof(CaseReportArtifactStatus.Confirmed));
-        if (everyArtifactConfirmed && generation.State == nameof(CaseReportGenerationState.Pending))
+        // The generation is Confirmed when its report is: a companion made
+        // with it stands or fails on its own, whether its filing is confirmed
+        // before the report's, after it, or never.
+        var confirmsReport = artifact.Kind == nameof(CaseReportArtifactKind.AssessmentReport);
+        if (confirmsReport && generation.State == nameof(CaseReportGenerationState.Pending))
         {
             generation.State = nameof(CaseReportGenerationState.Confirmed);
         }
 
         // A06: custody confirmation alone is never "ready". The generation
-        // becomes ready only when every artifact it was asked for is
-        // confirmed and no material change has staled it in the meantime.
-        if (everyArtifactConfirmed && generation.State != nameof(CaseReportGenerationState.Stale))
+        // becomes ready only when its report is confirmed and no material
+        // change has staled it in the meantime.
+        if (confirmsReport && generation.State != nameof(CaseReportGenerationState.Stale))
         {
             var snapshot = DeserializeSnapshot(generation);
             var alreadyReady = await context.ActionHistory

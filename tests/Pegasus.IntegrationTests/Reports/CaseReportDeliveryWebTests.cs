@@ -226,8 +226,8 @@ public sealed partial class AssessmentReportDraftWebTests
                 ("expectedCaseVersion", InputValue(form, "expectedCaseVersion"))));
 
         Assert.Equal(HttpStatusCode.Redirect, generated.StatusCode);
-        // The one press makes the report, then its separate fee note from
-        // the generation the report confirmed.
+        // The one press makes the report and, with it, its separate fee note
+        // from the generation the report froze.
         Assert.Collection(
             generator.Requests,
             report =>
@@ -2158,7 +2158,7 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
-    /// One press of Generate report makes the report and then, in the same
+    /// One press of Generate report makes the report and, with it in the same
     /// custody batch, the companion the Principal requires and the generation
     /// does not hold yet, under the form's key for it.
     /// </summary>
