@@ -2118,8 +2118,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     [Fact]
     public async Task QueryCategoryBackfillAssignsPavCriterionRowsAndMiscellaneousIdempotently()
     {
-        await using var isolated = await LocalDbTestDatabase.CreateAsync();
-        await using var harness = await WorkflowHarness.CreateAsync(isolated);
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
         await SetStateAsync(harness, harness.CaseId, CaseLifecycleState.ReportSent);
 
         var receiptId = Guid.NewGuid();
@@ -2129,7 +2128,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var staffQueryId = Guid.NewGuid();
         var nowUtc = harness.TimeProvider.GetUtcNow();
 
-        await using (var db = await isolated.CreateContextAsync())
+        await using (var db = await harness.Factory.CreateDbContextAsync())
         {
             db.IntakeReceipts.AddRange(
                 new()

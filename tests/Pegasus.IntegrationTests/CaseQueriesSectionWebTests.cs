@@ -210,7 +210,7 @@ public sealed class CaseQueriesSectionWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.PrincipalCancelled,
-            Archive = new(RaisedAtUtc, "Staff", "Alex Admin", "Archived"),
+            Archive = new(RaisedAtUtc, ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]), "Archived"),
             Queries = [StaffQuery(CaseQueryChannel.Phone, "Asked about PAV", resolved: true)]
         };
 
