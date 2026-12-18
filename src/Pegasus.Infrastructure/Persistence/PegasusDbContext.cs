@@ -413,6 +413,8 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.HasIndex(item => new { item.SourceChannel, item.ExternalReceiptToken }).IsUnique();
             entity.HasIndex(item => item.SourceHash);
             entity.HasIndex(item => item.DeclaredCaseId);
+            // The staged-artifact sweep looks each staged blob up by its key, once a minute (#2860).
+            entity.HasIndex(item => item.StorageKey);
             entity.Property(item => item.DeclaredDocumentType).HasMaxLength(32);
         });
 
