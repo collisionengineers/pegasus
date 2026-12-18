@@ -2779,6 +2779,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(max)")
                         .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.agreedFee') END", false);
 
+                    b.Property<string>("FrozenOutcome")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("nvarchar(max)")
+                        .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.report.outcome') END", false);
+
                     b.Property<DateTimeOffset>("GeneratedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -2823,6 +2828,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex("Id");
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Id"), new[] { "FrozenAgreedFee" });
+
+                    b.HasIndex(new[] { "Id" }, "IX_CaseReportGenerations_Id_FrozenOutcome");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Id" }, "IX_CaseReportGenerations_Id_FrozenOutcome"), new[] { "FrozenOutcome" });
 
                     b.HasIndex("WorkId", "SnapshotHash")
                         .IsUnique()

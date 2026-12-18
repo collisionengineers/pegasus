@@ -306,6 +306,9 @@ internal sealed class CaseReportGenerationEntity
     // (FrozenReportSnapshot.AgreedFeePath); null when the snapshot is not a
     // JSON object or has no fee at that path. Computed by the database.
     public string? FrozenAgreedFee { get; private set; }
+    // The outcome frozen in the snapshot, on the same terms
+    // (FrozenReportSnapshot.OutcomePath). Computed by the database.
+    public string? FrozenOutcome { get; private set; }
 }
 
 internal sealed class GeneratedCaseArtifactEntity
