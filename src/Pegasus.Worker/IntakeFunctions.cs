@@ -1200,7 +1200,9 @@ public sealed partial class StagedArtifactReconciliationFunction(
         var elapsed = Stopwatch.GetElapsedTime(run.StartedAt);
         if (elapsed >= SlowRun)
         {
-            if (logger.IsEnabled(LogLevel.Information))
+            // A warning: the worker's own Information lines are not kept
+            // (the telemetry provider's rule is Warning and above).
+            if (logger.IsEnabled(LogLevel.Warning))
             {
                 var slowSteps = string.Join("; ", run.SlowSteps.Select(step =>
                     string.Create(CultureInfo.InvariantCulture, $"{step.Step} {(long)step.Elapsed.TotalMilliseconds} ms")));
@@ -1261,7 +1263,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
     }
 
     [LoggerMessage(
-        Level = LogLevel.Information,
+        Level = LogLevel.Warning,
         Message = "The staged-artifact reconciliation took {ElapsedMilliseconds} ms. Slow steps: {SlowSteps}")]
     private static partial void LogSlowReconciliation(
         ILogger logger,
