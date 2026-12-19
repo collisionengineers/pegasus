@@ -1030,17 +1030,16 @@ public sealed class GenerateCaseReport(
     /// <summary>
     /// The generation a fee note is made for with a report: the report's
     /// own, when the generation carries its report (<see cref="CarriesItsReport"/>)
-    /// and no Confirmed fee note yet; null otherwise and for any other kind.
+    /// and no fee note stored or recorded on its way to Box yet
+    /// (<see cref="CaseReportDeliveryPolicy.IsDeliverable(CaseReportArtifactRecord)"/>);
+    /// null otherwise and for any other kind.
     /// The one statement of the pairing a press of Generate report makes.
     /// </summary>
     public static Guid? FeeNoteTargetOf(CaseReportArtifactKind requested, CaseReportGenerationRecord? generation) =>
         requested == CaseReportArtifactKind.AssessmentReport
         && CarriesItsReport(generation)
-        && !generation.Artifacts.Any(artifact => artifact is
-        {
-            Kind: CaseReportArtifactKind.FeeNote,
-            Status: CaseReportArtifactStatus.Confirmed,
-        })
+        && !generation.Artifacts.Any(artifact => artifact.Kind == CaseReportArtifactKind.FeeNote
+            && CaseReportDeliveryPolicy.IsDeliverable(artifact))
             ? generation.Id
             : null;
 
@@ -1050,7 +1049,8 @@ public sealed class GenerateCaseReport(
     /// note: the report's own, when the generation carries its report, its
     /// frozen report has an invoice to
     /// make (<see cref="UlaInvoiceCalculation.IsDue"/>: a Total loss and a
-    /// Cash in lieu have none), and it has no Confirmed invoice yet;
+    /// Cash in lieu have none), and it has no invoice stored or recorded on
+    /// its way to Box yet;
     /// null otherwise, for any other kind, and for an initial report.
     /// </summary>
     public static Guid? PrincipalInvoiceTargetOf(
@@ -1058,11 +1058,8 @@ public sealed class GenerateCaseReport(
         requested == CaseReportArtifactKind.AssessmentReport
         && CarriesItsReport(generation)
         && !generation.IsInitial
-        && !generation.Artifacts.Any(artifact => artifact is
-        {
-            Kind: CaseReportArtifactKind.PrincipalInvoice,
-            Status: CaseReportArtifactStatus.Confirmed,
-        })
+        && !generation.Artifacts.Any(artifact => artifact.Kind == CaseReportArtifactKind.PrincipalInvoice
+            && CaseReportDeliveryPolicy.IsDeliverable(artifact))
         && UlaInvoiceCalculation.IsDue(generation.Snapshot.Report)
             ? generation.Id
             : null;
@@ -1194,6 +1191,15 @@ public sealed class GenerateCaseReport(
                 return Result(await ConfirmAsync(request, generation, artifact, status, filedName, cancellationToken)
                     .ConfigureAwait(false));
             }
+            if (status is { Disposition: CaseArtifactCustodyDisposition.Pending }
+                && status.VersionId is not null
+                && artifact.Status == CaseReportArtifactStatus.Pending
+                && artifact.VersionId == status.VersionId)
+            {
+                // Recorded on its way to Box under this artifact already: the
+                // row holds the version, so nothing is written again.
+                return Recorded(generation, artifact, status);
+            }
             if (status is not null)
             {
                 return await RecordOutcomeAsync(request, generation, artifact, status, cancellationToken)
@@ -1270,6 +1276,7 @@ public sealed class GenerateCaseReport(
             Status = CaseReportArtifactStatus.Pending,
             DocumentId = retained.DocumentId,
             VersionId = retained.VersionId,
+            Sha256 = retained.Sha256,
             ContentLength = retained.ContentLength,
             MediaType = retained.MediaType,
             PendingContentStorageKey = retained.PendingContentStorageKey,

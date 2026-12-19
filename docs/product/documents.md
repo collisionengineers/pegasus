@@ -11,8 +11,9 @@ the Automation Actor all file and read documents through the same rules.
 
 - Box holds every Case file for good. Staging areas and caches are
   temporary, rebuildable and never prove custody. A generated report
-  recorded on its way to Box is opened and sent from the copy Pegasus keeps
-  for filing it, checked against its hash, which is the file Box is given.
+  recorded on its way to Box is opened from the Report section and sent from
+  the copy Pegasus keeps for filing it, checked against its hash, which is
+  the file Box is given.
 - Original bytes are kept before anything is read from them, and active
   content is never run.
 - Scanned document pages go to OCR. Photographs, readable pages and
@@ -706,10 +707,12 @@ exact version are checked whatever the physical source.
   A known file whose custody is unconfirmed answers with its availability,
   never staging bytes; an unknown identity is not found. Two staff reads are
   served before custody confirms: the upload review shows an uploaded image
-  from its verified intake bytes ([intake](intake.md)), and opening or
-  sending a generated report whose filing is still pending serves Pegasus's
-  own recovery copy verified against the version's SHA-256 and length, with
-  no cache entry ([reports and sending](reports-and-sending.md)). OCR and
+  from its verified intake bytes ([intake](intake.md)), and opening a
+  generated report from the Report section, or sending it, while its filing
+  is still pending serves Pegasus's own recovery copy verified against the
+  version's SHA-256 and length, with no cache entry ([reports and
+  sending](reports-and-sending.md)). The same document in Files shows its
+  usual placeholder until Box confirms it. OCR and
   the instruction reading after it, which show nothing, also read the
   retained copy before custody ([scanned pages and
   OCR](#scanned-pages-and-ocr)).

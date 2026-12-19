@@ -50,12 +50,16 @@
         artifact.Kind == CaseReportArtifactKind.AssessmentReport);
     // Where the report's file stands, as Core reads it from the row.
     var reportFiling = reportArtifact?.Filing ?? CaseReportArtifactFiling.NotProduced;
+    // A report stored, or recorded on its way to Box, is made: Core's one
+    // rule (operator, 19 December 2026: "Yes, as before"). Only a report that
+    // is neither is retried under its own key.
+    var reportMade = reportArtifact is not null && CaseReportDeliveryPolicy.IsDeliverable(reportArtifact);
     var reportRetryArtifact = generation is not { State: CaseReportGenerationState.Stale }
-        && reportArtifact?.Status != CaseReportArtifactStatus.Confirmed
+        && !reportMade
         ? reportArtifact
         : null;
-    var reportAlreadyConfirmed = generation is not { State: CaseReportGenerationState.Stale }
-        && reportArtifact?.Status == CaseReportArtifactStatus.Confirmed;
+    var reportAlreadyMade = generation is not { State: CaseReportGenerationState.Stale }
+        && reportMade;
     // Generate report and its companion documents are offered in and out of
     // edit mode (operator, 26 and 28 September 2026). Outside it the handler
     // claims the lease for the one generation, so they are not offered while
@@ -65,20 +69,21 @@
     var feeNoteArtifact = generation?.Artifacts
         .FirstOrDefault(artifact => artifact.Kind == CaseReportArtifactKind.FeeNote);
     var canGenerateCompanion = canClaimGeneration
-        && generation is { State: CaseReportGenerationState.Confirmed };
+        && generation is not null
+        && CaseReportDeliveryPolicy.IsDeliverable(generation);
     // Generate report makes the report and then its separate fee note
-    // (operator, 7 October 2026), so it is offered again for a confirmed
-    // report whose fee note is not: the report's own key replays the report
-    // and the fee note is made.
+    // (operator, 7 October 2026), so it is offered again for a report stored
+    // or recorded whose fee note is neither: the report's own key replays the
+    // report and the fee note is made.
     var feeNoteOutstanding = canGenerateCompanion
-        && reportAlreadyConfirmed
+        && reportAlreadyMade
         && GenerateCaseReport.FeeNoteTargetOf(CaseReportArtifactKind.AssessmentReport, generation) is not null;
     // The Principal's own invoice follows the fee note the same way, when
     // Core pairs one with this generation; it has no control of its own.
     var principalInvoiceArtifact = generation?.Artifacts
         .FirstOrDefault(artifact => artifact.Kind == CaseReportArtifactKind.PrincipalInvoice);
     var principalInvoiceOutstanding = canGenerateCompanion
-        && reportAlreadyConfirmed
+        && reportAlreadyMade
         && GenerateCaseReport.PrincipalInvoiceTargetOf(CaseReportArtifactKind.AssessmentReport, generation) is not null;
     // It then makes each companion Send report would require, so it is
     // offered again while one of those is not generated.
@@ -88,14 +93,14 @@
         artifact.Kind == CaseReportArtifactKind.ImagePack);
     var frozenImageCount = generation?.Snapshot.Images.Count ?? 0;
     var companionOutstanding = canGenerateCompanion
-        && reportAlreadyConfirmed
+        && reportAlreadyMade
         && CaseReportActs.RequiredCompanionKinds(Model.DeliveryDispatchPlan?.MissingCompanions ?? [], frozenImageCount).Count > 0;
     var canGenerate = canClaimGeneration
         && (reportRetryArtifact is not null
             || feeNoteOutstanding
             || principalInvoiceOutstanding
             || companionOutstanding
-            || !reportAlreadyConfirmed && draftCondition is null);
+            || !reportAlreadyMade && draftCondition is null);
     var reportOperationKey = (feeNoteOutstanding || principalInvoiceOutstanding || companionOutstanding ? reportArtifact : reportRetryArtifact)?.OperationKey
         ?? Model.GenerateReportOperationKey;
     // Only a retry of this generation's fee note reuses its key; a new
@@ -132,9 +137,9 @@
     // the lease-holding session (v48 item H). Model.CanSendReport is the one
     // answer the head, the aside's step and the dialog read.
     var canGenerateRepairSpec = canGenerateCompanion
-        && repairSpecArtifact?.Status != CaseReportArtifactStatus.Confirmed;
+        && !(repairSpecArtifact is not null && CaseReportDeliveryPolicy.IsDeliverable(repairSpecArtifact));
     var canGenerateImagePack = canGenerateCompanion
-        && imagePackArtifact?.Status != CaseReportArtifactStatus.Confirmed
+        && !(imagePackArtifact is not null && CaseReportDeliveryPolicy.IsDeliverable(imagePackArtifact))
         && (imagePackArtifact is not null || frozenImageCount > 0);
     var repairSpecOperationKey = repairSpecArtifact?.OperationKey ?? Model.GenerateRepairSpecOperationKey;
     var imagePackOperationKey = imagePackArtifact?.OperationKey ?? Model.GenerateImagePackOperationKey;

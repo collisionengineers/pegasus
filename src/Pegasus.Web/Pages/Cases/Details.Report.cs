@@ -836,8 +836,9 @@ public sealed partial class DetailsModel
     }
 
     /// <summary>
-    /// How one document's generation reads back. A generated document answers
-    /// no action; every other outcome answers the action that ends the
+    /// How one document's generation reads back. A generated document, or one
+    /// recorded on its way to Box, answers no action; every other outcome
+    /// answers the action that ends the
     /// request. One made with its report (<paramref name="followOn"/>) leaves
     /// the report's confirmation standing.
     /// </summary>
@@ -878,16 +879,17 @@ public sealed partial class DetailsModel
                     string.Join("; ", result.Reasons.Select(reason =>
                         $"{reason.Requirement}: {reason.WhyOutstanding}")));
                 return RedirectToReport(id);
-            case CaseReportGenerationOutcome.Pending:
-                // Not yet stored is not success: the page says so in amber,
-                // and still opens a report whose recorded copy is held.
-                MarkReportToOpen(kind, result.Generation);
+            case CaseReportGenerationOutcome.Pending when !IsRecorded(kind, result.Generation):
+                // Not recorded is not success: the page says so in amber.
                 TempData["CaseWarning"] = Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerationPending;
                 return RedirectToReport(id);
             case CaseReportGenerationOutcome.Failed:
                 TempData["CaseError"] = NotGenerated(kind);
                 return RedirectToReport(id);
             default:
+                // Generated, or recorded on its way to Box: a recorded document
+                // is presented as a stored one is (operator, 19 December 2026:
+                // "Yes, as before"); only its filing reads Storing.
                 ClearLeaseState();
                 MarkReportToOpen(kind, result.Generation);
                 // The fee note, the Principal's own invoice and the companions
@@ -949,6 +951,15 @@ public sealed partial class DetailsModel
             TempData[OpenReportKey] = openable.Id.ToString("D");
         }
     }
+
+    /// <summary>
+    /// Whether the press's document of <paramref name="kind"/> is recorded:
+    /// stored, or on its way to Box with its version and hash
+    /// (<see cref="CaseReportDeliveryPolicy.IsDeliverable(CaseReportArtifactRecord)"/>).
+    /// </summary>
+    private static bool IsRecorded(CaseReportArtifactKind kind, CaseReportGenerationRecord? generation) =>
+        generation?.Artifacts.FirstOrDefault(artifact => artifact.Kind == kind) is { } artifact
+        && CaseReportDeliveryPolicy.IsDeliverable(artifact);
 
     /// <summary>
     /// Whether a generated artifact has a recorded file that can be opened:
