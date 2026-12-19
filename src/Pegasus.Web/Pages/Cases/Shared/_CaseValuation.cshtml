@@ -136,13 +136,6 @@
                     }
                     <div class="valuation-card-head">
                         <h3>@ValuationLabels.SourceLabel(source)</h3>
-                        @if (ValuationPolicy.IsTodayOnlyIncidentMonthMismatch(source, incidentDate, recorded?.Details.GuideMonth, today))
-                        {
-                            var warningText = ValuationLabels.TodayOnlyIncidentMonthMismatch(source);
-                            <span class="valuation-card-warn" role="img" aria-label="@warningText" title="@warningText" data-valuation-month-mismatch>
-                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
-                            </span>
-                        }
                         @if (editable && canBeBasis && recorded is not null)
                         {
                             <label class="pick sr-only">
@@ -213,6 +206,18 @@
                         var automaticNotValued = automatic is { Outcome: AutomaticRequestOutcome.NotValued, NotValuedReason: { } automaticReason }
                             ? ValuationLabels.NotValued(source, automaticReason)
                             : null;
+                    }
+                    @* A source valued only as it stands today (CAP), on a Case whose
+                       accepted incident month is another month: the sentence stands
+                       on the card as a warning note, in read and edit modes. The
+                       script's own notices carry data-valuation-notice; this one
+                       does not, so no fetch hides it. *@
+                    @if (ValuationPolicy.IsTodayOnlyIncidentMonthMismatch(source, incidentDate, recorded?.Details.GuideMonth, today))
+                    {
+                        <div class="notice notice--warning valuation-card-note" data-valuation-month-mismatch>
+                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+                            <span>@ValuationLabels.TodayOnlyIncidentMonthMismatch(source)</span>
+                        </div>
                     }
                     @* The card's own answer to Get valuation (operator-approved
                        wording, 23 September 2026): standing where no provider is

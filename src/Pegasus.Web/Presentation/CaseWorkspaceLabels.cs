@@ -1008,9 +1008,9 @@ public static class CaseWorkspaceLabels
             SourceLabel(source) + " can only do valuations for the current day.";
 
         /// <summary>
-        /// The warning marker tooltip and accessible label on a source valued
-        /// only as it stands today (CAP) when its effective month differs from
-        /// the Case's accepted incident month (operator, 18 December 2026):
+        /// The warning note on the card of a source valued only as it stands
+        /// today (CAP) when its effective month differs from the Case's
+        /// accepted incident month (operator, 18 December 2026):
         /// "CAP values as of today, not the incident month."
         /// </summary>
         public static string TodayOnlyIncidentMonthMismatch(ValuationSource source) =>

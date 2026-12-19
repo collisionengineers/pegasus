@@ -269,9 +269,10 @@ stands today, so while editing its month box is greyed and read-only, says "CAP 
 valuations for the current day." on hover, and holds the current month (a recorded card's own month
 until a figure is typed or fetched). Do not make it editable or hide it. When the Case holds an
 accepted incident date whose month differs from the CAP card's effective month (its recorded guide
-month when present, else the current London month), an amber `icon-alert-triangle` marker stands
-next to the CAP heading in both read and edit modes with the tooltip and accessible label "CAP
-values as of today, not the incident month."
+month when present, else the current London month), the CAP card carries the sentence "CAP
+values as of today, not the incident month." as a warning note (`notice notice--warning
+valuation-card-note`, with `icon-alert-triangle`) under its figures in both read and edit modes.
+Do not reduce it to an icon or a tooltip: the operator found the icon alone too small to notice.
 
 A click anywhere on a card is the decision to use it: its name, labels,
 figures, boxes and padding; only its own buttons and links do something else. The card takes the

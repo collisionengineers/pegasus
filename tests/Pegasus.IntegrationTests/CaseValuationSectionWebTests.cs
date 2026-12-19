@@ -1504,12 +1504,14 @@ public sealed partial class CaseValuationSectionWebTests
 
     private static void AssertCapMonthWarning(string capCardHtml, string expectedText)
     {
-        var marker = Regex.Match(capCardHtml, "<span[^>]*data-valuation-month-mismatch[^>]*>.*?</span>", RegexOptions.Singleline).Value;
-        Assert.NotEmpty(marker);
-        Assert.Contains("role=\"img\"", marker, StringComparison.Ordinal);
-        Assert.Contains($"title=\"{expectedText}\"", WebUtility.HtmlDecode(marker), StringComparison.Ordinal);
-        Assert.Contains($"aria-label=\"{expectedText}\"", WebUtility.HtmlDecode(marker), StringComparison.Ordinal);
-        Assert.Contains("icon-alert-triangle", marker, StringComparison.Ordinal);
+        // The sentence is on the card as a warning note, not a tooltip on an icon.
+        var note = Regex.Match(capCardHtml, "<div[^>]*data-valuation-month-mismatch[^>]*>.*?</div>", RegexOptions.Singleline).Value;
+        Assert.NotEmpty(note);
+        Assert.Matches("class=\"notice notice--warning valuation-card-note\"", note);
+        Assert.Contains($"<span>{expectedText}</span>", WebUtility.HtmlDecode(note), StringComparison.Ordinal);
+        Assert.Contains("icon-alert-triangle", note, StringComparison.Ordinal);
+        Assert.DoesNotMatch("<div[^>]*\\shidden", note);
+        Assert.DoesNotContain("title=", note, StringComparison.Ordinal);
     }
 
     /// <summary>
