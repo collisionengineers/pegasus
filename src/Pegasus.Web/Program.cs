@@ -677,7 +677,8 @@ static Task AppendSignInSecurityEventAsync(
         subjectId,
         occurredAtUtc,
         context.TraceIdentifier,
-        reasonCode);
+        reasonCode,
+        ClientAddress: SignInClientAddress.From(context));
     // A sign-in decision is taken by the staff member signing in, so the acting
     // principal and the subject are the same account. A subject that is not a
     // staff identifier at all (the literal "unknown" a claim-less principal
