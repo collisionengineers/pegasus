@@ -294,6 +294,8 @@ data.
   use. An account that must change its password is sent to do so first.
 - Staff may also sign in from Pegasus Desktop where a deployment configures
   it ([automation](automation.md)).
+- `/robots.txt` is answered without sign-in and asks every crawler to stay
+  out of the whole application.
 
 ### Account actions
 
