@@ -310,7 +310,7 @@ report's success; the Automation call fails.
   what is outstanding, not what is recorded. The section reads Stored,
   Storing, Storage failed, Not confirmed or Not generated; "The report is
   still being filed to Box." is never a confirmation, and is shown only for
-  a press whose report custody could not account for. The Worker's run that
+  a press with a document custody could not account for. The Worker's run that
   files a report to Box marks its own record stored too; a retry never
   redraws a held file;
   regenerations are Box versions ([documents](documents.md)).

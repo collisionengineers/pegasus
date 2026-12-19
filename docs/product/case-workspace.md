@@ -489,8 +489,8 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
   "The report was generated." (or "The Repair Spec was generated.", "The
   images were generated."), and Generate Repair Spec, Generate images and
   Generate report's follow-on for an outstanding fee note, ULA Invoice or
-  required companion are offered as for a stored report. Only a press whose
-  report custody could not account for warns "The report is still being
+  required companion are offered as for a stored report. Only a press with
+  a document custody could not account for warns "The report is still being
   filed to Box."
 - Generate report is offered in and out of edit mode when nothing blocks;
   while something blocks the head reads "Not ready".
