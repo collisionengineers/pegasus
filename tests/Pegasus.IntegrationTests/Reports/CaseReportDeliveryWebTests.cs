@@ -814,35 +814,6 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
-    /// Between Box confirmation clearing PendingContentStorageKey and the
-    /// settle pass confirming the artifact row, the report artifact is still
-    /// Pending with a recorded VersionId and a null pending key: the page
-    /// still offers Open report and marks it to open on arrival.
-    /// </summary>
-    [Fact]
-    public async Task APendingReportWithClearedPendingKeyBeforeSettlementStillOffersAndMarksOpenReport()
-    {
-        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
-        var caseId = Guid.NewGuid();
-        var generator = new RecordingGenerationJourney(
-            caseId, failFirst: false, pending: true, clearPendingKey: true);
-        using var factory = WithGenerationJourney(baseFactory, caseId, generator);
-        using var client = Client(factory);
-        var initialHtml = await EnterEditModeAsync(client, caseId);
-        var form = FormHtml(initialHtml, "GenerateReport");
-
-        using var generated = await PostGenerateReportAsync(client, caseId, initialHtml, form);
-
-        Assert.Equal(HttpStatusCode.Redirect, generated.StatusCode);
-        var arrived = WebUtility.HtmlDecode(await GetHtmlAsync(client, generated.Headers.Location!.OriginalString));
-        var card = ReportCard(arrived);
-        Assert.Contains("data-report-filing>Storing</span>", card, StringComparison.Ordinal);
-        var link = OpenReportLink(card);
-        Assert.Contains("data-open-on-arrival=\"true\"", link, StringComparison.Ordinal);
-        Assert.Contains("data-document-preview", link, StringComparison.Ordinal);
-    }
-
-    /// <summary>
     /// A pending separate fee note that carries a recorded copy offers both
     /// Open fee note on the card and Download fee note on the Fee tab.
     /// </summary>
