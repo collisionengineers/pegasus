@@ -828,27 +828,80 @@ public sealed class CaseReportGenerationTests
         Assert.Equal(["freeze", "ask", "render", "retain", "confirm"], store.Sequence);
     }
 
+    /// <summary>
+    /// A document custody has recorded for the Worker to file answers Pending
+    /// with the version custody gave it, as the stored record reads it. The
+    /// request asks for no upload, and no second transaction records the
+    /// outcome.
+    /// </summary>
     [Fact]
-    public async Task APendingCustodyOutcomeIsRetainedWithItsLogicalIdentities()
+    public async Task ARecordedDocumentAnswersPendingWithItsVersionAndRecordsNoOutcome()
     {
         var store = new FakeStore();
         var custody = new RecordingCustody
         {
             Result = new CaseArtifactCustodyResult(
                 CaseArtifactCustodyDisposition.Pending, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
-                "box-file", "box-version", null, null, null, null, "pending-key"),
+                null, null, null, 3, "application/pdf", "case_custody_pending", "pending-key"),
         };
 
         var result = await Use(store, new RecordingRenderer(), custody).ExecuteAsync(Request(), default);
 
         Assert.Equal(CaseReportGenerationOutcome.Pending, result.Outcome);
-        var recorded = Assert.Single(store.Outcomes);
+        Assert.False(custody.LastRequest!.FileInline);
+        var recorded = Assert.Single(result.Generation!.Artifacts);
         Assert.Equal(CaseReportArtifactStatus.Pending, recorded.Status);
         Assert.Equal(custody.Result.DocumentId, recorded.DocumentId);
         Assert.Equal(custody.Result.VersionId, recorded.VersionId);
-        Assert.Equal("box-file", recorded.BoxFileId);
-        Assert.Equal("box-version", recorded.BoxVersionId);
+        Assert.Equal(custody.Result.ContentLength, recorded.ContentLength);
+        Assert.Equal("application/pdf", recorded.MediaType);
         Assert.Equal("pending-key", recorded.PendingContentStorageKey);
+        Assert.Equal("case_custody_pending", recorded.FailureCode);
+        Assert.Equal(CaseReportArtifactFiling.BeingStored, recorded.Filing);
+        Assert.Empty(store.Outcomes);
+        Assert.Empty(store.Confirmations);
+        Assert.Equal(["freeze", "ask", "render", "retain"], store.Sequence);
+    }
+
+    /// <summary>
+    /// A press of Generate report ends once each of its documents is recorded.
+    /// The report and its fee note each ask custody for a recording and no
+    /// upload, answer Pending with the version custody gave them, and nothing
+    /// is confirmed or recorded through the report's store.
+    /// </summary>
+    [Fact]
+    public async Task APressEndsOnceEachDocumentIsRecorded()
+    {
+        var store = new FakeStore();
+        var custody = new RecordingCustody
+        {
+            Result = new CaseArtifactCustodyResult(
+                CaseArtifactCustodyDisposition.Pending, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+                null, null, null, 3, "application/pdf", "case_custody_pending", "pending-key"),
+        };
+
+        var documents = await Acts(generator: Use(store, new RecordingRenderer(), custody)).GenerateReportAsync(
+            Request(), new CaseReportCompanionKeys("fee-note-1", null, null, null), CancellationToken.None);
+
+        Assert.Equal(
+            [CaseReportArtifactKind.AssessmentReport, CaseReportArtifactKind.FeeNote],
+            documents.Select(document => document.Request.Kind));
+        Assert.All(documents, document =>
+        {
+            Assert.Null(document.Failure);
+            Assert.Equal(CaseReportGenerationOutcome.Pending, document.Result!.Outcome);
+            var artifact = Assert.Single(document.Result.Generation!.Artifacts);
+            Assert.Equal(document.Request.Kind, artifact.Kind);
+            Assert.Equal(CaseReportArtifactStatus.Pending, artifact.Status);
+            Assert.Equal(custody.Result.VersionId, artifact.VersionId);
+            Assert.Equal("pending-key", artifact.PendingContentStorageKey);
+        });
+        Assert.All(
+            CaseReportActs.GenerationAfter(documents)!.Artifacts,
+            artifact => Assert.Equal(CaseReportArtifactFiling.BeingStored, artifact.Filing));
+        Assert.Equal(2, custody.Calls);
+        Assert.False(custody.LastRequest!.FileInline);
+        Assert.Empty(store.Outcomes);
         Assert.Empty(store.Confirmations);
     }
 
