@@ -16,11 +16,18 @@ namespace Pegasus.Core.Documents;
 /// system reading of a received file sets it (OCR and the instruction reading
 /// that follows); a staff read leaves it false and still waits for custody.
 /// Without a retained copy the read is refused as unavailable custody.
+/// <paramref name="PendingCopy"/> asks, for a Case document version whose Box
+/// custody is still pending and that carries a pending recovery copy, for that
+/// copy verified against the version's hash and length and against what the
+/// caller expects, with no cache entry. Only opening a generated report and
+/// sending its attachments set it; every other read leaves it false and still
+/// requires confirmed custody. Once custody is confirmed the flag changes
+/// nothing; without a pending copy the read is refused as unavailable.
 /// </summary>
 public sealed record ReadLogicalDocumentVersionRequest(
     ActionActor Actor, Guid? DocumentId, Guid? VersionId, Guid? IntakeAssetId, Guid? CaseId,
     Guid? IntakeReceiptId, string ExpectedSha256, long ExpectedContentLength, bool Seekable = false,
-    bool BeforeCustody = false);
+    bool BeforeCustody = false, bool PendingCopy = false);
 
 public sealed record LogicalDocumentContent(
     Stream Content, Guid? DocumentId, Guid? VersionId, Guid? IntakeAssetId, string Sha256,
