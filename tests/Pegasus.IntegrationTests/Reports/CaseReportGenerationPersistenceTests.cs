@@ -1495,10 +1495,11 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
-    /// A retry of Generate report can confirm a filed file itself, through its
-    /// custody lookup, before the Worker's pass reaches it. Both confirm under
-    /// the Case's lock, so the pass, finding the row confirmed with the same
-    /// bytes, writes nothing: one history event, whichever ran second.
+    /// A retry of Generate report can confirm a filed file in the moment
+    /// between the Worker's pass reading it and confirming it. The pass's
+    /// confirm step then runs against a row the retry has already confirmed:
+    /// under the Case's lock it finds the same bytes, writes nothing, and no
+    /// second history event or ready event is written.
     /// </summary>
     [Fact]
     public async Task APassAfterARetryPressConfirmedTheFileWritesNothingMore()
@@ -1513,7 +1514,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         await harness.RecordCustodyOccurrenceAsync(custody, harness.OperationKey);
         await harness.ConfirmCustodyObjectAsync(custody.VersionId!.Value);
 
-        // The retry asks custody first and confirms the filed file itself.
+        // The retry asks custody first and confirms the filed file itself. It
+        // runs between the pass's read and the pass's confirm step.
         var status = new RecordingCustodyStatus
         {
             Result = new(
@@ -1521,18 +1523,28 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                 $"box-file-{custody.VersionId:N}", $"box-version-{custody.VersionId:N}",
                 custody.Sha256, custody.ContentLength, "application/pdf", null, null)
         };
-        var retried = await harness.Generate(new RecordingCustody(harness), new RefusingRenderer(), status)
-            .ExecuteAsync(harness.Request(), CancellationToken.None);
-        Assert.Equal(CaseReportGenerationOutcome.Generated, retried.Outcome);
-        var confirmedByPress = Assert.Single(await harness.ArtifactConfirmedEventsAsync());
-        Assert.Equal(nameof(ActorKind.Staff), confirmedByPress.ActorKind);
+        var confirmedByRetry = false;
+        var factory = new InterleavingContextFactory(harness.Factory, async () =>
+        {
+            var retry = await harness.Generate(new RecordingCustody(harness), new RefusingRenderer(), status)
+                .ExecuteAsync(harness.Request(), CancellationToken.None);
+            Assert.Equal(CaseReportGenerationOutcome.Generated, retry.Outcome);
+            confirmedByRetry = true;
+        });
+        var pass = new EfSettleFiledCaseReportArtifacts(factory, Harness.Clock);
 
-        // The pass finds the row confirmed and writes nothing more.
-        Assert.Equal(0, await harness.SettleAt(Harness.StartUtc.AddMinutes(1)).ExecuteAsync(50, CancellationToken.None));
+        var settled = await pass.ExecuteAsync(50, CancellationToken.None);
+
+        // The pass read the freshly filed file, so asked for a second context;
+        // the retry confirmed it there, and the pass's own confirm step then
+        // found it confirmed and wrote nothing.
+        Assert.True(confirmedByRetry, "The pass did not read the filed file, so the retry never ran.");
+        Assert.Equal(0, settled);
         Assert.Equal(
             CaseReportGenerationState.Confirmed,
             Assert.Single(await harness.GenerationRowsAsync()).State);
-        Assert.Single(await harness.ArtifactConfirmedEventsAsync());
+        var confirmed = Assert.Single(await harness.ArtifactConfirmedEventsAsync());
+        Assert.Equal(nameof(ActorKind.Staff), confirmed.ActorKind);
         Assert.Single(await harness.ReadyEventsAsync());
     }
 
@@ -4974,6 +4986,30 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         public Task DeleteAsync(Guid caseId, string caseReference, Guid versionId, CancellationToken cancellationToken) =>
             inner.DeleteAsync(caseId, caseReference, versionId, cancellationToken);
+    }
+
+    /// <summary>
+    /// The harness's context factory, running <paramref name="beforeSecondContext"/>
+    /// before the second context it is asked for. The settle pass reads with
+    /// its first context and confirms each file with its next, so a test can
+    /// put a request between its read and its confirm step.
+    /// </summary>
+    private sealed class InterleavingContextFactory(
+        IDbContextFactory<PegasusDbContext> inner,
+        Func<Task> beforeSecondContext) : IDbContextFactory<PegasusDbContext>
+    {
+        private int contexts;
+
+        public PegasusDbContext CreateDbContext() => inner.CreateDbContext();
+
+        public async Task<PegasusDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref contexts) == 2)
+            {
+                await beforeSecondContext();
+            }
+            return await inner.CreateDbContextAsync(cancellationToken);
+        }
     }
 
     private sealed class RecordingCustody(CaseReportGenerationPersistenceTests.Harness harness)
