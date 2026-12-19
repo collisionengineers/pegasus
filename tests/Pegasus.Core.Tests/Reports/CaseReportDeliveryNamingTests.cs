@@ -390,33 +390,65 @@ public sealed class CaseReportDeliveryNamingTests
             [Artifact(CaseReportArtifactKind.AssessmentReport, ReportAttachment),
              Artifact(CaseReportArtifactKind.AssessmentReport, ReportAttachment)],
             [CaseReportArtifactKind.ImagePack]));
+        // A report recorded on its way to Box goes as the stored one does; one
+        // never drawn, or recorded without its hash, refuses the delivery.
+        Assert.Equal(
+            [ReportAttachment, ImageAttachment],
+            CaseReportDeliveryPolicy.Attachments(
+                GenerationId,
+                [Artifact(CaseReportArtifactKind.AssessmentReport, ReportAttachment,
+                    CaseReportArtifactStatus.Pending),
+                 Artifact(CaseReportArtifactKind.ImagePack, ImageAttachment)],
+                [CaseReportArtifactKind.ImagePack]));
+        Assert.Throws<InvalidOperationException>(() => CaseReportDeliveryPolicy.Attachments(
+            GenerationId,
+            [NotDrawn(CaseReportArtifactKind.AssessmentReport),
+             Artifact(CaseReportArtifactKind.ImagePack, ImageAttachment)],
+            [CaseReportArtifactKind.ImagePack]));
         Assert.Throws<InvalidOperationException>(() => CaseReportDeliveryPolicy.Attachments(
             GenerationId,
             [Artifact(CaseReportArtifactKind.AssessmentReport, ReportAttachment,
-                CaseReportArtifactStatus.Pending),
+                CaseReportArtifactStatus.Pending) with { Sha256 = null },
              Artifact(CaseReportArtifactKind.ImagePack, ImageAttachment)],
             [CaseReportArtifactKind.ImagePack]));
     }
 
     /// <summary>
-    /// A companion still being filed to Box never blocks a delivery that did
-    /// not ask for it, and never silently drops out of one that did.
+    /// A companion recorded on its way to Box goes with a delivery that chose
+    /// it, as a stored one does. One that cannot be delivered (never drawn, or
+    /// recorded without its hash) never blocks a delivery that did not ask for
+    /// it, and never silently drops out of one that did.
     /// </summary>
     [Fact]
-    public void AnUnconfirmedCompanionOnlyBlocksTheDeliveryThatChoseIt()
+    public void AnUndeliverableCompanionOnlyBlocksTheDeliveryThatChoseIt()
     {
-        IReadOnlyList<CaseReportArtifactRecord> artifacts =
-        [
-            Artifact(CaseReportArtifactKind.AssessmentReport, ReportAttachment),
-            Artifact(CaseReportArtifactKind.ImagePack, ImageAttachment, CaseReportArtifactStatus.Pending),
-        ];
-
         Assert.Equal(
-            [ReportAttachment],
+            [ReportAttachment, ImageAttachment],
             CaseReportDeliveryPolicy.Attachments(
-                GenerationId, artifacts, [CaseReportArtifactKind.AssessmentReport]));
-        Assert.Throws<InvalidOperationException>(() => CaseReportDeliveryPolicy.Attachments(
-            GenerationId, artifacts, [CaseReportArtifactKind.ImagePack]));
+                GenerationId,
+                [Artifact(CaseReportArtifactKind.AssessmentReport, ReportAttachment),
+                 Artifact(CaseReportArtifactKind.ImagePack, ImageAttachment, CaseReportArtifactStatus.Pending)],
+                [CaseReportArtifactKind.ImagePack]));
+
+        foreach (var companion in new[]
+        {
+            NotDrawn(CaseReportArtifactKind.ImagePack),
+            Artifact(CaseReportArtifactKind.ImagePack, ImageAttachment, CaseReportArtifactStatus.Pending) with { Sha256 = null },
+        })
+        {
+            IReadOnlyList<CaseReportArtifactRecord> artifacts =
+            [
+                Artifact(CaseReportArtifactKind.AssessmentReport, ReportAttachment),
+                companion,
+            ];
+
+            Assert.Equal(
+                [ReportAttachment],
+                CaseReportDeliveryPolicy.Attachments(
+                    GenerationId, artifacts, [CaseReportArtifactKind.AssessmentReport]));
+            Assert.Throws<InvalidOperationException>(() => CaseReportDeliveryPolicy.Attachments(
+                GenerationId, artifacts, [CaseReportArtifactKind.ImagePack]));
+        }
     }
 
     [Fact]
@@ -694,6 +726,11 @@ public sealed class CaseReportDeliveryNamingTests
         attachment.DocumentId, attachment.VersionId, attachment.Sha256,
         attachment.ContentLength, attachment.FileName, attachment.MediaType,
         "box-file", "box-version", null, null);
+
+    /// <summary>A generated document frozen but never drawn: custody gave it no version.</summary>
+    private static CaseReportArtifactRecord NotDrawn(CaseReportArtifactKind kind) => new(
+        Guid.NewGuid(), GenerationId, kind, CaseReportArtifactStatus.Pending, "artifact-1",
+        null, null, null, null, null, null, null, null, null, null);
 
     private static ReportDispatchFacts Suggestions(
         PrincipalReportSendingRules rules,
