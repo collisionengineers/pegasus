@@ -947,7 +947,8 @@ public sealed partial class DetailsModel(
             ? CaseReportDeliveryPolicy.AddressBook(addressBook)
             : [];
         ReportSenders = senders is null ? ReportSenders : await senders;
-        ReportSentEvidenceMatches = CurrentReportGeneration is { State: CaseReportGenerationState.Confirmed, IsInitial: false } generation
+        ReportSentEvidenceMatches = CurrentReportGeneration is { IsInitial: false } generation
+            && CaseReportDeliveryPolicy.IsDeliverable(generation)
             && availableSentEvidence is not null
                 ? await availableSentEvidence.ListMatchingReportAsync(id, work, generation.Id, cancellationToken)
                 : [];

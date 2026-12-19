@@ -1424,6 +1424,46 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
+    /// A report recorded on its way to Box is sent from the copy Pegasus keeps
+    /// for filing it: while editing, Send report is offered with the report
+    /// still Storing, and the dialog's Files hold it and its storing fee note.
+    /// A report never drawn offers no send.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SendReportIsOfferedWhileTheReportIsStoring(bool recorded)
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        var generation = new FakeCurrentGeneration(
+            caseId,
+            feeNoteStatus: CaseReportArtifactStatus.Pending,
+            reportStatus: CaseReportArtifactStatus.Pending,
+            reportFiled: recorded,
+            feeNoteFiled: recorded);
+        var facts = new ReportDispatchFacts(
+            "QDOS26001", "PK12TMZ", "Principal Ltd", PrincipalReportSendingRules.Default, null);
+        using var factory = WithDispatchFacts(baseFactory, caseId, generation, facts, CaseReportSendHistory.None);
+        using var client = Client(factory);
+
+        var html = WebUtility.HtmlDecode(await EnterEditModeAsync(client, caseId));
+
+        var section = ReportSection(html);
+        if (!recorded)
+        {
+            Assert.DoesNotContain("data-report-send-open", section, StringComparison.Ordinal);
+            Assert.DoesNotContain("case-send-report-dialog", html, StringComparison.Ordinal);
+            return;
+        }
+        Assert.Contains("data-report-filing>Storing</span>", section, StringComparison.Ordinal);
+        Assert.Contains("data-dialog-open=\"case-send-report-dialog\" data-report-send-open", section, StringComparison.Ordinal);
+        Assert.Contains("id=\"case-send-report-dialog\"", html, StringComparison.Ordinal);
+        AttachChoice(html, CaseReportArtifactKind.AssessmentReport);
+        AttachChoice(html, CaseReportArtifactKind.FeeNote);
+    }
+
+    /// <summary>
     /// v48 (operator, 4 November 2026): while editing with the report stored,
     /// the section head offers Send report, which opens the composer dialog
     /// among the Case dialogs; the section itself holds no form. The dialog's
@@ -3146,7 +3186,7 @@ public sealed partial class AssessmentReportDraftWebTests
                 reportStatus, reportOperationKey,
                 reportHasFile ? Guid.NewGuid() : null,
                 reportHasFile ? Guid.NewGuid() : null,
-                reportConfirmed ? new string('c', 64) : null,
+                reportHasFile ? new string('c', 64) : null,
                 reportHasFile ? 3 : null,
                 reportHasFile ? "CE_100_report.pdf" : null,
                 reportHasFile ? "application/pdf" : null,

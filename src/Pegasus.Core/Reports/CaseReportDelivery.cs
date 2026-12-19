@@ -724,15 +724,20 @@ public static class CaseReportDeliveryPolicy
 
     /// <summary>
     /// Whether a generated document may go with a send: its file is in Box,
-    /// or it is recorded and on its way there. A recorded document is sent
-    /// from Pegasus's own copy of the file Box is given, checked against the
-    /// version's hash and length, so the bytes sent are the bytes filed. A
-    /// document never drawn, failed or not confirmed is not.
+    /// or it is recorded with its hash and on its way there. A recorded
+    /// document is sent from Pegasus's own copy of the file Box is given,
+    /// checked against the version's hash and length, so the bytes sent are
+    /// the bytes filed. A document never drawn, failed or not confirmed is not.
     /// </summary>
     public static bool IsDeliverable(CaseReportArtifactRecord artifact)
     {
         ArgumentNullException.ThrowIfNull(artifact);
-        return artifact.Filing is CaseReportArtifactFiling.Stored or CaseReportArtifactFiling.BeingStored;
+        return artifact.Filing switch
+        {
+            CaseReportArtifactFiling.Stored => true,
+            CaseReportArtifactFiling.BeingStored => !string.IsNullOrWhiteSpace(artifact.Sha256),
+            _ => false,
+        };
     }
 
     /// <summary>

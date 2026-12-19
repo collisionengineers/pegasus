@@ -38,7 +38,8 @@
     var canConfirmReportSent = mayAct
         && state == CaseLifecycleState.ReportPreparation
         && workflow.AssignedEngineerId is not null
-        && Model.CurrentReportGeneration is { State: CaseReportGenerationState.Confirmed, IsInitial: false }
+        && Model.CurrentReportGeneration is { IsInitial: false } markGeneration
+        && CaseReportDeliveryPolicy.IsDeliverable(markGeneration)
         && !reportWorkAlreadySent;
     var closureOutcomes = Model.AvailableClosureOutcomes;
     var offersAdverseClosure = mayAct && closureOutcomes.Count > 0;

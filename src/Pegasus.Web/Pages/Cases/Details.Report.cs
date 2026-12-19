@@ -222,13 +222,11 @@ public sealed partial class DetailsModel
 
     /// <summary>
     /// Whether the other work's report can go in the same send, by the rule
-    /// the viewed report's own send follows: a confirmed generation with its
-    /// confirmed report.
+    /// the viewed report's own send follows
+    /// (<see cref="CaseReportDeliveryPolicy.IsDeliverable(CaseReportGenerationRecord)"/>).
     /// </summary>
     public bool OtherReportSendable =>
-        OtherReportGeneration is { State: CaseReportGenerationState.Confirmed } other
-        && other.Artifacts.Any(artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport
-            && artifact.Status == CaseReportArtifactStatus.Confirmed);
+        OtherReportGeneration is { } other && CaseReportDeliveryPolicy.IsDeliverable(other);
 
     /// <summary>The name the other work's report would be attached under, as the send names it.</summary>
     public string? OtherReportDeliveryFileName => OtherReportGeneration is { } other
@@ -242,14 +240,14 @@ public sealed partial class DetailsModel
         : null;
 
     /// <summary>
-    /// Whether the viewed work's report can be sent: a confirmed generation
-    /// with its confirmed report. A delivery may attach a subset of the
-    /// generation's documents (v28 P22), so this needs no other artifact.
+    /// Whether the viewed work's report can be sent: its generation is
+    /// deliverable, its report stored or storing
+    /// (<see cref="CaseReportDeliveryPolicy.IsDeliverable(CaseReportGenerationRecord)"/>).
+    /// A delivery may attach a subset of the generation's documents (v28
+    /// P22), so this needs no other artifact.
     /// </summary>
     public bool ReportSendable =>
-        CurrentReportGeneration is { State: CaseReportGenerationState.Confirmed } generation
-        && generation.Artifacts.Any(artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport
-            && artifact.Status == CaseReportArtifactStatus.Confirmed);
+        CurrentReportGeneration is { } generation && CaseReportDeliveryPolicy.IsDeliverable(generation);
 
     /// <summary>
     /// Whether this page offers Send report: the Report section is in the
@@ -342,7 +340,8 @@ public sealed partial class DetailsModel
     private async Task<string> RenderReportDeliveryMessageAsync(
         ActionActor actor, CancellationToken cancellationToken)
     {
-        if (CurrentReportGeneration is not { State: CaseReportGenerationState.Confirmed } generation
+        if (CurrentReportGeneration is not { } generation
+            || !CaseReportDeliveryPolicy.IsDeliverable(generation)
             || !SectionIsEditable("report")
             || !StaffAuthorization.IsAuthorized(actor, StaffAccessRight.PerformCasework))
         {
