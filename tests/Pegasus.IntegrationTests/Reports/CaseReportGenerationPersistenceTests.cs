@@ -1679,7 +1679,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                 new RecordingStore(harness.StoreUsing(counted), harness.Sequence),
                 new FakeContentSource(harness),
                 new RecordingRenderer(harness),
-                new RefusingRepairSpecificationDocuments(),
+                Harness.RefusingRepairSpecificationDocumentsForTest(),
                 custody,
                 custody,
                 Harness.Clock))
@@ -3646,6 +3646,9 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         public static IRenderCaseEstimateDocument RenderedRepairSpecificationDocumentsForTest() =>
             new RenderedRepairSpecificationDocuments();
+
+        public static IRenderCaseEstimateDocument RefusingRepairSpecificationDocumentsForTest() =>
+            new RefusingRepairSpecificationDocuments();
 
         public EfCaseReportGenerationStore StoreUsing(IDbContextFactory<PegasusDbContext> factory) =>
             new(factory, snapshotSource, new FakeDocumentReader(this), Clock);
