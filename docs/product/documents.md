@@ -692,11 +692,14 @@ exact version are checked whatever the physical source.
   and type.
 - Every read re-verifies the content hash and serves only confirmed custody.
   A known file whose custody is unconfirmed answers with its availability,
-  never staging bytes; an unknown identity is not found. The one exception
-  for staff is the upload review, which shows an uploaded image from its
-  verified intake bytes before custody confirms it ([intake](intake.md)).
-  OCR and the instruction reading after it, which show nothing, also read
-  the retained copy before custody ([scanned pages and
+  never staging bytes; an unknown identity is not found. Two staff reads are
+  served before custody confirms: the upload review shows an uploaded image
+  from its verified intake bytes ([intake](intake.md)), and opening or
+  sending a generated report whose filing is still pending serves Pegasus's
+  own recovery copy verified against the version's SHA-256 and length, with
+  no cache entry ([reports and sending](reports-and-sending.md)). OCR and
+  the instruction reading after it, which show nothing, also read the
+  retained copy before custody ([scanned pages and
   OCR](#scanned-pages-and-ocr)).
 - A gallery never hides an image whose custody is pending or failed: it shows
   a placeholder naming the file and its custody state. The Images and
