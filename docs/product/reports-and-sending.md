@@ -260,8 +260,11 @@ generation:
    images document before the figure breakdown.
 
 The documents are made together: each is
-drawn in that order and goes to Box while the next is drawn, and the press
-ends once every filing has. A report that cannot be frozen or drawn makes
+drawn in that order and recorded while the next is drawn, and the press
+ends once every document is recorded. No upload is waited for: the Worker's
+pending-custody sweep files each document to Box on its next run, and the
+report's own record is marked stored once its file is in Box
+([documents](documents.md)). A report that cannot be frozen or drawn makes
 none of the others. Each document stands or fails alone, and Generate report
 is offered again while one is outstanding. The section menu's Generate makes
 the Repair Spec or images alone. A companion that fails shows beside the

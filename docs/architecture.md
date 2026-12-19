@@ -347,7 +347,13 @@ Where a change belongs:
   and hashes the file independently. Custody compares the result with the
   expected SHA-256 and verifies the durable copy before recording the pending
   version. A batch waits for outstanding cache copies to finish and release
-  their staging files.
+  their staging files. A press of Generate report asks custody to record its
+  documents and upload nothing: each version is recorded Pending with its
+  verified copy and its artifact row takes that version in the same save, so
+  the press ends there, and the Worker's pending-custody sweep uploads each one
+  on its next run; the settle pass then marks the report stored
+  ([reports-and-sending](product/reports-and-sending.md)). **Why.** A press
+  waits on no upload: the Worker's time is spent, not staff's.
 - **Decision.** Core's `CaseImageFiling` selects incoming Images.
   `EfDocumentCustodyStore.ReserveCaseImagesAsync` takes the destination's
   workflow or Triage lock and checks the whole batch before any Box write.
