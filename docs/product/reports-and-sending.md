@@ -304,8 +304,8 @@ report's success; the Automation call fails.
   as well as once Stored, read from Pegasus's verified recovery copy until
   Box confirms it. The section reads Stored, Storing, Storage failed, Not
   confirmed or Not generated; "The report is still being filed to Box." is
-  never a confirmation. The Worker marks a late-filed file stored (leaving
-  the last three minutes alone); a retry never redraws a held file;
+  never a confirmation. The Worker's run that files a report to Box marks
+  its own record stored too; a retry never redraws a held file;
   regenerations are Box versions ([documents](documents.md)).
 - **Failures** read one sentence naming the document: "… took too long to
   generate.", "… could not be stored in Box just now.", the refusal's reason,

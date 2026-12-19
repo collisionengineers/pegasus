@@ -1393,9 +1393,10 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
-    /// A request can end while its file is still on its way to Box. Custody
-    /// files it afterwards, and the Worker's pass then records the report as
-    /// stored, so nobody has to press Generate report again.
+    /// A press ends while its file is still on its way to Box. Custody files
+    /// it afterwards, and the Worker's pass then records the report as stored
+    /// on its next run, however soon that is, so nobody has to press Generate
+    /// report again.
     /// </summary>
     [Fact]
     public async Task APendingReportWhoseFileIsFiledLaterIsSettledWithoutAnotherGenerate()
@@ -1409,10 +1410,11 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             .ExecuteAsync(harness.Request(), CancellationToken.None);
         Assert.Equal(CaseReportGenerationOutcome.Pending, pending.Outcome);
         await harness.RecordCustodyOccurrenceAsync(custody, harness.OperationKey);
-        var later = Harness.StartUtc.AddMinutes(4);
+        // One minute on, the Worker's next run after the press.
+        var nextRun = Harness.StartUtc.AddMinutes(1);
 
-        // Nothing is filed yet, so there is nothing to settle however old it is.
-        Assert.Equal(0, await harness.SettleAt(later).ExecuteAsync(50, CancellationToken.None));
+        // Nothing is filed yet, so there is nothing to settle.
+        Assert.Equal(0, await harness.SettleAt(nextRun).ExecuteAsync(50, CancellationToken.None));
         Assert.Equal(
             CaseReportArtifactStatus.Pending,
             Assert.Single(Assert.Single(await harness.GenerationRowsAsync()).Artifacts).Status);
@@ -1420,7 +1422,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         // Custody files the version out of process, as its reconciliation does.
         await harness.ConfirmCustodyObjectAsync(custody.VersionId!.Value);
 
-        Assert.Equal(1, await harness.SettleAt(later).ExecuteAsync(50, CancellationToken.None));
+        Assert.Equal(1, await harness.SettleAt(nextRun).ExecuteAsync(50, CancellationToken.None));
 
         var generation = Assert.Single(await harness.GenerationRowsAsync());
         Assert.Equal(CaseReportGenerationState.Confirmed, generation.State);
@@ -1436,7 +1438,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         var confirmed = Assert.Single(await harness.ArtifactConfirmedEventsAsync());
         Assert.Equal(nameof(ActorKind.SystemWorker), confirmed.ActorKind);
         Assert.Equal(EfSettleFiledCaseReportArtifacts.ActorId, confirmed.ActorSubjectId);
-        Assert.Equal(later, confirmed.OccurredAtUtc);
+        Assert.Equal(nextRun, confirmed.OccurredAtUtc);
         Assert.Equal(harness.OperationKey, confirmed.CorrelationId);
         using var after = JsonDocument.Parse(confirmed.AfterJson!);
         Assert.Equal(generation.Snapshot.ReportFileName, after.RootElement.GetProperty("fileName").GetString());
@@ -1447,7 +1449,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.Equal(EfSettleFiledCaseReportArtifacts.ActorId, ready.ActorSubjectId);
 
         // A second pass finds nothing left to settle and writes nothing more.
-        Assert.Equal(0, await harness.SettleAt(later).ExecuteAsync(50, CancellationToken.None));
+        Assert.Equal(0, await harness.SettleAt(nextRun).ExecuteAsync(50, CancellationToken.None));
         Assert.Single(await harness.ArtifactConfirmedEventsAsync());
         Assert.Single(await harness.ReadyEventsAsync());
 
@@ -1460,12 +1462,13 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
-    /// The production case: the file was filed while the request still ran,
-    /// and the request recorded Pending. The pass leaves the report to its
-    /// request until it was frozen more than three minutes ago.
+    /// The file was filed within a minute of the press that recorded it
+    /// Pending. No request is left to confirm the report, so the pass marks it
+    /// stored on its next run instead of leaving it to a request for three
+    /// minutes.
     /// </summary>
     [Fact]
-    public async Task AFiledReportFrozenWithinThreeMinutesIsLeftToItsRequest()
+    public async Task AReportFiledWithinAMinuteOfItsPressIsMarkedStoredByTheNextPass()
     {
         await using var harness = await Harness.CreateAsync(database);
         var custody = new RecordingCustody(harness)
@@ -1482,30 +1485,64 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         await harness.RecordCustodyOccurrenceAsync(custody, harness.OperationKey);
 
         Assert.Equal(
-            0,
-            await harness.SettleAt(Harness.StartUtc.AddMinutes(3)).ExecuteAsync(50, CancellationToken.None));
-
-        var untouched = Assert.Single(await harness.GenerationRowsAsync());
-        Assert.Equal(CaseReportGenerationState.Pending, untouched.State);
-        Assert.Equal(CaseReportArtifactStatus.Pending, Assert.Single(untouched.Artifacts).Status);
-        Assert.Empty(await harness.ArtifactConfirmedEventsAsync());
-
-        Assert.Equal(
             1,
-            await harness.SettleAt(Harness.StartUtc.AddMinutes(3).AddSeconds(1))
-                .ExecuteAsync(50, CancellationToken.None));
-        Assert.Equal(
-            CaseReportGenerationState.Confirmed,
-            Assert.Single(await harness.GenerationRowsAsync()).State);
+            await harness.SettleAt(Harness.StartUtc.AddMinutes(1)).ExecuteAsync(50, CancellationToken.None));
+
+        var generation = Assert.Single(await harness.GenerationRowsAsync());
+        Assert.Equal(CaseReportGenerationState.Confirmed, generation.State);
+        Assert.Equal(CaseReportArtifactStatus.Confirmed, Assert.Single(generation.Artifacts).Status);
+        Assert.Single(await harness.ArtifactConfirmedEventsAsync());
     }
 
     /// <summary>
-    /// A fee note joins a report frozen long before, so the report's age
-    /// says nothing about the request producing the fee note. The pass goes
-    /// by when custody recorded the file as well.
+    /// A retry of Generate report can confirm a filed file itself, through its
+    /// custody lookup, before the Worker's pass reaches it. Both confirm under
+    /// the Case's lock, so the pass, finding the row confirmed with the same
+    /// bytes, writes nothing: one history event, whichever ran second.
     /// </summary>
     [Fact]
-    public async Task ACompanionDocumentIsLeftToItsRequestHoweverOldItsReportIs()
+    public async Task APassAfterARetryPressConfirmedTheFileWritesNothingMore()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var custody = new RecordingCustody(harness)
+        {
+            Disposition = CaseArtifactCustodyDisposition.Pending
+        };
+        await harness.Generate(custody, new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        await harness.RecordCustodyOccurrenceAsync(custody, harness.OperationKey);
+        await harness.ConfirmCustodyObjectAsync(custody.VersionId!.Value);
+
+        // The retry asks custody first and confirms the filed file itself.
+        var status = new RecordingCustodyStatus
+        {
+            Result = new(
+                CaseArtifactCustodyDisposition.Confirmed, custody.DocumentId, custody.VersionId, custody.OccurrenceId,
+                $"box-file-{custody.VersionId:N}", $"box-version-{custody.VersionId:N}",
+                custody.Sha256, custody.ContentLength, "application/pdf", null, null)
+        };
+        var retried = await harness.Generate(new RecordingCustody(harness), new RefusingRenderer(), status)
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        Assert.Equal(CaseReportGenerationOutcome.Generated, retried.Outcome);
+        var confirmedByPress = Assert.Single(await harness.ArtifactConfirmedEventsAsync());
+        Assert.Equal(nameof(ActorKind.Staff), confirmedByPress.ActorKind);
+
+        // The pass finds the row confirmed and writes nothing more.
+        Assert.Equal(0, await harness.SettleAt(Harness.StartUtc.AddMinutes(1)).ExecuteAsync(50, CancellationToken.None));
+        Assert.Equal(
+            CaseReportGenerationState.Confirmed,
+            Assert.Single(await harness.GenerationRowsAsync()).State);
+        Assert.Single(await harness.ArtifactConfirmedEventsAsync());
+        Assert.Single(await harness.ReadyEventsAsync());
+    }
+
+    /// <summary>
+    /// A fee note joins a generation frozen long before. The pass goes by the
+    /// fee note's own file alone: once custody has filed it, the next pass
+    /// marks it stored, whatever the report's age.
+    /// </summary>
+    [Fact]
+    public async Task ACompanionIsMarkedStoredByTheNextPassHoweverOldItsReportIs()
     {
         await using var harness = await Harness.CreateAsync(database);
         var report = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
@@ -1528,11 +1565,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         await harness.RecordCustodyOccurrenceAsync(custody, feeOperationKey, asked);
 
         Assert.Equal(
-            0,
-            await harness.SettleAt(asked.AddMinutes(2)).ExecuteAsync(50, CancellationToken.None));
-        Assert.Equal(
             1,
-            await harness.SettleAt(asked.AddMinutes(4)).ExecuteAsync(50, CancellationToken.None));
+            await harness.SettleAt(asked.AddMinutes(1)).ExecuteAsync(50, CancellationToken.None));
 
         var generation = Assert.Single(await harness.GenerationRowsAsync());
         Assert.Equal(CaseReportGenerationState.Confirmed, generation.State);
@@ -1567,7 +1601,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         {
             // The pass's read and its confirmation both run under the real runtime role.
             var settled = await new EfSettleFiledCaseReportArtifacts(
-                    new ConnectedContextFactory(connection), Harness.ClockAt(Harness.StartUtc.AddMinutes(4)))
+                    new ConnectedContextFactory(connection), Harness.ClockAt(Harness.StartUtc.AddMinutes(1)))
                 .ExecuteAsync(50, CancellationToken.None);
 
             Assert.Equal(1, settled);
@@ -1633,9 +1667,11 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             CaseReportArtifactStatus.Pending,
             Assert.Single(Assert.Single(await harness.GenerationRowsAsync()).Artifacts).Status);
 
+        // The Worker runs the pass straight after the sweep, so the report is
+        // marked stored in the same run that filed it.
         Assert.Equal(
             1,
-            await harness.SettleAt(Harness.StartUtc.AddMinutes(4)).ExecuteAsync(50, CancellationToken.None));
+            await harness.SettleAt(Harness.StartUtc.AddMinutes(1)).ExecuteAsync(50, CancellationToken.None));
 
         var generation = Assert.Single(await harness.GenerationRowsAsync());
         Assert.Equal(CaseReportGenerationState.Confirmed, generation.State);
@@ -1744,9 +1780,10 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     /// <summary>
     /// The Worker files what a press recorded. Its next sweep uploads both
     /// versions once, inside the inline-filing grace, and confirms them; a
-    /// second sweep finds nothing. The settle pass then records the report and
-    /// its fee note as stored and the generation is confirmed, with one ready
-    /// event.
+    /// second sweep finds nothing. The settle pass, which the Worker runs
+    /// straight after, then records the report and its fee note as stored in
+    /// the same run and the generation is confirmed, with one ready event.
+    /// Nothing is marked stored before the files are in Box.
     /// </summary>
     [Fact]
     public async Task TheNextSweepFilesAPresssDocumentsAndThePassThenMarksTheReportStored()
@@ -1760,11 +1797,15 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             scope.ServiceProvider.GetRequiredService<Pegasus.Core.Intake.IIntakeQuarantineArtifactStore>(),
             Harness.Clock);
         await harness.RecordCaseFolderAsync("case-root");
+        // One minute on, still inside the inline-filing grace: the Worker's
+        // next run, its sweep and then its pass.
+        var nextRunClock = Harness.ClockAt(Harness.StartUtc.AddMinutes(1));
         var sweep = new ReconcilePendingArtifactCustody(
             harness.Factory,
             content,
             scope.ServiceProvider.GetRequiredService<Pegasus.Core.Intake.IIntakeArtifactStore>(),
-            Harness.ClockAt(Harness.StartUtc.AddMinutes(1)));
+            nextRunClock);
+        var pass = new EfSettleFiledCaseReportArtifacts(harness.Factory, nextRunClock);
 
         var documents = await ActsFor(harness.GenerateThroughCustody(custody, new RecordingRenderer(harness)))
             .GenerateReportAsync(
@@ -1776,7 +1817,10 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.All(recorded.Artifacts, artifact => Assert.Equal(CaseReportArtifactFiling.BeingStored, artifact.Filing));
         Assert.Equal(0, content.Writes);
 
-        // One minute on, still inside the inline-filing grace.
+        // The pass goes by the file alone: nothing is filed, so nothing is
+        // marked stored, a minute on or at any time.
+        Assert.Equal(0, await pass.ExecuteAsync(50, CancellationToken.None));
+
         var filed = await sweep.ExecuteAsync(10, CancellationToken.None);
         Assert.Equal((2, 2, 0, 0), (filed.Candidates, filed.Confirmed, filed.Retained, filed.Failures));
         Assert.Equal(2, content.Writes);
@@ -1788,14 +1832,13 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.Equal(0, (await sweep.ExecuteAsync(10, CancellationToken.None)).Candidates);
         Assert.Equal(2, content.Writes);
 
-        // Filing the versions leaves the report's own record as it was, and
-        // the pass leaves both to their request until three minutes have passed.
+        // Filing the versions leaves the report's own record as it was.
         Assert.All(
             Assert.Single(await harness.GenerationRowsAsync()).Artifacts,
             artifact => Assert.Equal(CaseReportArtifactStatus.Pending, artifact.Status));
-        Assert.Equal(0, await harness.SettleAt(Harness.StartUtc.AddMinutes(2)).ExecuteAsync(50, CancellationToken.None));
 
-        Assert.Equal(2, await harness.SettleAt(Harness.StartUtc.AddMinutes(4)).ExecuteAsync(50, CancellationToken.None));
+        // The pass of the same run marks both stored, with no wait.
+        Assert.Equal(2, await pass.ExecuteAsync(50, CancellationToken.None));
         var generation = Assert.Single(await harness.GenerationRowsAsync());
         Assert.Equal(CaseReportGenerationState.Confirmed, generation.State);
         Assert.Equal(2, generation.Artifacts.Count);
@@ -1806,6 +1849,10 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             Assert.Null(artifact.FailureCode);
             Assert.Null(artifact.PendingContentStorageKey);
         });
+        Assert.Equal(2, (await harness.ArtifactConfirmedEventsAsync()).Count);
+        Assert.Single(await harness.ReadyEventsAsync());
+        // A second pass writes nothing more.
+        Assert.Equal(0, await pass.ExecuteAsync(50, CancellationToken.None));
         Assert.Equal(2, (await harness.ArtifactConfirmedEventsAsync()).Count);
         Assert.Single(await harness.ReadyEventsAsync());
     }

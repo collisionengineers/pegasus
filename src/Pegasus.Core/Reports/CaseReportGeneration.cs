@@ -531,9 +531,8 @@ public interface ICaseReportGenerationStore
 /// document Generate report makes is recorded and left to the Worker, which
 /// files it afterwards; the report's own record would otherwise stay Pending
 /// until someone pressed Generate report again. Each pass confirms at most
-/// <c>maximumItems</c> such files and returns how many it confirmed. It
-/// leaves alone a report frozen, or a file recorded, in the last three
-/// minutes, so it never competes with the request still producing it.
+/// <c>maximumItems</c> such files, on its next run after each is filed, and
+/// returns how many it confirmed.
 /// </summary>
 public interface ISettleFiledCaseReportArtifacts
 {
