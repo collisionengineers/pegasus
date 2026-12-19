@@ -191,10 +191,12 @@ Where a change belongs:
   vendors from its own required settings, so a test switch never becomes a
   second truth there.
 - **Decision.** Secrets are Key Vault references resolved by each app's own
-  identity, granted Key Vault Secrets User per secret outside the template;
-  Azure services are reached by managed identity with shared keys and local
-  auth off. **Why.** No secret in settings or source, and each identity reads
-  only what it uses.
+  identity, granted Key Vault Secrets User per secret outside the template.
+  The Worker's identity also holds that role on the whole vault (granted
+  10 August 2026), which is left in place. Azure services are reached by
+  managed identity with shared keys and local auth off. **Why.** No secret
+  in settings or source; the Web and the classifier read only what they use,
+  and the operator accepts the Worker's wider read.
 - **Decision.** Telemetry is the classic Application Insights SDK (no
   OpenTelemetry) in Web and Worker with adaptive sampling and the daily cap;
   the Web sends no App Service HTTP logs, and a credential in a path
