@@ -1216,6 +1216,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.ReasonCode).HasMaxLength(100);
             entity.Property(item => item.ActorKind).HasMaxLength(40);
             entity.Property(item => item.ActorSubjectId).HasMaxLength(200);
+            entity.Property(item => item.ClientAddress).HasMaxLength(45);
             entity.HasIndex(item => new { item.SubjectId, item.OccurredAtUtc });
             entity.HasIndex(item => item.OccurredAtUtc);
         });
@@ -1777,6 +1778,12 @@ internal sealed class SecurityEventEntity
     public string? ActorKind { get; set; }
 
     public string? ActorSubjectId { get; set; }
+
+    /// <summary>
+    /// The network address a sign-in came from. Null on rows written before
+    /// the column existed and on events that are not sign-ins.
+    /// </summary>
+    public string? ClientAddress { get; set; }
 }
 
 
