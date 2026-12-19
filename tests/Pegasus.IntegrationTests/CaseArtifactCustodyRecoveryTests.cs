@@ -2769,7 +2769,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
         await using (var verify = await database.CreateContextAsync())
         {
             var version = await verify.Set<DocumentVersionEntity>().AsNoTracking().SingleAsync();
-            Assert.Equal(recorded.VersionId, version.Id);
+            Assert.Equal(recorded.VersionId!.Value, version.Id);
             Assert.Equal(recorded.PendingContentStorageKey, version.PendingContentStorageKey);
             Assert.Equal(DocumentCustodyStatus.Pending, version.CustodyStatus);
             Assert.Equal(recordedAt, version.CreatedAtUtc);
