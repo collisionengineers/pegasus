@@ -411,6 +411,30 @@ public sealed class CaseReportDeliveryPersistenceTests
         Assert.Contains(ScheduledMailReasons.Report, await store.HoldReasonsAsync(item, CancellationToken.None));
     }
 
+    /// <summary>
+    /// A send booked while its report is recorded on its way to Box is not
+    /// held for its report, before or after Box files it; it is held once the
+    /// report's filing reads failed.
+    /// </summary>
+    [Fact]
+    public async Task AScheduledSendOfAReportOnItsWayToBoxIsNotHeldForItsReport()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.RecordOnItsWayToBoxAsync();
+        var report = await harness.SendAsync(harness.Request());
+        var item = new ScheduledMail(Guid.NewGuid(), harness.CaseId, 1, StartUtc.AddDays(1), 1,
+            ScheduledMailState.Pending, report.Mail, report.Report);
+        var store = new EfScheduledMailStore(harness.Factory);
+        await store.BookAsync(item, CancellationToken.None);
+
+        Assert.DoesNotContain(ScheduledMailReasons.Report, await store.HoldReasonsAsync(item, CancellationToken.None));
+        await harness.FileVersionInBoxAsync();
+        Assert.DoesNotContain(ScheduledMailReasons.Report, await store.HoldReasonsAsync(item, CancellationToken.None));
+
+        await harness.SetArtifactStateAsync(nameof(CaseReportArtifactStatus.Failed));
+        Assert.Contains(ScheduledMailReasons.Report, await store.HoldReasonsAsync(item, CancellationToken.None));
+    }
+
     [Fact]
     public async Task SendRefusesAStaleSupersededOrOtherVersionGeneration()
     {
