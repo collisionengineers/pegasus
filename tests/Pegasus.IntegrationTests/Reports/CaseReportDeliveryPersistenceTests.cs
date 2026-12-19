@@ -412,9 +412,10 @@ public sealed class CaseReportDeliveryPersistenceTests
     }
 
     /// <summary>
-    /// A send booked while its report is recorded on its way to Box is not
-    /// held for its report, before or after Box files it; it is held once the
-    /// report's filing reads failed.
+    /// A send booked while its report is recorded on its way to Box is held
+    /// neither for its report nor for its attachments, before or after Box
+    /// files it, so it is sent at its time and can be rescheduled; it is held
+    /// once the report's filing reads failed.
     /// </summary>
     [Fact]
     public async Task AScheduledSendOfAReportOnItsWayToBoxIsNotHeldForItsReport()
@@ -427,12 +428,42 @@ public sealed class CaseReportDeliveryPersistenceTests
         var store = new EfScheduledMailStore(harness.Factory);
         await store.BookAsync(item, CancellationToken.None);
 
-        Assert.DoesNotContain(ScheduledMailReasons.Report, await store.HoldReasonsAsync(item, CancellationToken.None));
+        var storing = await store.HoldReasonsAsync(item, CancellationToken.None);
+        Assert.DoesNotContain(ScheduledMailReasons.Report, storing);
+        Assert.DoesNotContain(ScheduledMailReasons.Attachments, storing);
         await harness.FileVersionInBoxAsync();
-        Assert.DoesNotContain(ScheduledMailReasons.Report, await store.HoldReasonsAsync(item, CancellationToken.None));
+        var filed = await store.HoldReasonsAsync(item, CancellationToken.None);
+        Assert.DoesNotContain(ScheduledMailReasons.Report, filed);
+        Assert.DoesNotContain(ScheduledMailReasons.Attachments, filed);
 
         await harness.SetArtifactStateAsync(nameof(CaseReportArtifactStatus.Failed));
         Assert.Contains(ScheduledMailReasons.Report, await store.HoldReasonsAsync(item, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// Only the booked generation's own documents may go while still on their
+    /// way to Box: a Case file the send attaches that is still pending, even
+    /// with a copy kept for filing, holds the send for its attachments.
+    /// </summary>
+    [Fact]
+    public async Task AScheduledReportSendIsHeldForACaseFileStillOnItsWayToBox()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.RecordOnItsWayToBoxAsync();
+        var report = await harness.SendAsync(harness.Request());
+        var file = await harness.SeedCaseFileAsync(DocumentSemanticRole.Other, custody: DocumentCustodyStatus.Pending);
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+            await db.Set<DocumentVersionEntity>().Where(row => row.Id == file.Attachment.VersionId)
+                .ExecuteUpdateAsync(set => set.SetProperty(
+                    row => row.PendingContentStorageKey, "sha256/EE/" + new string('E', 64)));
+        var request = report.Report with { Artifacts = [.. report.Report.Artifacts, file.Attachment] };
+        var mail = report.Mail with { Attachments = [.. report.Mail.Attachments, file.Attachment] };
+        var item = new ScheduledMail(Guid.NewGuid(), harness.CaseId, 1, StartUtc.AddDays(1), 1,
+            ScheduledMailState.Pending, mail, request);
+        var store = new EfScheduledMailStore(harness.Factory);
+        await store.BookAsync(item, CancellationToken.None);
+
+        Assert.Contains(ScheduledMailReasons.Attachments, await store.HoldReasonsAsync(item, CancellationToken.None));
     }
 
     [Fact]

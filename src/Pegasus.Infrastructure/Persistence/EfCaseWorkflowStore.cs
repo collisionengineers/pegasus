@@ -998,12 +998,17 @@ public sealed partial class EfCaseWorkflowStore(
             var workId = pastWork?.Id
                 ?? selectedCurrentWorkId
                 ?? await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+            // A document still on its way to Box carries its hash on its
+            // version until the settle pass writes it on the artifact row.
             if (await (
                     from artifact in context.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
                     join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
                         on artifact.GenerationId equals generation.Id
+                    join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                        on artifact.VersionId equals version.Id into versions
+                    from version in versions.DefaultIfEmpty()
                     where generation.CaseId == workflow.CaseId
-                        && artifact.Sha256 == approvedSha256
+                        && (artifact.Sha256 ?? version.Sha256) == approvedSha256
                         && generation.WorkId != workId
                     select artifact.Id)
                 .AnyAsync(cancellationToken))

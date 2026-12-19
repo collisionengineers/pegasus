@@ -307,6 +307,13 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             && message.InternetMessageIdentity == original.InternetMessageId
             && message.ConversationIdentity == original.ConversationId, cancellationToken))
             reasons.Add(ScheduledMailReasons.Original);
+        // A report send's own generated documents go as the delivery rule
+        // reads them (CaseReportDeliveryPolicy.IsDeliverable): a version still
+        // on its way to Box counts while Pegasus keeps the copy it is filed
+        // from. Every other attachment must be filed.
+        Guid[] reportGenerations = item.Mail.Purpose == StaffMailPurpose.CaseReport
+            ? [.. new[] { item.Report?.GenerationId, item.Second?.GenerationId }.OfType<Guid>()]
+            : [];
         foreach (var attachment in item.Mail.Attachments)
         {
             var available = attachment.IntakeAssetId is { } assetId
@@ -317,7 +324,13 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 : await (from version in db.Set<DocumentVersionEntity>()
                     join document in db.Set<CaseDocumentEntity>() on version.DocumentId equals document.Id
                     where version.Id == attachment.VersionId && document.Id == attachment.DocumentId
-                        && document.CaseId == row.CaseId && version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                        && document.CaseId == row.CaseId
+                        && (version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                            || (version.CustodyStatus == DocumentCustodyStatus.Pending
+                                && version.PendingContentStorageKey != null
+                                && db.Set<GeneratedCaseArtifactEntity>().Any(artifact =>
+                                    reportGenerations.Contains(artifact.GenerationId)
+                                    && artifact.VersionId == version.Id)))
                         && !version.IsLogicallyRemoved && version.Sha256 == attachment.Sha256
                         && version.ContentLength == attachment.ContentLength
                     select version.Id).AnyAsync(cancellationToken);
