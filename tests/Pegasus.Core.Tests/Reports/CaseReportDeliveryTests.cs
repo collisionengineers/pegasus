@@ -356,6 +356,7 @@ public sealed class CaseReportDeliveryTests
         var pending = Generation() with { State = CaseReportGenerationState.Pending, Artifacts = [recorded] };
 
         Assert.Equal(CaseReportArtifactFiling.BeingStored, recorded.Filing);
+        Assert.False(CaseReportDeliveryPolicy.IsDeliverable(recorded with { Sha256 = null }));
         Assert.Equal(
             CaseReportDeliveryPolicy.AttachmentOf(Artifact(CaseReportArtifactStatus.Confirmed)),
             CaseReportDeliveryPolicy.AttachmentOf(recorded));
