@@ -481,9 +481,17 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
 - Image use, order, rotation and crop live on the image tiles in Files.
 - The card reads "No generation yet.", then "Generated" with date and time
   and one chip: Stored, Storing, Storage failed, Not confirmed or Not
-  generated. Once stored it offers Open report (opened in the viewer by
-  itself once after Generate report) and, once confirmed, Open fee note.
-  While filing it warns "The report is still being filed to Box."
+  generated. Once stored or storing it offers Open report (opened in the
+  viewer by itself once after Generate report) and Open fee note.
+- A document recorded on its way to Box is treated as a stored one for
+  everything the page offers and says after a press (operator, 19 December
+  2026: "Yes, as before"); only its chip reads Storing. The press reads
+  "The report was generated." (or "The Repair Spec was generated.", "The
+  images were generated."), and Generate Repair Spec, Generate images and
+  Generate report's follow-on for an outstanding fee note, ULA Invoice or
+  required companion are offered as for a stored report. Only a press whose
+  report custody could not account for warns "The report is still being
+  filed to Box."
 - Generate report is offered in and out of edit mode when nothing blocks;
   while something blocks the head reads "Not ready".
 - For an [initial report](reports-and-sending.md#the-initial-report) the

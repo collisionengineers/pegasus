@@ -276,7 +276,8 @@ report's success; the Automation call fails.
   reading Storing is sent from the copy Pegasus keeps for filing it, and one
   reading Storage failed, Not confirmed or Not generated cannot be sent. A
   companion filed beside it stays filed. The next Generate report replays the
-  report's key and makes nothing twice.
+  report's key and makes nothing twice; a document stored or recorded is not
+  made again.
 - **Companions.** The Repair Spec (figure breakdown) is drawn from the
   estimate the generation pinned and fails closed if that has moved on. The
   images document is the report's images alone, in its rows and page style.
@@ -302,9 +303,14 @@ report's success; the Automation call fails.
 - **Storage.** A generated report with a recorded copy opens once in the
   viewer straight after the press, and Open report is offered while Storing
   as well as once Stored, read from Pegasus's verified recovery copy until
-  Box confirms it. The section reads Stored, Storing, Storage failed, Not
-  confirmed or Not generated; "The report is still being filed to Box." is
-  never a confirmation. The Worker marks a late-filed file stored (leaving
+  Box confirms it. A document recorded on its way to Box is, for everything
+  the page offers and says after a press, the stored document (operator, 19
+  December 2026: "Yes, as before"): the press reads "The report was
+  generated.", the companions are offered, and the next press makes only
+  what is outstanding, not what is recorded. The section reads Stored,
+  Storing, Storage failed, Not confirmed or Not generated; "The report is
+  still being filed to Box." is never a confirmation, and is shown only for
+  a press whose report custody could not account for. The Worker marks a late-filed file stored (leaving
   the last three minutes alone); a retry never redraws a held file;
   regenerations are Box versions ([documents](documents.md)).
 - **Failures** read one sentence naming the document: "… took too long to

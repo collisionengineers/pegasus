@@ -1032,6 +1032,40 @@ public sealed class CaseReportGenerationTests
         Assert.Equal(["freeze", "ask", "record"], store.Sequence);
     }
 
+    /// <summary>
+    /// A press of a report already recorded on its way to Box under this
+    /// artifact (its row holds the version custody still has Pending) answers
+    /// it as recorded: nothing is drawn, uploaded or written again, and the
+    /// answer reads as the recorded report the page opens and sends.
+    /// </summary>
+    [Fact]
+    public async Task AReportAlreadyRecordedOnItsWayToBoxIsAnsweredWithoutWritingItsOutcomeAgain()
+    {
+        var documentId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        var store = new FakeStore { PendingDocumentId = documentId, PendingVersionId = versionId };
+        var renderer = new RecordingRenderer();
+        var custody = new RecordingCustody();
+        var held = new CaseArtifactCustodyResult(
+            CaseArtifactCustodyDisposition.Pending, documentId, versionId, Guid.NewGuid(),
+            null, null, Sha256Of([1, 2, 3]), 3, "application/pdf", "case_custody_pending", "pending-key");
+        var status = new RecordingCustodyStatus { Result = held };
+
+        var result = await Use(store, renderer, custody, status).ExecuteAsync(Request(), default);
+
+        Assert.Equal(CaseReportGenerationOutcome.Pending, result.Outcome);
+        Assert.Empty(renderer.Kinds);
+        Assert.Equal(0, custody.Calls);
+        Assert.Empty(store.Outcomes);
+        Assert.Empty(store.Confirmations);
+        Assert.Equal(["freeze", "ask"], store.Sequence);
+        var artifact = Assert.Single(result.Generation!.Artifacts);
+        Assert.Equal(versionId, artifact.VersionId);
+        Assert.Equal(held.Sha256, artifact.Sha256);
+        Assert.Equal("pending-key", artifact.PendingContentStorageKey);
+        Assert.True(CaseReportDeliveryPolicy.IsDeliverable(artifact));
+    }
+
     [Fact]
     public async Task AFailedFileIsRecordedAsFailedWithoutRenderingAgain()
     {
@@ -1470,6 +1504,49 @@ public sealed class CaseReportGenerationTests
     }
 
     /// <summary>
+    /// A fee note or Principal's invoice recorded on its way to Box (Pending,
+    /// with its version and hash) is made: a later press of Generate report
+    /// does not make it again, as for a stored one (operator, 19 December
+    /// 2026: "Yes, as before"). One Pending with no version is still made.
+    /// </summary>
+    [Fact]
+    public void AFeeNoteOrInvoiceRecordedOnItsWayToBoxIsNotMadeAgain()
+    {
+        var store = new FakeStore();
+        var frozen = AssessmentReportRenderingTests.Snapshot(AssessmentReportOutcome.Repairable) with
+        {
+            PrincipalInvoice = InvoiceFacts,
+        };
+        CaseReportArtifactRecord Recorded(CaseReportArtifactKind kind) =>
+            store.Artifact(kind, CaseReportArtifactStatus.Pending) with
+            {
+                DocumentId = Guid.NewGuid(),
+                VersionId = Guid.NewGuid(),
+                Sha256 = new string('a', 64),
+            };
+        var report = Recorded(CaseReportArtifactKind.AssessmentReport);
+
+        var recorded = store.Generation(
+            CaseReportGenerationState.Pending,
+            [report, Recorded(CaseReportArtifactKind.FeeNote), Recorded(CaseReportArtifactKind.PrincipalInvoice)],
+            frozen);
+        Assert.Equal(CaseReportArtifactFiling.BeingStored, recorded.Artifacts[1].Filing);
+        Assert.Null(GenerateCaseReport.FeeNoteTargetOf(CaseReportArtifactKind.AssessmentReport, recorded));
+        Assert.Null(GenerateCaseReport.PrincipalInvoiceTargetOf(CaseReportArtifactKind.AssessmentReport, recorded));
+
+        var notRecorded = store.Generation(
+            CaseReportGenerationState.Pending,
+            [
+                report,
+                store.Artifact(CaseReportArtifactKind.FeeNote, CaseReportArtifactStatus.Pending),
+                store.Artifact(CaseReportArtifactKind.PrincipalInvoice, CaseReportArtifactStatus.Pending),
+            ],
+            frozen);
+        Assert.Equal(store.GenerationId, GenerateCaseReport.FeeNoteTargetOf(CaseReportArtifactKind.AssessmentReport, notRecorded));
+        Assert.Equal(store.GenerationId, GenerateCaseReport.PrincipalInvoiceTargetOf(CaseReportArtifactKind.AssessmentReport, notRecorded));
+    }
+
+    /// <summary>
     /// What the Principal's own invoice prints beyond the report, as a
     /// generation for a Principal whose setting asks for it freezes it.
     /// </summary>
@@ -1850,6 +1927,40 @@ public sealed class CaseReportGenerationTests
             .RequiredCompanionRequestsAfterAsync(ReportRequest(), result, CompanionKey, CancellationToken.None);
 
         Assert.Equal([CaseReportArtifactKind.RepairSpecification], requests.Select(request => request.Kind));
+    }
+
+    /// <summary>
+    /// A companion recorded on its way to Box is made, as a stored one is
+    /// (operator, 19 December 2026: "Yes, as before"): the next press makes
+    /// only the one outstanding. One left without a recorded copy is still
+    /// made again.
+    /// </summary>
+    [Fact]
+    public async Task ACompanionRecordedOnItsWayToBoxIsNotMadeAgain()
+    {
+        var store = new FakeStore();
+        var recorded = ConfirmedReport(
+            store,
+            withImage: true,
+            store.Artifact(CaseReportArtifactKind.ImagePack, CaseReportArtifactStatus.Pending) with
+            {
+                DocumentId = Guid.NewGuid(),
+                VersionId = Guid.NewGuid(),
+                Sha256 = new string('a', 64),
+            });
+        var unrecorded = ConfirmedReport(
+            store, withImage: true, store.Artifact(CaseReportArtifactKind.ImagePack, CaseReportArtifactStatus.Pending));
+        var acts = Acts(dispatchFacts: DispatchFacts(Requiring(images: true, breakdown: true)));
+
+        var afterRecorded = await acts
+            .RequiredCompanionRequestsAfterAsync(ReportRequest(), recorded, CompanionKey, CancellationToken.None);
+        var afterUnrecorded = await acts
+            .RequiredCompanionRequestsAfterAsync(ReportRequest(), unrecorded, CompanionKey, CancellationToken.None);
+
+        Assert.Equal([CaseReportArtifactKind.RepairSpecification], afterRecorded.Select(request => request.Kind));
+        Assert.Equal(
+            [CaseReportArtifactKind.ImagePack, CaseReportArtifactKind.RepairSpecification],
+            afterUnrecorded.Select(request => request.Kind));
     }
 
     /// <summary>

@@ -1611,11 +1611,13 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         // A second press asks custody first. Drawing again could never match
         // the bytes custody holds, so the renderer here refuses every call.
+        // The report's row already holds the version custody recorded, so
+        // nothing is written again.
         harness.Sequence.Clear();
         var pressedAgain = await harness.GenerateThroughCustody(custody, new RefusingRenderer())
             .ExecuteAsync(harness.Request(), CancellationToken.None);
         Assert.Equal(CaseReportGenerationOutcome.Pending, pressedAgain.Outcome);
-        Assert.Equal(["freeze", "record"], harness.Sequence);
+        Assert.Equal(["freeze"], harness.Sequence);
 
         // With no folder to file into, the sweep inside the inline-filing
         // grace offers nothing, flag or no flag.
@@ -1656,7 +1658,9 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     /// workflow lock is taken once per document frozen and never to record or
     /// confirm one. Custody's record step gives each artifact row its version
     /// in the same save, so the stored record reads both as being stored. A
-    /// second press while they are asks custody first and draws nothing.
+    /// second press while they are asks custody first and draws nothing: the
+    /// report is answered as recorded with no outcome written again, and the
+    /// fee note, already recorded, is not made again.
     /// </summary>
     [Fact]
     public async Task APressEndsOnceItsDocumentsAreRecordedWithoutUploadingOrRecordingAnOutcome()
@@ -1732,12 +1736,17 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         }
 
         // A second press while the documents are on their way asks custody
-        // first and draws nothing.
+        // first and draws nothing. The report answers as recorded without its
+        // outcome being written again, and the recorded fee note counts as
+        // made, so only the report is pressed.
         harness.Sequence.Clear();
         var pressedAgain = await ActsFor(harness.GenerateThroughCustody(custody, new RefusingRenderer()))
             .GenerateReportAsync(harness.Request(), keys, CancellationToken.None);
-        Assert.All(pressedAgain, document => Assert.Equal(CaseReportGenerationOutcome.Pending, document.Result!.Outcome));
-        Assert.Equal(["freeze", "record", "freeze", "record"], harness.Sequence);
+        var again = Assert.Single(pressedAgain);
+        Assert.Equal(CaseReportArtifactKind.AssessmentReport, again.Request.Kind);
+        Assert.Equal(CaseReportGenerationOutcome.Pending, again.Result!.Outcome);
+        Assert.True(CaseReportDeliveryPolicy.IsDeliverable(again.Result.Generation!));
+        Assert.Equal(["freeze"], harness.Sequence);
         Assert.Equal(0, content.Writes);
     }
 

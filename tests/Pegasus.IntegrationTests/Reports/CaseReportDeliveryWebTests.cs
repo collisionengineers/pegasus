@@ -482,6 +482,56 @@ public sealed partial class AssessmentReportDraftWebTests
         Assert.NotEqual(Guid.Empty, Guid.Parse(InputValue(form, "targetGenerationId")));
     }
 
+    /// <summary>
+    /// A report recorded on its way to Box, with its fee note, is offered what
+    /// a stored one is (operator, 19 December 2026: "Yes, as before"): Generate
+    /// Repair Spec and the images, and no Generate report retrying the report
+    /// under its own key. Only its filing reads Storing.
+    /// </summary>
+    [Fact]
+    public async Task AReportRecordedOnItsWayToBoxIsOfferedWhatAStoredReportIs()
+    {
+        var stored = await ReportSectionForAsync(
+            CaseReportArtifactStatus.Confirmed, recorded: false);
+        var storing = await ReportSectionForAsync(
+            CaseReportArtifactStatus.Pending, recorded: true);
+
+        Assert.Contains("data-report-filing>Storing</span>", storing, StringComparison.Ordinal);
+        Assert.Contains("handler=GenerateRepairSpec", storing, StringComparison.Ordinal);
+        Assert.Equal(Offers(stored), Offers(storing));
+
+        static (bool RepairSpec, bool Images, bool Report) Offers(string section) => (
+            section.Contains("handler=GenerateRepairSpec", StringComparison.Ordinal),
+            section.Contains("handler=GenerateImagePack", StringComparison.Ordinal),
+            section.Contains("handler=GenerateReport\"", StringComparison.Ordinal)
+                || section.Contains("handler=GenerateReport&", StringComparison.Ordinal));
+    }
+
+    /// <summary>The Report section, in edit mode, of a Case whose report and fee note are as given.</summary>
+    private static async Task<string> ReportSectionForAsync(CaseReportArtifactStatus status, bool recorded)
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        using var factory = Compose(
+            baseFactory,
+            new FakeGetCase(caseId),
+            FullAssessmentProjection(caseId),
+            new FakeProjectionSource(ReadyInput(caseId)),
+            new FakeRenderer([1]))
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ICaseReportGenerationStore>();
+                services.AddSingleton<ICaseReportGenerationStore>(new FakeCurrentGeneration(
+                    caseId,
+                    feeNoteStatus: status,
+                    reportStatus: status,
+                    reportFiled: recorded,
+                    feeNoteFiled: recorded));
+            }));
+        using var client = Client(factory);
+        return ReportSection(WebUtility.HtmlDecode(await EnterEditModeAsync(client, caseId)));
+    }
+
     [Fact]
     public async Task FailedReportRedirectKeepsItsFrozenCommandForASuccessfulRetry()
     {
@@ -779,12 +829,13 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
-    /// A press that ends at recorded keeps the existing amber Storing notice
-    /// and status while marking the pending report with its recorded copy to
-    /// open once in the viewer on arrival.
+    /// A press that ends at recorded reads as a generated report did before
+    /// (operator, 19 December 2026: "Yes, as before"): the green Report
+    /// generated, no amber notice, and the report marked to open once in the
+    /// viewer on arrival. Only its filing reads Storing.
     /// </summary>
     [Fact]
-    public async Task ThePageThatFollowsAPendingGenerateReportWithACopyWarnsAndMarksTheReportToOpenOnce()
+    public async Task ThePageThatFollowsAPressThatRecordedItsReportConfirmsAndMarksTheReportToOpenOnce()
     {
         using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
         var caseId = Guid.NewGuid();
@@ -799,9 +850,9 @@ public sealed partial class AssessmentReportDraftWebTests
         Assert.Equal(HttpStatusCode.Redirect, generated.StatusCode);
         var arrived = WebUtility.HtmlDecode(await GetHtmlAsync(client, generated.Headers.Location!.OriginalString));
         Assert.Contains(
-            Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerationPending, arrived, StringComparison.Ordinal);
-        Assert.DoesNotContain(
             Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.ReportGenerated, arrived, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerationPending, arrived, StringComparison.Ordinal);
         var card = ReportCard(arrived);
         Assert.Contains("data-report-filing>Storing</span>", card, StringComparison.Ordinal);
         var link = OpenReportLink(card);
