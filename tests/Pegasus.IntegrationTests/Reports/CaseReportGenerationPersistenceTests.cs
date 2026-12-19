@@ -3187,7 +3187,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     /// <summary>
     /// Between the Worker confirming a version in Box (which clears its pending
     /// key) and the settle pass confirming the generated artifact row, the
-    /// artifact still opens from its confirmed version.
+    /// artifact still opens from its recorded version — even with
+    /// PendingContentStorageKey cleared and without relying on Box ids.
     /// </summary>
     [Fact]
     public async Task ReopeningAPendingGeneratedArtifactWhoseVersionIsAlreadyInBoxSucceedsBeforeSettlement()
@@ -3201,6 +3202,21 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         var artifact = Assert.Single(pending.Generation!.Artifacts);
 
         await harness.ConfirmCustodyObjectAsync(artifact.VersionId!.Value);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var version = await context.Set<DocumentVersionEntity>()
+                .SingleAsync(item => item.Id == artifact.VersionId!.Value);
+            version.BoxFileId = null;
+            version.BoxVersionId = null;
+            await context.SaveChangesAsync();
+        }
+
+        var reloaded = await harness.Store.GetAsync(
+            harness.StaffActor, harness.CaseId, pending.Generation.Id, CancellationToken.None);
+        var beforeSettlement = Assert.Single(reloaded!.Artifacts);
+        Assert.Equal(CaseReportArtifactStatus.Pending, beforeSettlement.Status);
+        Assert.NotNull(beforeSettlement.VersionId);
+        Assert.Null(beforeSettlement.PendingContentStorageKey);
 
         await using var content = await harness.Store.OpenAsync(
             harness.StaffActor, harness.CaseId, pending.Generation.Id, artifact.Id,
@@ -3210,14 +3226,15 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         Assert.Equal(renderer.Pdf, buffer.ToArray());
         Assert.Equal(renderer.Sha256, content.Sha256);
+        Assert.True(Assert.Single(harness.DocumentReadRequests).PendingCopy);
     }
 
     /// <summary>
-    /// A pending artifact with no pending copy (and no Box confirmation), or a
-    /// failed artifact, is still refused on open and records no download event.
+    /// A pending artifact with no recorded version (NotProduced), or a failed
+    /// artifact, is still refused on open and records no download event.
     /// </summary>
     [Fact]
-    public async Task ReopeningAPendingArtifactWithoutCopyOrAFailedArtifactIsRefused()
+    public async Task ReopeningAnUnrecordedPendingArtifactOrAFailedArtifactIsRefused()
     {
         await using var harness = await Harness.CreateAsync(database);
         var renderer = new RecordingRenderer(harness);
@@ -3229,9 +3246,9 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
-            var version = await context.Set<DocumentVersionEntity>()
-                .SingleAsync(item => item.Id == artifact.VersionId!.Value);
-            version.PendingContentStorageKey = null;
+            var row = await context.Set<GeneratedCaseArtifactEntity>()
+                .SingleAsync(item => item.Id == artifact.Id);
+            row.VersionId = null;
             await context.SaveChangesAsync();
         }
 
@@ -3244,10 +3261,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         {
             var row = await context.Set<GeneratedCaseArtifactEntity>()
                 .SingleAsync(item => item.Id == artifact.Id);
+            row.VersionId = artifact.VersionId;
             row.State = nameof(CaseReportArtifactStatus.Failed);
-            var version = await context.Set<DocumentVersionEntity>()
-                .SingleAsync(item => item.Id == artifact.VersionId!.Value);
-            version.PendingContentStorageKey = $"pending/{version.Id:N}";
             await context.SaveChangesAsync();
         }
 

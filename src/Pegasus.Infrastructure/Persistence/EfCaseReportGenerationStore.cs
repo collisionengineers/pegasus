@@ -1222,18 +1222,15 @@ public sealed class EfCaseReportGenerationStore(
         var isConfirmed = artifact.Status == CaseReportArtifactStatus.Confirmed;
         var canOpenPending = artifact is
         {
-            Status: CaseReportArtifactStatus.Pending,
+            Filing: CaseReportArtifactFiling.BeingStored,
             DocumentId: not null,
             VersionId: not null,
         }
-            && !string.IsNullOrWhiteSpace(artifact.Sha256)
-            && (!string.IsNullOrWhiteSpace(artifact.PendingContentStorageKey)
-                || (!string.IsNullOrWhiteSpace(artifact.BoxFileId)
-                    && !string.IsNullOrWhiteSpace(artifact.BoxVersionId)));
+            && !string.IsNullOrWhiteSpace(artifact.Sha256);
         if (!isConfirmed && !canOpenPending)
         {
             throw new InvalidOperationException(
-                "Only a confirmed generated artifact or a pending one with a retained copy can be reopened; nothing is regenerated on read.");
+                "Only a confirmed generated artifact or a pending one with a recorded version can be reopened; nothing is regenerated on read.");
         }
 
         var content = await documentReader.OpenAsync(

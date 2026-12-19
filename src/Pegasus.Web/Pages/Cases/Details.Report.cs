@@ -952,22 +952,13 @@ public sealed partial class DetailsModel
     }
 
     /// <summary>
-    /// Whether a generated artifact has immutable bytes that can be opened:
-    /// confirmed in Box, or pending Box filing with its recorded recovery copy
-    /// (or already filed in Box while awaiting settlement).
+    /// Whether a generated artifact has a recorded file that can be opened:
+    /// confirmed in Box, or pending settlement with a recorded version (read
+    /// from Pegasus's recovery copy while filing is pending, or from Box once
+    /// custody confirms it).
     /// </summary>
-    public static bool CanOpenReportArtifact(CaseReportArtifactRecord? artifact) => artifact switch
-    {
-        { Status: CaseReportArtifactStatus.Confirmed } => true,
-        {
-            Status: CaseReportArtifactStatus.Pending,
-            DocumentId: not null,
-            VersionId: not null,
-        } pending when !string.IsNullOrWhiteSpace(pending.PendingContentStorageKey)
-            || (!string.IsNullOrWhiteSpace(pending.BoxFileId)
-                && !string.IsNullOrWhiteSpace(pending.BoxVersionId)) => true,
-        _ => false,
-    };
+    public static bool CanOpenReportArtifact(CaseReportArtifactRecord? artifact) =>
+        artifact is { Filing: CaseReportArtifactFiling.Stored or CaseReportArtifactFiling.BeingStored };
 
     /// <summary>
     /// Reopens a generated artifact's immutable bytes — confirmed in Box or
