@@ -365,7 +365,9 @@ page and its confirmation are [administration](administration.md)'s.
   succeeds unrecorded. History is append-only: a correction adds an event and
   never rewrites one.
 - Sign-ins (succeeded and refused), refused sessions, rate-limited calls,
-  password and security-stamp changes go to the separate security log.
+  password and security-stamp changes go to the separate security log. A
+  sign-in's entry keeps the client address it came from; Action logs does
+  not show it.
 - Routine views, searches, refreshes, polling, retries, lease renewal and
   expiry, heartbeats and adapter mechanics are content-safe telemetry, not
   history.
