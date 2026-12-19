@@ -824,12 +824,7 @@ public sealed class EfCaseReportGenerationStore(
         {
             throw new InvalidOperationException("The case report generation is unavailable.");
         }
-        CaseReportDeliveryPolicy.RequireDeliverable(
-            generation.Id,
-            generation.State,
-            generation.SupersededById is null,
-            generation.Version,
-            request.ExpectedGenerationVersion);
+        CaseReportDeliveryPolicy.RequireDeliverable(generation, request.ExpectedGenerationVersion);
         CaseMutationGuard.Require(
             workflow, request.Actor, request.ExpectedCaseVersion, request.LeaseToken, timeProvider.GetUtcNow());
         return generation;
@@ -1224,10 +1219,18 @@ public sealed class EfCaseReportGenerationStore(
             ?? throw new InvalidOperationException("The case report generation is unavailable.");
         var artifact = record.Artifacts.SingleOrDefault(item => item.Id == artifactId)
             ?? throw new InvalidOperationException("The generated artifact is unavailable.");
-        if (artifact.Status != CaseReportArtifactStatus.Confirmed)
+        var isConfirmed = artifact.Status == CaseReportArtifactStatus.Confirmed;
+        var canOpenPending = artifact is
+        {
+            Filing: CaseReportArtifactFiling.BeingStored,
+            DocumentId: not null,
+            VersionId: not null,
+        }
+            && !string.IsNullOrWhiteSpace(artifact.Sha256);
+        if (!isConfirmed && !canOpenPending)
         {
             throw new InvalidOperationException(
-                "Only a confirmed generated artifact can be reopened; nothing is regenerated on read.");
+                "Only a confirmed generated artifact or a pending one with a recorded version can be reopened; nothing is regenerated on read.");
         }
 
         var content = await documentReader.OpenAsync(
@@ -1239,10 +1242,11 @@ public sealed class EfCaseReportGenerationStore(
                 caseId,
                 IntakeReceiptId: null,
                 artifact.Sha256!,
-                artifact.ContentLength ?? 0),
+                artifact.ContentLength ?? 0,
+                PendingCopy: canOpenPending),
             cancellationToken).ConfigureAwait(false);
 
-        // Recorded only once the confirmed artifact's bytes are actually
+        // Recorded only once the artifact's bytes are actually
         // reopened — a completed download, never a regeneration
         // attempt or a failed read.
         var occurredAtUtc = timeProvider.GetUtcNow();
@@ -1536,7 +1540,10 @@ public sealed class EfCaseReportGenerationStore(
                     artifact.State,
                     artifact.OperationKey,
                     artifact.VersionId,
+                    // A document recorded on its way to Box carries its hash on
+                    // its version until the confirmation writes it here.
                     ArtifactSha256 = artifact.Sha256,
+                    VersionSha256 = (string?)version.Sha256,
                     artifact.FailureCode,
                     DocumentId = (Guid?)version.DocumentId,
                     ContentLength = (long?)version.ContentLength,
@@ -1558,7 +1565,7 @@ public sealed class EfCaseReportGenerationStore(
                 row.OperationKey,
                 row.DocumentId,
                 row.VersionId,
-                row.ArtifactSha256,
+                row.ArtifactSha256 ?? row.VersionSha256,
                 row.ContentLength,
                 row.FileName,
                 row.MediaType,

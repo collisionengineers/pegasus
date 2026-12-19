@@ -194,10 +194,11 @@ public sealed class StaffMailSendTests
         var command = Command(actor) with { Body = body, Attachments = [attachment] };
         var store = new Store();
         var transport = new Transport();
+        var reader = new Reader(bytes, attachment);
         var send = new StaffMailSend(
             store,
             new Mailboxes(command.ApprovedMailboxId, command.ExpectedMailboxGeneration),
-            new Reader(bytes, attachment),
+            reader,
             transport,
             TimeProvider.System, new ExecutionLock(), NoJobs, NoConfirm);
 
@@ -211,6 +212,8 @@ public sealed class StaffMailSendTests
         // A correspondence send is filed under the Case its command names:
         // the execution is read only to find a report's Case.
         Assert.Equal(0, store.ExecutionReads);
+        // Any send but a report's reads filed files only.
+        Assert.False(Assert.Single(reader.Requests).PendingCopy);
     }
 
     [Fact]
@@ -741,10 +744,11 @@ public sealed class StaffMailSendTests
         var readiness = new Readiness();
         var transport = new Transport();
         var store = new Store();
+        var reader = new Reader(bytes, custodyAttachment);
         var send = new StaffMailSend(
             store,
             new Mailboxes(mail.ApprovedMailboxId, mail.ExpectedMailboxGeneration),
-            new Reader(bytes, custodyAttachment),
+            reader,
             transport,
             TimeProvider.System,
             new ExecutionLock(), NoJobs, NoConfirm);
@@ -754,6 +758,12 @@ public sealed class StaffMailSendTests
 
         Assert.Equal(StaffMailState.Submitted, result.State);
         Assert.Equal(1, readiness.Calls);
+        // A report send may carry a report recorded on its way to Box: its
+        // version is read from Pegasus's own copy when Box has not confirmed it.
+        var read = Assert.Single(reader.Requests);
+        Assert.True(read.PendingCopy);
+        Assert.Equal(custodyAttachment.VersionId, read.VersionId);
+        Assert.Equal(custodyAttachment.Sha256, read.ExpectedSha256);
         // A report send keeps its execution read: the generations name its Case.
         Assert.Equal(1, store.ExecutionReads);
         Assert.Equal(bytes, Assert.Single(transport.Attached));
@@ -1141,9 +1151,12 @@ public sealed class StaffMailSendTests
 
     private sealed class Reader(byte[] bytes, StaffMailAttachment attachment, StaffMailAttachment? companion = null) : IReadLogicalDocumentVersion
     {
+        public List<ReadLogicalDocumentVersionRequest> Requests { get; } = [];
+
         public Task<LogicalDocumentContent> OpenAsync(
             ReadLogicalDocumentVersionRequest request, CancellationToken cancellationToken)
         {
+            Requests.Add(request);
             var source = companion is not null && companion.DocumentId == request.DocumentId ? companion : attachment;
             return Task.FromResult(new LogicalDocumentContent(
                 new MemoryStream(bytes, writable: false), source.DocumentId,

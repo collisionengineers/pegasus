@@ -114,4 +114,27 @@ internal static class CaseCustodyFolders
         return occurrences.Where(occurrence => !context.Set<CaseDocumentEntity>().Any(document =>
             document.Id == occurrence.DocumentId && document.CustodySubfolder != null));
     }
+
+    /// <summary>
+    /// The documents of the Case's own folders (the Case folder and the
+    /// Audit's <c>a.</c> folder, never a subfolder's) whose folder the Case
+    /// has: <see cref="RootOf(CaseEntity, CaseDocumentEntity)"/> names one.
+    /// A filter a query can run, so a caller that picks versions by their
+    /// document's folder picks between the Case's folders nowhere else.
+    /// </summary>
+    public static IQueryable<CaseDocumentEntity> InAnExistingCaseFolder(
+        this IQueryable<CaseDocumentEntity> documents,
+        PegasusDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(documents);
+        ArgumentNullException.ThrowIfNull(context);
+        return documents.Where(document => document.CustodySubfolder == null
+            && context.Cases.Any(caseEntity => caseEntity.Id == document.CaseId
+                && ((document.CustodyFolder == Audit
+                        && caseEntity.AuditCustodyRemoteId != null
+                        && caseEntity.AuditCustodyRemoteId != "")
+                    || (document.CustodyFolder != Audit
+                        && caseEntity.CustodyRootRemoteId != null
+                        && caseEntity.CustodyRootRemoteId != ""))));
+    }
 }

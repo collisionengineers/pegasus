@@ -411,11 +411,35 @@ public sealed class CaseReportDeliveryPersistenceTests
         Assert.Contains(ScheduledMailReasons.Report, await store.HoldReasonsAsync(item, CancellationToken.None));
     }
 
+    /// <summary>
+    /// A send booked while its report is recorded on its way to Box is not
+    /// held for its report, before or after Box files it; it is held once the
+    /// report's filing reads failed.
+    /// </summary>
     [Fact]
-    public async Task SendRefusesAPendingSupersededOrStaleVersionGeneration()
+    public async Task AScheduledSendOfAReportOnItsWayToBoxIsNotHeldForItsReport()
     {
         await using var harness = await Harness.CreateAsync();
-        await harness.SetGenerationStateAsync(nameof(CaseReportGenerationState.Pending));
+        await harness.RecordOnItsWayToBoxAsync();
+        var report = await harness.SendAsync(harness.Request());
+        var item = new ScheduledMail(Guid.NewGuid(), harness.CaseId, 1, StartUtc.AddDays(1), 1,
+            ScheduledMailState.Pending, report.Mail, report.Report);
+        var store = new EfScheduledMailStore(harness.Factory);
+        await store.BookAsync(item, CancellationToken.None);
+
+        Assert.DoesNotContain(ScheduledMailReasons.Report, await store.HoldReasonsAsync(item, CancellationToken.None));
+        await harness.FileVersionInBoxAsync();
+        Assert.DoesNotContain(ScheduledMailReasons.Report, await store.HoldReasonsAsync(item, CancellationToken.None));
+
+        await harness.SetArtifactStateAsync(nameof(CaseReportArtifactStatus.Failed));
+        Assert.Contains(ScheduledMailReasons.Report, await store.HoldReasonsAsync(item, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task SendRefusesAStaleSupersededOrOtherVersionGeneration()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.SetGenerationStateAsync(nameof(CaseReportGenerationState.Stale));
         await harness.RefusalAsync(harness.Request());
 
         await harness.SetGenerationStateAsync(nameof(CaseReportGenerationState.Confirmed));
@@ -428,12 +452,44 @@ public sealed class CaseReportDeliveryPersistenceTests
     }
 
     [Fact]
-    public async Task SendRefusesAGenerationWhoseReportIsNotConfirmed()
+    public async Task SendRefusesAGenerationWhoseReportFailed()
     {
         await using var harness = await Harness.CreateAsync();
-        await harness.SetArtifactStateAsync(nameof(CaseReportArtifactStatus.Pending));
+        await harness.SetGenerationStateAsync(nameof(CaseReportGenerationState.Pending));
+        await harness.SetArtifactStateAsync(nameof(CaseReportArtifactStatus.Failed));
 
         await harness.RefusalAsync(harness.Request());
+    }
+
+    /// <summary>
+    /// A report recorded on its way to Box (the generation and its report
+    /// Pending, the version Pending with Pegasus's own copy) is sent with the
+    /// version's identity and hash, the same attachment it is once Box
+    /// confirms it. The send boundary's re-check passes while it is on its way,
+    /// once Box has filed the version before the report's record is settled,
+    /// and is refused once its filing reads failed.
+    /// </summary>
+    [Fact]
+    public async Task AReportRecordedOnItsWayToBoxIsSentAsTheStoredReportIs()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.RecordOnItsWayToBoxAsync();
+
+        var command = await harness.SendAsync(harness.Request());
+
+        var attachment = Assert.Single(command.Report.Artifacts);
+        Assert.Equal(harness.Artifact.DocumentId, attachment.DocumentId);
+        Assert.Equal(harness.ArtifactVersionId, attachment.VersionId);
+        Assert.Equal(harness.Artifact.Sha256, attachment.Sha256);
+        Assert.Equal(harness.Artifact.ContentLength, attachment.ContentLength);
+        await harness.Readiness().RequireReadyAsync(command.Report, CancellationToken.None);
+
+        await harness.FileVersionInBoxAsync();
+        await harness.Readiness().RequireReadyAsync(command.Report, CancellationToken.None);
+
+        await harness.SetArtifactStateAsync(nameof(CaseReportArtifactStatus.Failed));
+        await Assert.ThrowsAsync<ReportSendNotReadyException>(
+            () => harness.Readiness().RequireReadyAsync(command.Report, CancellationToken.None));
     }
 
     [Fact]
@@ -1402,6 +1458,28 @@ public sealed class CaseReportDeliveryPersistenceTests
         {
             await database.ExecuteAsync(
                 $"UPDATE CaseReportGenerations SET [Version] = {version} WHERE Id = '{GenerationId:D}'");
+        }
+
+        /// <summary>
+        /// The generation as the press leaves it: the generation and its report
+        /// Pending, the report's own record without its hash, and its version
+        /// Pending with the key of Pegasus's own copy.
+        /// </summary>
+        public async Task RecordOnItsWayToBoxAsync()
+        {
+            await database.ExecuteAsync(
+                $"UPDATE CaseReportGenerations SET State = 'Pending' WHERE Id = '{GenerationId:D}'");
+            await database.ExecuteAsync(
+                $"UPDATE GeneratedCaseArtifacts SET State = 'Pending', Sha256 = NULL WHERE GenerationId = '{GenerationId:D}'");
+            await database.ExecuteAsync(
+                $"UPDATE DocumentVersions SET CustodyStatus = 'Pending', PendingContentStorageKey = 'sha256/{Artifact.Sha256[..2].ToUpperInvariant()}/{Artifact.Sha256.ToUpperInvariant()}' WHERE Id = '{ArtifactVersionId:D}'");
+        }
+
+        /// <summary>The Worker's sweep has filed the version; the report's own record is not settled yet.</summary>
+        public async Task FileVersionInBoxAsync()
+        {
+            await database.ExecuteAsync(
+                $"UPDATE DocumentVersions SET CustodyStatus = 'Confirmed', PendingContentStorageKey = NULL WHERE Id = '{ArtifactVersionId:D}'");
         }
 
         public async Task SetArtifactStateAsync(string state)

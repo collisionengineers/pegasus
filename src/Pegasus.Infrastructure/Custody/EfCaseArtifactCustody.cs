@@ -9,6 +9,7 @@ using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 
@@ -317,6 +318,13 @@ internal sealed partial class EfCaseArtifactCustody(
         if (recorded.ImmediateResult is { } immediateResult)
         {
             return immediateResult;
+        }
+        if (!request.FileInline)
+        {
+            // Recorded for the Worker to file. No folder is proved, nothing is
+            // uploaded and no cache copy is written: the sweep does all three
+            // once it files the version.
+            return Pending(recorded.Version!, recorded.Occurrence!.Id, "case_custody_pending");
         }
         return await FileRecordedVersionAsync(
             caseId, recorded, staged, pendingContentStorageKey, Filing.Of(request), cancellationToken);
@@ -709,6 +717,13 @@ internal sealed partial class EfCaseArtifactCustody(
             {
                 version.CanFileBeforeInlineGrace = true;
             }
+            if (!request.FileInline)
+            {
+                // No request uploads this version, so the sweep files it on its
+                // next run instead of leaving it to one for the inline grace.
+                version.CanFileBeforeInlineGrace = true;
+                await GiveGeneratedArtifactItsVersionAsync(db, request, version, cancellationToken);
+            }
             if (reservation is not null)
             {
                 reservation.VersionId = version.Id;
@@ -735,9 +750,38 @@ internal sealed partial class EfCaseArtifactCustody(
             version.PendingContentStorageKey = pendingContentStorageKey;
             await db.SaveChangesAsync(cancellationToken);
         }
-        var seriesBoxFileId = await SeriesBoxFileIdAsync(db, document, version, cancellationToken);
+        // The series file is the upload's concern, and a version left to the
+        // Worker is uploaded by the sweep, which reads it again there.
+        var seriesBoxFileId = request.FileInline
+            ? await SeriesBoxFileIdAsync(db, document, version, cancellationToken)
+            : null;
         await CommitAsync(initialWriteTransaction, cancellationToken);
         return new(caseEntity, document, version, occurrence, null, seriesBoxFileId);
+    }
+
+    /// <summary>
+    /// Gives the generated artifact named by a retention's operation key the
+    /// version just recorded for it, in the same save as the version, as the
+    /// Pending outcome the report's record would otherwise need a second,
+    /// locked transaction to write. A document Generate report leaves to the
+    /// Worker carries its version from the moment it is recorded. A confirmed
+    /// artifact is immutable and is left alone.
+    /// </summary>
+    private static async Task GiveGeneratedArtifactItsVersionAsync(
+        PegasusDbContext db,
+        CaseArtifactCustodyRequest request,
+        DocumentVersionEntity version,
+        CancellationToken cancellationToken)
+    {
+        var artifact = await db.Set<GeneratedCaseArtifactEntity>()
+            .SingleOrDefaultAsync(item => item.OperationKey == request.OperationKey, cancellationToken);
+        if (artifact is null || artifact.State == nameof(CaseReportArtifactStatus.Confirmed))
+        {
+            return;
+        }
+        artifact.State = nameof(CaseReportArtifactStatus.Pending);
+        artifact.VersionId = version.Id;
+        artifact.FailureCode = "case_custody_pending";
     }
 
     // Reopen a completed skip directly in the same pending-custody queue
@@ -2050,6 +2094,10 @@ internal sealed partial class EfCaseArtifactCustody(
         {
             throw new ArgumentException("A complete Case or holding artifact request is required.", nameof(request));
         }
+        if (!request.FileInline && !hasCase)
+        {
+            throw new ArgumentException("A document left to the Worker is recorded for a Case.", nameof(request));
+        }
         _ = NormalizeHash(request.Sha256);
     }
 
@@ -2154,8 +2202,13 @@ public sealed partial class ReconcilePendingArtifactCustody
         var heldCases = await EfCaseFolderHold.Active(db).AsNoTracking().Where(item => item.WorkId != null)
             .Select(item => item.WorkId!.Value).ToArrayAsync(cancellationToken);
         // A version recorded moments ago is still being filed by the request
-        // that recorded it; filing it here too races that upload in Box.
+        // that recorded it; filing it here too races that upload in Box. One
+        // recorded for the Worker has no such request, and is offered by its
+        // next run once the document's folder exists.
         var recordedBefore = timeProvider.GetUtcNow() - PendingCustodyRetryPolicy.InlineFilingGrace;
+        var inAnExistingCaseFolder = db.Set<CaseDocumentEntity>().AsNoTracking()
+            .InAnExistingCaseFolder(db)
+            .Select(document => document.Id);
         var candidates = await (
             from version in db.Set<DocumentVersionEntity>().AsNoTracking()
             join document in db.Set<CaseDocumentEntity>().AsNoTracking()
@@ -2168,10 +2221,7 @@ public sealed partial class ReconcilePendingArtifactCustody
                 && version.PendingContentStorageKey != null
                 && (version.CreatedAtUtc <= recordedBefore
                     || (version.CanFileBeforeInlineGrace == true
-                        && document.CustodyFolder == CaseCustodyFolders.Case
-                        && document.CustodySubfolder == null
-                        && caseEntity.CustodyRootRemoteId != null
-                        && caseEntity.CustodyRootRemoteId != ""))
+                        && inAnExistingCaseFolder.Contains(document.Id)))
                 && !waiting.Contains(version.Id)
                 && !leftAlone.Contains(version.Id)
                 && !heldCases.Contains(caseEntity.Id)

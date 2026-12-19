@@ -42,10 +42,10 @@ public interface IGenerateCaseReport
 
     /// <summary>
     /// One custody batch for the artifacts generated until it is disposed: the
-    /// report and its companions prove the Case folder once between them
-    /// (#1952) and take their document numbers in turn. Opened in the flow
-    /// that awaits every filing, so it reaches each one. A fake that files
-    /// nothing has nothing to batch.
+    /// report and its companions take their document numbers in turn, and a
+    /// custody that files inline proves the Case folder once for them (#1952).
+    /// Opened in the flow that awaits every document's recording, so it
+    /// reaches each one. A fake that files nothing has nothing to batch.
     /// </summary>
     IAsyncDisposable BeginBatch() => NoCustodyBatch.Instance;
 }
@@ -528,8 +528,8 @@ public interface ICaseReportGenerationStore
 
 /// <summary>
 /// Records a generated report file as stored once custody has filed it. A
-/// request can end while its file is still on its way to Box; the file is
-/// filed afterwards and the report's own record would otherwise stay Pending
+/// document Generate report makes is recorded and left to the Worker, which
+/// files it afterwards; the report's own record would otherwise stay Pending
 /// until someone pressed Generate report again. Each pass confirms at most
 /// <c>maximumItems</c> such files and returns how many it confirmed. It
 /// leaves alone a report frozen, or a file recorded, in the last three
@@ -1006,9 +1006,11 @@ public static class CaseReportReadiness
 /// <summary>
 /// Generates exactly one requested artifact from an immutable frozen
 /// snapshot. The sequence is fixed: guard and freeze in a short transaction,
-/// render and retain outside every transaction, then confirm or record the
-/// custody outcome in a second short transaction. A concurrent material Case
-/// change between freeze and confirm leaves the generation confirmed but
+/// then render and retain outside every transaction. Custody stages the drawn
+/// file and records its version Pending with its pending copy, and the Worker
+/// files it to Box; the settle pass, or a retry, then confirms the report's
+/// record. Nothing in the request waits for an upload. A concurrent material
+/// Case change between freeze and confirm leaves the generation confirmed but
 /// stale — rendering finishing later never makes it current again. A retry
 /// asks custody what was filed first and never draws again a file custody
 /// already holds.
@@ -1231,7 +1233,10 @@ public sealed class GenerateCaseReport(
                 Folder: generation.WorkKind == CaseWorkKind.Audit
                     ? CaseCustodyFolder.Audit
                     : CaseCustodyFolder.Case,
-                SeriesIdentity: SeriesIdentityOf(generation, artifactKind)),
+                SeriesIdentity: SeriesIdentityOf(generation, artifactKind),
+                // The Worker files the document: custody stages and records
+                // it here, and the press ends without waiting for an upload.
+                FileInline: false),
             cancellationToken).ConfigureAwait(false);
 
         if (retained.Disposition == CaseArtifactCustodyDisposition.Confirmed)
@@ -1240,13 +1245,51 @@ public sealed class GenerateCaseReport(
                 .ConfigureAwait(false));
         }
 
+        if (retained.Disposition == CaseArtifactCustodyDisposition.Pending)
+        {
+            return Recorded(generation, artifact, retained);
+        }
+
         return await RecordOutcomeAsync(request, generation, artifact, retained, cancellationToken)
             .ConfigureAwait(false);
     }
 
     /// <summary>
+    /// The Pending answer for a document custody has recorded for the Worker
+    /// to file: the generation as it was frozen or replayed, with the artifact
+    /// carrying the version custody just gave it, as the stored record reads
+    /// it. Custody wrote that version on the artifact in the same save as the
+    /// version, so no second transaction records the outcome.
+    /// </summary>
+    private static CaseReportGenerationResult Recorded(
+        CaseReportGenerationRecord generation,
+        CaseReportArtifactRecord artifact,
+        CaseArtifactCustodyResult retained)
+    {
+        var recorded = artifact with
+        {
+            Status = CaseReportArtifactStatus.Pending,
+            DocumentId = retained.DocumentId,
+            VersionId = retained.VersionId,
+            ContentLength = retained.ContentLength,
+            MediaType = retained.MediaType,
+            PendingContentStorageKey = retained.PendingContentStorageKey,
+            FailureCode = retained.FailureCode,
+        };
+        return new(
+            CaseReportGenerationOutcome.Pending,
+            generation with
+            {
+                Artifacts = [.. generation.Artifacts.Select(item => item.Id == recorded.Id ? recorded : item)],
+            },
+            []);
+    }
+
+    /// <summary>
     /// Records what custody said about a file it has not confirmed, with
-    /// custody's own identities, and answers Failed or Pending.
+    /// custody's own identities, and answers Failed or Pending: a failure, an
+    /// outcome custody cannot account for, or what a retry found filed under
+    /// the artifact's key.
     /// </summary>
     private async Task<CaseReportGenerationResult> RecordOutcomeAsync(
         GenerateCaseReportRequest request,

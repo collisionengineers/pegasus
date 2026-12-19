@@ -665,14 +665,15 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
-    /// Open report is offered only for a stored report, and opens it in the
-    /// page's document viewer as Preview opens the draft: the same viewer
-    /// attributes and the eye glyph, the file name the viewer titles it with,
-    /// and a real link for a browser without script.
+    /// Open report is offered for a stored report and for a report still being
+    /// stored once a recovery copy is recorded, and opens it in the page's
+    /// document viewer as Preview opens the draft: the same viewer attributes
+    /// and the eye glyph, the file name the viewer titles it with, and a real
+    /// link for a browser without script.
     /// </summary>
     [Theory]
     [InlineData(CaseReportArtifactStatus.Confirmed, true, true)]
-    [InlineData(CaseReportArtifactStatus.Pending, true, false)]
+    [InlineData(CaseReportArtifactStatus.Pending, true, true)]
     [InlineData(CaseReportArtifactStatus.Pending, false, false)]
     [InlineData(CaseReportArtifactStatus.Failed, true, false)]
     [InlineData(CaseReportArtifactStatus.Unknown, true, false)]
@@ -749,6 +750,99 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
+    /// Between Box confirmation clearing PendingContentStorageKey and the
+    /// settle pass confirming the artifact row, the report artifact is still
+    /// Pending with a recorded VersionId and a null pending key: the page
+    /// still offers Open report and marks it to open on arrival.
+    /// </summary>
+    [Fact]
+    public async Task APendingReportWithClearedPendingKeyBeforeSettlementStillOffersAndMarksOpenReport()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        var generator = new RecordingGenerationJourney(
+            caseId, failFirst: false, pending: true, clearPendingKey: true);
+        using var factory = WithGenerationJourney(baseFactory, caseId, generator);
+        using var client = Client(factory);
+        var initialHtml = await EnterEditModeAsync(client, caseId);
+        var form = FormHtml(initialHtml, "GenerateReport");
+
+        using var generated = await PostGenerateReportAsync(client, caseId, initialHtml, form);
+
+        Assert.Equal(HttpStatusCode.Redirect, generated.StatusCode);
+        var arrived = WebUtility.HtmlDecode(await GetHtmlAsync(client, generated.Headers.Location!.OriginalString));
+        var card = ReportCard(arrived);
+        Assert.Contains("data-report-filing>Storing</span>", card, StringComparison.Ordinal);
+        var link = OpenReportLink(card);
+        Assert.Contains("data-open-on-arrival=\"true\"", link, StringComparison.Ordinal);
+        Assert.Contains("data-document-preview", link, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A press that ends at recorded keeps the existing amber Storing notice
+    /// and status while marking the pending report with its recorded copy to
+    /// open once in the viewer on arrival.
+    /// </summary>
+    [Fact]
+    public async Task ThePageThatFollowsAPendingGenerateReportWithACopyWarnsAndMarksTheReportToOpenOnce()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        var generator = new RecordingGenerationJourney(caseId, failFirst: false, pending: true);
+        using var factory = WithGenerationJourney(baseFactory, caseId, generator);
+        using var client = Client(factory);
+        var initialHtml = await EnterEditModeAsync(client, caseId);
+        var form = FormHtml(initialHtml, "GenerateReport");
+
+        using var generated = await PostGenerateReportAsync(client, caseId, initialHtml, form);
+
+        Assert.Equal(HttpStatusCode.Redirect, generated.StatusCode);
+        var arrived = WebUtility.HtmlDecode(await GetHtmlAsync(client, generated.Headers.Location!.OriginalString));
+        Assert.Contains(
+            Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerationPending, arrived, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.ReportGenerated, arrived, StringComparison.Ordinal);
+        var card = ReportCard(arrived);
+        Assert.Contains("data-report-filing>Storing</span>", card, StringComparison.Ordinal);
+        var link = OpenReportLink(card);
+        Assert.Contains("data-open-on-arrival=\"true\"", link, StringComparison.Ordinal);
+        Assert.Contains("data-document-preview", link, StringComparison.Ordinal);
+
+        var later = WebUtility.HtmlDecode(await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=report"));
+        Assert.DoesNotContain("data-open-on-arrival=\"true\"", later, StringComparison.Ordinal);
+        Assert.Contains("data-document-preview", OpenReportLink(ReportCard(later)), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A pending separate fee note that carries a recorded copy offers both
+    /// Open fee note on the card and Download fee note on the Fee tab.
+    /// </summary>
+    [Fact]
+    public async Task APendingSeparateFeeNoteWithARecordedCopyIsOfferedOnTheCardAndFeeTab()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        var generation = new FakeCurrentGeneration(
+            caseId,
+            feeNoteStatus: CaseReportArtifactStatus.Pending,
+            reportStatus: CaseReportArtifactStatus.Pending,
+            reportFiled: true,
+            feeNoteFiled: true);
+        using var factory = WithCurrentGeneration(baseFactory, caseId, generation);
+        using var client = Client(factory);
+
+        var html = WebUtility.HtmlDecode(await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=report"));
+        var card = ReportCard(html);
+        var feeNote = generation.Record.Artifacts.Single(artifact => artifact.Kind == CaseReportArtifactKind.FeeNote);
+
+        var cardLink = CardLink(card, "data-report-fee-card", "Open fee note");
+        Assert.Contains($"artifactId={feeNote.Id:D}", cardLink, StringComparison.Ordinal);
+        Assert.Contains("data-document-preview", cardLink, StringComparison.Ordinal);
+        Assert.Contains("data-report-fee-artifact", html, StringComparison.Ordinal);
+        Assert.Contains($"artifactId={feeNote.Id:D}", html, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A generation that stored nothing leaves nothing to open: the page that
     /// follows a failed Generate report carries no mark.
     /// </summary>
@@ -820,17 +914,17 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
-    /// Delivery is the next action only once the report is stored. While its
-    /// file is on its way to Box the aside says it is waited for; a report
-    /// never drawn, failed or not confirmed is generated again.
+    /// Delivery is the next action once the report is stored or recorded on
+    /// its way to Box; a report never drawn, failed or not confirmed is
+    /// generated again.
     /// </summary>
     [Theory]
     [InlineData(CaseReportArtifactStatus.Confirmed, true, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendReport)]
-    [InlineData(CaseReportArtifactStatus.Pending, true, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.WaitingForStorage)]
+    [InlineData(CaseReportArtifactStatus.Pending, true, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendReport)]
     [InlineData(CaseReportArtifactStatus.Pending, false, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerateReport)]
     [InlineData(CaseReportArtifactStatus.Failed, true, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerateReport)]
     [InlineData(CaseReportArtifactStatus.Unknown, true, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerateReport)]
-    public async Task TheNextActionIsDeliveryOnlyOnceTheReportIsStored(
+    public async Task TheNextActionIsDeliveryOnceTheReportIsRecorded(
         CaseReportArtifactStatus status, bool filed, string expected)
     {
         using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
@@ -1298,6 +1392,46 @@ public sealed partial class AssessmentReportDraftWebTests
         Assert.True(start >= 0, "The Send report dialog is not rendered.");
         var end = html.IndexOf("</form>", start, StringComparison.Ordinal);
         return html[start..end];
+    }
+
+    /// <summary>
+    /// A report recorded on its way to Box is sent from the copy Pegasus keeps
+    /// for filing it: while editing, Send report is offered with the report
+    /// still Storing, and the dialog's Files hold it and its storing fee note.
+    /// A report never drawn offers no send.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SendReportIsOfferedWhileTheReportIsStoring(bool recorded)
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        var generation = new FakeCurrentGeneration(
+            caseId,
+            feeNoteStatus: CaseReportArtifactStatus.Pending,
+            reportStatus: CaseReportArtifactStatus.Pending,
+            reportFiled: recorded,
+            feeNoteFiled: recorded);
+        var facts = new ReportDispatchFacts(
+            "QDOS26001", "PK12TMZ", "Principal Ltd", PrincipalReportSendingRules.Default, null);
+        using var factory = WithDispatchFacts(baseFactory, caseId, generation, facts, CaseReportSendHistory.None);
+        using var client = Client(factory);
+
+        var html = WebUtility.HtmlDecode(await EnterEditModeAsync(client, caseId));
+
+        var section = ReportSection(html);
+        if (!recorded)
+        {
+            Assert.DoesNotContain("data-report-send-open", section, StringComparison.Ordinal);
+            Assert.DoesNotContain("case-send-report-dialog", html, StringComparison.Ordinal);
+            return;
+        }
+        Assert.Contains("data-report-filing>Storing</span>", section, StringComparison.Ordinal);
+        Assert.Contains("data-dialog-open=\"case-send-report-dialog\" data-report-send-open", section, StringComparison.Ordinal);
+        Assert.Contains("id=\"case-send-report-dialog\"", html, StringComparison.Ordinal);
+        AttachChoice(html, CaseReportArtifactKind.AssessmentReport);
+        AttachChoice(html, CaseReportArtifactKind.FeeNote);
     }
 
     /// <summary>
@@ -2802,7 +2936,8 @@ public sealed partial class AssessmentReportDraftWebTests
         CaseReportArtifactStatus? principalInvoiceStatus = null,
         string? principalInvoiceOperationKey = null,
         UlaInvoiceSnapshot? principalInvoice = null,
-        bool initial = false)
+        bool initial = false,
+        bool feeNoteFiled = false)
         : ICaseReportGenerationStore
     {
         private readonly CaseReportGenerationRecord record = Marked(GenerationRecord(
@@ -2818,7 +2953,8 @@ public sealed partial class AssessmentReportDraftWebTests
             reportFiled,
             principalInvoiceStatus,
             principalInvoiceOperationKey,
-            principalInvoice) is var generation && stale
+            principalInvoice,
+            feeNoteFiled) is var generation && stale
                 ? generation with { State = CaseReportGenerationState.Stale }
                 : generation,
             initial);
@@ -2862,7 +2998,8 @@ public sealed partial class AssessmentReportDraftWebTests
 
     }
 
-    private sealed class RecordingGenerationJourney(Guid caseId, bool failFirst, bool initial = false)
+    private sealed class RecordingGenerationJourney(
+        Guid caseId, bool failFirst, bool initial = false, bool pending = false, bool clearPendingKey = false)
         : IGenerateCaseReport, ICaseReportGenerationStore
     {
         private CaseReportGenerationRecord? current;
@@ -2883,27 +3020,40 @@ public sealed partial class AssessmentReportDraftWebTests
             {
                 current = Marked(GenerationRecord(
                     caseId,
-                    feeNoteStatus: CaseReportArtifactStatus.Confirmed,
+                    feeNoteStatus: pending ? CaseReportArtifactStatus.Pending : CaseReportArtifactStatus.Confirmed,
                     feeNoteOperationKey: request.OperationKey,
+                    reportStatus: pending ? CaseReportArtifactStatus.Pending : CaseReportArtifactStatus.Confirmed,
                     reportOperationKey: current!.Artifacts
                         .Single(artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport)
-                        .OperationKey), initial);
+                        .OperationKey,
+                    reportFiled: pending,
+                    feeNoteFiled: pending,
+                    clearPendingKey: clearPendingKey), initial);
                 return Task.FromResult(new CaseReportGenerationResult(
-                    CaseReportGenerationOutcome.Generated, current, []));
+                    pending ? CaseReportGenerationOutcome.Pending : CaseReportGenerationOutcome.Generated,
+                    current,
+                    []));
             }
             var status = failFirst && Requests.Count == 1
                 ? CaseReportArtifactStatus.Failed
-                : CaseReportArtifactStatus.Confirmed;
+                : pending
+                    ? CaseReportArtifactStatus.Pending
+                    : CaseReportArtifactStatus.Confirmed;
             current = Marked(GenerationRecord(
                 caseId,
                 feeNoteStatus: null,
                 feeNoteOperationKey: null,
                 reportStatus: status,
-                reportOperationKey: request.OperationKey), initial);
+                reportOperationKey: request.OperationKey,
+                reportFiled: pending,
+                clearPendingKey: clearPendingKey), initial);
             ReportGenerationId = current.Id;
-            LastOutcome = status == CaseReportArtifactStatus.Failed
-                ? CaseReportGenerationOutcome.Failed
-                : CaseReportGenerationOutcome.Generated;
+            LastOutcome = status switch
+            {
+                CaseReportArtifactStatus.Failed => CaseReportGenerationOutcome.Failed,
+                CaseReportArtifactStatus.Pending => CaseReportGenerationOutcome.Pending,
+                _ => CaseReportGenerationOutcome.Generated,
+            };
             return Task.FromResult(new CaseReportGenerationResult(
                 LastOutcome.Value,
                 current,
@@ -2977,7 +3127,9 @@ public sealed partial class AssessmentReportDraftWebTests
         bool reportFiled = false,
         CaseReportArtifactStatus? principalInvoiceStatus = null,
         string? principalInvoiceOperationKey = null,
-        UlaInvoiceSnapshot? principalInvoice = null)
+        UlaInvoiceSnapshot? principalInvoice = null,
+        bool feeNoteFiled = false,
+        bool clearPendingKey = false)
     {
         reportOperationKey ??= "operation-1";
         var input = ReadyInput(caseId);
@@ -3005,20 +3157,29 @@ public sealed partial class AssessmentReportDraftWebTests
                 reportStatus, reportOperationKey,
                 reportHasFile ? Guid.NewGuid() : null,
                 reportHasFile ? Guid.NewGuid() : null,
-                reportConfirmed ? new string('c', 64) : null,
+                reportHasFile ? new string('c', 64) : null,
                 reportHasFile ? 3 : null,
                 reportHasFile ? "CE_100_report.pdf" : null,
                 reportHasFile ? "application/pdf" : null,
                 null, null,
-                reportHasFile && !reportConfirmed ? "pending/ce-100-assessment" : null,
+                reportHasFile && !reportConfirmed && !clearPendingKey ? "pending/ce-100-assessment" : null,
                 reportStatus == CaseReportArtifactStatus.Failed ? "transient_failure" : null),
         ];
         if (feeNoteStatus is { } status)
         {
+            var feeNoteConfirmed = status == CaseReportArtifactStatus.Confirmed;
+            var feeNoteHasFile = feeNoteFiled;
             artifacts.Add(new(
                 Guid.NewGuid(), generationId, CaseReportArtifactKind.FeeNote,
-                status, feeNoteOperationKey ?? "fee-note-operation", null,
-                null, null, null, null, null, null, null, null,
+                status, feeNoteOperationKey ?? "fee-note-operation",
+                feeNoteHasFile ? Guid.NewGuid() : null,
+                feeNoteHasFile ? Guid.NewGuid() : null,
+                feeNoteHasFile ? new string('d', 64) : null,
+                feeNoteHasFile ? 3 : null,
+                feeNoteHasFile ? "CE_100_fee_note.pdf" : null,
+                feeNoteHasFile ? "application/pdf" : null,
+                null, null,
+                feeNoteHasFile && !feeNoteConfirmed && !clearPendingKey ? "pending/ce-100-fee-note" : null,
                 status == CaseReportArtifactStatus.Failed ? "transient_failure" : null));
         }
         AddCompanionArtifact(

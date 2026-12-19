@@ -133,16 +133,15 @@ report's own, a Held Case included; otherwise the first that applies:
    Audit With Engineer with an Engineer, Authorise garage comes first, with
    one Mark done that posts at once with no dialog or reason (named without
    it while a colleague edits).
-7. Generate report until the report is stored; "Waiting for the report to
-   be stored" while it files to Box. It reads Generate initial report while
-   the report the Case would make next is an
+7. Generate report until the report is stored or storing. It reads
+   Generate initial report while the report the Case would make next is an
    [initial report](reports-and-sending.md#the-initial-report).
-8. Stored, not sent: on an Inspection + Audit Case with no Audit, or an
-   unpaired PCH standalone Audit Case on the Original engineer report
+8. Stored or storing, not sent: on an Inspection + Audit Case with no Audit,
+   or an unpaired PCH standalone Audit Case on the Original engineer report
    workflow whose primary original report or Collision Engineers' outcome is
    Total loss ([cases](cases.md#create-audit)), Create audit with Send report
    beside it; otherwise Send report, which reads Send initial report while
-   the stored report is one. While editing
+   the report is one. While editing
    Send report opens its dialog; reading, it jumps to Report. Where the
    Case's Claim Source withholds the Audit ([cases](cases.md#create-audit)),
    Create audit is not the step: Send report is, with one line beneath it,
@@ -206,7 +205,7 @@ report's own, a Held Case included; otherwise the first that applies:
 | Export case | Always; no lease ([documents](documents.md)) | |
 | Tasks | Always | |
 | Case alerts | Not closed or archived, and no colleague editing; no lease ([Case alerts](#case-alerts)) | Alert text |
-| Mark report sent | With Engineer, assigned Engineer and confirmed report generation; either the current or primary report view | Channel; approved sending mailbox for E-mail; choose among matching detected e-mails when several exist |
+| Mark report sent | With Engineer, assigned Engineer and a current report stored or storing; either the current or primary report view | Channel; approved sending mailbox for E-mail; choose among matching detected e-mails when several exist |
 | Log query | Report sent | Channel (E-mail, Phone, WhatsApp, Other), Category (TPI Query: PAV, Salvage, Repair Costs, Consistency; Client Query: PAV, Salvage, Repair Costs; Miscellaneous), details |
 | Return to Review | With Engineer, Report sent | Reason |
 | Return to Engineer | Report sent | Reason |

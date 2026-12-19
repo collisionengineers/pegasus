@@ -67,10 +67,13 @@ internal sealed class DocumentVersionEntity
     public string? RemovalOperationKey { get; set; }
 
     /// <summary>
-    /// True once when a pending version is recorded for an ordinary Case
-    /// folder while that Case still has no Box root and before any upload call
-    /// begins; consumed to false before the one early sweep upload inside
-    /// inline grace. Null for older rows and every other path.
+    /// True once when a pending version is recorded that no request will
+    /// upload: a mail-linked or directly added file recorded for the Case's
+    /// main folder while that Case still has no Box root and before any upload
+    /// call begins, or a document Generate report leaves to the Worker. The
+    /// sweep offers it on its next run once the document's folder exists,
+    /// without the inline grace, and consumes it to false before that one
+    /// early upload. Null for older rows and every other path.
     /// </summary>
     public bool? CanFileBeforeInlineGrace { get; set; }
 

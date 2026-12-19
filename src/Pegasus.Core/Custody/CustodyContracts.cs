@@ -800,6 +800,13 @@ public enum CaseCustodyFolder { Case, Audit }
 /// keeps its name (operator, 4 November 2026). Null for a file that never
 /// replaces another.
 /// </param>
+/// <param name="FileInline">
+/// Whether the call uploads the version it records to Box itself. False
+/// stages and records the version Pending, with its pending copy, and answers
+/// Pending without uploading: the pending-custody sweep files it on its next
+/// run once the document's folder exists. For a document Generate report
+/// makes, so no press waits for an upload. A holding retention is refused it.
+/// </param>
 public sealed record CaseArtifactCustodyRequest(
     ActionActor Actor, Guid? CaseId, Guid? IntakeReceiptId, string OccurrenceIdentity,
     string OperationKey, string FileName, string MediaType, long ContentLength,
@@ -816,7 +823,8 @@ public sealed record CaseArtifactCustodyRequest(
     Guid? ImageReservationId = null,
     UploadImageOverride? Override = null,
     string? DuplicateArrival = null,
-    IntakeSourceChannel? PromotionSourceChannel = null);
+    IntakeSourceChannel? PromotionSourceChannel = null,
+    bool FileInline = true);
 
 public sealed record CaseArtifactFilingProof(
     Guid AssetId, Guid VersionId, string? BoxFileId, string? BoxVersionId, string? CaseRootRemoteId);

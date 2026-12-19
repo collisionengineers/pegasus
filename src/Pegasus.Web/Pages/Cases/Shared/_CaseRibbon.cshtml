@@ -35,7 +35,8 @@
     var canConfirmReportSent = mayAct
         && state == CaseLifecycleState.ReportPreparation
         && workflow.AssignedEngineerId is not null
-        && Model.CurrentReportGeneration is { State: CaseReportGenerationState.Confirmed, IsInitial: false }
+        && Model.CurrentReportGeneration is { IsInitial: false } markGeneration
+        && CaseReportDeliveryPolicy.IsDeliverable(markGeneration)
         && !reportWorkAlreadySent;
     // Log query once the report is sent. A colleague editing does not block it.
     var canLogQuery = Model.CanOpenQuery;

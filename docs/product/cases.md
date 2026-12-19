@@ -544,10 +544,10 @@ On an eligible, unpaired PCH standalone Audit Case (Original engineer
 report workflow) whose primary work records a Total loss in either the
 third-party original report's outcome or Collision Engineers' outcome,
 **Create audit** is the Next action at the same moment and in the same way
-as an Inspection + Audit Case — once the first report is stored and unsent,
-with **Send report** beside it ([case-workspace](case-workspace.md#next-action)).
-Before the first report is stored, Next action says nothing about Create
-audit, and once a send is accepted it leaves Next action. This rule never
+as an Inspection + Audit Case — once the first report is stored or storing
+and unsent, with **Send report** beside it
+([case-workspace](case-workspace.md#next-action)). Before the first report is
+stored or storing, Next action says nothing about Create audit, and once a send is accepted it leaves Next action. This rule never
 reads vehicle-history previous total loss. An Inspection + Audit Case
 already takes that step whatever its outcome.
 
