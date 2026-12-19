@@ -4256,6 +4256,27 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                 .ToArrayAsync();
         }
 
+        /// <summary>
+        /// What <c>EfCaseArtifactCustody</c> does for a version it records
+        /// for the Worker to file: the generated artifact under the
+        /// retention's operation key, unless already confirmed, is Pending
+        /// with that version.
+        /// </summary>
+        public async Task GiveGeneratedArtifactItsVersionAsync(string operationKey, Guid versionId)
+        {
+            await using var context = await Factory.CreateDbContextAsync();
+            var artifact = await context.Set<GeneratedCaseArtifactEntity>()
+                .SingleOrDefaultAsync(item => item.OperationKey == operationKey);
+            if (artifact is null || artifact.State == nameof(CaseReportArtifactStatus.Confirmed))
+            {
+                return;
+            }
+            artifact.State = nameof(CaseReportArtifactStatus.Pending);
+            artifact.VersionId = versionId;
+            artifact.FailureCode = "case_custody_pending";
+            await context.SaveChangesAsync();
+        }
+
         public async Task ConfirmCustodyObjectAsync(Guid versionId)
         {
             await using var context = await Factory.CreateDbContextAsync();
@@ -5014,6 +5035,13 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
             var confirmed = ConfirmedInCustody || Disposition == CaseArtifactCustodyDisposition.Confirmed;
             var retained = await harness.RetainArtifactAsync(request, buffer.ToArray(), confirmed);
+            if (Disposition == CaseArtifactCustodyDisposition.Pending && !request.FileInline)
+            {
+                // As the real custody does, the version recorded for a
+                // document left to the Worker is given to its artifact row
+                // in the same step; Core writes no outcome for it.
+                await harness.GiveGeneratedArtifactItsVersionAsync(request.OperationKey, retained.VersionId);
+            }
             DocumentId = retained.DocumentId;
             VersionId = retained.VersionId;
             OccurrenceId = retained.OccurrenceId;
