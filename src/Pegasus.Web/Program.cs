@@ -563,14 +563,6 @@ builder.Services.AddRateLimiter(options =>
                 }));
     }
 });
-builder.Services.AddSingleton(_ => new FixedWindowRateLimiter(
-    new FixedWindowRateLimiterOptions
-    {
-        AutoReplenishment = true,
-        PermitLimit = StaffSessionPolicy.SignInAttemptsGlobalPerMinute,
-        QueueLimit = 0,
-        Window = TimeSpan.FromMinutes(1)
-    }));
 builder.Services.AddAuthentication(options =>
     {
         options.DefaultAuthenticateScheme = AuthenticationRoutingScheme;
@@ -1325,28 +1317,6 @@ app.UseWhen(
 app.UseResponseCompression();
 
 app.UseRouting();
-app.Use(async (context, next) =>
-{
-    if (HttpMethods.IsPost(context.Request.Method)
-        && context.Request.Path.Equals("/Account/SignIn", StringComparison.OrdinalIgnoreCase))
-    {
-        var limiter = context.RequestServices.GetRequiredService<FixedWindowRateLimiter>();
-        using var lease = await limiter.AcquireAsync(1, context.RequestAborted);
-        if (!lease.IsAcquired)
-        {
-            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-            context.Response.Headers.RetryAfter = "60";
-            await AppendRateLimitedSecurityEventAsync(
-                context,
-                "sign_in_rate_limited",
-                context.RequestAborted);
-            return;
-        }
-    }
-
-    await next(context);
-});
-
 app.UseRateLimiter();
 // A request under /api/principal that no Principal API endpoint took is a 404
 // problem document, with the gate on or off, answered here before the staff
