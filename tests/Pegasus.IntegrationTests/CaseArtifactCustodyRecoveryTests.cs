@@ -2738,6 +2738,71 @@ public sealed class CaseArtifactCustodyRecoveryTests
         Assert.Equal(offered ? 1 : 0, artifacts.ReadCount);
     }
 
+    /// <summary>
+    /// A retention that leaves the filing to the Worker records its version
+    /// Pending with its pending copy, marked for the next sweep, and uploads
+    /// nothing; that sweep, inside the inline-filing grace, reads the copy and
+    /// files it. A holding retention cannot be left to the Worker.
+    /// </summary>
+    [Fact]
+    public async Task ARetentionLeavingTheFilingToTheWorkerRecordsItsVersionAndTheNextSweepFilesIt()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var recordedAt = new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero);
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new MemoryArtifactStore();
+        var content = new SuccessfulContentStore();
+        var custody = new EfCaseArtifactCustody(factory, content, artifacts, new FixedClock(recordedAt));
+        var bytes = "a report the Worker files"u8.ToArray();
+        var request = ArtifactRequest(ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]), caseId, bytes);
+
+        var recorded = await custody.RetainAsync(request with { FileInline = false }, default);
+
+        Assert.Equal(CaseArtifactCustodyDisposition.Pending, recorded.Disposition);
+        Assert.Equal("case_custody_pending", recorded.FailureCode);
+        Assert.NotNull(recorded.DocumentId);
+        Assert.NotNull(recorded.VersionId);
+        Assert.Equal(1, artifacts.StagedStoreCount);
+        Assert.Equal(0, content.WriteCount);
+        await using (var verify = await database.CreateContextAsync())
+        {
+            var version = await verify.Set<DocumentVersionEntity>().AsNoTracking().SingleAsync();
+            Assert.Equal(recorded.VersionId, version.Id);
+            Assert.Equal(recorded.PendingContentStorageKey, version.PendingContentStorageKey);
+            Assert.Equal(DocumentCustodyStatus.Pending, version.CustodyStatus);
+            Assert.Equal(recordedAt, version.CreatedAtUtc);
+            Assert.True(version.CanFileBeforeInlineGrace);
+        }
+
+        // Thirty seconds on, inside the inline-filing grace, the sweep files it.
+        var swept = await new ReconcilePendingArtifactCustody(
+            factory, content, artifacts, new FixedClock(recordedAt.AddSeconds(30))).ExecuteAsync(10, default);
+        Assert.Equal((1, 1, 0, 0), (swept.Candidates, swept.Confirmed, swept.Retained, swept.Failures));
+        Assert.Equal(1, content.WriteCount);
+        await using (var filed = await database.CreateContextAsync())
+        {
+            var version = await filed.Set<DocumentVersionEntity>().AsNoTracking().SingleAsync();
+            Assert.Equal(DocumentCustodyStatus.Confirmed, version.CustodyStatus);
+            Assert.Null(version.PendingContentStorageKey);
+            Assert.False(version.CanFileBeforeInlineGrace);
+        }
+
+        // A replay answers the filed version and uploads nothing again.
+        var replay = await custody.RetainAsync(
+            request with { Content = new MemoryStream(bytes, writable: false) }, default);
+        Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, replay.Disposition);
+        Assert.Equal(recorded.VersionId, replay.VersionId);
+        Assert.Equal(1, content.WriteCount);
+
+        // A holding retention cannot be left to the Worker.
+        await Assert.ThrowsAsync<ArgumentException>(() => custody.RetainAsync(
+            ArtifactRequest(ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]), caseId, bytes)
+                with { CaseId = null, IntakeReceiptId = Guid.NewGuid(), FileInline = false },
+            default));
+    }
+
     [Theory]
     [InlineData(119, "early", true)]
     [InlineData(119, "deferred", false)]
@@ -2823,6 +2888,52 @@ public sealed class CaseArtifactCustodyRecoveryTests
             (await verify.Set<DocumentVersionEntity>().AsNoTracking().SingleAsync(v => v.Id == readyVersionId)).CustodyStatus);
         Assert.Equal(1, await verify.Set<DocumentVersionEntity>().AsNoTracking()
             .CountAsync(v => v.CustodyStatus == DocumentCustodyStatus.Confirmed));
+    }
+
+    /// <summary>
+    /// An Audit document recorded for the Worker, for the <c>a.</c> folder, is
+    /// offered by the next sweep inside the inline-filing grace once that
+    /// folder exists, and not before.
+    /// </summary>
+    [Fact]
+    public async Task AnAuditDocumentRecordedForTheWorkerIsOfferedOnceItsFolderExists()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var clock = new FixedClock(new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero));
+        Guid versionId;
+        await using (var db = await database.CreateContextAsync())
+        {
+            versionId = AddPendingVersion(db, caseId, 1);
+            var version = db.Set<DocumentVersionEntity>().Local.Single(value => value.Id == versionId);
+            version.CreatedAtUtc = clock.GetUtcNow().AddSeconds(-30);
+            version.CanFileBeforeInlineGrace = true;
+            db.Set<CaseDocumentEntity>().Local.Single().CustodyFolder = CaseCustodyFolders.Audit;
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new CountingArtifactStore(ReadOnlyMemory<byte>.Empty);
+        var contentStore = new SuccessfulContentStore();
+        var sweep = new ReconcilePendingArtifactCustody(factory, contentStore, artifacts, clock);
+
+        // The Case has its folder and the Audit has none: nothing is offered.
+        Assert.Equal(0, (await sweep.ExecuteAsync(10, default)).Candidates);
+        Assert.Equal(0, contentStore.WriteCount);
+
+        await using (var db = await database.CreateContextAsync())
+        {
+            await db.Cases.Where(value => value.Id == caseId)
+                .ExecuteUpdateAsync(update => update.SetProperty(value => value.AuditCustodyRemoteId, "audit-root"));
+        }
+
+        var result = await sweep.ExecuteAsync(10, default);
+        Assert.Equal((1, 1, 0, 0), (result.Candidates, result.Confirmed, result.Retained, result.Failures));
+        Assert.Equal(1, contentStore.WriteCount);
+        await using var verify = await database.CreateContextAsync();
+        var stored = await verify.Set<DocumentVersionEntity>().AsNoTracking().SingleAsync(value => value.Id == versionId);
+        Assert.Equal(DocumentCustodyStatus.Confirmed, stored.CustodyStatus);
+        Assert.False(stored.CanFileBeforeInlineGrace);
     }
 
     [Fact]
