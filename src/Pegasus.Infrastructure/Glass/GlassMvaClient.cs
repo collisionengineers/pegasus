@@ -100,10 +100,10 @@ internal static class GlassFailure
     public const string DownloadRequest = GlassRepairEstimateSessionPolicy.DownloadRequestFailureCode;
     public const string DownloadOversize = GlassRepairEstimateSessionPolicy.DownloadOversizeFailureCode;
     public const string ExportUnreadable = GlassRepairEstimateSessionPolicy.ExportUnreadableFailureCode;
-    public const string ExportEmpty = "glass.export.empty";
-    public const string IdentityRegistration = "glass.identity.registration";
-    public const string IdentityMileage = "glass.identity.mileage";
-    public const string IdentityNatCode = "glass.identity.natcode";
+    public const string ExportEmpty = GlassRepairEstimateSessionPolicy.ExportEmptyFailureCode;
+    public const string IdentityRegistration = GlassRepairEstimateSessionPolicy.IdentityRegistrationFailureCode;
+    public const string IdentityMileage = GlassRepairEstimateSessionPolicy.IdentityMileageFailureCode;
+    public const string IdentityNatCode = GlassRepairEstimateSessionPolicy.IdentityTypeFailureCode;
     public const string CallbackNotSaved = "glass.callback.not_saved";
     public const string CallbackExpired = "glass.callback.expired";
     public const string CustodyFailed = "glass.custody.failed";

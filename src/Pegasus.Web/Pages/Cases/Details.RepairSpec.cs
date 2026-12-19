@@ -427,6 +427,10 @@ public sealed partial class DetailsModel
     /// </summary>
     public Guid? GlassSpecificationId => glassSpecificationId ?? SelectedEstimate?.SpecificationId;
 
+    public string? GlassEstimateSelection => EditingNewEstimate
+        ? "new"
+        : GlassSpecificationId?.ToString("D");
+
     private Guid? glassSpecificationId;
 
     /// <summary>
@@ -1284,11 +1288,12 @@ public sealed partial class DetailsModel
 
     /// <summary>Read the owning staff member's Glass's controls without changing Case or lease state.</summary>
     public async Task<IActionResult> OnGetGlassSessionAsync(
-        Guid id, Guid? estimate, [FromHeader(Name = "X-Pegasus-Edit-Lease")] string? renderLeaseToken,
+        Guid id, string? estimate, [FromHeader(Name = "X-Pegasus-Edit-Lease")] string? renderLeaseToken,
         CancellationToken cancellationToken)
     {
         Response.Headers.CacheControl = "no-store";
-        glassSpecificationId = estimate;
+        EditingNewEstimate = string.Equals(estimate, "new", StringComparison.OrdinalIgnoreCase);
+        glassSpecificationId = Guid.TryParse(estimate, out var selectedId) ? selectedId : null;
         if (!TryGetActor(out var actor)) { return Forbid(); }
         Case = await getCasePageFrame.ExecuteAsync(new(id, actor, Work: WorkSelector), cancellationToken);
         if (Case is null) { return FragmentNotFound(); }
@@ -1338,7 +1343,7 @@ public sealed partial class DetailsModel
         long expectedCaseVersion,
         string operationKey,
         string? editLeaseToken,
-        Guid? estimate,
+        string? estimate,
         bool build,
         [FromServices] IGlassRepairEstimateGateway glassEstimates,
         [FromServices] Pegasus.Web.Background.ProviderWorkQueue glassWork,
@@ -1358,6 +1363,14 @@ public sealed partial class DetailsModel
         if (!TryGetActor(out var actor) || !Guid.TryParse(actor.SubjectId, out var staffId))
         {
             return Forbid();
+        }
+        var newRepairSpec = string.Equals(estimate, "new", StringComparison.OrdinalIgnoreCase);
+        Guid? specificationId = Guid.TryParse(estimate, out var parsedSpecificationId)
+            ? parsedSpecificationId
+            : null;
+        if (estimate is not null && !newRepairSpec && specificationId is null)
+        {
+            return BadRequest();
         }
 
         // The launch that made the session, posted again, is a double-click:
@@ -1390,8 +1403,9 @@ public sealed partial class DetailsModel
                     operationKey,
                     newSessionId)
                 {
-                    SpecificationId = estimate,
+                    SpecificationId = specificationId,
                     Build = build,
+                    NewRepairSpec = newRepairSpec,
                 },
                 cancellationToken);
             return await ContinueGlassAsync(actor, step, reservation, cancellationToken);

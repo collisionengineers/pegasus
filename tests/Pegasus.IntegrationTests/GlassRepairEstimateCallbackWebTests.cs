@@ -1481,6 +1481,31 @@ public sealed class GlassRepairEstimateCallbackWebTests
     }
 
     [Fact]
+    public async Task NewRepairSpecIntentSurvivesTheRenderedLaunchFormAndControlsRefresh()
+    {
+        await using var workspace = await Workspace.CreateAsync();
+        await workspace.ClaimLeaseAsync();
+        using var page = await workspace.Client.GetAsync(
+            $"/Cases/{workspace.CaseId:D}?section=estimate&estimate=new");
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        var initialHtml = await page.Content.ReadAsStringAsync();
+        var initialForm = FormFor(initialHtml, "LaunchGlass");
+        Assert.Equal("new", initialForm["estimate"]);
+        Assert.Contains("estimate=new", initialHtml, StringComparison.Ordinal);
+
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, $"/Cases/{workspace.CaseId:D}?handler=GlassSession&estimate=new");
+        request.Headers.Add("X-Pegasus-Edit-Lease", initialForm["editLeaseToken"]);
+        using var refreshed = await workspace.Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, refreshed.StatusCode);
+        var refreshedHtml = await refreshed.Content.ReadAsStringAsync();
+        Assert.Equal("new", FormFor(refreshedHtml, "LaunchGlass")["estimate"]);
+        Assert.Contains("estimate=new", refreshedHtml, StringComparison.Ordinal);
+        Assert.Empty(workspace.Mva.Requests);
+    }
+
+    [Fact]
     public async Task StaleClosePreservesTheHoldAndRequiresFreshConfirmation()
     {
         await using var workspace = await Workspace.CreateAsync();

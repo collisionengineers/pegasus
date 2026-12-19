@@ -11,7 +11,7 @@
     var editing = Model.SectionIsEditable("estimate");
 }
 <div data-glass-controls="launch" data-glass-id="@glassSession?.Id" data-glass-version="@glassSession?.Version"
-     data-glass-controls-url="@Url.Page("/Cases/Details", "GlassSession", new { id = caseId, view = Model.ViewRoute, estimate = Model.GlassSpecificationId })"
+     data-glass-controls-url="@Url.Page("/Cases/Details", "GlassSession", new { id = caseId, view = Model.ViewRoute, estimate = Model.GlassEstimateSelection })"
      data-glass-closed-notice="@GlassLabels.ClosedWithoutReturn" data-glass-stall-notice="@GlassLabels.EditorDidNotOpen"
      hidden="@(!editing || !Model.CanLaunchGlass)">
     @* The one Glass's slot (v26 G; one button, operator 6 October 2026):
@@ -111,9 +111,9 @@
                 <input type="hidden" name="expectedCaseVersion" value="@caseVersion" />
                 <input type="hidden" name="editLeaseToken" value="@Model.RenderLeaseToken" />
                 <input type="hidden" name="view" value="@Model.ViewRoute" />
-                @if (Model.GlassSpecificationId is { } specificationId)
+                @if (Model.GlassEstimateSelection is { } selection)
                 {
-                    <input type="hidden" name="estimate" value="@specificationId.ToString("D")" />
+                    <input type="hidden" name="estimate" value="@selection" />
                 }
                 <button type="submit" data-busy-label="@OperatorLabels.Busy.Opening" class="btn btn--small">
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-external-link")" /></svg>
