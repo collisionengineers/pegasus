@@ -191,10 +191,12 @@ Where a change belongs:
   vendors from its own required settings, so a test switch never becomes a
   second truth there.
 - **Decision.** Secrets are Key Vault references resolved by each app's own
-  identity, granted Key Vault Secrets User per secret outside the template;
-  Azure services are reached by managed identity with shared keys and local
-  auth off. **Why.** No secret in settings or source, and each identity reads
-  only what it uses.
+  identity, granted Key Vault Secrets User per secret outside the template.
+  The Worker's identity also holds that role on the whole vault (granted
+  10 August 2026), which is left in place. Azure services are reached by
+  managed identity with shared keys and local auth off. **Why.** No secret
+  in settings or source; the Web and the classifier read only what they use,
+  and the operator accepts the Worker's wider read.
 - **Decision.** Telemetry is the classic Application Insights SDK (no
   OpenTelemetry) in Web and Worker with adaptive sampling and the daily cap;
   the Web sends no App Service HTTP logs, and a credential in a path
@@ -448,9 +450,9 @@ Where a change belongs:
   on secure cookies under a deny-by-default policy with named rights per
   role; each request re-checks the security stamp, lifetime and enabled
   state from a cached read that account writers evict. Sign-in is rate
-  limited per client and globally, with no lockout. **Why.** The business
-  needs its own accounts, a changed account loses access at once, and no
-  attacker can lock staff out.
+  limited per client address, with no limit shared across clients and no
+  lockout. **Why.** The business needs its own accounts, a changed account
+  loses access at once, and no attacker can lock staff out.
 - **Decision.** The Automation MCP is one server at `/mcp` (the MCP C# SDK)
   with an OpenIddict server and nine scopes; `tools/list` shows only what
   the token allows, every call re-checks its scope, and any enabled member of

@@ -333,6 +333,27 @@ public sealed class ShellAndStatusPageWebTests
     }
 
     /// <summary>
+    /// A crawler asks for robots.txt before anything else. Signed out, it is
+    /// given the file, not the sign-in page, and the file asks every crawler
+    /// to stay out.
+    /// </summary>
+    [Fact]
+    public async Task RobotsFileAnswersASignedOutCrawlerAndKeepsEveryCrawlerOut()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/robots.txt");
+        request.Headers.Add("X-Test-Anonymous", "1");
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("/robots.txt", response.RequestMessage?.RequestUri?.AbsolutePath);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("User-agent: *", body, StringComparison.Ordinal);
+        Assert.Contains("Disallow: /", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The bell (Work Centre D10): the person's own notifications and nothing
     /// else, newest first, each row a form that opens the notification.
     /// </summary>

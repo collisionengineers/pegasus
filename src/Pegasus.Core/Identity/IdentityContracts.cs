@@ -167,7 +167,8 @@ public enum SecurityEventOutcome
 /// on. Both are absent together when the request carried no attributable
 /// principal at all (an anonymous rate-limited call, a failed sign-in that never
 /// identified anyone); readers label such a row by what it is instead of
-/// inventing an actor.
+/// inventing an actor. <see cref="ClientAddress"/> is the network address a
+/// sign-in came from, as the host saw it; other events leave it absent.
 /// </summary>
 public sealed record SecurityEvent(
     Guid Id,
@@ -178,7 +179,8 @@ public sealed record SecurityEvent(
     string CorrelationId,
     string? ReasonCode = null,
     ActorKind? ActorKind = null,
-    string? ActorSubjectId = null)
+    string? ActorSubjectId = null,
+    string? ClientAddress = null)
 {
     /// <summary>
     /// The same event attributed to the principal that caused it, taken from the
