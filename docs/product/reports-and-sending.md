@@ -268,10 +268,12 @@ the Repair Spec or images alone. A companion that fails shows beside the
 report's success; the Automation call fails.
 
 - **Report filing fails, companion filed.** The report reads Storing or
-  Storage failed with the usual sentences and cannot be sent: a generation is
-  confirmed only once its report is stored. A companion filed beside it stays
-  filed. The next Generate report replays the report's key and makes nothing
-  twice.
+  Storage failed with the usual sentences. A generation is confirmed once its
+  report is stored and can be sent once its report is recorded: a report
+  reading Storing is sent from the copy Pegasus keeps for filing it, and one
+  reading Storage failed, Not confirmed or Not generated cannot be sent. A
+  companion filed beside it stays filed. The next Generate report replays the
+  report's key and makes nothing twice.
 - **Companions.** The Repair Spec (figure breakdown) is drawn from the
   estimate the generation pinned and fails closed if that has moved on. The
   images document is the report's images alone, in its rows and page style.
@@ -309,7 +311,8 @@ report's success; the Automation call fails.
   opening a stored file records `case_report_artifact_downloaded` once per
   file, staff member and London day.
 - **Approval** is a separate act of the Automation Actor's report tool, not a
-  send; state changes are in [cases](cases.md). An issued file keeps its
+  send, on a generated document stored or storing; state changes are in
+  [cases](cases.md). An issued file keeps its
   identity and hash; a correction is a new generation.
 
 **Print Repair Spec** prints any saved estimate version as an unretained
@@ -508,7 +511,10 @@ attachment.
 ## Sending a report
 
 **Send report** opens only in the viewer's edit session with the report
-stored, and stays offered after a send. A Case with active alerts shows them
+stored or storing, and stays offered after a send. A report or companion
+still storing is attached from the copy Pegasus keeps for filing it, checked
+against the version's hash and length, so the e-mail carries the bytes Box
+is given. A Case with active alerts shows them
 before Generate report and before this dialogue opens
 ([Case alerts](case-workspace.md#case-alerts)). The dialogue holds From, To, Cc,
 Subject, the covering message, Files and the Delete case correspondence tick.
@@ -521,8 +527,8 @@ Subject, the covering message, Files and the Delete case correspondence tick.
   companions are ticked and fixed; the send is refused while one is not
   generated.
 - **Choice.** No choice (Automation only) sends every document of the
-  generation, and the whole send is refused while any of them is not
-  confirmed; any choice, an empty one included, sends the report plus exactly
+  generation, and the whole send is refused while any of them is neither
+  stored nor storing; any choice, an empty one included, sends the report plus exactly
   the chosen documents and the required companions.
 - **Renames** hold for that send only. Generated documents keep `.pdf`, Case
   files their own extension; Reset restores the name. Unfileable characters
@@ -536,7 +542,8 @@ Subject, the covering message, Files and the Delete case correspondence tick.
 - **Message** starts as the Case report delivery template
   ([administration](administration.md)); not blank, at most 5,000 characters.
 - **Recheck.** Just before sending, readiness, the generation, every
-  attachment (byte for byte), the sender and the mailbox are rechecked. A
+  attachment (byte for byte, whether its document is stored or still
+  storing), the sender and the mailbox are rechecked. A
   file no longer offered refuses with "One or more selected attachments
   changed or are no longer available. Review the attachments and try
   again." A report stale at this check is recorded Failed (not sent).

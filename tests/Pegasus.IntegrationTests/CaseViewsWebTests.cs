@@ -1440,17 +1440,18 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
-    /// Before the first report is stored, a PCH total-loss standalone Audit
+    /// Before the first report is generated, a PCH total-loss standalone Audit
     /// never draws Create audit in Next action — whether a blocker stands, no
-    /// generation exists, the generation is stale or the PDF is still being
-    /// stored (operator, 7 December 2026).
+    /// generation exists or the generation is stale (operator, 7 December
+    /// 2026). A report recorded on its way to Box is sendable, so Create audit
+    /// is drawn with Send report beside it as for a stored one.
     /// </summary>
     [Theory]
     [InlineData("blocker")]
     [InlineData("no-report")]
     [InlineData("stale")]
     [InlineData("being-stored")]
-    public async Task PchTotalLossStandaloneAuditDoesNotShowCreateAuditBeforeItsFirstReportIsStored(string stage)
+    public async Task PchTotalLossStandaloneAuditShowsCreateAuditOnlyOnceItsFirstReportIsRecorded(string stage)
     {
         var store = new RecordingCaseDetailsStore
         {
@@ -1494,24 +1495,25 @@ public sealed class CaseViewsWebTests
         using var host = new ReadingHost(store, services =>
         {
             Substitute<ICaseReportGenerationStore>(services, reports);
+            Substitute<ICaseReportSendHistoryQueries>(services, new SendsPerWork());
             Substitute<ICaseReportSnapshotSource>(services, source);
         });
 
         var next = NextAction(await host.ReadAsync($"/Cases/{store.CaseId:D}"));
 
+        if (stage == "being-stored")
+        {
+            Assert.Contains("data-next-audit-or-send", next, StringComparison.Ordinal);
+            Assert.Equal(1, Regex.Count(next, "data-next-create-audit"));
+            Assert.Contains("data-next-send-report", next, StringComparison.Ordinal);
+            return;
+        }
         Assert.DoesNotContain("data-next-create-audit", next, StringComparison.Ordinal);
         Assert.DoesNotContain("data-next-audit-or-send", next, StringComparison.Ordinal);
         if (stage == "blocker")
         {
             Assert.Contains("data-report-blocker", next, StringComparison.Ordinal);
             Assert.Contains("<strong data-next-label>Damage markers</strong>", next, StringComparison.Ordinal);
-        }
-        else if (stage == "being-stored")
-        {
-            Assert.Contains(
-                $"<strong data-next-label>{CaseWorkspaceLabels.ReportDelivery.WaitingForStorage}</strong>",
-                next,
-                StringComparison.Ordinal);
         }
         else
         {

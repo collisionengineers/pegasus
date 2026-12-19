@@ -936,7 +936,7 @@ public sealed partial class DetailsModel(
                 ConfirmedArtifacts =
                 [
                     .. CurrentReportGeneration?.Artifacts
-                        .Where(artifact => artifact.Status == CaseReportArtifactStatus.Confirmed)
+                        .Where(CaseReportDeliveryPolicy.IsDeliverable)
                         .Select(artifact => artifact.Kind) ?? []
                 ],
                 InitialReport = CurrentReportGeneration?.IsInitial == true

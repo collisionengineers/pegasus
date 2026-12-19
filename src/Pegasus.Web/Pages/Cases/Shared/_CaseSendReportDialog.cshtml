@@ -50,7 +50,7 @@
         CaseReportArtifactKind.ImagePack => ReportLabels.AttachImages,
         _ => ReportLabels.AttachReport,
     };
-    static IEnumerable<CaseReportArtifactRecord> Confirmed(CaseReportGenerationRecord record) =>
+    static IEnumerable<CaseReportArtifactRecord> Deliverable(CaseReportGenerationRecord record) =>
         new[]
         {
             CaseReportArtifactKind.AssessmentReport,
@@ -60,7 +60,7 @@
             CaseReportArtifactKind.ImagePack,
         }
         .Select(kind => record.Artifacts.FirstOrDefault(artifact =>
-            artifact.Kind == kind && artifact.Status == CaseReportArtifactStatus.Confirmed))
+            artifact.Kind == kind && CaseReportDeliveryPolicy.IsDeliverable(artifact)))
         .OfType<CaseReportArtifactRecord>();
     string ArtifactHref(CaseReportGenerationRecord record, CaseReportArtifactRecord artifact) => Url.Page(
         "/Cases/Details",
@@ -190,7 +190,7 @@
        and Reset the policy name; a Case file's Rename keeps its own extension
        and Reset its filed name. *@
     Func<object?, object> fileRows = @<text>
-    @foreach (var artifact in Confirmed(generation))
+    @foreach (var artifact in Deliverable(generation))
     {
         var kind = artifact.Kind;
         var attachId = "report-attach-" + kind.ToString().ToLowerInvariant();
@@ -256,7 +256,7 @@
     @if (otherReport is not null)
     {
         <input type="hidden" name="secondExpectedGenerationVersion" value="@otherReport.Version" />
-        @foreach (var artifact in Confirmed(otherReport))
+        @foreach (var artifact in Deliverable(otherReport))
         {
             var kind = artifact.Kind;
             var isReport = kind == CaseReportArtifactKind.AssessmentReport;

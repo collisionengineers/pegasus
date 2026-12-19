@@ -82,7 +82,11 @@ public sealed record ReportDispatchFacts(
     /// </summary>
     public bool InitialReport { get; init; }
 
-    /// <summary>The kinds the viewed generation has Confirmed.</summary>
+    /// <summary>
+    /// The kinds of the viewed generation's documents a send may attach: in
+    /// Box or recorded on the way there
+    /// (<see cref="CaseReportDeliveryPolicy.IsDeliverable(CaseReportArtifactRecord)"/>).
+    /// </summary>
     public IReadOnlyList<CaseReportArtifactKind> ConfirmedArtifacts { get; init; } = [];
 
     public CaseReportSendHistory History { get; init; } = CaseReportSendHistory.None;
