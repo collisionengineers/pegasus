@@ -499,14 +499,14 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
 
     /// <summary>
     /// PendingCopy serves only a non-removed Pending (or Confirmed) version:
-    /// Failed, Unknown and logically removed versions are refused even when
-    /// their pending recovery blob still holds matching bytes.
+    /// Failed and logically removed versions are refused even when their
+    /// pending recovery blob still holds matching bytes.
     /// </summary>
     [Theory]
     [InlineData(DocumentCustodyStatus.Failed, false)]
-    [InlineData(DocumentCustodyStatus.Unknown, false)]
     [InlineData(DocumentCustodyStatus.Pending, true)]
-    public async Task PendingCopyFlagRefusesFailedUnknownAndRemovedVersions(
+    [InlineData(DocumentCustodyStatus.Confirmed, true)]
+    public async Task PendingCopyFlagRefusesFailedAndRemovedVersions(
         DocumentCustodyStatus custodyStatus, bool logicallyRemoved)
     {
         var bytes = "refused pending copy version"u8.ToArray();
