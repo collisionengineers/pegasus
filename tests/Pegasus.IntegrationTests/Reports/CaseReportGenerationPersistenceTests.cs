@@ -2970,12 +2970,133 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.Equal(renderer.Pdf, buffer.ToArray());
         Assert.Equal(renderer.Sha256, content.Sha256);
         Assert.Equal(artifact.VersionId, content.VersionId);
+        Assert.False(Assert.Single(harness.DocumentReadRequests).PendingCopy);
 
         // A generation the operator never generated has nothing to reopen.
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => harness.Store.OpenAsync(
                 harness.StaffActor, harness.CaseId, generated.Generation.Id, Guid.NewGuid(),
                 CancellationToken.None));
+    }
+
+    /// <summary>
+    /// A pending generated artifact that carries a recorded recovery copy opens
+    /// through the logical reader with PendingCopy set, exposes its version's
+    /// SHA-256 and records the download event once per staff day.
+    /// </summary>
+    [Fact]
+    public async Task ReopeningAPendingGeneratedArtifactWithAPendingCopyReadsFromItAndRecordsDownloadOnce()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var renderer = new RecordingRenderer(harness);
+        var pending = await harness.Generate(
+                new RecordingCustody(harness) { Disposition = CaseArtifactCustodyDisposition.Pending },
+                renderer)
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        Assert.Equal(CaseReportGenerationOutcome.Pending, pending.Outcome);
+        var artifact = Assert.Single(pending.Generation!.Artifacts);
+        Assert.Equal(CaseReportArtifactStatus.Pending, artifact.Status);
+        Assert.False(string.IsNullOrWhiteSpace(artifact.PendingContentStorageKey));
+        Assert.Equal(renderer.Sha256, artifact.Sha256);
+
+        var sameDayStore = harness.StoreAt(Harness.StartUtc.AddHours(1));
+        await using (var content = await sameDayStore.OpenAsync(
+            harness.StaffActor, harness.CaseId, pending.Generation.Id, artifact.Id,
+            CancellationToken.None))
+        {
+            using var buffer = new MemoryStream();
+            await content.Content.CopyToAsync(buffer);
+            Assert.Equal(renderer.Pdf, buffer.ToArray());
+            Assert.Equal(renderer.Sha256, content.Sha256);
+            Assert.Equal(artifact.VersionId, content.VersionId);
+        }
+
+        Assert.True(Assert.Single(harness.DocumentReadRequests).PendingCopy);
+
+        // A second open the same London day dedupes the download event.
+        await using (await sameDayStore.OpenAsync(
+            harness.StaffActor, harness.CaseId, pending.Generation.Id, artifact.Id,
+            CancellationToken.None))
+        {
+        }
+
+        Assert.Single(await harness.CaseHistoryEventsAsync("case_report_artifact_downloaded"));
+    }
+
+    /// <summary>
+    /// Between the Worker confirming a version in Box (which clears its pending
+    /// key) and the settle pass confirming the generated artifact row, the
+    /// artifact still opens from its confirmed version.
+    /// </summary>
+    [Fact]
+    public async Task ReopeningAPendingGeneratedArtifactWhoseVersionIsAlreadyInBoxSucceedsBeforeSettlement()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var renderer = new RecordingRenderer(harness);
+        var pending = await harness.Generate(
+                new RecordingCustody(harness) { Disposition = CaseArtifactCustodyDisposition.Pending },
+                renderer)
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        var artifact = Assert.Single(pending.Generation!.Artifacts);
+
+        await harness.ConfirmCustodyObjectAsync(artifact.VersionId!.Value);
+
+        await using var content = await harness.Store.OpenAsync(
+            harness.StaffActor, harness.CaseId, pending.Generation.Id, artifact.Id,
+            CancellationToken.None);
+        using var buffer = new MemoryStream();
+        await content.Content.CopyToAsync(buffer);
+
+        Assert.Equal(renderer.Pdf, buffer.ToArray());
+        Assert.Equal(renderer.Sha256, content.Sha256);
+    }
+
+    /// <summary>
+    /// A pending artifact with no pending copy (and no Box confirmation), or a
+    /// failed artifact, is still refused on open and records no download event.
+    /// </summary>
+    [Fact]
+    public async Task ReopeningAPendingArtifactWithoutCopyOrAFailedArtifactIsRefused()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var renderer = new RecordingRenderer(harness);
+        var pending = await harness.Generate(
+                new RecordingCustody(harness) { Disposition = CaseArtifactCustodyDisposition.Pending },
+                renderer)
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        var artifact = Assert.Single(pending.Generation!.Artifacts);
+
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var version = await context.Set<DocumentVersionEntity>()
+                .SingleAsync(item => item.Id == artifact.VersionId!.Value);
+            version.PendingContentStorageKey = null;
+            await context.SaveChangesAsync();
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => harness.Store.OpenAsync(
+                harness.StaffActor, harness.CaseId, pending.Generation.Id, artifact.Id,
+                CancellationToken.None));
+
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var row = await context.Set<GeneratedCaseArtifactEntity>()
+                .SingleAsync(item => item.Id == artifact.Id);
+            row.State = nameof(CaseReportArtifactStatus.Failed);
+            var version = await context.Set<DocumentVersionEntity>()
+                .SingleAsync(item => item.Id == artifact.VersionId!.Value);
+            version.PendingContentStorageKey = $"pending/{version.Id:N}";
+            await context.SaveChangesAsync();
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => harness.Store.OpenAsync(
+                harness.StaffActor, harness.CaseId, pending.Generation.Id, artifact.Id,
+                CancellationToken.None));
+
+        Assert.Empty(harness.DocumentReadRequests);
+        Assert.Empty(await harness.CaseHistoryEventsAsync("case_report_artifact_downloaded"));
     }
 
     /// <summary>The report is filed and sent under one standard name.</summary>
@@ -3230,6 +3351,9 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         /// <summary>The bytes each fake custody object retained, by version.</summary>
         public Dictionary<Guid, byte[]> RetainedContent { get; } = [];
+
+        /// <summary>Every logical document read made through the harness's fake reader.</summary>
+        public List<ReadLogicalDocumentVersionRequest> DocumentReadRequests { get; } = [];
 
         /// <summary>The seeded evidence bytes a frozen image hash pins.</summary>
         public Dictionary<string, byte[]> EvidenceContent { get; } =
@@ -4867,6 +4991,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             ReadLogicalDocumentVersionRequest request, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(request);
+            harness.DocumentReadRequests.Add(request);
             var versionId = request.VersionId
                 ?? throw new InvalidOperationException("A logical version identity is required.");
             if (!harness.RetainedContent.TryGetValue(versionId, out var content))

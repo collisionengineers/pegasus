@@ -485,9 +485,9 @@ public sealed partial class DetailsModel
     private const string OpenReportKey = "CaseOpenReport";
 
     /// <summary>
-    /// The report Generate report has just stored, carried to the one page
-    /// that follows so that page opens it in the viewer. Null on every later
-    /// read of the Case.
+    /// The report Generate report has just recorded or stored, carried to the
+    /// one page that follows so that page opens it in the viewer. Null on every
+    /// later read of the Case.
     /// </summary>
     public Guid? OpenReportArtifactId => TempData[OpenReportKey] switch
     {
@@ -880,7 +880,9 @@ public sealed partial class DetailsModel
                         $"{reason.Requirement}: {reason.WhyOutstanding}")));
                 return RedirectToReport(id);
             case CaseReportGenerationOutcome.Pending:
-                // Not yet stored is not success: the page says so in amber.
+                // Not yet stored is not success: the page says so in amber,
+                // and still opens a report whose recorded copy is held.
+                MarkReportToOpen(kind, result.Generation);
                 TempData["CaseWarning"] = Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerationPending;
                 return RedirectToReport(id);
             case CaseReportGenerationOutcome.Failed:
@@ -888,15 +890,7 @@ public sealed partial class DetailsModel
                 return RedirectToReport(id);
             default:
                 ClearLeaseState();
-                if (kind == CaseReportArtifactKind.AssessmentReport
-                    && result.Generation?.Artifacts.FirstOrDefault(artifact => artifact is
-                    {
-                        Kind: CaseReportArtifactKind.AssessmentReport,
-                        Filing: CaseReportArtifactFiling.Stored,
-                    }) is { } stored)
-                {
-                    TempData[OpenReportKey] = stored.Id.ToString("D");
-                }
+                MarkReportToOpen(kind, result.Generation);
                 // The fee note, the Principal's own invoice and the companions
                 // made with their report leave its confirmation standing.
                 if (!followOn && kind is not (CaseReportArtifactKind.FeeNote or CaseReportArtifactKind.PrincipalInvoice))
@@ -946,10 +940,40 @@ public sealed partial class DetailsModel
         _ => Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.ImagesNotGenerated,
     };
 
+    private void MarkReportToOpen(CaseReportArtifactKind kind, CaseReportGenerationRecord? generation)
+    {
+        if (kind == CaseReportArtifactKind.AssessmentReport
+            && generation?.Artifacts.FirstOrDefault(artifact =>
+                artifact.Kind == CaseReportArtifactKind.AssessmentReport
+                && CanOpenReportArtifact(artifact)) is { } openable)
+        {
+            TempData[OpenReportKey] = openable.Id.ToString("D");
+        }
+    }
+
     /// <summary>
-    /// Reopens a confirmed artifact's immutable bytes — never a regeneration
-    /// and never a Pending, Failed or Unknown artifact (the store refuses
-    /// those; the page does not decide).
+    /// Whether a generated artifact has immutable bytes that can be opened:
+    /// confirmed in Box, or pending Box filing with its recorded recovery copy
+    /// (or already filed in Box while awaiting settlement).
+    /// </summary>
+    public static bool CanOpenReportArtifact(CaseReportArtifactRecord? artifact) => artifact switch
+    {
+        { Status: CaseReportArtifactStatus.Confirmed } => true,
+        {
+            Status: CaseReportArtifactStatus.Pending,
+            DocumentId: not null,
+            VersionId: not null,
+        } pending when !string.IsNullOrWhiteSpace(pending.PendingContentStorageKey)
+            || (!string.IsNullOrWhiteSpace(pending.BoxFileId)
+                && !string.IsNullOrWhiteSpace(pending.BoxVersionId)) => true,
+        _ => false,
+    };
+
+    /// <summary>
+    /// Reopens a generated artifact's immutable bytes — confirmed in Box or
+    /// pending Box filing from its verified recovery copy — never a
+    /// regeneration and never an unrecorded, Failed or Unknown artifact (the
+    /// store refuses those; the page does not decide).
     /// </summary>
     public async Task<IActionResult> OnGetGeneratedArtifactAsync(
         Guid id,

@@ -109,10 +109,11 @@
         ?? Model.GenerateImagePackOperationKey;
     var reportRepairSpecOperationKey = (companionOutstanding ? repairSpecArtifact : null)?.OperationKey
         ?? Model.GenerateRepairSpecOperationKey;
-    // What the preview card opens: the stored report, and a separate fee
-    // note once it is confirmed (the Fee tab's own rule).
-    var cardReport = reportArtifact is { Filing: CaseReportArtifactFiling.Stored } ? reportArtifact : null;
-    var cardFeeNote = feeNoteArtifact is { Status: CaseReportArtifactStatus.Confirmed } ? feeNoteArtifact : null;
+    // What the preview card opens: a report or separate fee note with immutable
+    // bytes to read — stored in Box, or pending filing with its recorded copy
+    // (the Fee tab follows the same rule).
+    var cardReport = DetailsModel.CanOpenReportArtifact(reportArtifact) ? reportArtifact : null;
+    var cardFeeNote = DetailsModel.CanOpenReportArtifact(feeNoteArtifact) ? feeNoteArtifact : null;
     // The working draft is the current work's projection; the Inspection view
     // has its generated file to open instead.
     var canPreview = offersHead && !Model.IsPrimaryView && draftCondition is null;
@@ -314,8 +315,8 @@
                 <div class="cluster">
                     @if (cardReport is { } storedReport)
                     {
-                        @* The stored report in the page's document viewer, as
-                           Preview opens the draft; without script the link
+                        @* The generated report in the page's document viewer,
+                           as Preview opens the draft; without script the link
                            itself gives the file. The report Generate has just
                            made is opened once, by the script, on the page that
                            follows. The mark is always written, true or false:
@@ -508,12 +509,12 @@
             <div class="fg">
                 @{ await Field(AssessmentVocabulary.FeeDescriptionLines, labels[AssessmentVocabulary.FeeDescriptionLines], multi: true); }
             </div>
-            @if (feeNoteArtifact is { Status: CaseReportArtifactStatus.Confirmed } confirmedFeeNote && generation is not null)
+            @if (cardFeeNote is { } downloadableFeeNote && generation is not null)
             {
                 <div class="cluster">
                     <a class="btn btn--small" asp-page="/Cases/Details" asp-page-handler="GeneratedArtifact"
                        asp-route-id="@caseId" asp-route-generationId="@generation.Id"
-                       asp-route-artifactId="@confirmedFeeNote.Id" asp-route-view="@Model.ViewRoute"
+                       asp-route-artifactId="@downloadableFeeNote.Id" asp-route-view="@Model.ViewRoute"
                        target="_blank" rel="noopener" data-report-fee-artifact>
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-download")" /></svg>
                         <span>@ReportLabels.DownloadFeeNote</span>
