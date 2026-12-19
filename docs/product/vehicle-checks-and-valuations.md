@@ -732,11 +732,10 @@ valuing takes that sentence's place.
   nothing.
 - When the Case holds an accepted incident date whose month differs from the
   CAP card's effective month (its recorded guide month when present, otherwise
-  the current London month), an amber warning marker stands next to the CAP
-  card's heading in both read and edit modes with the tooltip and accessible
-  label "CAP values as of today, not the incident month." With no accepted
-  incident date, or when the effective CAP month matches the incident month, no
-  marker is shown.
+  the current London month), the CAP card carries an amber warning note in
+  both read and edit modes, reading "CAP values as of today, not the incident
+  month." With no accepted incident date, or when the effective CAP month
+  matches the incident month, no note is shown.
 - CAP records figures only: no document is filed and the VIN is not touched.
 - A permission refusal (message 100 without 107), an answer naming no
   vehicle, and every other failure are the unavailable notice, logged with
