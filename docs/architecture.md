@@ -448,9 +448,9 @@ Where a change belongs:
   on secure cookies under a deny-by-default policy with named rights per
   role; each request re-checks the security stamp, lifetime and enabled
   state from a cached read that account writers evict. Sign-in is rate
-  limited per client and globally, with no lockout. **Why.** The business
-  needs its own accounts, a changed account loses access at once, and no
-  attacker can lock staff out.
+  limited per client address, with no limit shared across clients and no
+  lockout. **Why.** The business needs its own accounts, a changed account
+  loses access at once, and no attacker can lock staff out.
 - **Decision.** The Automation MCP is one server at `/mcp` (the MCP C# SDK)
   with an OpenIddict server and nine scopes; `tools/list` shows only what
   the token allows, every call re-checks its scope, and any enabled member of
