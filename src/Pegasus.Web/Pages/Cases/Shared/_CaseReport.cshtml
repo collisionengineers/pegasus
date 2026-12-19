@@ -109,9 +109,9 @@
         ?? Model.GenerateImagePackOperationKey;
     var reportRepairSpecOperationKey = (companionOutstanding ? repairSpecArtifact : null)?.OperationKey
         ?? Model.GenerateRepairSpecOperationKey;
-    // What the preview card opens: a report or separate fee note with immutable
-    // bytes to read — stored in Box, or pending filing with its recorded copy
-    // (the Fee tab follows the same rule).
+    // What the preview card opens: a report or separate fee note with a
+    // recorded version — stored in Box, or pending settlement (the Fee tab
+    // follows the same rule).
     var cardReport = DetailsModel.CanOpenReportArtifact(reportArtifact) ? reportArtifact : null;
     var cardFeeNote = DetailsModel.CanOpenReportArtifact(feeNoteArtifact) ? feeNoteArtifact : null;
     // The working draft is the current work's projection; the Inspection view
