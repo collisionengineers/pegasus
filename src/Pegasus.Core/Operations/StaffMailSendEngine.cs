@@ -628,6 +628,12 @@ public sealed class StaffMailSend(
             CancellationToken cancellationToken)
     {
         var result = new List<(StaffMailAttachment, LogicalDocumentContent)>();
+        // A report send may carry a generated document recorded on its way to
+        // Box: its version is read from Pegasus's own copy, checked against
+        // its hash and length (CaseReportDeliveryPolicy.IsDeliverable). Every
+        // other file a report send carries is filed, and the flag changes
+        // nothing for a filed version; any other send reads filed files only.
+        var pendingCopy = command.Purpose == StaffMailPurpose.CaseReport;
         try
         {
             foreach (var attachment in command.Attachments)
@@ -637,7 +643,8 @@ public sealed class StaffMailSend(
                         attachment.IntakeAssetId,
                         attachment.IntakeAssetId is null ? caseId : null,
                         attachment.IntakeReceiptId,
-                        attachment.Sha256, attachment.ContentLength),
+                        attachment.Sha256, attachment.ContentLength,
+                        PendingCopy: pendingCopy && attachment.DocumentId is not null),
                     cancellationToken)));
             }
             return result;

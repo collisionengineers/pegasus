@@ -820,17 +820,17 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
-    /// Delivery is the next action only once the report is stored. While its
-    /// file is on its way to Box the aside says it is waited for; a report
-    /// never drawn, failed or not confirmed is generated again.
+    /// Delivery is the next action once the report is stored or recorded on
+    /// its way to Box; a report never drawn, failed or not confirmed is
+    /// generated again.
     /// </summary>
     [Theory]
     [InlineData(CaseReportArtifactStatus.Confirmed, true, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendReport)]
-    [InlineData(CaseReportArtifactStatus.Pending, true, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.WaitingForStorage)]
+    [InlineData(CaseReportArtifactStatus.Pending, true, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendReport)]
     [InlineData(CaseReportArtifactStatus.Pending, false, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerateReport)]
     [InlineData(CaseReportArtifactStatus.Failed, true, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerateReport)]
     [InlineData(CaseReportArtifactStatus.Unknown, true, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerateReport)]
-    public async Task TheNextActionIsDeliveryOnlyOnceTheReportIsStored(
+    public async Task TheNextActionIsDeliveryOnceTheReportIsRecorded(
         CaseReportArtifactStatus status, bool filed, string expected)
     {
         using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);

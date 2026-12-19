@@ -338,9 +338,14 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 if (!(reasons.Contains(ScheduledMailReasons.Original) && item.Mail.Purpose != StaffMailPurpose.CaseReport)
                     && booked.Recipients.Any(recipient => !current.Recipients.Contains(recipient)))
                     reasons.Add(ScheduledMailReasons.Recipients);
+                // Deliverable as CaseReportDeliveryPolicy.IsDeliverable reads
+                // it: a version recorded for the artifact counts whether Box
+                // has confirmed it yet or not.
                 foreach (var artifact in booked.GeneratedArtifacts)
                     if (!await db.Set<GeneratedCaseArtifactEntity>().AnyAsync(value => value.GenerationId == artifact.GenerationId
-                        && value.VersionId == artifact.VersionId && value.State == nameof(CaseReportArtifactStatus.Confirmed), cancellationToken))
+                        && value.VersionId == artifact.VersionId
+                        && (value.State == nameof(CaseReportArtifactStatus.Confirmed)
+                            || value.State == nameof(CaseReportArtifactStatus.Pending)), cancellationToken))
                     {
                         if (!reasons.Contains(ScheduledMailReasons.Report)) reasons.Add(ScheduledMailReasons.Report);
                         break;
@@ -417,6 +422,12 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         return row is null ? [ScheduledMailReasons.Changed] : await EvaluateHoldsAsync(db, row, item, cancellationToken);
     }
 
+    /// <summary>
+    /// The booked report is still deliverable as
+    /// <see cref="CaseReportDeliveryPolicy.IsDeliverable(CaseReportGenerationRecord)"/>
+    /// reads it: the work's current generation, not stale, at the booked
+    /// version, whose report is in Box or recorded on its way there.
+    /// </summary>
     private static Task<bool> ReportCurrentAsync(PegasusDbContext db, Guid caseId,
         ReportSendReadinessRequest report, CancellationToken cancellationToken)
     {
@@ -424,10 +435,12 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             .Select(artifact => artifact.VersionId!.Value).ToArray();
         return db.Set<CaseReportGenerationEntity>().AnyAsync(generation => generation.Id == report.GenerationId
             && generation.CaseId == caseId && generation.Version == report.ExpectedGenerationVersion
-            && generation.State == nameof(CaseReportGenerationState.Confirmed) && generation.SupersededById == null
+            && generation.State != nameof(CaseReportGenerationState.Stale) && generation.SupersededById == null
             && db.Set<GeneratedCaseArtifactEntity>().Any(artifact => artifact.GenerationId == generation.Id
                 && artifact.Kind == nameof(CaseReportArtifactKind.AssessmentReport)
-                && artifact.State == nameof(CaseReportArtifactStatus.Confirmed) && artifact.VersionId != null
+                && (artifact.State == nameof(CaseReportArtifactStatus.Confirmed)
+                    || artifact.State == nameof(CaseReportArtifactStatus.Pending))
+                && artifact.VersionId != null
                 && versions.Contains(artifact.VersionId.Value)), cancellationToken);
     }
 

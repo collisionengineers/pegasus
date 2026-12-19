@@ -824,12 +824,7 @@ public sealed class EfCaseReportGenerationStore(
         {
             throw new InvalidOperationException("The case report generation is unavailable.");
         }
-        CaseReportDeliveryPolicy.RequireDeliverable(
-            generation.Id,
-            generation.State,
-            generation.SupersededById is null,
-            generation.Version,
-            request.ExpectedGenerationVersion);
+        CaseReportDeliveryPolicy.RequireDeliverable(generation, request.ExpectedGenerationVersion);
         CaseMutationGuard.Require(
             workflow, request.Actor, request.ExpectedCaseVersion, request.LeaseToken, timeProvider.GetUtcNow());
         return generation;
@@ -1536,7 +1531,9 @@ public sealed class EfCaseReportGenerationStore(
                     artifact.State,
                     artifact.OperationKey,
                     artifact.VersionId,
-                    ArtifactSha256 = artifact.Sha256,
+                    // A document recorded on its way to Box carries its hash on
+                    // its version until the confirmation writes it here.
+                    ArtifactSha256 = artifact.Sha256 ?? (string?)version.Sha256,
                     artifact.FailureCode,
                     DocumentId = (Guid?)version.DocumentId,
                     ContentLength = (long?)version.ContentLength,

@@ -985,8 +985,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             CaseReportArtifactStatus.Confirmed,
             Assert.Single(generation.Artifacts, artifact => artifact.Kind == CaseReportArtifactKind.FeeNote).Status);
         Assert.Empty(await harness.ReadyEventsAsync());
-        Assert.Throws<InvalidOperationException>(() => CaseReportDeliveryPolicy.RequireDeliverable(
-            generation.Id, generation.State, generation.SupersededById is null, generation.Version, generation.Version));
+        Assert.Throws<InvalidOperationException>(
+            () => CaseReportDeliveryPolicy.RequireDeliverable(generation, generation.Version));
 
         var custody = new RecordingCustody(harness);
         var second = await ActsFor(harness.Generate(custody, new RecordingRenderer(harness)))
@@ -1007,10 +1007,10 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
     /// <summary>
     /// A generation is Confirmed when its report is. A fee note confirmed while
-    /// its report is still being filed leaves the generation Pending, writes no
-    /// ready event and makes nothing deliverable; the report's own
-    /// confirmation then confirms the generation and writes the ready event
-    /// once.
+    /// its report is still being filed leaves the generation Pending and writes
+    /// no ready event; the report, recorded on its way to Box, is already
+    /// deliverable. The report's own confirmation then confirms the generation
+    /// and writes the ready event once.
     /// </summary>
     [Fact]
     public async Task AFeeNoteConfirmedBeforeItsReportLeavesTheReadyEventToTheReport()
@@ -1041,12 +1041,9 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             CaseReportArtifactStatus.Pending,
             Assert.Single(feeNote.Generation.Artifacts, artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport).Status);
         Assert.Empty(await harness.ReadyEventsAsync());
-        Assert.Throws<InvalidOperationException>(() => CaseReportDeliveryPolicy.RequireDeliverable(
-            feeNote.Generation.Id,
-            feeNote.Generation.State,
-            feeNote.Generation.SupersededById is null,
-            feeNote.Generation.Version,
-            feeNote.Generation.Version));
+        // The report is recorded on its way to Box, so the generation may be
+        // sent from Pegasus's own copy while it stays Pending.
+        CaseReportDeliveryPolicy.RequireDeliverable(feeNote.Generation, feeNote.Generation.Version);
 
         await harness.ConfirmCustodyObjectAsync(custody.VersionId!.Value);
         var status = new RecordingCustodyStatus

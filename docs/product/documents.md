@@ -10,7 +10,9 @@ the Automation Actor all file and read documents through the same rules.
 ## In short
 
 - Box holds every Case file for good. Staging areas and caches are
-  temporary, rebuildable and never prove custody.
+  temporary, rebuildable and never prove custody. A generated report
+  recorded on its way to Box is opened and sent from the copy Pegasus keeps
+  for filing it, checked against its hash, which is the file Box is given.
 - Original bytes are kept before anything is read from them, and active
   content is never run.
 - Scanned document pages go to OCR. Photographs, readable pages and
@@ -398,7 +400,11 @@ Box is the custody system for every accepted Case file. SQL keeps each
 document's identity, versions, provenance and the Box folder that holds it.
 Intake staging keeps the original bytes until the handover to Box is
 verified. Derived images and cache copies serve processing and display, are
-rebuilt from the kept source, and are never a second custody owner.
+rebuilt from the kept source, and are never a second custody owner. A
+generated document keeps the copy it is filed from, under its own hash; the
+report and its companions are opened and sent from that copy, verified
+against the version's hash and length, while their filing is pending
+([reports-and-sending](reports-and-sending.md#sending-a-report)).
 
 ### Folders
 
