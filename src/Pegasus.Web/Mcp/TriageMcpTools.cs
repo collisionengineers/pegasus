@@ -133,7 +133,7 @@ internal sealed class TriageMcpTools(
     }
 
     [McpServerTool(Name = "pegasus_triage_await_information", Title = "Mark Triage awaiting information", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Marks the Triage Awaiting information, as the staff action does; it writes its own history text and takes no reason.")]
+    [Description("Marks the Triage Awaiting information, which only Automation does; it writes its own history text and takes no reason.")]
     public Task<TriageDetailToolResult> AwaitInformationAsync(
         [Description(TriageIdDescription)] Guid caseId,
         [Description(VersionDescription)] long expectedVersion,
