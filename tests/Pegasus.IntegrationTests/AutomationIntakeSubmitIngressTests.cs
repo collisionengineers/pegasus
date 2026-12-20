@@ -198,6 +198,122 @@ public sealed class AutomationIntakeSubmitIngressTests
             """));
     }
 
+    /// <summary>
+    /// Link to Case on an Unidentified item is the staff act: the Automation
+    /// Actor reads the destinations the record's dialog offers and links through
+    /// the same Core command, under a lease held for that one command, which
+    /// resolves the item.
+    /// </summary>
+    [Fact]
+    public async Task TheActorLinksAnUnidentifiedItemToACaseThroughTheStaffCommand()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var (originReceiptId, _, _) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
+            factory, Pegasus.Core.Intake.Unidentified.UnidentifiedReasonCode.UnreadableOrCorruptContent);
+        var (receiptId, _, reference) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
+            factory, Pegasus.Core.Intake.Unidentified.UnidentifiedReasonCode.UnreadableOrCorruptContent);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await ImageIntakeTestData.SeedCaseAsync(
+            mcpFactory.Services,
+            originReceiptId,
+            "LINK42001",
+            nameof(Pegasus.Core.Workflow.CaseLifecycleState.Review));
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+
+        long receiptVersion;
+        long caseVersion;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_unidentified_get", new
+        {
+            reference,
+            caseQuery = "LINK42001"
+        })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.True(detail.GetProperty("canLinkCase").GetBoolean());
+            receiptVersion = detail.GetProperty("receiptVersion").GetInt64();
+            var destination = Assert.Single(detail.GetProperty("linkDestinations").EnumerateArray());
+            Assert.Equal(caseId, destination.GetProperty("caseId").GetGuid());
+            Assert.False(destination.GetProperty("isTriageCase").GetBoolean());
+            caseVersion = destination.GetProperty("version").GetInt64();
+        }
+
+        // A stale received-file version is refused with the reload guidance and nothing is linked.
+        using (var stale = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_unidentified_action", new
+        {
+            reference,
+            action = "link_case",
+            reason = "The reference names this Case.",
+            operationKey = "mcp:unidentified-link-stale",
+            caseId,
+            expectedReceiptVersion = receiptVersion + 1,
+            expectedCaseVersion = caseVersion
+        })))
+        {
+            Assert.Contains(
+                "reload it with pegasus_unidentified_get",
+                await ReadErrorTextAsync(stale),
+                StringComparison.Ordinal);
+        }
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM IntakeManualAssociations WHERE IntakeReceiptId = '{receiptId}' AND IsActive = 1"));
+
+        // A link without the Case's version is refused before anything is held.
+        using (var missing = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_unidentified_action", new
+        {
+            reference,
+            action = "link_case",
+            reason = "The reference names this Case.",
+            operationKey = "mcp:unidentified-link-missing",
+            caseId,
+            expectedReceiptVersion = receiptVersion
+        })))
+        {
+            Assert.Contains("expectedCaseVersion", await ReadErrorTextAsync(missing), StringComparison.Ordinal);
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_unidentified_action", new
+        {
+            reference,
+            action = "link_case",
+            reason = "The reference names this Case.",
+            operationKey = "mcp:unidentified-link-1",
+            caseId,
+            expectedReceiptVersion = receiptVersion,
+            expectedCaseVersion = caseVersion
+        })))
+        {
+            var linked = await ReadStructuredContentAsync(response);
+            Assert.Equal("link_case", linked.GetProperty("action").GetString());
+            Assert.Equal(caseId, linked.GetProperty("linkedCaseId").GetGuid());
+            Assert.Equal("LINK42001", linked.GetProperty("linkedCaseReference").GetString());
+            Assert.NotEqual("Open", linked.GetProperty("item").GetProperty("state").GetString());
+        }
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM IntakeManualAssociations WHERE IntakeReceiptId = '{receiptId}' AND IsActive = 1 AND CaseId = '{caseId}'"));
+
+        // The item is resolved, so the record no longer offers Link to Case and a second link is refused.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_unidentified_get", new { reference })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.False(detail.GetProperty("canLinkCase").GetBoolean());
+            Assert.Empty(detail.GetProperty("linkDestinations").EnumerateArray());
+        }
+        using (var again = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_unidentified_action", new
+        {
+            reference,
+            action = "link_case",
+            reason = "Linking again.",
+            operationKey = "mcp:unidentified-link-2",
+            caseId,
+            expectedReceiptVersion = receiptVersion + 1,
+            expectedCaseVersion = caseVersion
+        })))
+        {
+            Assert.Contains("not offered", await ReadErrorTextAsync(again), StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task IntakeWritesEnforceTheIntakeScope()
     {

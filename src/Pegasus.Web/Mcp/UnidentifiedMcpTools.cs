@@ -6,8 +6,10 @@ using Pegasus.Core;
 using Pegasus.Core.Documents;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Web.Intake;
+using Pegasus.Web.Presentation;
 
 namespace Pegasus.Web.Mcp;
 
@@ -47,7 +49,26 @@ internal sealed record UnidentifiedToolDetail(
     string? SuggestedRegistration,
     string CorrelationId,
     ImageIntakeSourceToolItem? ImageSource = null,
-    IReadOnlyList<string>? FilesAlreadyHeld = null);
+    IReadOnlyList<string>? FilesAlreadyHeld = null,
+    bool CanLinkCase = false,
+    long? ReceiptVersion = null,
+    IReadOnlyList<UnidentifiedLinkDestinationToolItem>? LinkDestinations = null);
+
+/// <summary>
+/// A Case or Triage Case the item's received file may be linked to, with the
+/// version <c>link_case</c> checks: the Case workflow version, or the Triage
+/// version for a Triage Case.
+/// </summary>
+internal sealed record UnidentifiedLinkDestinationToolItem(
+    Guid CaseId,
+    string Reference,
+    string? Registration,
+    string? Claimant,
+    string? Principal,
+    string? State,
+    string? TriageState,
+    bool IsTriageCase,
+    long Version);
 
 /// <summary>
 /// One registration reading of retained image material: what the plate
@@ -117,7 +138,9 @@ internal sealed record UnidentifiedActionToolResult(
     string? ImageIntakeReference,
     RegistrationReadingToolItem? Reading,
     bool IsReplay,
-    string OperationKey);
+    string OperationKey,
+    Guid? LinkedCaseId = null,
+    string? LinkedCaseReference = null);
 
 internal sealed record UnidentifiedSourceToolItem(
     Guid ReceiptId,
@@ -147,6 +170,9 @@ internal sealed class UnidentifiedMcpTools(
     DismissRegistrationReading dismissReading,
     StaffIntakeActions intakeActions,
     IImageIntakeStore imageIntakes,
+    IIntakeAssociationDestinationQueries destinations,
+    ILinkIntake linkIntake,
+    OneCommandEdit leases,
     TimeProvider timeProvider,
     AutomationMcpAuditor auditor,
     IImageIntakeSourceReads? sourceReads = null,
@@ -211,9 +237,10 @@ internal sealed class UnidentifiedMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Gets one Unidentified item by exact U-reference, including safe detail, immutable history, the registration readings the record shows (each with the readingId pegasus_unidentified_action dismiss_reading takes) and whether Register images is offered, with suggestedRegistration carrying the Register images prefill (the one agreeing pending plate reading, null on conflicting plate readings, or for a caller holding automation.whatsapp the chat's single registration within burst ±15 minutes when photographs offer none; never authorizes automatic registration without confirmation). For photographs that came from a WhatsApp chat, a caller holding the WhatsApp scope as well also gets imageSource: the chat, who sent, its confirmed contacts by type, the Principals they suggest, and chatRegistrations and registrationMessages naming UK registrations within burst ±15 minutes; read, never stored.")]
+    [Description("Gets one Unidentified item by exact U-reference, including safe detail, immutable history, the registration readings the record shows (each with the readingId pegasus_unidentified_action dismiss_reading takes) and whether Register images is offered and whether Link to Case is offered (canLinkCase, with the item's received file's version as receiptVersion and the linkDestinations it may go to: without caseQuery the Cases intake already matched, with caseQuery of at least two characters a search over reference, registration, claimant and claim number, each with the version link_case checks), with suggestedRegistration carrying the Register images prefill (the one agreeing pending plate reading, null on conflicting plate readings, or for a caller holding automation.whatsapp the chat's single registration within burst ±15 minutes when photographs offer none; never authorizes automatic registration without confirmation). For photographs that came from a WhatsApp chat, a caller holding the WhatsApp scope as well also gets imageSource: the chat, who sent, its confirmed contacts by type, the Principals they suggest, and chatRegistrations and registrationMessages naming UK registrations within burst ±15 minutes; read, never stored.")]
     public async Task<UnidentifiedToolDetail> GetAsync(
         [Description(ReferenceDescription)] string reference,
+        [Description("Optional search text for linkDestinations, at least two characters; omit it for the matched suggestions.")] string? caseQuery = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -239,6 +266,10 @@ internal sealed class UnidentifiedMcpTools(
                         includeRegistrationMessages: true)
                     : null;
                 var source = ImageSourceToolItem.From(rawSource, includeChatRegistrations: true);
+                var canLinkCase = OffersLinkCase(itemContext);
+                var offers = canLinkCase && itemContext.Receipt is { } offeredReceipt
+                    ? await LinkOffersAsync(offeredReceipt, context.Actor, caseQuery, cancellationToken)
+                    : [];
                 return new UnidentifiedToolDetail(
                     Map(item),
                     await GetSourcesAsync(item, context.Actor, cancellationToken),
@@ -253,9 +284,48 @@ internal sealed class UnidentifiedMcpTools(
                     await imageFilings.FilesAlreadyHeldAsync(
                         itemContext.Receipt is { } receipt ? [receipt.Id]
                             : itemContext.MemberReceipts.Select(member => member.Id).ToArray(),
-                        null, cancellationToken));
+                        null, cancellationToken),
+                    canLinkCase,
+                    itemContext.Receipt?.Version,
+                    offers);
             },
             cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the record offers Link to Case: the item is open and its own received file is one a
+    /// Case can take (<see cref="IntakeAssociationDestinationPolicy.CanOffer"/>), as the record's
+    /// <c>CanLinkCase</c> reads it.
+    /// </summary>
+    private static bool OffersLinkCase(UnidentifiedItemContext itemContext) =>
+        itemContext.Item.State == UnidentifiedState.Open
+        && itemContext.Receipt is { } receipt
+        && IntakeAssociationDestinationPolicy.CanOffer(receipt);
+
+    /// <summary>
+    /// The Link to Case dialog's list, as the record reads it: the matched Cases without a query
+    /// of two characters, else a search on the query cut at 300 characters.
+    /// </summary>
+    private async Task<IReadOnlyList<UnidentifiedLinkDestinationToolItem>> LinkOffersAsync(
+        IntakeReceipt receipt,
+        ActionActor actor,
+        string? caseQuery,
+        CancellationToken cancellationToken)
+    {
+        var query = caseQuery?.Trim();
+        var items = string.IsNullOrWhiteSpace(query) || query.Length < 2
+            ? await destinations.GetSuggestedAsync(receipt, actor, cancellationToken)
+            : await destinations.SearchAsync(receipt, query.Length > 300 ? query[..300] : query, actor, cancellationToken);
+        return items.Select(item => new UnidentifiedLinkDestinationToolItem(
+            item.CaseId,
+            item.Reference,
+            item.Registration,
+            item.Claimant,
+            item.Principal,
+            item.State?.ToString(),
+            item.TriageState?.ToString(),
+            item.IsTriageCase,
+            item.Version)).ToArray();
     }
 
     [McpServerTool(
@@ -375,12 +445,12 @@ internal sealed class UnidentifiedMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Resolves one open Unidentified item: a destination (InstructionCase, ImageIntake, Triage or ExternalReference) or Close with reason, the item's one refusal, which names no destination and keeps the U-reference reachable under Closed. Requires a mcp:-prefixed operation key, reason and expected version. pegasus_unidentified_reopen withdraws either.")]
+    [Description("Records the resolution of one open Unidentified item: a destination (InstructionCase, ImageIntake, Triage or ExternalReference) or Close with reason, the item's one refusal, which names no destination and keeps the U-reference reachable under Closed. A destination is only recorded: the item is resolved and nothing is linked, filed or moved; to link the item's received file to a Case or Triage Case, use pegasus_unidentified_action link_case. Requires a mcp:-prefixed operation key, reason and expected version. pegasus_unidentified_reopen withdraws either.")]
     public async Task<UnidentifiedToolItem> ResolveAsync(
         [Description(ReferenceDescription)] string reference,
         [Description("The item version the caller observed; a stale value fails closed.")] long expectedVersion,
         [Description("Why, for the item's history, at most 500 characters. For Closed it is the closure reason.")] string reason,
-        [Description("Where the item goes: InstructionCase, ImageIntake or Triage (targetId is that record's id), ExternalReference (free-form targetId), or Closed (close with reason; no targetId).")] UnidentifiedResolutionTargetKind targetKind,
+        [Description("The destination to record: InstructionCase, ImageIntake or Triage (targetId is that record's id, which must exist), ExternalReference (free-form targetId), or Closed (close with reason; no targetId). Recorded on the item only; nothing is linked or filed.")] UnidentifiedResolutionTargetKind targetKind,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("The destination identifier for that kind; required for every kind except Closed, which takes none.")] string? targetId = null,
         [Description("Optional display reference for the destination; not taken by Closed.")] string? targetReference = null,
@@ -433,14 +503,18 @@ internal sealed class UnidentifiedMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One staff act on an open Unidentified item's material, as on the Unidentified record. register_images is Register images: the item's images become an Image Intake record (staff label Vehicle images) under vehicleRegistration, with a reason; an upload group item registers its whole group as one record. It is refused where the record does not offer Register images (pegasus_unidentified_get canRegisterImages). dismiss_reading is Dismiss on a registration reading: readingId, from pegasus_unidentified_get readings, with a reason; a reading already decided is refused. Requires a mcp:-prefixed operation key; replaying it returns what it recorded.")]
+    [Description("One staff act on an open Unidentified item's material, as on the Unidentified record. register_images is Register images: the item's images become an Image Intake record (staff label Vehicle images) under vehicleRegistration, with a reason; an upload group item registers its whole group as one record. It is refused where the record does not offer Register images (pegasus_unidentified_get canRegisterImages). dismiss_reading is Dismiss on a registration reading: readingId, from pegasus_unidentified_get readings, with a reason; a reading already decided is refused. link_case is Link to Case: the item's received file is linked to the Case or Triage Case caseId, which resolves the item; filing continues in the Worker. It is refused where the record does not offer Link to Case (pegasus_unidentified_get canLinkCase), and takes caseId and expectedCaseVersion from linkDestinations, expectedReceiptVersion from receiptVersion, and the Case's edit lease token from pegasus_edit_begin, or holds the lease for this one command when none is given. Requires a mcp:-prefixed operation key; replaying it returns what it recorded.")]
     public async Task<UnidentifiedActionToolResult> ActAsync(
         [Description(ReferenceDescription)] string reference,
-        [Description("register_images or dismiss_reading.")] string action,
+        [Description("register_images, dismiss_reading or link_case.")] string action,
         [Description("Why, for the record's history, at most 500 characters.")] string reason,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("register_images only: the vehicle registration the images are registered under.")] string? vehicleRegistration = null,
         [Description("dismiss_reading only: the reading identifier from pegasus_unidentified_get readings.")] Guid? readingId = null,
+        [Description("link_case only: the Case or Triage Case identifier from pegasus_unidentified_get linkDestinations.")] Guid? caseId = null,
+        [Description("link_case only: the item's received file version, from pegasus_unidentified_get receiptVersion.")] long? expectedReceiptVersion = null,
+        [Description("link_case only: the version of the Case caseId names, from pegasus_unidentified_get linkDestinations.")] long? expectedCaseVersion = null,
+        [Description("link_case only: the edit lease token from pegasus_edit_begin of the Case caseId names; omit it and the tool holds the lease for this one command.")] string? editLeaseToken = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -458,7 +532,7 @@ internal sealed class UnidentifiedMcpTools(
                 {
                     case "register_images":
                     {
-                        if (readingId is not null)
+                        if (readingId is not null || HasLinkCaseArguments(caseId, expectedReceiptVersion, expectedCaseVersion, editLeaseToken))
                         {
                             throw new McpException("register_images takes vehicleRegistration and reason.");
                         }
@@ -476,7 +550,7 @@ internal sealed class UnidentifiedMcpTools(
                     }
                     case "dismiss_reading":
                     {
-                        if (vehicleRegistration is not null)
+                        if (vehicleRegistration is not null || HasLinkCaseArguments(caseId, expectedReceiptVersion, expectedCaseVersion, editLeaseToken))
                         {
                             throw new McpException("dismiss_reading takes readingId and reason.");
                         }
@@ -505,8 +579,31 @@ internal sealed class UnidentifiedMcpTools(
                             decided,
                             key);
                     }
+                    case "link_case":
+                    {
+                        if (vehicleRegistration is not null || readingId is not null)
+                        {
+                            throw new McpException("link_case takes caseId, expectedReceiptVersion, expectedCaseVersion and reason.");
+                        }
+
+                        var linked = await AutomationMcpErrors.IntakeRefusalsAsync(
+                            "pegasus_unidentified_get",
+                            () => LinkCaseAsync(
+                                context.Actor, itemContext, caseId, expectedReceiptVersion, expectedCaseVersion,
+                                editLeaseToken, reason, key, cancellationToken));
+                        return new UnidentifiedActionToolResult(
+                            await ReloadAsync(item, cancellationToken),
+                            "link_case",
+                            ImageIntakeId: null,
+                            ImageIntakeReference: null,
+                            Reading: null,
+                            IsReplay: false,
+                            key,
+                            linked.CaseId,
+                            linked.Reference);
+                    }
                     default:
-                        throw new McpException("action must be register_images or dismiss_reading.");
+                        throw new McpException("action must be register_images, dismiss_reading or link_case.");
                 }
             },
             cancellationToken);
@@ -552,6 +649,66 @@ internal sealed class UnidentifiedMcpTools(
 
             return (replayed, true);
         }
+    }
+
+    private static bool HasLinkCaseArguments(
+        Guid? caseId, long? expectedReceiptVersion, long? expectedCaseVersion, string? editLeaseToken) =>
+        caseId is not null || expectedReceiptVersion is not null || expectedCaseVersion is not null
+        || editLeaseToken is not null;
+
+    /// <summary>
+    /// Link to Case as the record runs it (<c>Details.OnPostLinkCaseAsync</c>): the offer is the
+    /// record's (<see cref="OffersLinkCase"/>), the destination is read through the same
+    /// destination query, and <see cref="ILinkIntake"/> links under the destination's edit
+    /// authority, which resolves the item. A presented lease token runs the command unchanged;
+    /// with none the authority is held for this one command.
+    /// </summary>
+    private async Task<IntakeAssociationDestination> LinkCaseAsync(
+        ActionActor actor,
+        UnidentifiedItemContext itemContext,
+        Guid? caseId,
+        long? expectedReceiptVersion,
+        long? expectedCaseVersion,
+        string? editLeaseToken,
+        string reason,
+        string key,
+        CancellationToken cancellationToken)
+    {
+        if (!OffersLinkCase(itemContext) || itemContext.Receipt is not { } receipt)
+        {
+            throw new McpException(
+                "link_case is not offered on this item; pegasus_unidentified_get canLinkCase says whether it is.");
+        }
+
+        var id = AutomationMcpErrors.RequireId(
+            caseId ?? throw new McpException("link_case needs caseId, from pegasus_unidentified_get linkDestinations."),
+            "case identifier");
+        var receiptVersion = expectedReceiptVersion
+            ?? throw new McpException("link_case needs expectedReceiptVersion, from pegasus_unidentified_get receiptVersion.");
+        var caseVersion = expectedCaseVersion
+            ?? throw new McpException("link_case needs expectedCaseVersion, from pegasus_unidentified_get linkDestinations.");
+        if (receipt.Version != receiptVersion)
+        {
+            throw new IntakeVersionConflictException();
+        }
+
+        var destination = await destinations.GetAsync(receipt, id, actor, cancellationToken)
+            ?? throw new McpException("The selected case is not available for association.");
+        await leases.RunDestinationAsync(
+            destination,
+            caseVersion,
+            editLeaseToken,
+            actor,
+            key,
+            async token =>
+            {
+                await linkIntake.ExecuteAsync(
+                    new(receipt.Id, id, receiptVersion, caseVersion, token, actor, key, reason),
+                    cancellationToken);
+                return true;
+            },
+            cancellationToken);
+        return destination;
     }
 
     private async Task<UnidentifiedToolItem> ReloadAsync(UnidentifiedItem item, CancellationToken cancellationToken) =>

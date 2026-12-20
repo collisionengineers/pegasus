@@ -266,6 +266,16 @@ and other Case work.
   answer again, except Triage note, finding, response-evidence and state
   replays return the current Triage detail. Read tools say what is offered (`canDismiss` on an
   Unidentified reading, `canLeave` on an upload, a photo link's acts).
+- `pegasus_unidentified_action` `link_case` is **Link to Case** on an
+  Unidentified item: it links the item's received file to a Case or Triage
+  Case through the staff command, which resolves the item; filing continues
+  in the Worker ([intake](intake.md#associations)). `pegasus_unidentified_get`
+  says whether it is offered (`canLinkCase`) and carries the received file's
+  version (`receiptVersion`) and the destinations with the version each is
+  checked against (`linkDestinations`: the matched Cases, or those a
+  `caseQuery` of two characters or more finds). The call takes the Case's edit
+  lease token or holds the lease for that one command. `pegasus_unidentified_resolve`
+  with a destination only records it: it links and files nothing.
 - Logic a page and a tool share lives once in Core; the tools carry no
   duplicate output and no second route to the same act.
 - A value the Automation Actor records is the Case's value, shown with its

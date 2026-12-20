@@ -186,6 +186,27 @@ public sealed partial class OneCommandEdit(
             caseId, false, expectedVersion, heldToken, actor, operationKey, action, cancellationToken);
     }
 
+    /// <summary>
+    /// A command on a link destination under the authority that destination takes: a Triage
+    /// Case's Triage edit scope, a Case's edit lease (<see cref="RunTriageAsync{T}"/>,
+    /// <see cref="RunCaseAsync{T}"/>). A presented token runs the command unchanged; with none,
+    /// the authority is held for this one command.
+    /// </summary>
+    public Task<T> RunDestinationAsync<T>(
+        IntakeAssociationDestination destination,
+        long expectedVersion,
+        string? heldToken,
+        ActionActor actor,
+        string operationKey,
+        Func<string, Task<T>> action,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        return destination.IsTriageCase
+            ? RunTriageAsync(destination.CaseId, expectedVersion, heldToken, actor, operationKey, action, cancellationToken)
+            : RunCaseAsync(destination.CaseId, expectedVersion, heldToken, actor, operationKey, action, cancellationToken);
+    }
+
     /// <summary>The same, for an Automation write to a Triage Case under its Triage edit scope.</summary>
     public Task<T> RunTriageAsync<T>(
         Guid triageCaseId,
