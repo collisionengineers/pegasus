@@ -1106,7 +1106,8 @@ public sealed partial class StagedArtifactReconciliationFunction(
                 var pictures = await prepareReportPrintPictures.ExecuteAsync(PrintPicturesPerRun, budget);
                 if (pictures.Candidates > 0)
                 {
-                    LogReportPrintPicturePreparation(logger, FailureLevel(pictures.Failures), pictures.Candidates,
+                    var pictureLevel = FailureLevel(pictures.Failures);
+                    LogReportPrintPicturePreparation(logger, pictureLevel, pictures.Candidates,
                         pictures.Prepared, pictures.AlreadyKept, pictures.Unprintable, pictures.Failures, pictures.FirstFailure);
                 }
             }
