@@ -86,7 +86,7 @@ public sealed class AutomationCaseActivityIngressTests
             }
             else
             {
-                Assert.Contains("different Case action", await ReadErrorTextAsync(repeated), StringComparison.Ordinal);
+                Assert.Contains("different Case action", await RefusalAsync(repeated), StringComparison.Ordinal);
             }
         }
 
@@ -141,7 +141,7 @@ public sealed class AutomationCaseActivityIngressTests
             caseId, operationKey = "mcp:activity-raise-under-lease", action = "raise_alert", text = "Not while a colleague edits."
         })))
         {
-            _ = await ReadErrorTextAsync(refused);
+            _ = await RefusalAsync(refused);
         }
 
         using (var acknowledged = await PostMcpAsync(desktop, token, ToolCallPayload(++rpc, "pegasus_case_activity_action", new
@@ -166,7 +166,7 @@ public sealed class AutomationCaseActivityIngressTests
             caseId, operationKey = "mcp:activity-stale-urgent", action = "mark_urgent", expectedVersion = version + 5
         })))
         {
-            Assert.Contains("changed since it was read", await ReadErrorTextAsync(stale), StringComparison.Ordinal);
+            Assert.Contains("changed since it was read", await RefusalAsync(stale), StringComparison.Ordinal);
         }
 
         using (var marked = await PostMcpAsync(desktop, token, ToolCallPayload(++rpc, "pegasus_case_activity_action", new
@@ -206,7 +206,7 @@ public sealed class AutomationCaseActivityIngressTests
         })
         {
             using var missing = await PostMcpAsync(desktop, token, ToolCallPayload(++rpc, "pegasus_case_activity_action", missingAct));
-            var refusal = await ReadErrorTextAsync(missing);
+            var refusal = await RefusalAsync(missing);
             Assert.Contains("was not found", refusal, StringComparison.Ordinal);
             Assert.DoesNotContain("The automation action failed.", refusal, StringComparison.Ordinal);
         }
@@ -261,7 +261,7 @@ public sealed class AutomationCaseActivityIngressTests
                 caseId, operationKey = archive ? "mcp:activity-archived" : "mcp:activity-closed", action = "raise_alert", text = "Too late."
             })))
             {
-                _ = await ReadErrorTextAsync(refused);
+                _ = await RefusalAsync(refused);
             }
         }
     }
@@ -302,7 +302,7 @@ public sealed class AutomationCaseActivityIngressTests
         foreach (var personAct in PersonActs(caseId))
         {
             using var refused = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_activity_action", personAct));
-            Assert.Contains("member of staff's", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            Assert.Contains("member of staff's", await RefusalAsync(refused), StringComparison.Ordinal);
         }
 
         // A pin as a note is added is a person's too.
@@ -311,7 +311,7 @@ public sealed class AutomationCaseActivityIngressTests
             caseId, operationKey = "mcp:activity-actor-pin", note = "Pin me.", pin = true
         })))
         {
-            Assert.Contains("member of staff's", await ReadErrorTextAsync(pinned), StringComparison.Ordinal);
+            Assert.Contains("member of staff's", await RefusalAsync(pinned), StringComparison.Ordinal);
         }
 
         await using var scope = mcpFactory.Services.CreateAsyncScope();
@@ -320,6 +320,23 @@ public sealed class AutomationCaseActivityIngressTests
         Assert.Equal(0, await db.CaseAlerts.AsNoTracking().CountAsync(row => row.CaseId == caseId));
         Assert.Equal(1, await db.CaseWorkflowEvents.AsNoTracking()
             .CountAsync(row => row.CaseId == caseId && row.EventType == Pegasus.Core.Cases.AddCaseNote.EventType));
+    }
+
+    /// <summary>
+    /// A refused call's own words, decoded: the raw JSON escapes an apostrophe.
+    /// </summary>
+    private static async Task<string> RefusalAsync(HttpResponseMessage response)
+    {
+        using var document = await ReadJsonRpcAsync(response);
+        var result = document.RootElement.GetProperty("result");
+        Assert.True(
+            result.TryGetProperty("isError", out var isError) && isError.GetBoolean(),
+            "Expected a refused tool call: " + result);
+        return string.Join(
+            ' ',
+            result.GetProperty("content").EnumerateArray()
+                .Select(block => block.TryGetProperty("text", out var text) ? text.GetString() : null)
+                .OfType<string>());
     }
 
     /// <summary>The arguments of one pegasus_case_activity_action call, before its own inputs.</summary>

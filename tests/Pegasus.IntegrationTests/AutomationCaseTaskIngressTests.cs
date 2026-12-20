@@ -53,7 +53,7 @@ public sealed class AutomationCaseTaskIngressTests
         })
         {
             using var refused = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", arguments));
-            Assert.Contains(await ReadErrorTextAsync(refused), refusal, StringComparison.Ordinal);
+            Assert.Contains(await RefusalAsync(refused), refusal, StringComparison.Ordinal);
         }
 
         Assert.Equal(version, await GetWorkflowVersionAsync(mcpFactory, caseId));
@@ -133,7 +133,7 @@ public sealed class AutomationCaseTaskIngressTests
                 action = "add",
                 description
             }));
-            Assert.Contains("with different inputs", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            Assert.Contains("with different inputs", await RefusalAsync(refused), StringComparison.Ordinal);
         }
 
         Assert.Equal(2, await CountTasksAsync(mcpFactory, caseId));
@@ -161,7 +161,7 @@ public sealed class AutomationCaseTaskIngressTests
             taskId = scheduled, expectedTaskVersion = scheduledVersion
         })))
         {
-            Assert.Contains("open", await ReadErrorTextAsync(early), StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("open", await RefusalAsync(early), StringComparison.OrdinalIgnoreCase);
         }
 
         using (var stale = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
@@ -170,7 +170,7 @@ public sealed class AutomationCaseTaskIngressTests
             taskId = ordinary, expectedTaskVersion = ordinaryVersion + 5, assigneeId = engineerId
         })))
         {
-            Assert.Contains("not expected version", await ReadErrorTextAsync(stale), StringComparison.Ordinal);
+            Assert.Contains("not expected version", await RefusalAsync(stale), StringComparison.Ordinal);
         }
 
         using (var nobody = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
@@ -179,7 +179,7 @@ public sealed class AutomationCaseTaskIngressTests
             taskId = ordinary, expectedTaskVersion = ordinaryVersion, assigneeId = Guid.NewGuid()
         })))
         {
-            Assert.Contains("does not exist", await ReadErrorTextAsync(nobody), StringComparison.Ordinal);
+            Assert.Contains("does not exist", await RefusalAsync(nobody), StringComparison.Ordinal);
         }
 
         // A task of another Case, or none, is refused in so many words rather than as a fault.
@@ -189,7 +189,7 @@ public sealed class AutomationCaseTaskIngressTests
             taskId = Guid.NewGuid(), expectedTaskVersion = 0, assigneeId = engineerId
         })))
         {
-            Assert.Contains("was not found on case", await ReadErrorTextAsync(missing), StringComparison.Ordinal);
+            Assert.Contains("was not found on case", await RefusalAsync(missing), StringComparison.Ordinal);
         }
 
         using (var assigned = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
@@ -290,12 +290,29 @@ public sealed class AutomationCaseTaskIngressTests
         {
             Assert.Contains(
                 "add is not offered on this Case",
-                await ReadErrorTextAsync(refused),
+                await RefusalAsync(refused),
                 StringComparison.Ordinal);
         }
 
         Assert.Equal(0, await CountTasksAsync(mcpFactory, caseId));
         Assert.Equal(version, await GetWorkflowVersionAsync(mcpFactory, caseId));
+    }
+
+    /// <summary>
+    /// A refused call's own words, decoded: the raw JSON escapes an apostrophe.
+    /// </summary>
+    private static async Task<string> RefusalAsync(HttpResponseMessage response)
+    {
+        using var document = await ReadJsonRpcAsync(response);
+        var result = document.RootElement.GetProperty("result");
+        Assert.True(
+            result.TryGetProperty("isError", out var isError) && isError.GetBoolean(),
+            "Expected a refused tool call: " + result);
+        return string.Join(
+            ' ',
+            result.GetProperty("content").EnumerateArray()
+                .Select(block => block.TryGetProperty("text", out var text) ? text.GetString() : null)
+                .OfType<string>());
     }
 
     private static async Task<int> CountTasksAsync(WebApplicationFactory<Program> factory, Guid caseId)
