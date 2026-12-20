@@ -354,7 +354,8 @@ there is none of is written as `null`, never left out.
   takes the Triage version and scope). Report generation needs a lease but
   does not consume a token it is given. While
   another editor holds the record, or the expected version is newer than the
-  record's, the claim is refused. When a Case is held by a named member of
+  record's, a fresh claim is refused; a Case lease the person the call acts as
+  already holds is resumed before that version check. When a Case is held by a named member of
   staff, the refusal names the Case and editor; if the holder is Automation
   or cannot be named, it keeps the general refusal. An act missing an input
   is refused before any lease is claimed.
