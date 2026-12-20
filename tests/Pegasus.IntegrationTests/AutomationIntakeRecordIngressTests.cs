@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -925,7 +926,10 @@ public sealed class AutomationIntakeRecordIngressTests
         Assert.Equal(53, seen.Count);
         Assert.Equal(53, seen.Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(
-            Enumerable.Range(1, 53).Select(index => $"m-tie-{index:D3}").Order(StringComparer.Ordinal).ToArray(),
+            Enumerable.Range(1, 53)
+                .Select(index => "m-tie-" + index.ToString("D3", CultureInfo.InvariantCulture))
+                .Order(StringComparer.Ordinal)
+                .ToArray(),
             seen.Order(StringComparer.Ordinal).ToArray());
     }
 
@@ -993,7 +997,9 @@ public sealed class AutomationIntakeRecordIngressTests
         var services = scope.ServiceProvider;
         WhatsAppMessageInput[] messages = count == 1
             ? [Message("m-record", "Sam")]
-            : Enumerable.Range(1, count).Select(index => Message($"m-tie-{index:D3}", "Sam")).ToArray();
+            : Enumerable.Range(1, count)
+                .Select(index => Message("m-tie-" + index.ToString("D3", CultureInfo.InvariantCulture), "Sam"))
+                .ToArray();
         await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, At,
