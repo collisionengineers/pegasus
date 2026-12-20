@@ -183,9 +183,10 @@ internal sealed class PreCaseImageMcpTools(
                     : Guid.Empty;
 
                 // Only a photograph the named record shows is offered, as on its
-                // page. Core then checks the active owner's state, the version and
-                // an exact replay of the key, so a retry after Register images
-                // moved the photograph to its Vehicle images record still answers.
+                // page. Core then answers an exact replay of the key, checks that
+                // the record named still holds the photograph, its state and the
+                // version: once Register images has resolved an Unidentified item,
+                // its Vehicle images record owns the preparation.
                 var record = await AutomationIntakeRecords.ResolveAsync(
                     AutomationIntakeRecords.ParseKind(recordKind),
                     recordId,
@@ -201,14 +202,17 @@ internal sealed class PreCaseImageMcpTools(
                 PreCaseImagePreparation preparation;
                 if (!apply)
                 {
-                    preparation = await SaveAsync(cropRequest!, cancellationToken);
+                    preparation = await SaveAsync(cropRequest! with { NamedRecord = record.Record }, cancellationToken);
                 }
                 else
                 {
                     try
                     {
                         preparation = await tagImage.ExecuteAsync(
-                            new TagPreCaseImageRequest(id, tagIdentifier, act == "tag", context.Actor, key),
+                            new TagPreCaseImageRequest(id, tagIdentifier, act == "tag", context.Actor, key)
+                            {
+                                NamedRecord = record.Record
+                            },
                             cancellationToken);
                     }
                     catch (KeyNotFoundException exception)

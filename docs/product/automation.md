@@ -1202,8 +1202,11 @@ and tag are offered (while the record is open and has photographs), and
 `tagOptions` then lists the tags. `pegasus_pre_case_image_action` is the
 viewer's Crop and Tag on one of those photographs
 ([pre-Case images](image-intake.md#pre-case-images)): the caller names the
-record and the photograph, and a photograph the record does not show is
-refused. `crop` records a clockwise rotation and a crop rectangle as
+record and the photograph, a photograph the record does not show is refused,
+and a fresh change is refused in the name of a record that no longer holds
+the photograph, because once Register images has resolved an Unidentified
+item its Vehicle images record owns the preparation. A retry of a key that
+was answered before that move is still answered. `crop` records a clockwise rotation and a crop rectangle as
 fractions of the rotated image, either alone; `clear_crop` removes both, each
 under the photograph's preparation version; `tag` and `untag` put a tag on or
 take it off. A stale version is refused, a merged or closed record or a

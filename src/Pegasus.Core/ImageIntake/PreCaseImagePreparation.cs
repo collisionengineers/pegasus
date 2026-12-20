@@ -1,5 +1,6 @@
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
 
 namespace Pegasus.Core.ImageIntake;
 
@@ -38,14 +39,22 @@ public sealed record PreCaseImagePreparation(
     public long TileVersion => IsPrepared ? Version : NoPreparationVersion;
 }
 
-/// <summary>Apply (or, with no rotation and the full frame, Clear) the crop of one pre-Case image.</summary>
+/// <summary>
+/// Apply (or, with no rotation and the full frame, Clear) the crop of one
+/// pre-Case image. <see cref="NamedRecord"/>, when the caller names the record
+/// it acts on, binds the change to that record.
+/// </summary>
 public sealed record SavePreCaseImageCropRequest(
     Guid IntakeAssetId,
     long ExpectedVersion,
     CaseAssetRotation Rotation,
     CaseAssetCrop Crop,
     ActionActor Actor,
-    string OperationKey);
+    string OperationKey)
+{
+    /// <inheritdoc cref="TagPreCaseImageRequest.NamedRecord"/>
+    public IntakeRecord? NamedRecord { get; init; }
+}
 
 /// <summary>Put a tag on (<paramref name="Applied"/>) or take it off one pre-Case image.</summary>
 public sealed record TagPreCaseImageRequest(
@@ -53,7 +62,17 @@ public sealed record TagPreCaseImageRequest(
     Guid TagId,
     bool Applied,
     ActionActor Actor,
-    string OperationKey);
+    string OperationKey)
+{
+    /// <summary>
+    /// The record the caller names as the one it acts on, when it names one
+    /// (the record pages' own posts name none). Once Register images has
+    /// resolved an Unidentified item, its Vehicle images record owns the
+    /// photograph's preparation, so a fresh change in the item's name is
+    /// refused; an exact replay of a key answered before is still answered.
+    /// </summary>
+    public IntakeRecord? NamedRecord { get; init; }
+}
 
 public interface IPreCaseImagePreparationStore
 {

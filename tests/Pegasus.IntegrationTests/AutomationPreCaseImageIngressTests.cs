@@ -371,6 +371,31 @@ public sealed class AutomationPreCaseImageIngressTests
             Assert.Equal(1, image.GetProperty("preparationVersion").GetInt64());
         }
 
+        // The item no longer holds the preparation. The key answered before the move
+        // is still answered in its name; a fresh change in its name is refused by Core
+        // and writes nothing.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(10, "pegasus_pre_case_image_action", Change(
+            firstItem, firstAsset, "crop", "mcp:pre-case-before-register", expectedVersion: 0, rotation: 90))))
+        {
+            var replay = await ReadStructuredContentAsync(response);
+            Assert.Equal(1, replay.GetProperty("preparationVersion").GetInt64());
+        }
+
+        foreach (var (rpcId, arguments) in new (int, object)[]
+        {
+            (11, Change(firstItem, firstAsset, "tag", "mcp:pre-case-old-item-tag", tagId: Overview)),
+            (12, Change(firstItem, firstAsset, "crop", "mcp:pre-case-old-item-crop", expectedVersion: 1, rotation: 180))
+        })
+        {
+            using var refused = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_pre_case_image_action", arguments));
+            Assert.Contains(
+                "This record no longer holds the photograph's preparation.",
+                await RefusalTextAsync(refused),
+                StringComparison.Ordinal);
+        }
+
+        await AssertPreparationAsync(mcpFactory, firstAsset, version: 1, rotation: 90, prepared: true);
+
         // The crop's key, retried through the record, is answered again and writes nothing.
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(8, "pegasus_pre_case_image_action", Change(
             imageIntakeId, firstAsset, "crop", "mcp:pre-case-before-register", expectedVersion: 0, rotation: 90, recordKind: "ImageIntake"))))
