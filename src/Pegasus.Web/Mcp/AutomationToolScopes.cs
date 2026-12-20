@@ -73,7 +73,9 @@ internal static class AutomationToolScopes
             "pegasus_edit_renew",
             "pegasus_edit_end",
             "pegasus_intake_record_get",
-            "pegasus_intake_record_note_add"
+            "pegasus_intake_record_note_add",
+            "pegasus_pre_case_image_get",
+            "pegasus_pre_case_image_action"
         ]),
         (AutomationMcp.DocumentsScope,
         [

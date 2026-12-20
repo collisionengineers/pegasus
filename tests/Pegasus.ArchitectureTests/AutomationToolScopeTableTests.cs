@@ -108,10 +108,12 @@ public sealed partial class AutomationToolScopeTableTests
         Assert.Contains("pegasus_edit_begin", casesAndDocuments);
         var intakeTools = Listed(AutomationMcp.IntakeScope);
         Assert.Contains("pegasus_edit_begin", intakeTools);
-        Assert.Equal(33, intakeTools.Length);
+        Assert.Equal(35, intakeTools.Length);
         Assert.Contains("pegasus_image_intake_action", intakeTools);
         Assert.Contains("pegasus_intake_record_get", intakeTools);
         Assert.Contains("pegasus_intake_record_note_add", intakeTools);
+        Assert.Contains("pegasus_pre_case_image_get", intakeTools);
+        Assert.Contains("pegasus_pre_case_image_action", intakeTools);
         Assert.Contains("pegasus_upload_group_action", intakeTools);
         Assert.Contains("pegasus_unidentified_action", intakeTools);
         var assessmentTools = Listed(AutomationMcp.AssessmentScope);

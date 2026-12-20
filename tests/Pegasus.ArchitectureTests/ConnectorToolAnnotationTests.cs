@@ -50,6 +50,7 @@ public sealed partial class ConnectorToolAnnotationTests
         "pegasus_old_system_folder_search",
         "pegasus_photo_link_get",
         "pegasus_photo_link_list",
+        "pegasus_pre_case_image_get",
         "pegasus_report_list",
         "pegasus_report_wording_get",
         "pegasus_session_get",

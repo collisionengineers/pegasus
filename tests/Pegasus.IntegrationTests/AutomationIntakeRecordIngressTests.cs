@@ -556,7 +556,7 @@ public sealed class AutomationIntakeRecordIngressTests
     /// A Vehicle images record the Actor registers from an uploaded photograph,
     /// the version the Actor reads it at, and the receipt it came from.
     /// </summary>
-    private static async Task<(Guid ImageIntakeId, long Version, Guid ReceiptId)> RegisterRecordAsync(
+    internal static async Task<(Guid ImageIntakeId, long Version, Guid ReceiptId)> RegisterRecordAsync(
         WebApplicationFactory<Program> mcpFactory,
         HttpClient staff,
         HttpClient client,

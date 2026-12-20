@@ -96,10 +96,6 @@ internal sealed class IntakeRecordMcpTools(
     AutomationMcpAuditor auditor,
     Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null)
 {
-    private const string RecordKindDescription = "ImageIntake (id from pegasus_image_intake_get) or Unidentified (item.id from pegasus_unidentified_get).";
-
-    private const string RecordIdDescription = "The record's identifier.";
-
     /// <summary>The record's WhatsApp tab reads the page the Case page does.</summary>
     private const int ChatTake = Pegasus.Web.Pages.Cases.DetailsModel.DefaultCaseWhatsAppTake;
 
@@ -117,8 +113,8 @@ internal sealed class IntakeRecordMcpTools(
         UseStructuredContent = true)]
     [Description("Reads the Notes, History and available Correspondence of one Vehicle images record (recordKind ImageIntake) or Unidentified item (recordKind Unidentified), as its page shows them. Notes are newest first with who wrote them and when, and History is one list of the record's events and registration readings in time order; each pages separately in groups of 50 (notesPage, historyPage). canAddNote says whether pegasus_intake_record_note_add is offered: while Vehicle images awaits instruction or the Unidentified item is open; merge, resolution and closure leave the notes and history readable. mail is the retained e-mail the material came in, carried only for a caller holding the Mail scope. chat is the record's WhatsApp conversation, newest first, carried only for a caller holding the WhatsApp scope where the reader is configured; give its next.beforeUtc and next.beforeId back as beforeUtc and beforeId for the page of earlier messages.")]
     public async Task<IntakeRecordToolDetail> GetAsync(
-        [Description(RecordKindDescription)] IntakeRecordKind recordKind,
-        [Description(RecordIdDescription)] Guid recordId,
+        [Description(AutomationIntakeRecords.RecordKindDescription)] IntakeRecordKind recordKind,
+        [Description(AutomationIntakeRecords.RecordIdDescription)] Guid recordId,
         [Description("The Notes page to read, 1-based; omit for the first.")] int? notesPage = null,
         [Description("The History page to read, 1-based; omit for the first.")] int? historyPage = null,
         [Description("With beforeId: only messages sent before this time (the previous answer's chat.next.beforeUtc).")] DateTimeOffset? beforeUtc = null,
@@ -147,8 +143,8 @@ internal sealed class IntakeRecordMcpTools(
         UseStructuredContent = true)]
     [Description("Adds a note to a Vehicle images record awaiting instruction or to an open Unidentified item, as Add note on its page. The note, at most 2,000 characters, is recorded under the caller's name and time; it needs no edit lease and changes neither the record's version nor its place in the queue. It stays with the record through merge, resolution and closure, and Register images shows an Unidentified item's notes on its Vehicle images record. Requires a mcp:-prefixed operation key; the same key with the same note adds nothing again, and the same key with a different note is refused. Returns the record as pegasus_intake_record_get reads it.")]
     public async Task<IntakeRecordToolDetail> AddNoteAsync(
-        [Description(RecordKindDescription)] IntakeRecordKind recordKind,
-        [Description(RecordIdDescription)] Guid recordId,
+        [Description(AutomationIntakeRecords.RecordKindDescription)] IntakeRecordKind recordKind,
+        [Description(AutomationIntakeRecords.RecordIdDescription)] Guid recordId,
         [Description("The note, at most 2,000 characters.")] string note,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         CancellationToken cancellationToken = default)
@@ -160,7 +156,7 @@ internal sealed class IntakeRecordMcpTools(
             async (context, key) =>
             {
                 var resolved = await ResolveAsync(recordKind, recordId, context.Actor, cancellationToken);
-                await addNote.ExecuteAsync(new(resolved.Record, context.Actor, key, note), cancellationToken);
+                await addNote.ExecuteAsync(new(resolved.Key, context.Actor, key, note), cancellationToken);
                 // A note changes neither the record's version nor its state, so
                 // the record read first is the record read back.
                 return await ReadAsync(resolved, null, null, ChatPageOf(null, null), context, cancellationToken);
@@ -183,9 +179,9 @@ internal sealed class IntakeRecordMcpTools(
         context.Scopes.Contains(AutomationMcp.MailScope, StringComparer.Ordinal);
 
     /// <summary>
-    /// The record and what both of its pages read beside its tabs: its state,
-    /// whether Add note is offered, and the registration readings its History
-    /// lists with its events.
+    /// The record and the registration readings its History lists with its
+    /// events: the origin receipt's for Vehicle images, the members' in order
+    /// for an Unidentified group.
     /// </summary>
     private async Task<Resolved> ResolveAsync(
         IntakeRecordKind recordKind,
@@ -193,31 +189,22 @@ internal sealed class IntakeRecordMcpTools(
         ActionActor actor,
         CancellationToken cancellationToken)
     {
-        var id = AutomationMcpErrors.RequireId(recordId, "record identifier");
-        if (recordKind == IntakeRecordKind.ImageIntake)
+        var record = await AutomationIntakeRecords.ResolveAsync(
+            recordKind, recordId, imageIntakes, unidentified, cancellationToken);
+        if (record.Kind == IntakeRecordKind.ImageIntake)
         {
-            var detail = await imageIntakes.GetAsync(id, cancellationToken)
-                ?? throw new McpException("The Image Intake record was not found.");
             return new Resolved(
-                IntakeRecordKind.ImageIntake,
-                IntakeRecord.VehicleImages(id),
-                detail.Record.ImageIntakeReference,
-                detail.State.ToString(),
-                detail.State == ImageInitiatedCaseState.AwaitingInstruction,
-                await vrmSuggestions.ListForReceiptAsync(detail.Record.Origin.ReceiptId, cancellationToken));
+                record,
+                record.Record,
+                await vrmSuggestions.ListForReceiptAsync(record.OriginReceiptId!.Value, cancellationToken));
         }
 
-        var item = await unidentified.GetAsync(id, cancellationToken)
-            ?? throw new McpException("The Unidentified item was not found.");
-        var context = await unidentifiedContexts.ExecuteAsync(actor, id, cancellationToken)
+        var context = await unidentifiedContexts.ExecuteAsync(actor, record.Id, cancellationToken)
             ?? throw new McpException("The Unidentified item was not found.");
         return new Resolved(
-            IntakeRecordKind.Unidentified,
-            IntakeRecord.Unidentified(id),
-            item.Reference,
-            item.State.ToString(),
-            item.State == UnidentifiedState.Open,
-            item.Origin.Kind == UnidentifiedOriginKind.SubmissionGroup && context.SubmissionGroup is not null
+            record,
+            record.Record,
+            context.SubmissionGroup is not null
                 ? context.MemberReceipts.SelectMany(receipt => context.MemberReadings[receipt.Id]).ToArray()
                 : context.RegistrationReadings);
     }
@@ -230,13 +217,13 @@ internal sealed class IntakeRecordMcpTools(
         AutomationActorContext context,
         CancellationToken cancellationToken)
     {
-        var notes = await timeline.ListNotesAsync(resolved.Record, notesPage ?? 1, cancellationToken);
-        var history = await timeline.ListHistoryAsync(resolved.Record, resolved.Readings, historyPage ?? 1, cancellationToken);
+        var notes = await timeline.ListNotesAsync(resolved.Key, notesPage ?? 1, cancellationToken);
+        var history = await timeline.ListHistoryAsync(resolved.Key, resolved.Readings, historyPage ?? 1, cancellationToken);
         var mail = MayReadMail(context)
-            ? await correspondence.ReadMailAsync(context.Actor, resolved.Record, cancellationToken)
+            ? await correspondence.ReadMailAsync(context.Actor, resolved.Key, cancellationToken)
             : null;
         var chat = MayReadChats(context)
-            ? await correspondence.ReadChatAsync(context.Actor, resolved.Record, chatPage, cancellationToken)
+            ? await correspondence.ReadChatAsync(context.Actor, resolved.Key, chatPage, cancellationToken)
             : null;
         return new IntakeRecordToolDetail(
             resolved.Kind.ToString(),
@@ -303,14 +290,23 @@ internal sealed class IntakeRecordMcpTools(
             chat.MergedIntoCaseId);
     }
 
+    /// <summary>
+    /// A record, the key its notes and timeline are kept under, and the
+    /// registration readings its History lists.
+    /// </summary>
     private sealed record Resolved(
-        IntakeRecordKind Kind,
-        IntakeRecord Record,
-        string Reference,
-        string State,
-        bool IsOpen,
+        ResolvedIntakeRecord Record,
+        IntakeRecord Key,
         IReadOnlyList<ImageVrmSuggestion> Readings)
     {
-        public Guid Id => Record.ImageIntakeId ?? Record.UnidentifiedItemId!.Value;
+        public IntakeRecordKind Kind => Record.Kind;
+
+        public Guid Id => Record.Id;
+
+        public string Reference => Record.Reference;
+
+        public string State => Record.State;
+
+        public bool IsOpen => Record.IsOpen;
     }
 }
