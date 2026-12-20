@@ -171,6 +171,7 @@ public sealed class ConnectorActorContextTests
         var fault = await Assert.ThrowsAsync<AutomationFaultException>(() => AutomationMcpErrors.ExecuteAsync<int>(
             context, () => throw new TimeoutException("sql")));
         Assert.Equal("The automation action failed.", fault.Message);
+        Assert.IsType<TimeoutException>(fault.InnerException);
         Assert.False(AutomationRefusalFilter.IsRefusal(fault));
         Assert.False(AutomationRefusalFilter.IsRefusal(
             new McpProtocolException("bad", McpErrorCode.InvalidParams)));

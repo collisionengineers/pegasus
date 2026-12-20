@@ -143,9 +143,10 @@ internal static class AutomationMcpErrors
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception exception)
         {
-            throw new AutomationFaultException();
+            // The caller reads the fixed sentence; the SDK logs the exception with its cause.
+            throw new AutomationFaultException(exception);
         }
     }
 
@@ -360,5 +361,5 @@ internal static class AutomationMcpErrors
 /// the caller as the same <see cref="McpException"/> sentence, and the call filter leaves it to the
 /// SDK to log at Error, which is what a fault is.
 /// </summary>
-internal sealed class AutomationFaultException()
-    : McpException(AutomationMcpErrors.FaultSentence);
+internal sealed class AutomationFaultException(Exception cause)
+    : McpException(AutomationMcpErrors.FaultSentence, cause);
