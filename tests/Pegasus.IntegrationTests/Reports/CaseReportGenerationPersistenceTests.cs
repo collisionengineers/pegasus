@@ -884,12 +884,10 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
-    /// A ceiling for the real projection on a warm staff cache. From 56
-    /// remove one signature read, one companion check and one repeated
-    /// artifact read per confirmation. CI measures the actual statement
-    /// count, which also includes the provider's save batches.
+    /// A ceiling for the real projection on a warm staff cache, including the
+    /// provider's save batches. The fee note now replays the report's freeze.
     /// </summary>
-    private const int GenerateWithFeeNoteCommands = 52;
+    private const int GenerateWithFeeNoteCommands = 49;
 
     [Fact]
     public async Task NewReportFreezeAlsoPersistsItsFeeNote()
@@ -931,6 +929,23 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.Single(Assert.Single(await harness.GenerationRowsAsync()).Artifacts);
         await Assert.ThrowsAsync<CaseOperationConflictException>(() => harness.Store.FreezeAsync(
             new(harness.StaffActor, harness.CaseId, 1, harness.Lease.Token, other.OperationKey,
+                CaseReportArtifactKind.FeeNote, "Generate the fee note",
+                AssessmentReportContract.TemplateVersion, "fake", TargetGenerationId: frozen.Generation!.Id), default));
+    }
+
+    [Fact]
+    public async Task ReportKeyAlsoUsedForFeeNoteDoesNotCreateASecondArtifact()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var frozen = await harness.Store.FreezeAsync(
+            new(harness.StaffActor, harness.CaseId, 1, harness.Lease.Token, harness.OperationKey,
+                CaseReportArtifactKind.AssessmentReport, "Generate the report",
+                AssessmentReportContract.TemplateVersion, "fake",
+                FeeNoteOperationKey: harness.OperationKey, FeeNoteReason: CaseReportActs.ReasonFor(CaseReportArtifactKind.FeeNote)), default);
+        Assert.Equal(CaseReportFreezeOutcome.Frozen, frozen.Outcome);
+        Assert.Single(Assert.Single(await harness.GenerationRowsAsync()).Artifacts);
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => harness.Store.FreezeAsync(
+            new(harness.StaffActor, harness.CaseId, 1, harness.Lease.Token, harness.OperationKey,
                 CaseReportArtifactKind.FeeNote, "Generate the fee note",
                 AssessmentReportContract.TemplateVersion, "fake", TargetGenerationId: frozen.Generation!.Id), default));
     }
@@ -1766,7 +1781,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     /// A press of Generate report through custody itself ends once the report
     /// and its fee note are recorded. Nothing is uploaded, nothing is confirmed
     /// and no outcome is recorded through the report's store, and the Case's
-    /// workflow lock is taken once per document frozen and never to record or
+    /// workflow lock is taken once for the new generation and never to record or
     /// confirm one. Custody's record step gives each artifact row its version
     /// in the same save, so the stored record reads both as being stored. A
     /// second press while they are asks custody first and draws nothing: the
@@ -1812,11 +1827,11 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.All(recorded.Artifacts, artifact => Assert.Equal(CaseReportArtifactFiling.BeingStored, artifact.Filing));
         Assert.Equal(0, content.Writes);
         // No outcome is recorded and nothing confirmed through the report's
-        // store, and the Case's workflow lock is taken once per document frozen
+        // store, and the Case's workflow lock is taken once for the generation
         // and never to record or confirm one.
         Assert.DoesNotContain(harness.Sequence, step => step is "record" or "confirm");
         const string workflowLock = "[CaseWorkflows] WITH (UPDLOCK, HOLDLOCK)";
-        Assert.True(counter.CountContaining(workflowLock) <= documents.Count, counter.Describe());
+        Assert.Equal(1, counter.CountContaining(workflowLock));
 
         // The stored record says what the press answered: each artifact has the
         // version recorded for it, Pending with its pending copy and marked for
