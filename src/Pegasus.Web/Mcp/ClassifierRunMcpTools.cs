@@ -25,7 +25,7 @@ internal sealed record ClassifierRunItemToolInput(
     [property: Description("When the run acted on it.")] DateTimeOffset? At = null);
 
 internal sealed record ClassifierRunResultToolInput(
-    [property: Description("How the run ended, as the classifier reports it.")] string Outcome,
+    [property: Description("How the run ended, as the classifier reports it: success, nothing eligible, nothing eligible: candidates hidden, error_max_turns or error_max_budget_usd; any other text is recorded as a failed run.")] string Outcome,
     [property: Description("The messages the run had to deal with.")] int Eligible,
     [property: Description("Pegasus's count of mail awaiting a decision, from the first list page (0 for the WhatsApp classifier).")] int AwaitingDecision,
     [property: Description("Whether the list showed no candidate while that count was above zero.")] bool CandidatesHidden,

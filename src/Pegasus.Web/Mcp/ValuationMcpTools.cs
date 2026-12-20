@@ -45,7 +45,7 @@ internal sealed record ValuationGetToolResult(
     [property: Description("Suggested prior total loss deduction (0.20) when the latest Experian check found a write-off and no valuation has been saved yet, else null.")] decimal? SuggestedPriorTotalLossPercentage = null);
 
 internal sealed record GuideCardToolInput(
-    [property: Description("The guide the figures come from: Glasses, Cazana, EngineersValue, Brego, SuperCap or Cap; or ManualMarketResearch, market research typed on the case, which carries its retail value only.")] string Source,
+    [property: Description("The guide the figures come from: Glasses, Cazana, Brego, SuperCap or Cap; or ManualMarketResearch, market research typed on the case, which carries its retail value only. The Engineer's Value is not a card: write assessment.values.engineer with pegasus_assessment_update.")] string Source,
     [property: Description("Retail value in pounds.")] decimal? RetailValue = null,
     [property: Description("Trade value in pounds.")] decimal? TradeValue = null,
     [property: Description("The guide month the figures are for, yyyy-MM. A Cap card is always recorded for the current month, whatever is sent.")] string? GuideMonth = null);
@@ -58,7 +58,7 @@ internal sealed record ValuationAdditionToolInput(
 
 internal sealed record ValuationAdoptionToolInput(
     [property: Description("The recorded guide card the calculation is based on (pegasus_valuation_list); omit when the basis is a card saved in this same call, and name its guideSource instead.")] Guid? GuideValuationId,
-    [property: Description("The basis card's source when it is saved in this same call.")] string? GuideSource,
+    [property: Description("The basis card's source when it is saved in this same call: one of the sources a card takes.")] string? GuideSource,
     [property: Description("Whether commercial VAT applies.")] bool CommercialVat,
     [property: Description("A prior total-loss percentage deduction, if any.")] decimal? PriorTotalLossPercentage,
     [property: Description("Additions to the basis value.")] IReadOnlyList<ValuationAdditionToolInput>? Additions,
