@@ -155,6 +155,23 @@ internal static class V1FoundationModelConfiguration
             e.Property(x => x.FrozenOutcome)
                 .HasComputedColumnSql(FrozenReportSnapshot.OutcomeColumnSql, stored: false);
             e.HasIndex(x => x.Id, FrozenReportSnapshot.OutcomeIndex).IncludeProperties(x => new { x.FrozenOutcome });
+            // The Principal API figures live in a separate covering index; the
+            // JSON validity flag preserves the malformed-snapshot failure.
+            e.Property(x => x.FrozenIsJson).HasComputedColumnSql("ISJSON([SnapshotJson])", stored: false);
+            e.Property(x => x.FrozenOurReference).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.OurReferencePath), stored: false);
+            e.Property(x => x.FrozenPanelLabour).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedPanelLabourPath), stored: false);
+            e.Property(x => x.FrozenPaintLabour).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedPaintLabourPath), stored: false);
+            e.Property(x => x.FrozenMaterials).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedMaterialsPath), stored: false);
+            e.Property(x => x.FrozenParts).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedPartsPath), stored: false);
+            e.Property(x => x.FrozenSpecialist).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedSpecialistPath), stored: false);
+            e.Property(x => x.FrozenNet).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedNetPath), stored: false);
+            e.Property(x => x.FrozenVat).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedVatPath), stored: false);
+            e.Property(x => x.FrozenGross).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedGrossPath), stored: false);
+            e.Property(x => x.FrozenEngineerValue).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.EngineerValuePath), stored: false);
+            e.Property(x => x.FrozenSalvageCategory).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.SalvageCategoryPath), stored: false);
+            e.Property(x => x.FrozenSalvageValue).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.SalvageValuePath), stored: false);
+            e.HasIndex(x => x.Id, "IX_CaseReportGenerations_Id_PrincipalFigures")
+                .IncludeProperties(x => new { x.FrozenIsJson, x.FrozenOutcome, x.FrozenOurReference, x.FrozenPanelLabour, x.FrozenPaintLabour, x.FrozenMaterials, x.FrozenParts, x.FrozenSpecialist, x.FrozenNet, x.FrozenVat, x.FrozenGross, x.FrozenEngineerValue, x.FrozenSalvageCategory, x.FrozenSalvageValue });
         });
         builder.Entity<GeneratedCaseArtifactEntity>(e =>
         {

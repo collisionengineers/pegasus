@@ -309,6 +309,19 @@ internal sealed class CaseReportGenerationEntity
     // The outcome frozen in the snapshot, on the same terms
     // (FrozenReportSnapshot.OutcomePath). Computed by the database.
     public string? FrozenOutcome { get; private set; }
+    public int FrozenIsJson { get; private set; }
+    public string? FrozenOurReference { get; private set; }
+    public string? FrozenPanelLabour { get; private set; }
+    public string? FrozenPaintLabour { get; private set; }
+    public string? FrozenMaterials { get; private set; }
+    public string? FrozenParts { get; private set; }
+    public string? FrozenSpecialist { get; private set; }
+    public string? FrozenNet { get; private set; }
+    public string? FrozenVat { get; private set; }
+    public string? FrozenGross { get; private set; }
+    public string? FrozenEngineerValue { get; private set; }
+    public string? FrozenSalvageCategory { get; private set; }
+    public string? FrozenSalvageValue { get; private set; }
 }
 
 internal sealed class GeneratedCaseArtifactEntity
