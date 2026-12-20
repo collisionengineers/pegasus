@@ -407,7 +407,8 @@ Where a change belongs:
   output settings; a render that finds it reads
   no source and writes what it made after it has printed (one writer at a time;
   a render that finds it busy keeps nothing), and an unused picture goes
-  14 days after its last use, as the cached original does. **Why.** The cache
+  14 days after its last use, as the cached original does. The Worker's minute
+  sweep also prepares print pictures for recent in-report images. **Why.** The cache
   never fails or stalls a filing, a slice cannot be checked against the whole
   file's hash, a repeat render need not decode the same photograph again, and a
   release that leaves the preparation alone keeps the pictures.
@@ -618,7 +619,8 @@ built.
 - **Decision.** Upload status pages poll a JSON handler that reads only the
   moving states; the Work Centre refreshes on focus after a two-minute gap.
   **Why.** No full-page reloads or repeated reads.
-- **Decision.** Worker runs are bounded: 12 thumbnails, one Word document's
+- **Decision.** Worker runs are bounded: 12 thumbnails followed by 12 report
+  print pictures in the same budget, one Word document's
   PDF rendering beside them (a rendering Box is still making is tried once
   more the next run) and 60 estimate recognitions per run in 20-second
   budgets; three due chasers claimed at

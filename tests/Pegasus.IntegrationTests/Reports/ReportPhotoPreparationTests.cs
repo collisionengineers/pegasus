@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Documents;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Reports;
 using Pegasus.Infrastructure;
 using Pegasus.Infrastructure.Reports;
@@ -22,6 +23,45 @@ namespace Pegasus.IntegrationTests.Reports;
 /// </summary>
 public sealed class ReportPhotoPreparationTests
 {
+    [Fact]
+    public async Task WorkerKeptPicturesAreReadByTheRendererWithoutOpeningTheSource()
+    {
+        var bytes = Quadrants(640, 480, SKEncodedImageFormat.Jpeg);
+        var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        var kept = new ConcurrentDictionary<string, byte[]>();
+        var copies = new VersionDerivedCopies(
+            (variant, _) => Task.FromResult(kept.GetValueOrDefault(variant)),
+            (variant, content, _) => { kept[variant] = content; return Task.CompletedTask; });
+        var reader = new PrintPictureSource(bytes, copies);
+        var keeper = new ReportPrintPictureKeeper(reader);
+        var candidate = new ReportPrintPictureCandidate(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), hash,
+            bytes.Length, "image/jpeg", CaseAssetRotation.None, CaseAssetCrop.Full, false);
+        var actor = ActionActor.SystemWorker("document-thumbnails");
+        Assert.Equal(ReportPrintPictureOutcome.Made, await keeper.KeepAsync(actor, candidate, CancellationToken.None));
+        Assert.Equal(ReportPrintPictureOutcome.Made, await keeper.KeepAsync(actor, candidate with { Slot = true }, CancellationToken.None));
+        await using var provider = RendererProvider();
+        var renderer = provider.GetRequiredService<IAssessmentReportRenderer>();
+        var opens = 0;
+        var photo = new ReportImageEvidence("photo.jpg", "image/jpeg", ReportImageContent.Opened(
+            _ => { opens++; return Task.FromResult(bytes); }, copies), hash, CaseAssetReportRole.Overview, 0);
+        var snapshot = AssessmentReportRendererTests.ReadySnapshot() with { Photos = [photo] };
+        await renderer.RenderAsync(snapshot, CaseReportArtifactKind.AssessmentReport, CancellationToken.None);
+        Assert.Equal(0, opens);
+    }
+
+    private sealed class PrintPictureSource(byte[] bytes, VersionDerivedCopies copies) : IReadLogicalDocumentVersion
+    {
+        public Task<LogicalDocumentContent> OpenAsync(ReadLogicalDocumentVersionRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(new LogicalDocumentContent(new MemoryStream(bytes), request.DocumentId, request.VersionId,
+                null, request.ExpectedSha256, bytes.Length, "photo.jpg", "image/jpeg"));
+
+        public Task<IReadOnlyList<PreparedLogicalDocumentRead>> PrepareAsync(ActionActor actor, Guid caseId,
+            IReadOnlyList<LogicalDocumentVersionRead> versions, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<PreparedLogicalDocumentRead>>(
+                [new(token => OpenAsync(new(actor, versions[0].DocumentId, versions[0].VersionId, null, caseId, null,
+                    versions[0].ExpectedSha256, versions[0].ExpectedContentLength), token), copies)]);
+    }
+
     private static readonly CaseAssetRotation[] Rotations =
     [
         CaseAssetRotation.None,
