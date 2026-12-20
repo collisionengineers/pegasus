@@ -2848,6 +2848,28 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
             Assert.True(slot.Slot);
             await using (var db = await estate.Database.CreateContextAsync())
             {
+                (await db.Cases.Include(item => item.Principal).SingleAsync()).Principal.ReportImages = false;
+                await db.SaveChangesAsync();
+            }
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Cases.Include(item => item.Principal).SingleAsync()).Principal.ReportImages = true;
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).IsCurrent = false;
+                await db.SaveChangesAsync();
+            }
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var version = await db.Set<DocumentVersionEntity>().SingleAsync();
+                version.IsCurrent = true;
+                version.IsLogicallyRemoved = true;
+                await db.SaveChangesAsync();
+            }
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).IsLogicallyRemoved = false;
                 var occurrence = await db.Set<DocumentOccurrenceEntity>().SingleAsync();
                 occurrence.RotationDegrees = 90;
                 occurrence.PreparedAtUtc = now;
@@ -2856,6 +2878,22 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
             var changed = await candidates.ListAsync(5, CancellationToken.None);
             Assert.Equal(2, changed.Count);
             Assert.All(changed, item => Assert.Equal(CaseAssetRotation.Clockwise90, item.Rotation));
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                for (var index = 0; index < 2; index++)
+                {
+                    float? height = index == 0 ? null : ReportChrome.LeadSlotHeight;
+                    db.Add(new DocumentContentCacheEntryEntity
+                    {
+                        Id = Guid.NewGuid(), DocumentVersionId = versionId,
+                        Variant = ReportPhotoPreparation.KeptVariant(estate.Request.ExpectedSha256, CaseAssetRotation.Clockwise90, CaseAssetCrop.Full, height),
+                        BlobIdentity = index == 0 ? "rotated-page" : "rotated-slot", VerifiedSha256 = estate.Request.ExpectedSha256,
+                        VerifiedSize = 64, ExpiresAtUtc = now.AddDays(14).AddMinutes(1), ConcurrencyToken = Guid.NewGuid()
+                    });
+                }
+                await db.SaveChangesAsync();
+            }
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
             await using (var db = await estate.Database.CreateContextAsync())
             {
                 (await db.Set<DocumentOccurrenceEntity>().SingleAsync()).InReport = false;

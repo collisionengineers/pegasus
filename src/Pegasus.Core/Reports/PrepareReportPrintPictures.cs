@@ -27,11 +27,13 @@ public sealed record PrepareReportPrintPicturesResult(int Candidates, int Prepar
 /// <summary>Prepares report print pictures one at a time before a report is drawn.</summary>
 public sealed class PrepareReportPrintPictures(IListReportPrintPictureCandidates candidates, IKeepReportPrintPicture keeper)
 {
+    public const string ActorId = "report-print-pictures";
+
     public async Task<PrepareReportPrintPicturesResult> ExecuteAsync(int maximumItems, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
         var listed = await candidates.ListAsync(maximumItems, cancellationToken);
-        var actor = ActionActor.SystemWorker(PrepareDocumentThumbnails.ActorId);
+        var actor = ActionActor.SystemWorker(ActorId);
         var prepared = 0;
         var alreadyKept = 0;
         var unprintable = 0;

@@ -20,9 +20,18 @@ internal sealed class ReportPrintPictureKeeper(IReadLogicalDocumentVersion reade
         var variant = ReportPhotoPreparation.KeptVariant(candidate.Sha256, candidate.Rotation, candidate.Crop, height);
         if (await copies.ReadAsync(variant, cancellationToken) is not null) return ReportPrintPictureOutcome.AlreadyKept;
         await using var content = await read.OpenAsync(cancellationToken);
-        using var buffer = new MemoryStream();
-        await content.Content.CopyToAsync(buffer, cancellationToken);
-        var picture = ReportPhotoPreparation.Prepare(buffer.ToArray(), candidate.VersionId.ToString("D"),
+        byte[] bytes;
+        if (content.Content is MemoryStream held && held.TryGetBuffer(out var buffer)
+            && buffer.Offset == 0 && buffer.Array!.LongLength == candidate.ContentLength)
+        {
+            bytes = buffer.Array;
+        }
+        else
+        {
+            bytes = new byte[candidate.ContentLength];
+            await content.Content.ReadExactlyAsync(bytes, cancellationToken);
+        }
+        var picture = ReportPhotoPreparation.Prepare(bytes, candidate.VersionId.ToString("D"),
             candidate.Rotation, candidate.Crop, height, cancellationToken);
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         bounded.CancelAfter(CachedDocumentContentStore.FilingPublishTimeout);

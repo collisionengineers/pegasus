@@ -36,7 +36,7 @@ public sealed class ReportPhotoPreparationTests
         var keeper = new ReportPrintPictureKeeper(reader);
         var candidate = new ReportPrintPictureCandidate(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), hash,
             bytes.Length, "image/jpeg", CaseAssetRotation.None, CaseAssetCrop.Full, false);
-        var actor = ActionActor.SystemWorker("document-thumbnails");
+        var actor = ActionActor.SystemWorker(PrepareReportPrintPictures.ActorId);
         Assert.Equal(ReportPrintPictureOutcome.Made, await keeper.KeepAsync(actor, candidate, CancellationToken.None));
         Assert.Equal(ReportPrintPictureOutcome.Made, await keeper.KeepAsync(actor, candidate with { Slot = true }, CancellationToken.None));
         await using var provider = RendererProvider();
