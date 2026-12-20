@@ -405,6 +405,35 @@ public sealed class AutomationCaseActivityIngressTests
         }
     }
 
+    [Fact]
+    public async Task AMailQuerysSubjectIsGivenOnlyToACallerHoldingMail()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        var messageId = await AutomationSendIngressTests.SeedRetainedMessageAsync(
+            mcpFactory, "mcp-activity-query", "activity-query@collisionengineers.example");
+        await AutomationSendIngressTests.OpenQueryOnMessageAsync(mcpFactory, caseId, messageId);
+        using var client = mcpFactory.CreateClient();
+        var casesOnly = await RequestTokenAsync(client, "automation.cases");
+        var casesAndMail = await RequestTokenAsync(client, "automation.cases automation.mail");
+
+        // The query names its message to both callers; its subject only to the one holding Mail.
+        using (var read = await PostMcpAsync(client, casesOnly, ToolCallPayload(1, "pegasus_case_activity_get", new { caseId })))
+        {
+            var query = Assert.Single((await ReadStructuredContentAsync(read)).GetProperty("queries").EnumerateArray());
+            Assert.Equal(messageId, query.GetProperty("retainedMessageId").GetGuid());
+            Assert.Equal(JsonValueKind.Null, query.GetProperty("messageSubject").ValueKind);
+        }
+
+        using (var read = await PostMcpAsync(client, casesAndMail, ToolCallPayload(2, "pegasus_case_activity_get", new { caseId })))
+        {
+            var query = Assert.Single((await ReadStructuredContentAsync(read)).GetProperty("queries").EnumerateArray());
+            Assert.Equal(messageId, query.GetProperty("retainedMessageId").GetGuid());
+            Assert.Equal("The labour rate", query.GetProperty("messageSubject").GetString());
+        }
+    }
+
     /// <summary>The arguments of one pegasus_case_activity_action call, with the inputs it names.</summary>
     private static Dictionary<string, object?> Act(
         Guid caseId,

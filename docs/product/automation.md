@@ -268,8 +268,13 @@ and other Case work.
   and the enabled staff an open task can be assigned to (`assigneeChoices`,
   which the dialog reads while an open task is offered Assign or a task names
   an assignee: a list of Scheduled tasks, none assigned, carries none;
-  `pegasus_vocabulary_get` staff lists the same people). `canChange` is false, and no task offers an act, for a Held,
-  closed or archived Case and while a colleague is editing it.
+  `pegasus_vocabulary_get` staff lists the same people). `takesOverNextAction`
+  is a task's own choice; `nextActionTaskId` is the open task set to take over
+  that is the Case's step in the computed step's place, the oldest when
+  several are, read as the page frame reads it, and null on a Held Case,
+  whose step stays the hold, on a closed or archived Case and when no open
+  task is set to take over. `canChange` is false, and no task offers an act,
+  for a Held, closed or archived Case and while a colleague is editing it.
   `pegasus_case_task_action` is the dialog's four acts through the same Core
   commands and fixed reasons: `add` (a `description` and a `when` of
   `ordinary`, `current` or `stage` with its `stage`, one of the offered stage

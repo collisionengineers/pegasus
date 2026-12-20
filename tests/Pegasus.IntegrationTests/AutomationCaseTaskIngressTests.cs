@@ -441,6 +441,68 @@ public sealed class AutomationCaseTaskIngressTests
         }
     }
 
+    [Fact]
+    public async Task OfTwoTasksSetToTakeOverTheOldestIsTheStepAndAHeldCaseHasNone()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+
+        // The earlier task sorts last by its description; the step is the earlier one.
+        Guid oldest;
+        Guid newest;
+        using (var added = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_case_task_action", new
+        {
+            caseId, expectedVersion = version, operationKey = "mcp:task-takeover-z", action = "add",
+            description = "Zebra: ring the repairer.", when = "current"
+        })))
+        {
+            oldest = (await ReadStructuredContentAsync(added)).GetProperty("task").GetProperty("taskId").GetGuid();
+            version++;
+        }
+
+        using (var added = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_case_task_action", new
+        {
+            caseId, expectedVersion = version, operationKey = "mcp:task-takeover-a", action = "add",
+            description = "Alpha: ring the insurer.", when = "current"
+        })))
+        {
+            newest = (await ReadStructuredContentAsync(added)).GetProperty("task").GetProperty("taskId").GetGuid();
+        }
+
+        using (var listed = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_case_task_list", new { caseId })))
+        {
+            var list = await ReadStructuredContentAsync(listed);
+            var tasks = list.GetProperty("tasks").EnumerateArray().ToArray();
+            Assert.Equal(
+                [newest, oldest],
+                tasks.Select(task => task.GetProperty("taskId").GetGuid()).ToArray());
+            Assert.All(tasks, task => Assert.True(task.GetProperty("takesOverNextAction").GetBoolean()));
+            Assert.Equal(oldest, list.GetProperty("nextActionTaskId").GetGuid());
+        }
+
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await using var db = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE CaseWorkflows SET State = {nameof(CaseLifecycleState.Held)} WHERE CaseId = {caseId}");
+        }
+
+        // Both tasks keep their choice; a Held Case's step stays the hold.
+        using (var listed = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_case_task_list", new { caseId })))
+        {
+            var list = await ReadStructuredContentAsync(listed);
+            Assert.All(
+                list.GetProperty("tasks").EnumerateArray(),
+                task => Assert.True(task.GetProperty("takesOverNextAction").GetBoolean()));
+            Assert.Equal(JsonValueKind.Null, list.GetProperty("nextActionTaskId").ValueKind);
+        }
+    }
+
     /// <summary>
     /// A refused call's own words, decoded: the raw JSON escapes an apostrophe.
     /// </summary>
