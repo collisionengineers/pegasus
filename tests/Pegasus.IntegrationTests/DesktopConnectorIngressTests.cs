@@ -175,6 +175,10 @@ public sealed class DesktopConnectorIngressTests
             leaseSentences,
             item => item.Where.EndsWith(".editLeaseToken", StringComparison.Ordinal)
                 && item.Text.Contains("the member of staff you act as already holds (a colleague's lease refuses the call)", StringComparison.Ordinal));
+        var begin = texts.Single(item => item.Where == "pegasus_edit_begin").Text;
+        Assert.Contains("pegasus_case_note_add and pegasus_case_query need no lease", begin, StringComparison.Ordinal);
+        Assert.Contains("report generation needs one but does not consume a token it is given", begin, StringComparison.Ordinal);
+        Assert.DoesNotContain("A note and a query act", begin, StringComparison.Ordinal);
         Assert.Contains("needs no version or edit lease", texts.Single(item => item.Where == "pegasus_case_note_add").Text, StringComparison.Ordinal);
         Assert.Contains("with no edit lease", texts.Single(item => item.Where == "pegasus_case_query").Text, StringComparison.Ordinal);
     }
