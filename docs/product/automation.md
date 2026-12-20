@@ -355,8 +355,8 @@ there is none of is written as `null`, never left out.
 
 **Writes and leases.**
 
-- Every change takes an operation key. Document add, Mark report sent, and
-  Triage note, finding, response-evidence and state changes check an identical
+- Every change takes an operation key. Document add, Mark report sent, Link
+  to Case on an Unidentified item, and Triage note, finding, response-evidence and state changes check an identical
   repeat before claiming a one-command lease; a changed request with the same
   key is refused. A Triage replay returns the current detail, not the first answer. Other one-command writes still need their lease before their
   own replay check. A new write with a stale version is refused and nothing

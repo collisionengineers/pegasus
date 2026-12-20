@@ -243,7 +243,6 @@ public sealed class AutomationIntakeSubmitIngressTests
         {
             reference,
             action = "link_case",
-            reason = "The reference names this Case.",
             operationKey = "mcp:unidentified-link-stale",
             caseId,
             expectedReceiptVersion = receiptVersion + 1,
@@ -263,7 +262,6 @@ public sealed class AutomationIntakeSubmitIngressTests
         {
             reference,
             action = "link_case",
-            reason = "The reference names this Case.",
             operationKey = "mcp:unidentified-link-missing",
             caseId,
             expectedReceiptVersion = receiptVersion
@@ -276,7 +274,6 @@ public sealed class AutomationIntakeSubmitIngressTests
         {
             reference,
             action = "link_case",
-            reason = "The reference names this Case.",
             operationKey = "mcp:unidentified-link-1",
             caseId,
             expectedReceiptVersion = receiptVersion,
@@ -298,7 +295,6 @@ public sealed class AutomationIntakeSubmitIngressTests
         {
             reference,
             action = "link_case",
-            reason = "The reference names this Case.",
             operationKey = "mcp:unidentified-link-1",
             caseId,
             expectedReceiptVersion = receiptVersion,
@@ -319,7 +315,6 @@ public sealed class AutomationIntakeSubmitIngressTests
         {
             reference,
             action = "link_case",
-            reason = "The reference names this Case.",
             operationKey = "mcp:unidentified-link-1",
             caseId = Guid.NewGuid(),
             expectedReceiptVersion = receiptVersion,
@@ -340,7 +335,6 @@ public sealed class AutomationIntakeSubmitIngressTests
         {
             reference,
             action = "link_case",
-            reason = "Linking again.",
             operationKey = "mcp:unidentified-link-2",
             caseId,
             expectedReceiptVersion = receiptVersion + 1,
@@ -386,7 +380,6 @@ public sealed class AutomationIntakeSubmitIngressTests
         {
             reference,
             action = "link_case",
-            reason = "Ignored.",
             operationKey = "mcp:unidentified-link-triage",
             caseId = triageCaseId,
             expectedReceiptVersion = receiptVersion,

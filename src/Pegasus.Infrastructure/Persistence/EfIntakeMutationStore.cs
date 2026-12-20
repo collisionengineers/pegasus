@@ -817,20 +817,24 @@ internal sealed class EfIntakeMutationStore(
     {
         var operationKey = request.OperationKey.Trim();
         var reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
-        var actorKind = request.Actor.Kind.ToString();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        return await context.IntakeMutationHistory
+        // The key is found on its index; what it must match is compared ordinally, because the
+        // database's collation would call "mcp:Ab" and "mcp:ab", or two reasons that differ in
+        // case, the same request. The actor's roles are the material the full request hash holds.
+        var recorded = await context.IntakeMutationHistory
             .AsNoTracking()
-            .AnyAsync(item => item.OperationKey == operationKey
-                && item.EventType == "intake_case_linked"
-                && item.IntakeReceiptId == request.ReceiptId
-                && item.CaseId == request.CaseId
-                && item.ExpectedIntakeVersion == request.ExpectedIntakeVersion
-                && item.ExpectedCaseVersion == request.ExpectedCaseVersion
-                && item.ActorKind == actorKind
-                && item.ActorSubjectId == request.Actor.SubjectId
-                && item.Reason == reason,
-                cancellationToken);
+            .Where(item => item.OperationKey == operationKey)
+            .ToListAsync(cancellationToken);
+        return recorded.Any(item => string.Equals(item.OperationKey, operationKey, StringComparison.Ordinal)
+            && string.Equals(item.EventType, "intake_case_linked", StringComparison.Ordinal)
+            && item.IntakeReceiptId == request.ReceiptId
+            && item.CaseId == request.CaseId
+            && item.ExpectedIntakeVersion == request.ExpectedIntakeVersion
+            && item.ExpectedCaseVersion == request.ExpectedCaseVersion
+            && string.Equals(item.ActorKind, request.Actor.Kind.ToString(), StringComparison.Ordinal)
+            && string.Equals(item.ActorSubjectId, request.Actor.SubjectId, StringComparison.Ordinal)
+            && string.Equals(item.ActorRolesJson, RolesJson(request.Actor), StringComparison.Ordinal)
+            && string.Equals(item.Reason, reason, StringComparison.Ordinal));
     }
 
     private static IEnumerable<CaseImageCandidate> LinkCandidates(IntakeReceiptEntity receipt, Guid caseId) =>

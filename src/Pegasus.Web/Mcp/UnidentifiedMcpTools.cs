@@ -168,6 +168,7 @@ internal sealed class UnidentifiedMcpTools(
     IExtractPdfPageText pdfText,
     IIntakeSubmissionGroupStore groupStore,
     GetUnidentifiedItemContext getContext,
+    GetIntakeRecordCorrespondence correspondence,
     DismissRegistrationReading dismissReading,
     StaffIntakeActions intakeActions,
     IImageIntakeStore imageIntakes,
@@ -238,7 +239,7 @@ internal sealed class UnidentifiedMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Gets one Unidentified item by exact U-reference, including safe detail, immutable history, the registration readings the record shows (each with the readingId pegasus_unidentified_action dismiss_reading takes) and whether Register images is offered and whether Link to Case is offered (canLinkCase, with the item's received file's version as receiptVersion and the linkDestinations it may go to: without caseQuery the Cases intake already matched, with caseQuery of at least two characters a search over reference, registration, claimant and claim number, each with the version link_case checks: the Case workflow version, or the Triage version for a Triage Case), the retained message the item came from when it came by e-mail (sourceMessageId, read with pegasus_mail_get under the Mail scope), with suggestedRegistration carrying the Register images prefill (the one agreeing pending plate reading, null on conflicting plate readings, or for a caller holding automation.whatsapp the chat's single registration within burst ±15 minutes when photographs offer none; never authorizes automatic registration without confirmation). For photographs that came from a WhatsApp chat, a caller holding the WhatsApp scope as well also gets imageSource: the chat, who sent, its confirmed contacts by type, the Principals they suggest, and chatRegistrations and registrationMessages naming UK registrations within burst ±15 minutes; read, never stored.")]
+    [Description("Gets one Unidentified item by exact U-reference, including safe detail, immutable history, the registration readings the record shows (each with the readingId pegasus_unidentified_action dismiss_reading takes) and whether Register images is offered and whether Link to Case is offered (canLinkCase, with the item's received file's version as receiptVersion and the linkDestinations it may go to: without caseQuery the Cases intake already matched, with caseQuery of at least two characters a search over reference, registration, claimant and claim number, each with the version link_case checks: the Case workflow version, or the Triage version for a Triage Case), the retained message the item came from when it came by e-mail and one is on record or found for it (sourceMessageId, read with pegasus_mail_get under the Mail scope), with suggestedRegistration carrying the Register images prefill (the one agreeing pending plate reading, null on conflicting plate readings, or for a caller holding automation.whatsapp the chat's single registration within burst ±15 minutes when photographs offer none; never authorizes automatic registration without confirmation). For photographs that came from a WhatsApp chat, a caller holding the WhatsApp scope as well also gets imageSource: the chat, who sent, its confirmed contacts by type, the Principals they suggest, and chatRegistrations and registrationMessages naming UK registrations within burst ±15 minutes; read, never stored.")]
     public async Task<UnidentifiedToolDetail> GetAsync(
         [Description(ReferenceDescription)] string reference,
         [Description("Optional search text for linkDestinations, at least two characters; omit it for the matched suggestions.")] string? caseQuery = null,
@@ -289,9 +290,44 @@ internal sealed class UnidentifiedMcpTools(
                     canLinkCase,
                     itemContext.Receipt?.Version,
                     offers,
-                    itemContext.SourceMessageId);
+                    await SourceMessageIdAsync(context.Actor, item.Id, itemContext, cancellationToken));
             },
             cancellationToken);
+    }
+
+    /// <summary>
+    /// The retained message to open, as the record finds it: the one recorded on the item, and for
+    /// material that came by mailbox or upload the message correspondence finds by the receipt's
+    /// token, which covers mail retained after the item was registered.
+    /// </summary>
+    private async Task<Guid?> SourceMessageIdAsync(
+        ActionActor actor,
+        Guid itemId,
+        UnidentifiedItemContext itemContext,
+        CancellationToken cancellationToken)
+    {
+        var channel = itemContext.Receipt?.SourceIdentity.Channel;
+        CaseCorrespondenceEmail? mail = null;
+        if (itemContext.SourceMessageId.HasValue
+            || channel is IntakeSourceChannel.Mailbox or IntakeSourceChannel.ManualUpload)
+        {
+            try
+            {
+                mail = await correspondence.ReadMailAsync(actor, IntakeRecord.Unidentified(itemId), cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException
+                and not StaffAuthorizationException)
+            {
+                // The record shows the item without its mail when the read fails; so does the tool.
+            }
+        }
+
+        return channel switch
+        {
+            IntakeSourceChannel.Mailbox => mail?.RetainedMessageId ?? itemContext.SourceMessageId,
+            IntakeSourceChannel.ManualUpload => null,
+            _ => itemContext.SourceMessageId
+        };
     }
 
     /// <summary>
@@ -509,8 +545,8 @@ internal sealed class UnidentifiedMcpTools(
     public async Task<UnidentifiedActionToolResult> ActAsync(
         [Description(ReferenceDescription)] string reference,
         [Description("register_images, dismiss_reading or link_case.")] string action,
-        [Description("Why, for the record's history, at most 500 characters. link_case ignores it: the link records \"Linked from\" and the item's reference, as the record does.")] string reason,
         [Description(AutomationToolText.OperationKey)] string operationKey,
+        [Description("register_images and dismiss_reading: why, for the record's history, at most 500 characters. link_case takes none: the link records \"Linked from\" and the item's reference, as the record does.")] string? reason = null,
         [Description("register_images only: the vehicle registration the images are registered under.")] string? vehicleRegistration = null,
         [Description("dismiss_reading only: the reading identifier from pegasus_unidentified_get readings.")] Guid? readingId = null,
         [Description("link_case only: the Case or Triage Case identifier from pegasus_unidentified_get linkDestinations.")] Guid? caseId = null,
@@ -540,7 +576,8 @@ internal sealed class UnidentifiedMcpTools(
                         }
 
                         var (record, isReplay) = await RegisterImagesAsync(
-                            context.Actor, itemContext, vehicleRegistration, reason, key, cancellationToken);
+                            context.Actor, itemContext, vehicleRegistration,
+                            reason ?? throw new McpException("register_images needs reason."), key, cancellationToken);
                         return new UnidentifiedActionToolResult(
                             await ReloadAsync(item, cancellationToken),
                             "register_images",
@@ -571,7 +608,8 @@ internal sealed class UnidentifiedMcpTools(
                         }
 
                         var dismissed = await dismissReading.ExecuteAsync(
-                            itemContext, reading, context.Actor, reason, key, cancellationToken);
+                            itemContext, reading, context.Actor,
+                            reason ?? throw new McpException("dismiss_reading needs reason."), key, cancellationToken);
                         return new UnidentifiedActionToolResult(
                             await ReloadAsync(item, cancellationToken),
                             "dismiss_reading",
