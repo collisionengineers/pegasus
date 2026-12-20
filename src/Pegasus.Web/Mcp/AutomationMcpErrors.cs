@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using ModelContextProtocol;
 using Pegasus.Core.Address;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -24,6 +25,11 @@ namespace Pegasus.Web.Mcp;
 /// </summary>
 internal static class AutomationMcpErrors
 {
+    /// <summary>
+    /// The sentence a fault answers with: nothing of the fault crosses the boundary.
+    /// </summary>
+    public const string FaultSentence = "The automation action failed.";
+
     public const int MaximumDocumentBytes = Pegasus.Core.Documents.DocumentUploadLimits.MaximumContentBytes;
 
     public static async Task<TResult> ExecuteAsync<TResult>(
@@ -127,6 +133,7 @@ internal static class AutomationMcpErrors
             exception is ArgumentException
                 or InvalidOperationException
                 or InvalidDataException
+                or EstimateParseRejectedException
                 or PhotoCaptureRefusalException
                 or Pegasus.Core.Documents.RetainedVersionUnavailableException)
         {
@@ -138,7 +145,7 @@ internal static class AutomationMcpErrors
         }
         catch (Exception)
         {
-            throw new McpException("The automation action failed.");
+            throw new AutomationFaultException();
         }
     }
 
@@ -265,7 +272,23 @@ internal static class AutomationMcpErrors
     /// </summary>
     public static TEnum ParseName<TEnum>(string? value, string refusal)
         where TEnum : struct, Enum =>
-        TryParseName<TEnum>(value, out var parsed) ? parsed : throw new McpException(refusal);
+        TryParseName<TEnum>(value, out var parsed)
+            ? parsed
+            : throw new McpException(WithAcceptedNames<TEnum>(refusal));
+
+    /// <summary>
+    /// A refusal that does not already name the accepted values gets them, so the caller who sent
+    /// a wrong name need not guess (pegasus_case_search's lifecycle state was refused 19 times
+    /// in a week without saying which names it takes).
+    /// </summary>
+    private static string WithAcceptedNames<TEnum>(string refusal)
+        where TEnum : struct, Enum
+    {
+        var names = Enum.GetNames<TEnum>();
+        return names.Length == 0 || refusal.Contains(names[0], StringComparison.Ordinal)
+            ? refusal
+            : $"{refusal} Accepted values: {string.Join(", ", names)}.";
+    }
 
     /// <summary>As <see cref="ParseName{TEnum}"/>, for a caller that refuses more than a non-name.</summary>
     public static bool TryParseName<TEnum>(string? value, out TEnum parsed)
@@ -331,3 +354,11 @@ internal static class AutomationMcpErrors
         return normalized;
     }
 }
+
+/// <summary>
+/// An unexpected failure inside a tool, as against a refusal the caller can act on. It reaches
+/// the caller as the same <see cref="McpException"/> sentence, and the call filter leaves it to the
+/// SDK to log at Error, which is what a fault is.
+/// </summary>
+internal sealed class AutomationFaultException()
+    : McpException(AutomationMcpErrors.FaultSentence);

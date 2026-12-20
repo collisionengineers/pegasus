@@ -1,4 +1,5 @@
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Workflow;
@@ -151,6 +152,40 @@ public sealed class ConnectorActorContextTests
             () => throw new CaseEditLeaseConflictException(caseId, 9)));
         if (named) Assert.Equal(message, error.Message);
         else Assert.Contains("case edit authority is already held", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// An estimate the import cannot take is a refusal that says why (production: 14 calls of
+    /// pegasus_estimate_import answered "The automation action failed."); only an unexpected
+    /// failure is that sentence, and only it is a fault the filter leaves logged at Error.
+    /// </summary>
+    [Fact]
+    public async Task AnEstimateTheImportRejectsIsARefusalAndAnUnexpectedFailureIsAFault()
+    {
+        var context = AutomationActorContext.ForAutomation("automation", Scopes, "trace");
+        var refusal = await Assert.ThrowsAsync<McpException>(() => AutomationMcpErrors.ExecuteAsync<int>(
+            context, () => throw new EstimateParseRejectedException("The estimate format has not completed unambiguously.")));
+        Assert.Equal("The estimate format has not completed unambiguously.", refusal.Message);
+        Assert.True(AutomationRefusalFilter.IsRefusal(refusal));
+
+        var fault = await Assert.ThrowsAsync<AutomationFaultException>(() => AutomationMcpErrors.ExecuteAsync<int>(
+            context, () => throw new TimeoutException("sql")));
+        Assert.Equal("The automation action failed.", fault.Message);
+        Assert.False(AutomationRefusalFilter.IsRefusal(fault));
+        Assert.False(AutomationRefusalFilter.IsRefusal(
+            new McpProtocolException("bad", McpErrorCode.InvalidParams)));
+    }
+
+    [Fact]
+    public void AWrongEnumNameIsRefusedWithTheAcceptedNamesUnlessTheRefusalAlreadyListsThem()
+    {
+        var bare = Assert.Throws<McpException>(() => AutomationMcpErrors.ParseName<CaseLifecycleState>(
+            "Closed", "The lifecycle-state filter is not recognized."));
+        Assert.Contains("Accepted values: NotReady, Held, Review, ReportPreparation, ReportSent,", bare.Message, StringComparison.Ordinal);
+
+        var listed = Assert.Throws<McpException>(() => AutomationMcpErrors.ParseName<CaseLifecycleState>(
+            "Closed", "state must be NotReady or Held."));
+        Assert.Equal("state must be NotReady or Held.", listed.Message);
     }
 
     [Fact]
