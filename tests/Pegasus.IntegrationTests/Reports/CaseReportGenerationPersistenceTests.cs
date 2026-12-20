@@ -908,6 +908,31 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.Contains(generation.Artifacts, artifact => artifact.Kind == CaseReportArtifactKind.FeeNote
             && artifact.OperationKey == feeKey && artifact.Status == CaseReportArtifactStatus.Pending);
         Assert.Equal(2, await harness.ActionHistoryCountAsync("case_report_generation_frozen"));
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var history = await context.ActionHistory.SingleAsync(item => item.CorrelationId == feeKey);
+        Assert.Equal(CaseReportActs.ReasonFor(CaseReportArtifactKind.FeeNote), history.Reason);
+    }
+
+    [Fact]
+    public async Task AnAlreadyUsedFeeNoteKeyDoesNotPreventTheReportFreeze()
+    {
+        await using var other = await Harness.CreateAsync(database);
+        await other.Store.FreezeAsync(
+            new(other.StaffActor, other.CaseId, 1, other.Lease.Token, other.OperationKey,
+                CaseReportArtifactKind.AssessmentReport, "Generate the report",
+                AssessmentReportContract.TemplateVersion, "fake"), default);
+        await using var harness = await Harness.CreateAsync(database);
+        var frozen = await harness.Store.FreezeAsync(
+            new(harness.StaffActor, harness.CaseId, 1, harness.Lease.Token, harness.OperationKey,
+                CaseReportArtifactKind.AssessmentReport, "Generate the report",
+                AssessmentReportContract.TemplateVersion, "fake",
+                FeeNoteOperationKey: other.OperationKey, FeeNoteReason: CaseReportActs.ReasonFor(CaseReportArtifactKind.FeeNote)), default);
+        Assert.Equal(CaseReportFreezeOutcome.Frozen, frozen.Outcome);
+        Assert.Single(Assert.Single(await harness.GenerationRowsAsync()).Artifacts);
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => harness.Store.FreezeAsync(
+            new(harness.StaffActor, harness.CaseId, 1, harness.Lease.Token, other.OperationKey,
+                CaseReportArtifactKind.FeeNote, "Generate the fee note",
+                AssessmentReportContract.TemplateVersion, "fake", TargetGenerationId: frozen.Generation!.Id), default));
     }
 
     [Fact]
@@ -2441,8 +2466,10 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     /// report frozen after it takes the first-send name, with no dot, where
     /// the same send of a report that is not initial makes the next a re-send.
     /// </summary>
-    [Fact]
-    public async Task TheReportAfterAnInitialReportsSendTakesTheFirstSendName()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheReportAfterAnInitialReportsSendTakesTheFirstSendName(bool secondContext)
     {
         await using var harness = await Harness.CreateAsync(database);
         var first = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
@@ -2469,8 +2496,10 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                 OperationKey = $"send:{id:N}",
                 PayloadHash = new string('2', 64),
                 Purpose = StaffMailPurpose.CaseReport,
-                ContextId = generation.Id,
+                ContextId = secondContext ? Guid.NewGuid() : generation.Id,
                 ContextVersion = 1,
+                SecondContextId = secondContext ? generation.Id : null,
+                SecondContextVersion = secondContext ? 1 : null,
                 ComposeMode = StaffMailComposeMode.New,
                 RecipientsJson = "[]",
                 Subject = "report",
