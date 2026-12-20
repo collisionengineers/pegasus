@@ -53,7 +53,7 @@ internal sealed record VocabularyToolResult(
     IReadOnlyList<CodeMeaningItem> EstimateEvidenceLabels,
     IReadOnlyList<string> RepairerVatStatuses,
     IReadOnlyList<string> EstimateVatCategories,
-    IReadOnlyList<string> ValuationSources,
+    [property: Description("Every source a recorded valuation can carry, as pegasus_valuation_list reads it. It is not the list of inputs: pegasus_valuation_save takes the guides and ManualMarketResearch as cards, and pegasus_valuation_get fetches Glasses, Cazana, Brego, SuperCap or Cap.")] IReadOnlyList<string> ValuationSources,
     IReadOnlyList<ImageTagVocabularyItem> ImageTags,
     [property: Description("The enabled staff, by username: the identifiers pegasus_case_action assign_engineer, pegasus_triage_assign and pegasus_case_query assign accept.")] IReadOnlyList<StaffVocabularyItem> Staff,
     [property: Description("The eligible Sign-off Engineers, by printed name: the identifiers pegasus_case_update_details signOffEngineerId accepts.")] IReadOnlyList<SignOffEngineerVocabularyItem> SignOffEngineers,

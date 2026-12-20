@@ -30,7 +30,7 @@ public sealed class AutomationRefusalLoggingTests
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_case_search", new { state = "Closed" })))
         {
             var text = await ReadErrorTextAsync(response);
-            Assert.Contains("The lifecycle-state filter is not recognized.", text, StringComparison.Ordinal);
+            Assert.Contains("The lifecycle-state filter is not recognized:", text, StringComparison.Ordinal);
             Assert.Contains("NotReady", text, StringComparison.Ordinal);
             Assert.Contains("SourceEmailUnlinked", text, StringComparison.Ordinal);
         }

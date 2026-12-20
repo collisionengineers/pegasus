@@ -190,6 +190,25 @@ public sealed class ConnectorActorContextTests
         Assert.False(AutomationMcpErrors.TryParseName<CaseType>("Inspection, Audit", out _));
     }
 
+    private static readonly string[] ExpectedCardSources = ["Glasses", "Cazana", "Brego", "SuperCap", "Cap", "ManualMarketResearch"];
+
+    private static readonly string[] ExpectedGuideSources = ["Glasses", "Cazana", "Brego", "SuperCap", "Cap"];
+
+    /// <summary>
+    /// A wrong valuation source names what the tool takes, never a value Core refuses for it: a saved
+    /// card is a guide or typed market research, a fetch is a guide, and neither is EngineersValue
+    /// or AiMarketResearch.
+    /// </summary>
+    [Fact]
+    public void AValuationSourceRefusalListsOnlyWhatTheToolTakes()
+    {
+        Assert.Equal(ExpectedCardSources, ValuationMcpTools.CardSourceNames);
+        Assert.Equal(ExpectedGuideSources, ValuationMcpTools.GuideSourceNames);
+        Assert.DoesNotContain(nameof(ValuationSource.EngineersValue), ValuationMcpTools.CardSourceNames);
+        Assert.DoesNotContain(nameof(ValuationSource.AiMarketResearch), ValuationMcpTools.CardSourceNames);
+        Assert.DoesNotContain(nameof(ValuationSource.ManualMarketResearch), ValuationMcpTools.GuideSourceNames);
+    }
+
     [Theory]
     [InlineData("held", CaseLifecycleState.Held)]
     [InlineData(" ReportSent ", CaseLifecycleState.ReportSent)]

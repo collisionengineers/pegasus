@@ -144,7 +144,7 @@ internal sealed class ValuationMcpTools(
                 var cards = (guideCards ?? [])
                     .Select(card =>
                     {
-                        var cardSource = ParseSource(card.Source);
+                        var cardSource = ParseCardSource(card.Source);
                         return new ValuationDetails(
                             cardSource,
                             DateOnly.FromDateTime(recordedAt),
@@ -172,7 +172,7 @@ internal sealed class ValuationMcpTools(
                             .ToArray(),
                         adoption.ConditionDeduction)
                     {
-                        GuideSource = adoption.GuideSource is { } source ? ParseSource(source) : null,
+                        GuideSource = adoption.GuideSource is { } source ? ParseCardSource(source) : null,
                     };
                 if (cards.Length == 0 && selection is null)
                 {
@@ -231,7 +231,7 @@ internal sealed class ValuationMcpTools(
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
                 var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
                     getCaseHeader, caseId, context.Actor, work, cancellationToken);
-                var valuationSource = ParseSource(source);
+                var valuationSource = ParseGuideSource(source);
                 // An omitted month is the fetch's own default: the accident month, else the current one.
                 var month = ParseGuideMonth(guideMonth);
                 var fetched = await leases.RunCaseAsync(
@@ -312,10 +312,24 @@ internal sealed class ValuationMcpTools(
     private sealed record FetchedValuation(
         string Outcome, string? Message, GuideValuationQuote? Quote, long? CaseVersion);
 
-    private static ValuationSource ParseSource(string value) =>
-        AutomationMcpErrors.ParseName<ValuationSource>(
-            value,
-            "The valuation source must be one of: " + string.Join(", ", Enum.GetNames<ValuationSource>()) + ".");
+    /// <summary>The sources a saved card takes: the guides and typed market research.</summary>
+    internal static readonly string[] CardSourceNames =
+        [.. Enum.GetValues<ValuationSource>().Where(ValuationSources.IsTypedCard).Select(source => source.ToString())];
+
+    /// <summary>The guides pegasus_valuation_get can fetch.</summary>
+    internal static readonly string[] GuideSourceNames =
+        [.. Enum.GetValues<ValuationSource>().Where(ValuationSources.IsGuide).Select(source => source.ToString())];
+
+    private static ValuationSource ParseCardSource(string value) =>
+        ParseSource(value, ValuationSources.IsTypedCard, CardSourceNames);
+
+    private static ValuationSource ParseGuideSource(string value) =>
+        ParseSource(value, ValuationSources.IsGuide, GuideSourceNames);
+
+    private static ValuationSource ParseSource(string value, Func<ValuationSource, bool> accepted, string[] names) =>
+        AutomationMcpErrors.TryParseName<ValuationSource>(value, out var parsed) && accepted(parsed)
+            ? parsed
+            : throw new McpException("The valuation source must be one of: " + string.Join(", ", names) + ".");
 
     private static DateOnly? ParseGuideMonth(string? value) =>
         AutomationMcpErrors.OptionalMonth(value, "The guide month must be yyyy-MM.");
