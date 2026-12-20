@@ -162,8 +162,10 @@ public static class AutomationMcp
     // operator approved as built; the take-over clause added 10 November 2026.
     private const string Paging = "Lists page by cursor, 50 by default and 100 at most.";
     private const string OneCommandLease =
-        "A write takes expectedVersion and operationKey; one that takes an editLeaseToken accepts it from "
-        + "pegasus_edit_begin and without one holds the record's edit lease for that one command.";
+        "An ordinary edit of a record takes expectedVersion and operationKey and accepts an editLeaseToken from "
+        + "pegasus_edit_begin; without one it runs under the lease a member of staff already holds on the Case, "
+        + "or else holds the record's edit lease for that one command. A note and a query act need no lease or "
+        + "version, and report generation only checks a token it is given.";
     private const string ExplicitLease =
         "pegasus_edit_begin, pegasus_edit_renew and pegasus_edit_end hold a record for multi-step work; "
         + "pegasus_edit_begin with takeOver asks the member of staff editing a Case to hand it over. "
