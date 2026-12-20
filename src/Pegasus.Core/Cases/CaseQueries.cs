@@ -1699,6 +1699,9 @@ public sealed record SearchCasesCursorQuery(
 /// </summary>
 public sealed class SearchCasesByCursor(ICaseQueryStore store, ICursorProtector protector)
 {
+    private static readonly string[] TriageScopePart = ["triage"];
+    private static readonly string[] NoScopePart = [];
+
     private readonly ICaseQueryStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly ICursorProtector _protector = protector ?? throw new ArgumentNullException(nameof(protector));
 
@@ -1734,7 +1737,7 @@ public sealed class SearchCasesByCursor(ICaseQueryStore store, ICursorProtector 
                 filters.Query,
                 query.Order.ToString(),
                 // Triage Cases are part of the filter: a page that holds them continues only with them.
-                .. filters.IncludeTriage ? new[] { "triage" } : Array.Empty<string>(),
+                .. filters.IncludeTriage ? TriageScopePart : NoScopePart,
             ]);
 
         DateTimeOffset? afterReceivedAtUtc = null;
