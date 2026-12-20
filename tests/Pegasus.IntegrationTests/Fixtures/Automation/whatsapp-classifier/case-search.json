@@ -15,7 +15,8 @@
       "origin": "mailbox",
       "hasOpenQuery": false,
       "archived": false,
-      "isTriage": false
+      "isTriage": false,
+      "triageState": null
     }
   ],
   "nextCursor": null,
