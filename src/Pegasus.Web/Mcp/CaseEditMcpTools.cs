@@ -5,6 +5,7 @@ using ModelContextProtocol.Server;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Workflow;
 using Pegasus.Web.Presentation;
 
@@ -365,6 +366,11 @@ internal sealed class CaseEditMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
+                if (pin && context.Actor.Kind != ActorKind.Staff)
+                {
+                    throw new McpException("A pin is a member of staff's: the Automation Actor takes none.");
+                }
+
                 await addCaseNote.ExecuteAsync(new(caseId, context.Actor, key, note) { Pin = pin }, cancellationToken);
                 return new CaseNoteAddToolResult(caseId, key);
             },

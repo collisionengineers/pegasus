@@ -153,7 +153,7 @@ public sealed class AutomationCaseActivityIngressTests
             caseId, operationKey = "mcp:activity-actor-pin", note = "Pin me.", pin = true
         })))
         {
-            _ = await ReadErrorTextAsync(pinned);
+            Assert.Contains("member of staff's", await ReadErrorTextAsync(pinned), StringComparison.Ordinal);
         }
     }
 }
