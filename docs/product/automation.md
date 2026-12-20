@@ -355,7 +355,7 @@ there is none of is written as `null`, never left out.
   is refused before any lease is claimed.
 - `pegasus_edit_begin`, `pegasus_edit_renew` and `pegasus_edit_end` hold a
   Case, a Triage Case or a Vehicle images record for multi-step work. A
-  write by the Automation Actor or through a connector keeps the lease, so one
+  write by the Automation Actor or through a connector keeps the lease (archive always ends it), so one
   token carries the whole piece of work; a write from Pegasus Desktop ends the
   lease, so a token carries one write ([case-workspace](case-workspace.md)). A connector's lease is its person's: a
   begin resumes the lease they hold, an end or a lapse ends their own window's
@@ -491,8 +491,8 @@ Pegasus can schedule mail for the Worker to dispatch in their name. EVA submissi
   its tag.
 - **Report send** ticks no hold and overrides no Stop of the Principal's
   report sending rules. Leaving `attach` out sends every document of the
-  generation, and the whole send is refused while any of them is not
-  confirmed; any `attach` list, an empty one included, sends the report plus
+  generation, and the whole send is refused while any of them is neither
+  stored nor storing; any `attach` list, an empty one included, sends the report plus
   exactly those documents and any companion the Principal requires (likewise
   `otherAttach` and the staff page). The result's `attachments` lists the
   file names the e-mail carries, in order, and the caller reports what was
