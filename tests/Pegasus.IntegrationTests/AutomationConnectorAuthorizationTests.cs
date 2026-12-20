@@ -569,6 +569,8 @@ public sealed class AutomationConnectorAuthorizationTests
         string[] expected =
         [
             "pegasus_case_action",
+            "pegasus_case_activity_action",
+            "pegasus_case_activity_get",
             "pegasus_case_get",
             "pegasus_case_note_add",
             "pegasus_case_query",

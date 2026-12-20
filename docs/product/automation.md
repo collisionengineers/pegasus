@@ -273,6 +273,15 @@ and other Case work.
   ordinary edit does; an act on an existing task also takes its `taskId` and
   `expectedTaskVersion`. An add made again with the same operation key answers
   the task it created. An open task blocks only Archive.
+- `pegasus_case_activity_get` reads a Case's Notes (its own notes and merged
+  records', each marked pinned or not), History, queries (open first), active
+  and past alerts and urgent mark as the Case page reads them, 50 entries a
+  Notes or History page, with the Case version and which acts are offered.
+  `pegasus_case_activity_action` is the acts that belong to a person: mark or
+  clear the urgent mark (taking the Case version), raise, acknowledge or cancel
+  an alert and pin or unpin a note. Each is a member of staff's, so the
+  Automation Actor is refused it, and none takes an edit lease. `pegasus_case_note_add`
+  takes `pin` to pin the note as it is added, again for a member of staff only.
 - Where a page offers an act only in some situations, one Core rule says
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the

@@ -355,6 +355,7 @@ internal sealed class CaseEditMcpTools(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key adds the note once.")] string operationKey,
         [Description("The note text.")] string note,
+        [Description("Pin the note to the Case sidebar as it is added, as Pin to sidebar does. A member of staff only; the Automation Actor cannot pin.")] bool pin = false,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -364,7 +365,7 @@ internal sealed class CaseEditMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
-                await addCaseNote.ExecuteAsync(new(caseId, context.Actor, key, note), cancellationToken);
+                await addCaseNote.ExecuteAsync(new(caseId, context.Actor, key, note) { Pin = pin }, cancellationToken);
                 return new CaseNoteAddToolResult(caseId, key);
             },
             cancellationToken);

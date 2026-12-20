@@ -196,6 +196,7 @@ public static class AutomationMcpExtensions
             .WithTools<CaseLifecycleMcpTools>(ToolJson)
             .WithTools<CaseQueryMcpTools>(ToolJson)
             .WithTools<CaseTaskMcpTools>(ToolJson)
+            .WithTools<CaseActivityMcpTools>(ToolJson)
             .WithTools<EditLeaseMcpTools>(ToolJson)
             .WithTools<IntakeMcpTools>(ToolJson)
             .WithTools<DocumentMcpTools>(ToolJson)
