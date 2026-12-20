@@ -18,30 +18,42 @@ internal sealed class EfReportPrintPictureCandidates(
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
         var now = timeProvider.GetUtcNow();
         var filedAfter = now - DocumentThumbnailCache.PlainIdleLifetime;
-        var editedAfter = now - DocumentThumbnailCache.PreparedIdleLifetime;
         var skipped = deferred.Current(now);
+        var skippedIds = skipped.ToArray();
+        var idleHours = CachedDocumentContentStore.IdleLifetime.TotalHours;
+        var prefix = ReportPhotoPreparation.KeptPrefix;
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        var eligible = from occurrence in db.Set<DocumentOccurrenceEntity>().AsNoTracking()
-            join version in db.Set<DocumentVersionEntity>().AsNoTracking() on occurrence.VersionId equals version.Id
+        var eligible = from version in db.Set<DocumentVersionEntity>().AsNoTracking()
+            join occurrence in db.Set<DocumentOccurrenceEntity>().AsNoTracking() on version.Id equals occurrence.VersionId
             join c in db.Cases.AsNoTracking() on occurrence.CaseId equals c.Id
             where occurrence.SemanticRole == DocumentSemanticRole.Image && occurrence.InReport
                 && c.Principal.ReportImages
                 && version.CustodyStatus == DocumentCustodyStatus.Confirmed && version.IsCurrent && !version.IsLogicallyRemoved
-                && (version.CreatedAtUtc > filedAfter || occurrence.PreparedAtUtc > editedAfter)
-                && (version.MediaType == "image/jpeg" || version.MediaType == "image/png" || version.MediaType == "image/webp")
+                && version.CreatedAtUtc > filedAfter && !EF.Parameter(skippedIds).Contains(version.Id)
+                && (version.MediaType == ReportImageEvidence.JpegContentType || version.MediaType == ReportImageEvidence.PngContentType
+                    || version.MediaType == ReportImageEvidence.WebpContentType)
+            let overview = db.Set<DocumentOccurrenceTagEntity>().Any(tag => tag.OccurrenceId == occurrence.Id && tag.TagId == ImageTagVocabulary.OverviewId)
+            // A late write of an older variant can pass this count after an edit;
+            // any picture it hides is prepared on the first report press.
+            where db.Set<DocumentContentCacheEntryEntity>().Count(entry =>
+                entry.DocumentVersionId == version.Id && entry.Variant.StartsWith(prefix)
+                && entry.ExpiresAtUtc > now
+                && (occurrence.PreparedAtUtc == null || entry.ExpiresAtUtc > occurrence.PreparedAtUtc.Value.AddHours(idleHours)))
+                < (overview ? 2 : 1)
             orderby version.CreatedAtUtc descending, occurrence.Id
             select new
             {
                 occurrence.Id, occurrence.CaseId, occurrence.DocumentId, occurrence.VersionId,
                 occurrence.RotationDegrees, occurrence.CropLeft, occurrence.CropTop, occurrence.CropWidth, occurrence.CropHeight,
                 version.Sha256, version.ContentLength, version.MediaType,
-                Overview = db.Set<DocumentOccurrenceTagEntity>().Any(tag => tag.OccurrenceId == occurrence.Id && tag.TagId == ImageTagVocabulary.OverviewId)
+                Overview = overview
             };
         List<ReportPrintPictureCandidate> result = [];
         HashSet<(Guid, string)> seen = [];
         var offset = 0;
         var pageSize = Math.Max(maximumItems, 32);
-        while (result.Count < maximumItems)
+        const int maximumPages = 4;
+        for (var page = 0; page < maximumPages && result.Count < maximumItems; page++)
         {
             var rows = await eligible.Skip(offset).Take(pageSize).ToListAsync(cancellationToken);
             if (rows.Count == 0) break;

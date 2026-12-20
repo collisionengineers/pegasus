@@ -2866,7 +2866,7 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
             {
                 var occurrence = await db.Set<DocumentOccurrenceEntity>().SingleAsync();
                 occurrence.InReport = true;
-                occurrence.PreparedAtUtc = now.AddDays(-2);
+                occurrence.PreparedAtUtc = now;
                 (await db.Set<DocumentVersionEntity>().SingleAsync()).CreatedAtUtc = now.AddDays(-31);
                 await db.SaveChangesAsync();
             }

@@ -782,7 +782,8 @@ whole and verified.
 - The Worker's minute sweep makes the plain thumbnail of each newly filed
   image, and of its saved rotation and crop, a few at a time. An image it
   cannot render gets its thumbnail on first view.
-- The same sweep prepares report print pictures for recent in-report images,
+- The same sweep prepares report print pictures for in-report images filed in
+  the last 30 days,
   including the page-one picture for an Overview, before Generate report.
 - Cache entries are addressed by content hash, so they are immutable and safe
   to share. A small thumbnail serves galleries and tiles; the full image
