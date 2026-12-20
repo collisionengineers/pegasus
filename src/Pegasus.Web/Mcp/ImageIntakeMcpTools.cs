@@ -20,8 +20,8 @@ internal sealed record ImageIntakeToolSummary(
     string Source,
     string? PrincipalCode,
     Guid OriginReceiptId,
-    [property: Description("The Case the record is associated with or merged into; null when it has none (pegasus_case_get reads it).")] Guid? AssociatedCaseId = null,
-    [property: Description("The reference of that Case.")] string? AssociatedCaseReference = null,
+    [property: Description("The Case the record is associated with now (an association can change after a reversal); null when it has none. With a t. reference it is a Triage Case: open it with pegasus_triage_get and this caseId. Any other Case opens with pegasus_case_get, which needs the Cases grant.")] Guid? AssociatedCaseId = null,
+    [property: Description("The reference of that Case; a t. reference marks a Triage Case.")] string? AssociatedCaseReference = null,
     [property: Description("Why the record was closed, for a Staff-closed record.")] string? ClosureReason = null);
 
 internal sealed record ImageIntakeListToolResult(
@@ -149,13 +149,13 @@ internal sealed class ImageIntakeMcpTools(
 
     [McpServerTool(
         Name = "pegasus_image_intake_list",
-        Title = "List Vehicle images awaiting instruction",
+        Title = "List or find Vehicle images",
         ReadOnly = true,
         Destructive = false,
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists the Image Intake records (staff label Vehicle images) awaiting instruction with no Case, newest first, as the Cases page lists them. Each item carries its id, Image Intake Reference, registration and state; pass the id as imageIntakeId to pegasus_image_intake_get. With reference or registration it instead finds records in every state (Awaiting instruction, Merged into an Instruction-initiated Case, Staff-closed), as the Cases page's Search does, each with its associated Case and closure reason; pass the id as imageIntakeId to pegasus_image_intake_get.")]
+    [Description("Lists the Image Intake records (staff label Vehicle images) awaiting instruction with no Case, newest first, as the Cases page lists them. Each item carries its id, Image Intake Reference, registration and state; pass the id as imageIntakeId to pegasus_image_intake_get. With reference or registration it instead finds records in every state (Awaiting instruction, Merged, Staff-closed), as the Cases page's Search does, each with the Case it is associated with now (associatedCaseId and associatedCaseReference; a t. reference is a Triage Case, opened with pegasus_triage_get and that caseId, any other Case with pegasus_case_get under the Cases grant) and its closure reason.")]
     public async Task<ImageIntakeListToolResult> ListAsync(
         [Description("Find the record under this exact Image Intake Reference, in any state. Give this or registration, not both. The result pages with a cursor tied to this lookup.")] string? reference = null,
         [Description("Find the records under this vehicle registration (spaces and case are ignored), newest first, in any state. Give this or reference, not both. The result pages with a cursor tied to this lookup.")] string? registration = null,

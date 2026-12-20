@@ -508,6 +508,9 @@ public sealed class AutomationIntakeSubmitIngressTests
         Assert.Contains("pegasus_triage_get", descriptions["pegasus_triage_list"], StringComparison.Ordinal);
         Assert.Contains("pegasus_unidentified_get", descriptions["pegasus_unidentified_list"], StringComparison.Ordinal);
         Assert.Contains("pegasus_image_intake_get", descriptions["pegasus_image_intake_list"], StringComparison.Ordinal);
+        // A record can be associated with a Triage Case, which pegasus_case_get does not open.
+        Assert.Contains("pegasus_triage_get", descriptions["pegasus_image_intake_list"], StringComparison.Ordinal);
+        Assert.Contains("pegasus_case_get", descriptions["pegasus_image_intake_list"], StringComparison.Ordinal);
     }
 
     [Fact]

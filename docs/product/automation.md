@@ -295,9 +295,11 @@ and other Case work.
   with no continuation, each with its `closedReason`.
   `pegasus_image_intake_list` stays the awaiting-instruction queue; with an
   exact Image Intake Reference or a registration it finds the matching records
-  in every state (Awaiting instruction, Merged into an Instruction-initiated
-  Case, Staff-closed) as Search lists them, each with its associated Case and
-  closure reason, newest first, paged on a cursor. A cursor belongs to the
+  in every state (Awaiting instruction, Merged, Staff-closed) as Search lists
+  them, each with the Case it is associated with now and its closure reason,
+  newest first, paged on a cursor. A t. reference on that Case marks a Triage
+  Case, which opens in `pegasus_triage_get` with that `caseId`; any other Case
+  opens in `pegasus_case_get`, which needs the Cases grant. A cursor belongs to the
   filters it was returned for (state or active, reference, Triage inclusion,
   registration) and is refused with any other.
 - Logic a page and a tool share lives once in Core; the tools carry no
