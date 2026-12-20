@@ -517,7 +517,7 @@ public interface ITriageQueries
     /// shifts a page boundary.
     /// </summary>
     Task<TriageListSlice> ListPageAsync(
-        TriageState? state,
+        IReadOnlyCollection<TriageState>? states,
         string? reference,
         TriageListPosition? after,
         int limit,

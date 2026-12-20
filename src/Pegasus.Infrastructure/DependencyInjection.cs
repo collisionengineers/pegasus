@@ -210,6 +210,7 @@ public static class DependencyInjection
         services.AddScoped<IImageIntakeStore>(provider => provider.GetRequiredService<EfImageIntakeStore>());
         services.AddScoped<IImageIntakeQueries>(provider => provider.GetRequiredService<EfImageIntakeStore>());
         services.AddScoped<ListAwaitingImageIntakesByCursor>();
+        services.AddScoped<FindImageIntakesByCursor>();
         services.AddScoped<IImageIntakeOriginResolver, EfImageIntakeOriginResolver>();
         services.AddScoped<IImageIntakeCaseCandidates, EfImageIntakeCaseCandidates>();
         services.AddScoped<IRegisterImageIntake, RegisterImageIntake>();

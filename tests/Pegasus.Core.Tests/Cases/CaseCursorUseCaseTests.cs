@@ -63,6 +63,27 @@ public sealed class CaseCursorUseCaseTests
             CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task ACursorMintedWithOrWithoutTriageCasesIsRefusedInTheOtherDirection(bool mintedWith, bool presentedWith)
+    {
+        var search = new SearchCasesByCursor(new FakeCaseQueryStore(), new FakeCursorProtector());
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+        var firstPage = await search.ExecuteAsync(
+            new(actor, new CaseSearchFilters(IncludeTriage: mintedWith), Limit: 1), CancellationToken.None);
+        Assert.NotNull(firstPage.NextCursor);
+
+        await Assert.ThrowsAsync<CursorRejectedException>(() => search.ExecuteAsync(
+            new(actor, new CaseSearchFilters(IncludeTriage: presentedWith), Cursor: firstPage.NextCursor, Limit: 1),
+            CancellationToken.None));
+        // The same toggle continues.
+        _ = await search.ExecuteAsync(
+            new(actor, new CaseSearchFilters(IncludeTriage: mintedWith), Cursor: firstPage.NextCursor, Limit: 1),
+            CancellationToken.None);
+    }
+
     [Fact]
     public async Task ACursorMintedForOneOrderIsRefusedForAnother()
     {

@@ -1263,15 +1263,15 @@ public sealed class EfTriageStore(
     /// rejected.
     /// </remarks>
     public async Task<TriageListSlice> ListPageAsync(
-        TriageState? state,
+        IReadOnlyCollection<TriageState>? states,
         string? reference,
         TriageListPosition? after,
         int limit,
         CancellationToken cancellationToken)
     {
-        if (state is not null && !Enum.IsDefined(state.Value))
+        if (states is not null && states.Any(state => !Enum.IsDefined(state)))
         {
-            throw new ArgumentOutOfRangeException(nameof(state));
+            throw new ArgumentOutOfRangeException(nameof(states));
         }
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
         if (after is { } position && position.CaseId == Guid.Empty)
@@ -1282,15 +1282,15 @@ public sealed class EfTriageStore(
         }
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var stateCode = state is null ? null : ToCode(state.Value);
+        var stateCodes = ToCodes(states);
         // The filter, the keyset bound, the order and the limit are all
         // expressed on the Triage entity itself, before the instruction-draft
         // join and the projection: EF cannot order by a member of a
         // constructed row type, and the database must do the paging anyway.
         var triage = context.Triage.AsNoTracking();
-        if (stateCode is not null)
+        if (stateCodes is not null)
         {
-            triage = triage.Where(item => item.State == stateCode);
+            triage = triage.Where(item => stateCodes.Contains(item.State));
         }
         if (reference is not null)
         {

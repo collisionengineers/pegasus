@@ -26,7 +26,7 @@ public sealed class ListTriagePageTests
 
         Assert.Null(queries.LastPosition);
         Assert.Equal(2, queries.LastLimit);
-        Assert.Equal(TriageState.Open, queries.LastState);
+        Assert.Equal(new[] { TriageState.Open }, queries.LastStates);
         Assert.Equal(2, page.Items.Count);
         Assert.NotNull(page.NextCursor);
     }
@@ -93,6 +93,31 @@ public sealed class ListTriagePageTests
         await useCase.ExecuteAsync(new(StaffActor(), null, first.NextCursor, 1, "t.QDOS26001"));
         await useCase.ExecuteAsync(new(StaffActor(), null, null, 1, "  "));
         Assert.Null(queries.LastReference);
+    }
+
+    [Fact]
+    public async Task TheActiveFilterIsTheTriageTabsStatesAndBindsTheCursorBothWays()
+    {
+        var queries = new RecordingQueries(
+            new(
+                [Summary("t.QDOS26001", Now)],
+                new(Now, Guid.Parse("22222222-2222-2222-2222-222222222222"))));
+        var useCase = new ListTriagePage(queries, new FakeCursorProtector());
+
+        var active = await useCase.ExecuteAsync(new(StaffActor(), null, null, 1, ActiveOnly: true));
+        Assert.Equal(TriageLifecycleRules.ActiveStates, queries.LastStates);
+        Assert.DoesNotContain(TriageState.Completed, queries.LastStates!);
+        Assert.DoesNotContain(TriageState.Cancelled, queries.LastStates!);
+
+        // Active and one state together, and a cursor crossed between the two filters, are refused.
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            useCase.ExecuteAsync(new(StaffActor(), TriageState.Open, null, 1, ActiveOnly: true)));
+        await Assert.ThrowsAsync<CursorRejectedException>(() =>
+            useCase.ExecuteAsync(new(StaffActor(), null, active.NextCursor, 1)));
+        var all = await useCase.ExecuteAsync(new(StaffActor(), null, null, 1));
+        await Assert.ThrowsAsync<CursorRejectedException>(() =>
+            useCase.ExecuteAsync(new(StaffActor(), null, all.NextCursor, 1, ActiveOnly: true)));
+        await useCase.ExecuteAsync(new(StaffActor(), null, active.NextCursor, 1, ActiveOnly: true));
     }
 
     [Fact]
@@ -165,8 +190,6 @@ public sealed class ListTriagePageTests
 
         public int Calls { get; private set; }
 
-        public TriageState? LastState { get; private set; }
-
         public TriageListPosition? LastPosition { get; private set; }
 
         public int LastLimit { get; private set; }
@@ -174,14 +197,14 @@ public sealed class ListTriagePageTests
         public string? LastReference { get; private set; }
 
         public Task<TriageListSlice> ListPageAsync(
-            TriageState? state,
+            IReadOnlyCollection<TriageState>? states,
             string? reference,
             TriageListPosition? after,
             int limit,
             CancellationToken cancellationToken)
         {
             Calls++;
-            LastState = state;
+            LastStates = states;
             LastReference = reference;
             LastPosition = after;
             LastLimit = limit;

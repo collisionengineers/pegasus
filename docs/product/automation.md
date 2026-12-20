@@ -281,16 +281,25 @@ and other Case work.
 - `pegasus_case_search` and `pegasus_case_get` say where Triage Cases, Unidentified items
   and Vehicle images waiting for an instruction are found: their lists and getters,
   all under the Received files grant, and each list says which getter opens its items.
-  The lists find what the Cases page's Search finds: `pegasus_triage_list` takes the
-  exact t. reference; `pegasus_case_search` with `includeTriage` lists Triage Cases in
-  any Triage state beside Cases, and refuses the flag without the Received files grant
-  (each Triage row carries its `triageState`); `pegasus_unidentified_list` with state
-  `Closed` lists the newest items closed with a reason, newest closed first, as the
-  Closed filter does (the newest page only, no continuation; each item carries its
-  `closedReason`); `pegasus_image_intake_list` takes an exact Image Intake Reference or
-  a registration and answers the records waiting for an instruction, in one bounded
-  answer with no continuation. A cursor belongs to the filters it was returned for,
-  Triage inclusion and reference among them, and is refused with any other.
+  The lists find what the Cases page and its Search find:
+  `pegasus_triage_list` takes `activeOnly` (the Triage tab's states: Open,
+  Awaiting information, Finding recorded; a Completed or Cancelled Triage Case
+  is found without it) or one `state`, and an exact t. reference.
+  `pegasus_case_search` with `includeTriage` lists Triage Cases in any Triage
+  state beside Cases, as Search does, and refuses the flag without the Received
+  files grant; a Triage row carries its `triageState` and no Case stage
+  (`state` is null), its `caseId` opens in `pegasus_triage_get`, and a Case
+  state filter leaves Triage Cases out.
+  `pegasus_unidentified_list` with state `Closed` lists the newest items closed
+  with a reason, newest closed first, as the Closed filter does: at most 100,
+  with no continuation, each with its `closedReason`.
+  `pegasus_image_intake_list` stays the awaiting-instruction queue; with an
+  exact Image Intake Reference or a registration it finds the matching records
+  in every state (Awaiting instruction, Merged into an Instruction-initiated
+  Case, Staff-closed) as Search lists them, each with its associated Case and
+  closure reason, newest first, paged on a cursor. A cursor belongs to the
+  filters it was returned for (state or active, reference, Triage inclusion,
+  registration) and is refused with any other.
 - Logic a page and a tool share lives once in Core; the tools carry no
   duplicate output and no second route to the same act.
 - A value the Automation Actor records is the Case's value, shown with its

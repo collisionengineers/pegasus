@@ -181,6 +181,20 @@ public sealed class AutomationIntakeParityIngressTests
         var triageId = item.GetProperty("caseId").GetGuid();
         var version = item.GetProperty("version").GetInt64();
 
+        // activeOnly is the Triage tab's three states: this Triage Case is still being worked.
+        using (var active = await PostMcpAsync(client, token,
+            ToolCallPayload(17, "pegasus_triage_list", new { activeOnly = true })))
+        {
+            Assert.Contains(
+                (await ReadStructuredContentAsync(active)).GetProperty("items").EnumerateArray(),
+                row => row.GetProperty("caseId").GetGuid() == triageId);
+        }
+        using (var both = await PostMcpAsync(client, token,
+            ToolCallPayload(18, "pegasus_triage_list", new { activeOnly = true, state = "Open" })))
+        {
+            Assert.Contains("not both", await ReadErrorTextAsync(both), StringComparison.Ordinal);
+        }
+
         // The exact t. reference finds the one Triage Case; another reference finds none.
         var triageReference = item.GetProperty("reference").GetString()!;
         using (var found = await PostMcpAsync(client, token,
@@ -212,6 +226,8 @@ public sealed class AutomationIntakeParityIngressTests
                 (await ReadStructuredContentAsync(included)).GetProperty("items").EnumerateArray(),
                 candidate => candidate.GetProperty("caseId").GetGuid() == triageId);
             Assert.True(row.GetProperty("isTriage").GetBoolean());
+            // A Triage Case has no Case stage; Core's unused default must not read as NotReady.
+            Assert.True(!row.TryGetProperty("state", out var stage) || stage.ValueKind == JsonValueKind.Null);
             Assert.False(string.IsNullOrWhiteSpace(row.GetProperty("triageState").GetString()));
         }
         var casesOnlyToken = await RequestTokenAsync(client, "automation.cases");
@@ -311,6 +327,32 @@ public sealed class AutomationIntakeParityIngressTests
         { caseId = triageId, expectedVersion = cancelVersion, reason = "No longer requires Triage.", operationKey = "mcp:triage-cancel-test" });
         Assert.Equal(version, Version(cancelledReplay));
         Assert.Equal("Cancelled", State(cancelledReplay));
+
+        // A Cancelled Triage Case has left the Triage tab (activeOnly) and is still found by state,
+        // unfiltered, and by Case search, which then reads its real Triage state and no Case stage.
+        using (var activeAfter = await PostMcpAsync(client, token,
+            ToolCallPayload(120, "pegasus_triage_list", new { activeOnly = true })))
+        {
+            Assert.DoesNotContain(
+                (await ReadStructuredContentAsync(activeAfter)).GetProperty("items").EnumerateArray(),
+                row => row.GetProperty("caseId").GetGuid() == triageId);
+        }
+        using (var allAfter = await PostMcpAsync(client, token,
+            ToolCallPayload(121, "pegasus_triage_list", new { })))
+        {
+            Assert.Contains(
+                (await ReadStructuredContentAsync(allAfter)).GetProperty("items").EnumerateArray(),
+                row => row.GetProperty("caseId").GetGuid() == triageId);
+        }
+        using (var searched = await PostMcpAsync(client, token,
+            ToolCallPayload(122, "pegasus_case_search", new { caseReference = triageReference, includeTriage = true })))
+        {
+            var row = Assert.Single(
+                (await ReadStructuredContentAsync(searched)).GetProperty("items").EnumerateArray(),
+                candidate => candidate.GetProperty("caseId").GetGuid() == triageId);
+            Assert.Equal("Cancelled", row.GetProperty("triageState").GetString());
+            Assert.True(!row.TryGetProperty("state", out var stage) || stage.ValueKind == JsonValueKind.Null);
+        }
 
         // From here no lease token is presented: each write holds the Triage
         // for its one command.

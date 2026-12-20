@@ -202,7 +202,7 @@ internal sealed class UnidentifiedMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists the open Unidentified queue, or with state Closed the newest items closed with a reason, newest closed first. Each item has an immutable U-reference and canonical reason; pass the reference to pegasus_unidentified_get. An open list uses protected continuations; the Closed list is the newest page only, as the Cases page's Closed filter is, and has no continuation.")]
+    [Description("Lists the open Unidentified queue, or with state Closed the newest items closed with a reason, newest closed first. Each item has an immutable U-reference and canonical reason; pass the reference to pegasus_unidentified_get. An open list uses protected continuations; the Closed list is the newest closed items only (at most 100, the ceiling of the Cases page's Closed filter) and has no continuation, so a cursor with it is refused.")]
     public async Task<UnidentifiedListToolResult> ListAsync(
         [Description("Optional media filter: Image, Email or Document.")] string? mediaKind = null,
         [Description("Open (the default) or Closed.")] string? state = null,

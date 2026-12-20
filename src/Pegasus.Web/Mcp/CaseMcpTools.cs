@@ -13,7 +13,7 @@ internal sealed record CaseSearchToolItem(
     string? AuditReference,
     string CaseType,
     string Principal,
-    string State,
+    [property: Description("The Case's lifecycle stage; null for a Triage Case, which has no Case stage and is read by triageState.")] string? State,
     Guid? EngineerId,
     string? Registration,
     string? Claimant,
@@ -22,7 +22,7 @@ internal sealed record CaseSearchToolItem(
     string Origin,
     [property: Description("Whether the Case holds an open query (operator, 11 October 2026); such a Case reads as the Query stage.")] bool HasOpenQuery = false,
     [property: Description("Whether the Case is archived: it takes no WhatsApp link and no new work.")] bool Archived = false,
-    [property: Description("Whether the row is a Triage Case, whose state is a Triage state rather than a Case stage.")] bool IsTriage = false,
+    [property: Description("Whether the row is a Triage Case: it has a Triage state (triageState) and no Case stage, and caseId is the id pegasus_triage_get takes as caseId.")] bool IsTriage = false,
     [property: Description("A Triage Case's Triage state (Open, AwaitingInformation, FindingRecorded, Completed or Cancelled); null for every other Case.")] string? TriageState = null);
 
 internal sealed record CaseSearchToolResult(
@@ -210,7 +210,7 @@ internal sealed class CaseMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Searches cases by free text, reference, registration, claimant, claim number, principal, and lifecycle state. Triage Cases, in any Triage state, are listed only with includeTriage and the Received files grant: a t. reference finds one. Returns a bounded page and an opaque continuation cursor. " + AutomationToolText.ReceivedFilesDiscovery)]
+    [Description("Searches cases by free text, reference, registration, claimant, claim number, principal, and lifecycle state. Triage Cases, in any Triage state, are listed only with includeTriage and the Received files grant: a t. reference finds one, and its caseId opens it with pegasus_triage_get. A Triage Case has no Case stage, so a state filter leaves Triage Cases out. Returns a bounded page and an opaque continuation cursor. " + AutomationToolText.ReceivedFilesDiscovery)]
     public async Task<CaseSearchToolResult> SearchAsync(
         [Description("Free-text query over reference, registration, claimant, and claim number.")] string? query = null,
         [Description("Exact or partial case reference filter.")] string? caseReference = null,
@@ -218,7 +218,7 @@ internal sealed class CaseMcpTools(
         [Description("Claimant name filter.")] string? claimant = null,
         [Description("Claim number filter.")] string? claimNumber = null,
         [Description("Principal code filter.")] string? principal = null,
-        [Description("Lifecycle state filter, one name: NotReady, Held, Review, ReportPreparation (With Engineer), ReportSent, PrincipalCancelled, CollisionEngineersRejected, CreatedInError or SourceEmailUnlinked.")] string? state = null,
+        [Description("Lifecycle state filter, one name: NotReady, Held, Review, ReportPreparation (With Engineer), ReportSent, PrincipalCancelled, CollisionEngineersRejected, CreatedInError or SourceEmailUnlinked. Triage Cases have no Case stage, so a state filter leaves them out.")] string? state = null,
         [Description("Also list Triage Cases (any Triage state), as the Cases page's Search does; needs the Received files grant. A cursor belongs to the filters it was returned for.")] bool includeTriage = false,
         [Description(AutomationToolText.Cursor)] string? cursor = null,
         [Description(AutomationToolText.PageSize)] int? limit = null,
@@ -409,13 +409,13 @@ internal sealed class CaseMcpTools(
     private static T? Accepted<T>(CaseField<T>? field) where T : struct =>
         (field?.Confirmed ?? field?.Fact)?.Value;
 
-    private static CaseSearchToolItem Map(CaseSearchItem item) => new(
+    internal static CaseSearchToolItem Map(CaseSearchItem item) => new(
         item.CaseId,
         item.Reference,
         item.AuditReference,
         item.CaseType.ToString(),
         item.Principal,
-        item.State.ToString(),
+        item.CaseType == CaseType.Triage ? null : item.State.ToString(),
         item.EngineerId,
         item.Registration,
         item.Claimant,

@@ -496,6 +496,22 @@ public interface IImageIntakeQueries
         Guid caseId,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// One keyset page of the records an exact Image Intake Reference or a normalized registration
+    /// finds, in every state, newest first (registered instant, then id, descending), strictly
+    /// after <paramref name="after"/>, with the associated Case where there is one. Exactly one of
+    /// the two filters is given. The store reads at most <paramref name="limit"/> + 1 rows and
+    /// projects only the page. Default: unsupported.
+    /// </summary>
+    Task<KeysetPage<ImageIntakeSummary>> FindPageAsync(
+        string? imageIntakeReference,
+        string? normalizedVehicleRegistration,
+        KeysetPosition? after,
+        int limit,
+        CancellationToken cancellationToken) =>
+        Task.FromException<KeysetPage<ImageIntakeSummary>>(
+            new NotSupportedException("Image intake lookups are not available."));
+
     Task<IReadOnlyList<ImageIntakeSummary>> SearchByRegistrationAsync(
         string normalizedVehicleRegistration,
         CancellationToken cancellationToken);

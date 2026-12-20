@@ -195,6 +195,22 @@ public sealed class AutomationIntakeSubmitIngressTests
         {
             Assert.Empty((await ReadStructuredContentAsync(response)).GetProperty("items").EnumerateArray());
         }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(17, "pegasus_unidentified_list", new { state = "Closed", cursor = "x" })))
+        {
+            Assert.Contains("no continuation", await ReadErrorTextAsync(response), StringComparison.Ordinal);
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(18, "pegasus_unidentified_list", new { state = "Closed", limit = 101 })))
+        {
+            _ = await ReadErrorTextAsync(response);
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(19, "pegasus_unidentified_list", new { state = "Closed", limit = 1 })))
+        {
+            var page = await ReadStructuredContentAsync(response);
+            Assert.Equal(1, page.GetProperty("limit").GetInt32());
+            Assert.Single(page.GetProperty("items").EnumerateArray());
+            Assert.True(
+                !page.TryGetProperty("nextCursor", out var next) || next.ValueKind == JsonValueKind.Null);
+        }
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(16, "pegasus_unidentified_list", new { state = "Resolved" })))
         {
             Assert.Contains("Open or Closed", await ReadErrorTextAsync(response), StringComparison.Ordinal);

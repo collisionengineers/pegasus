@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Pegasus.Core;
-using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Triage;
 using Pegasus.Core.Workflow;
@@ -20,7 +19,10 @@ internal sealed record ImageIntakeToolSummary(
     int ImageCount,
     string Source,
     string? PrincipalCode,
-    Guid OriginReceiptId);
+    Guid OriginReceiptId,
+    [property: Description("The Case the record is associated with or merged into; null when it has none (pegasus_case_get reads it).")] Guid? AssociatedCaseId = null,
+    [property: Description("The reference of that Case.")] string? AssociatedCaseReference = null,
+    [property: Description("Why the record was closed, for a Staff-closed record.")] string? ClosureReason = null);
 
 internal sealed record ImageIntakeListToolResult(
     IReadOnlyList<ImageIntakeToolSummary> Items,
@@ -127,6 +129,7 @@ internal sealed class ImageIntakeMcpTools(
     ITriageQueries triages,
     OneCommandEdit leases,
     ListAwaitingImageIntakesByCursor listAwaiting,
+    FindImageIntakesByCursor find,
     AutomationMcpAuditor auditor,
     IImageIntakeSourceReads? sourceReads = null,
     Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null)
@@ -152,10 +155,10 @@ internal sealed class ImageIntakeMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists the Image Intake records (staff label Vehicle images) awaiting instruction with no Case, newest first, as the Cases page lists them. Each item carries its id, Image Intake Reference, registration and state; pass the id as imageIntakeId to pegasus_image_intake_get. To find one, give its exact Image Intake Reference or a registration.")]
+    [Description("Lists the Image Intake records (staff label Vehicle images) awaiting instruction with no Case, newest first, as the Cases page lists them. Each item carries its id, Image Intake Reference, registration and state; pass the id as imageIntakeId to pegasus_image_intake_get. With reference or registration it instead finds records in every state (Awaiting instruction, Merged into an Instruction-initiated Case, Staff-closed), as the Cases page's Search does, each with its associated Case and closure reason; pass the id as imageIntakeId to pegasus_image_intake_get.")]
     public async Task<ImageIntakeListToolResult> ListAsync(
-        [Description("Find the record waiting for an instruction under this exact Image Intake Reference. Give this or registration, not both, and no cursor: a lookup is one bounded answer.")] string? reference = null,
-        [Description("Find the records waiting for an instruction under this vehicle registration (spaces and case are ignored), newest first. Give this or reference, not both, and no cursor.")] string? registration = null,
+        [Description("Find the record under this exact Image Intake Reference, in any state. Give this or registration, not both. The result pages with a cursor tied to this lookup.")] string? reference = null,
+        [Description("Find the records under this vehicle registration (spaces and case are ignored), newest first, in any state. Give this or reference, not both. The result pages with a cursor tied to this lookup.")] string? registration = null,
         [Description(AutomationToolText.Cursor)] string? cursor = null,
         [Description(AutomationToolText.PageSize)] int? limit = null,
         CancellationToken cancellationToken = default)
@@ -172,18 +175,18 @@ internal sealed class ImageIntakeMcpTools(
                         throw new McpException("Give reference or registration, not both.");
                     }
 
-                    if (!string.IsNullOrWhiteSpace(cursor))
+                    if (string.IsNullOrWhiteSpace(reference)
+                        && ImageIntakeLifecycleRules.NormalizeRegistrationInput(registration).Length == 0)
                     {
-                        throw new McpException("A reference or registration lookup has no continuation; omit cursor.");
+                        throw new McpException("registration must hold letters or digits.");
                     }
 
-                    StaffAuthorization.Require(context.Actor, StaffAccessRight.PerformCasework);
-                    var found = await FindAwaitingAsync(reference, registration, cancellationToken);
-                    var size = CursorPaging.NormalizeLimit(limit);
+                    var found = await find.ExecuteAsync(
+                        context.Actor, reference, registration, cursor, limit, cancellationToken);
                     return new ImageIntakeListToolResult(
-                        [.. found.Take(size).Select(ToSummary)],
-                        null,
-                        size,
+                        found.Items.Select(ToSummary).ToArray(),
+                        found.NextCursor,
+                        CursorPaging.NormalizeLimit(limit),
                         context.TraceIdentifier);
                 }
 
@@ -207,42 +210,10 @@ internal sealed class ImageIntakeMcpTools(
         item.ImageCount,
         item.Source.ToString(),
         item.PrincipalCode,
-        item.OriginReceiptId);
-
-    /// <summary>
-    /// The records waiting for an instruction with no Case that an exact reference or a registration
-    /// finds, as the Cases page's Search finds them: the same two queries, kept to the list's own rows.
-    /// </summary>
-    private async Task<IReadOnlyList<ImageIntakeSummary>> FindAwaitingAsync(
-        string? reference,
-        string? registration,
-        CancellationToken cancellationToken)
-    {
-        string normalized;
-        if (!string.IsNullOrWhiteSpace(reference))
-        {
-            var detail = await imageIntakes.GetByReferenceAsync(reference.Trim().ToUpperInvariant(), cancellationToken);
-            if (detail is null)
-            {
-                return [];
-            }
-
-            normalized = detail.Record.NormalizedVehicleRegistration;
-            var sameRegistration = await imageIntakes.SearchByRegistrationAsync(normalized, cancellationToken);
-            return [.. sameRegistration.Where(item => item.Id == detail.Record.Id && IsAwaiting(item))];
-        }
-
-        normalized = ImageIntakeLifecycleRules.NormalizeRegistrationInput(registration);
-        if (normalized.Length == 0)
-        {
-            throw new McpException("registration must hold letters or digits.");
-        }
-
-        return [.. (await imageIntakes.SearchByRegistrationAsync(normalized, cancellationToken)).Where(IsAwaiting)];
-    }
-
-    private static bool IsAwaiting(ImageIntakeSummary item) =>
-        item.State == ImageInitiatedCaseState.AwaitingInstruction && item.AssociatedCaseId is null;
+        item.OriginReceiptId,
+        item.AssociatedCaseId,
+        item.AssociatedCaseReference,
+        item.ClosureReason);
 
     [McpServerTool(
         Name = "pegasus_image_intake_get",

@@ -1756,6 +1756,46 @@ public sealed partial class EfImageIntakeStore(
             cancellationToken);
     }
 
+    public async Task<KeysetPage<ImageIntakeSummary>> FindPageAsync(
+        string? imageIntakeReference,
+        string? normalizedVehicleRegistration,
+        KeysetPosition? after,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        var reference = string.IsNullOrWhiteSpace(imageIntakeReference)
+            ? null
+            : imageIntakeReference.Trim().ToUpperInvariant();
+        var registration = string.IsNullOrWhiteSpace(normalizedVehicleRegistration)
+            ? null
+            : normalizedVehicleRegistration.Trim().ToUpperInvariant();
+        if ((reference is null) == (registration is null))
+        {
+            throw new ArgumentException("Give an Image Intake Reference or a registration, not both and not neither.");
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var query = context.ImageIntakes.AsNoTracking()
+            .Where(item => reference != null
+                ? item.ImageIntakeReference == reference
+                : item.NormalizedVehicleRegistration == registration);
+        if (after is { } position)
+        {
+            // The composite keyset predicate for the newest-first order, written out as
+            // ListPositionAsync reads it: equal on the instant, the id decides.
+            query = query.Where(item =>
+                item.CreatedAtUtc < position.SortKey
+                || (item.CreatedAtUtc == position.SortKey && item.Id.CompareTo(position.Id) < 0));
+        }
+
+        var rows = await ProjectAsync(NewestFirst(query).Take(limit + 1), context, cancellationToken);
+        var items = rows.Take(limit).ToArray();
+        return new(
+            items,
+            rows.Count > limit ? new(items[^1].RegisteredAtUtc, items[^1].Id) : null);
+    }
+
     public async Task<int?> ListPositionAsync(
         bool? associated,
         ImageInitiatedCaseState? state,
