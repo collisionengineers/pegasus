@@ -60,6 +60,8 @@ internal sealed class PreCaseImageMcpTools(
     IReadImageTagVocabulary tagVocabulary,
     AutomationMcpAuditor auditor)
 {
+    private const string NotShownRefusal = "The photograph is not one this record shows; pegasus_pre_case_image_get lists them.";
+
     [McpServerTool(
         Name = "pegasus_pre_case_image_get",
         Title = "Read the photographs of a Vehicle images or Unidentified record",
@@ -68,7 +70,7 @@ internal sealed class PreCaseImageMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Reads the photographs on one Vehicle images record (recordKind ImageIntake) or Unidentified item (recordKind Unidentified) that carry a retained asset, as its page shows them: for each, the receipt and asset identifiers pegasus_pre_case_image_action takes, its recorded crop, rotation, tags and preparation version. canPrepare says whether crop and tag are offered: while Vehicle images awaits instruction or the Unidentified item is open. tagOptions lists the tags tag and untag take, while the record can be prepared.")]
+    [Description("Reads the photographs on one Vehicle images record (recordKind ImageIntake) or Unidentified item (recordKind Unidentified) that carry a retained asset, as its page shows them: for each, the receipt it came from, the intakeAssetId pegasus_pre_case_image_action takes, its recorded crop, rotation, tags and preparation version. canPrepare says whether crop and tag are offered: while the record is open and has photographs. tagOptions lists the tags tag and untag take, while the record can be prepared.")]
     public async Task<PreCaseImageToolDetail> GetAsync(
         [Description(AutomationIntakeRecords.RecordKindDescription)] string recordKind,
         [Description(AutomationIntakeRecords.RecordIdDescription)] Guid recordId,
@@ -92,7 +94,7 @@ internal sealed class PreCaseImageMcpTools(
                     record.Id,
                     record.Reference,
                     record.State,
-                    record.IsOpen,
+                    record.IsOpen && images.Length > 0,
                     images,
                     record.IsOpen && images.Length > 0
                         ? (await tagVocabulary.ListAsync(cancellationToken))
@@ -112,8 +114,10 @@ internal sealed class PreCaseImageMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One change to a photograph on a Vehicle images record awaiting instruction or an open Unidentified item, as its viewer's Crop and Tag do. crop records the clockwise rotation and the crop rectangle; clear_crop removes both and leaves the whole frame. Each takes the image's preparationVersion from pegasus_pre_case_image_get, and a stale value is refused. tag puts a tag from tagOptions on the photograph and untag takes it off; neither takes a version. A merged or closed record, or a resolved item, refuses the change. Requires a mcp:-prefixed operation key; the same key with the same change records nothing again. Returns the photograph's preparation as it stands.")]
+    [Description("One change to a photograph of one Vehicle images record (recordKind ImageIntake) or Unidentified item (recordKind Unidentified) that the record shows, as its viewer's Crop and Tag do: name the record and the photograph's intakeAssetId from pegasus_pre_case_image_get. crop records the clockwise rotation and the crop rectangle as fractions of the rotated image; either may come alone, and without a rectangle the photograph keeps its whole frame. clear_crop removes both and leaves the whole frame. Each takes the image's preparationVersion from pegasus_pre_case_image_get, and a stale value is refused. tag puts a tag from tagOptions on the photograph and untag takes it off; neither takes a version. A merged or closed record, or a resolved item, refuses the change. Requires a mcp:-prefixed operation key; the same key with the same change records nothing again. Returns the photograph's preparation as it stands.")]
     public async Task<PreCaseImageActionToolResult> ActAsync(
+        [Description(AutomationIntakeRecords.RecordKindDescription)] string recordKind,
+        [Description(AutomationIntakeRecords.RecordIdDescription)] Guid recordId,
         [Description("The photograph's intakeAssetId from pegasus_pre_case_image_get.")] Guid intakeAssetId,
         [Description("crop, clear_crop, tag or untag.")] string action,
         [Description(AutomationToolText.OperationKey)] string operationKey,
@@ -130,60 +134,89 @@ internal sealed class PreCaseImageMcpTools(
             async (context, key) =>
             {
                 var id = AutomationMcpErrors.RequireId(intakeAssetId, "image identifier");
-                PreCaseImagePreparation preparation;
                 var act = action?.Trim() ?? string.Empty;
+                SavePreCaseImageCropRequest? cropRequest = null;
+                var apply = act == "tag" || act == "untag";
                 switch (act)
                 {
                     case "crop":
-                        if (tagId is not null || expectedVersion is null || crop is null)
+                        // As the page's Apply: a rotation or a rectangle, or both;
+                        // without a rectangle the whole frame stands.
+                        if (tagId is not null || expectedVersion is null || (crop is null && rotation == 0))
                         {
-                            throw new McpException("crop takes expectedVersion, rotation and crop, and no tagId.");
+                            throw new McpException("crop takes expectedVersion and a rotation or a crop rectangle, and no tagId.");
                         }
 
-                        preparation = await SaveAsync(
-                            new SavePreCaseImageCropRequest(
-                                id, expectedVersion.Value, (CaseAssetRotation)rotation,
-                                new CaseAssetCrop(crop.Left, crop.Top, crop.Width, crop.Height),
-                                context.Actor, key),
-                            cancellationToken);
+                        cropRequest = new SavePreCaseImageCropRequest(
+                            id,
+                            expectedVersion.Value,
+                            (CaseAssetRotation)rotation,
+                            crop is null ? CaseAssetCrop.Full : new CaseAssetCrop(crop.Left, crop.Top, crop.Width, crop.Height),
+                            context.Actor,
+                            key);
                         break;
                     case "clear_crop":
-                        if (tagId is not null || crop is not null || expectedVersion is null)
+                        if (tagId is not null || crop is not null || rotation != 0 || expectedVersion is null)
                         {
                             throw new McpException("clear_crop takes expectedVersion, and no rotation, crop or tagId.");
                         }
 
-                        preparation = await SaveAsync(
-                            new SavePreCaseImageCropRequest(
-                                id, expectedVersion.Value, CaseAssetRotation.None, CaseAssetCrop.Full, context.Actor, key),
-                            cancellationToken);
+                        cropRequest = new SavePreCaseImageCropRequest(
+                            id, expectedVersion.Value, CaseAssetRotation.None, CaseAssetCrop.Full, context.Actor, key);
                         break;
                     case "tag":
                     case "untag":
-                        if (expectedVersion is not null || crop is not null || rotation != 0)
-                        {
-                            throw new McpException("tag and untag take tagId, and no expectedVersion, rotation or crop.");
-                        }
-
-                        var tag = AutomationMcpErrors.RequireId(
-                            tagId ?? throw new McpException("tag and untag take tagId, and no expectedVersion, rotation or crop."),
-                            "tag identifier");
-                        try
-                        {
-                            preparation = await tagImage.ExecuteAsync(
-                                new TagPreCaseImageRequest(id, tag, act == "tag", context.Actor, key),
-                                cancellationToken);
-                        }
-                        catch (KeyNotFoundException exception)
-                        {
-                            // The store names an image that is not there; its
-                            // sentence is the refusal, not a generic failure.
-                            throw new McpException(exception.Message);
-                        }
-
                         break;
                     default:
                         throw new McpException("action must be crop, clear_crop, tag or untag.");
+                }
+
+                if (apply && (expectedVersion is not null || crop is not null || rotation != 0))
+                {
+                    throw new McpException("tag and untag take tagId, and no expectedVersion, rotation or crop.");
+                }
+
+                var tagIdentifier = apply
+                    ? AutomationMcpErrors.RequireId(
+                        tagId ?? throw new McpException("tag and untag take tagId, and no expectedVersion, rotation or crop."),
+                        "tag identifier")
+                    : Guid.Empty;
+
+                // Only a photograph the named record shows is offered, as on its
+                // page. Core then checks the active owner's state, the version and
+                // an exact replay of the key, so a retry after Register images
+                // moved the photograph to its Vehicle images record still answers.
+                var record = await AutomationIntakeRecords.ResolveAsync(
+                    AutomationIntakeRecords.ParseKind(recordKind),
+                    recordId,
+                    imageIntakes,
+                    unidentifiedContexts,
+                    context.Actor,
+                    cancellationToken);
+                if (!(await ImagesAsync(record, context.Actor, cancellationToken)).Any(image => image.IntakeAssetId == id))
+                {
+                    throw new McpException(NotShownRefusal);
+                }
+
+                PreCaseImagePreparation preparation;
+                if (!apply)
+                {
+                    preparation = await SaveAsync(cropRequest!, cancellationToken);
+                }
+                else
+                {
+                    try
+                    {
+                        preparation = await tagImage.ExecuteAsync(
+                            new TagPreCaseImageRequest(id, tagIdentifier, act == "tag", context.Actor, key),
+                            cancellationToken);
+                    }
+                    catch (KeyNotFoundException exception)
+                    {
+                        // The store names an image that is not there; its
+                        // sentence is the refusal, not a generic failure.
+                        throw new McpException(exception.Message);
+                    }
                 }
 
                 return new PreCaseImageActionToolResult(

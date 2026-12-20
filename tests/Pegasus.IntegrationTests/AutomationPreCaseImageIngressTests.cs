@@ -2,6 +2,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Documents;
+using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Web.Mcp;
@@ -19,6 +21,12 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class AutomationPreCaseImageIngressTests
 {
+    private const string KindRefusal = "recordKind must be ImageIntake or Unidentified.";
+
+    private const string NotShownRefusal = "The photograph is not one this record shows; pegasus_pre_case_image_get lists them.";
+
+    private const string ChangedKeyRefusal = "The document operation key was already used for a different audited action.";
+
     private static readonly Guid Overview = ImageTagVocabulary.OverviewId;
 
     [Fact]
@@ -50,14 +58,29 @@ public sealed class AutomationPreCaseImageIngressTests
 
         // The record kind is a name alone: a number or another spelling is
         // refused before anything is read.
-        foreach (var recordKind in new[] { "1", "ImageIntake,Unidentified", "Photographs" })
+        foreach (var (rpcId, recordKind) in new[] { (20, "1"), (21, "ImageIntake,Unidentified"), (22, "Photographs") })
         {
-            using var refused = await PostMcpAsync(client, token, ToolCallPayload(20, "pegasus_pre_case_image_get", new
+            using (var refused = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_pre_case_image_get", new
             {
                 recordKind,
                 recordId = itemId
-            }));
-            Assert.Contains("recordKind must be ImageIntake or Unidentified.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            })))
+            {
+                Assert.Contains(KindRefusal, await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            }
+
+            using (var refused = await PostMcpAsync(client, token, ToolCallPayload(rpcId + 10, "pegasus_pre_case_image_action", new
+            {
+                recordKind,
+                recordId = itemId,
+                intakeAssetId = assetId,
+                action = "tag",
+                tagId = Overview,
+                operationKey = $"mcp:pre-case-kind-{rpcId}"
+            })))
+            {
+                Assert.Contains(KindRefusal, await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            }
         }
 
         // Nothing is recorded on the photograph yet: whole frame, no rotation,
@@ -88,27 +111,30 @@ public sealed class AutomationPreCaseImageIngressTests
 
         foreach (var (rpcId, arguments, refusal) in new (int, object, string)[]
         {
-            (4, new { intakeAssetId = assetId, action = "watermark", operationKey = "mcp:pre-case-unknown" },
+            (4, Change(itemId, assetId, "watermark", "mcp:pre-case-unknown"),
                 "action must be crop, clear_crop, tag or untag."),
-            (5, new { intakeAssetId = assetId, action = "crop", expectedVersion = 0, operationKey = "mcp:pre-case-no-crop" },
-                "crop takes expectedVersion, rotation and crop, and no tagId."),
-            (6, new { intakeAssetId = assetId, action = "tag", operationKey = "mcp:pre-case-no-tag" },
-                "tag and untag take tagId, and no expectedVersion, rotation or crop.")
+            (5, Change(itemId, assetId, "crop", "mcp:pre-case-no-crop", expectedVersion: 0),
+                "crop takes expectedVersion and a rotation or a crop rectangle, and no tagId."),
+            (6, Change(itemId, assetId, "tag", "mcp:pre-case-no-tag"),
+                "tag and untag take tagId, and no expectedVersion, rotation or crop."),
+            (7, Change(itemId, assetId, "clear_crop", "mcp:pre-case-clear-rotated", expectedVersion: 0, rotation: 90),
+                "clear_crop takes expectedVersion, and no rotation, crop or tagId."),
+            (8, Change(itemId, assetId, "crop", "mcp:pre-case-crop-with-tag", expectedVersion: 0, rotation: 90, tagId: Overview),
+                "crop takes expectedVersion and a rotation or a crop rectangle, and no tagId.")
         })
         {
             using var refused = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_pre_case_image_action", arguments));
             Assert.Contains(refusal, await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_pre_case_image_action", new
-        {
-            intakeAssetId = assetId,
-            action = "crop",
-            expectedVersion = 0,
-            rotation = 90,
-            crop = new { left = 0.1m, top = 0.2m, width = 0.5m, height = 0.6m },
-            operationKey = "mcp:pre-case-crop"
-        })))
+        // The refusals wrote nothing.
+        await AssertPreparationAsync(mcpFactory, assetId, version: 0, rotation: 0, prepared: false);
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(10, "pegasus_pre_case_image_action", Change(
+            itemId, assetId, "crop", "mcp:pre-case-crop",
+            expectedVersion: 0,
+            rotation: 90,
+            crop: new { left = 0.1m, top = 0.2m, width = 0.5m, height = 0.6m }))))
         {
             var result = await ReadStructuredContentAsync(response);
             Assert.Equal("crop", result.GetProperty("action").GetString());
@@ -121,35 +147,50 @@ public sealed class AutomationPreCaseImageIngressTests
         }
 
         // The version the caller first read is stale once the crop is saved.
-        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(8, "pegasus_pre_case_image_action", new
-        {
-            intakeAssetId = assetId,
-            action = "clear_crop",
-            expectedVersion = 0,
-            operationKey = "mcp:pre-case-stale"
-        })))
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(11, "pegasus_pre_case_image_action", Change(
+            itemId, assetId, "clear_crop", "mcp:pre-case-stale", expectedVersion: 0))))
         {
             Assert.Contains(
                 "This image's crop changed while you were working. Reload and try again.",
-                await ReadErrorTextAsync(refused),
+                await RefusalTextAsync(refused),
                 StringComparison.Ordinal);
         }
 
-        foreach (var (rpcId, action, refusal) in new (int, string, string?)[]
+        // The same key with the same change is answered again with the preparation
+        // as it stands and writes nothing; the same key with another change is refused.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(12, "pegasus_pre_case_image_action", Change(
+            itemId, assetId, "crop", "mcp:pre-case-crop",
+            expectedVersion: 0,
+            rotation: 90,
+            crop: new { left = 0.1m, top = 0.2m, width = 0.5m, height = 0.6m }))))
         {
-            (9, "tag", null),
-            (10, "tag", "This image already carries that tag."),
-            (11, "untag", null),
-            (12, "untag", "This image does not carry that tag.")
+            var replay = await ReadStructuredContentAsync(response);
+            Assert.Equal(1, replay.GetProperty("preparationVersion").GetInt64());
+            Assert.Equal(90, replay.GetProperty("rotation").GetInt32());
+        }
+
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(13, "pegasus_pre_case_image_action", Change(
+            itemId, assetId, "crop", "mcp:pre-case-crop",
+            expectedVersion: 1,
+            rotation: 90,
+            crop: new { left = 0.2m, top = 0.2m, width = 0.5m, height = 0.6m }))))
+        {
+            Assert.Contains(ChangedKeyRefusal, await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+
+        foreach (var (rpcId, action, key, refusal) in new (int, string, string, string?)[]
+        {
+            (12, "tag", "mcp:pre-case-tag", null),
+            (13, "tag", "mcp:pre-case-tag", null),
+            (14, "tag", "mcp:pre-case-second-tag", "This image already carries that tag."),
+            (15, "untag", "mcp:pre-case-tag", ChangedKeyRefusal),
+            (16, "untag", "mcp:pre-case-untag", null),
+            (17, "untag", "mcp:pre-case-untag", null),
+            (18, "untag", "mcp:pre-case-second-untag", "This image does not carry that tag.")
         })
         {
-            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_pre_case_image_action", new
-            {
-                intakeAssetId = assetId,
-                action,
-                tagId = Overview,
-                operationKey = $"mcp:pre-case-{action}-{rpcId}"
-            }));
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_pre_case_image_action", Change(
+                itemId, assetId, action, key, tagId: Overview)));
             if (refusal is null)
             {
                 var result = await ReadStructuredContentAsync(response);
@@ -164,36 +205,22 @@ public sealed class AutomationPreCaseImageIngressTests
             }
         }
 
-        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(13, "pegasus_pre_case_image_action", new
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(19, "pegasus_pre_case_image_action", Change(
+            itemId, Guid.NewGuid(), "crop", "mcp:pre-case-no-image",
+            expectedVersion: 0,
+            crop: new { left = 0m, top = 0m, width = 1m, height = 1m }))))
         {
-            intakeAssetId = Guid.NewGuid(),
-            action = "crop",
-            expectedVersion = 0,
-            crop = new { left = 0m, top = 0m, width = 1m, height = 1m },
-            operationKey = "mcp:pre-case-no-image"
-        })))
-        {
-            Assert.Contains("The image is unavailable.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            Assert.Contains(NotShownRefusal, await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
-        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(14, "pegasus_pre_case_image_action", new
-        {
-            intakeAssetId = assetId,
-            action = "tag",
-            tagId = Guid.NewGuid(),
-            operationKey = "mcp:pre-case-no-tag-definition"
-        })))
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(21, "pegasus_pre_case_image_action", Change(
+            itemId, assetId, "tag", "mcp:pre-case-no-tag-definition", tagId: Guid.NewGuid()))))
         {
             Assert.Contains("The image tag is unavailable.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(15, "pegasus_pre_case_image_action", new
-        {
-            intakeAssetId = assetId,
-            action = "clear_crop",
-            expectedVersion = 1,
-            operationKey = "mcp:pre-case-clear"
-        })))
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(22, "pegasus_pre_case_image_action", Change(
+            itemId, assetId, "clear_crop", "mcp:pre-case-clear", expectedVersion: 1))))
         {
             var result = await ReadStructuredContentAsync(response);
             Assert.Equal(JsonValueKind.Null, result.GetProperty("crop").ValueKind);
@@ -204,12 +231,12 @@ public sealed class AutomationPreCaseImageIngressTests
 
         // A closed item keeps what was prepared readable, without the tools.
         long version;
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(16, "pegasus_unidentified_get", new { reference })))
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(23, "pegasus_unidentified_get", new { reference })))
         {
             version = (await ReadStructuredContentAsync(response)).GetProperty("item").GetProperty("version").GetInt64();
         }
 
-        using (var closed = await PostMcpAsync(client, token, ToolCallPayload(17, "pegasus_unidentified_resolve", new
+        using (var closed = await PostMcpAsync(client, token, ToolCallPayload(24, "pegasus_unidentified_resolve", new
         {
             reference,
             expectedVersion = version,
@@ -221,7 +248,7 @@ public sealed class AutomationPreCaseImageIngressTests
             _ = await ReadStructuredContentAsync(closed);
         }
 
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(18, "pegasus_pre_case_image_get", new
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(25, "pegasus_pre_case_image_get", new
         {
             recordKind = "Unidentified",
             recordId = itemId
@@ -233,14 +260,133 @@ public sealed class AutomationPreCaseImageIngressTests
             Assert.Equal(2, Assert.Single(detail.GetProperty("images").EnumerateArray()).GetProperty("preparationVersion").GetInt64());
         }
 
-        using var late = await PostMcpAsync(client, token, ToolCallPayload(19, "pegasus_pre_case_image_action", new
-        {
-            intakeAssetId = assetId,
-            action = "tag",
-            tagId = Overview,
-            operationKey = "mcp:pre-case-closed"
-        }));
+        using var late = await PostMcpAsync(client, token, ToolCallPayload(26, "pegasus_pre_case_image_action", Change(
+            itemId, assetId, "tag", "mcp:pre-case-closed", tagId: Overview)));
         _ = await ReadErrorTextAsync(late);
+    }
+
+    /// <summary>
+    /// Only a photograph the named record shows is changed: another record's
+    /// photograph, and a retained image no record shows (an instruction
+    /// e-mail's photograph), are refused. When Register images moves the
+    /// photographs to a Vehicle images record, the preparation goes with them,
+    /// a retry of the crop's key is answered again through the record, and the
+    /// record owns the changes from then on.
+    /// </summary>
+    [Fact]
+    public async Task OnlyAPhotographTheRecordShowsIsChangedAndThePreparationFollowsRegisterImages()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var staff = IntakeWebDriver.CreateClient(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.IntakeScope);
+        var (firstItem, firstReference, _, firstAsset) = await UploadOneAsync(mcpFactory, staff);
+        var (secondItem, _, _, secondAsset) = await UploadOneAsync(mcpFactory, staff);
+        var (_, bareItem, _) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
+            factory, UnidentifiedReasonCode.UnreadableOrCorruptContent);
+
+        // An instruction e-mail's own photograph is retained with no record
+        // behind it.
+        var instruction = IntakeTestEvidence.CreateEmail(
+            "instruction.eml",
+            "Please see the attached instruction.",
+            attachments:
+            [
+                ("instruction.pdf", "application/pdf",
+                    IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
+                        claimantName: "Fixture Claimant", claimNumber: "MCP-OWNERLESS", registration: "AB12 CDE")),
+                ("photo.jpg", "image/jpeg", MultiFormatFixture.Photograph(7))
+            ]);
+        var uploaded = await IntakeWebDriver.UploadAndProcessAsync(mcpFactory, staff, instruction.FileName, instruction.MediaType, instruction.Content);
+        Guid ownerlessAsset;
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var receipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(IntakeWebDriver.ReceiptId(uploaded), CancellationToken.None);
+            ownerlessAsset = Assert.Single(Assert.IsType<IntakeReceipt>(receipt).AssetRecords,
+                asset => InstructionEvidenceImages.IsImage(asset.MediaType)).Id;
+        }
+
+        // An open item with no photograph offers nothing.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_pre_case_image_get", new
+        {
+            recordKind = "Unidentified",
+            recordId = bareItem
+        })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.Equal("Open", detail.GetProperty("state").GetString());
+            Assert.Empty(detail.GetProperty("images").EnumerateArray());
+            Assert.False(detail.GetProperty("canPrepare").GetBoolean());
+            Assert.Empty(detail.GetProperty("tagOptions").EnumerateArray());
+        }
+
+        foreach (var (rpcId, recordId, assetId) in new[] { (2, firstItem, secondAsset), (3, firstItem, ownerlessAsset), (4, bareItem, firstAsset) })
+        {
+            using var refused = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_pre_case_image_action", Change(
+                recordId, assetId, "tag", $"mcp:pre-case-foreign-{rpcId}", tagId: Overview)));
+            Assert.Contains(NotShownRefusal, await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+
+        await AssertPreparationAsync(mcpFactory, secondAsset, version: 0, rotation: 0, prepared: false);
+        await AssertPreparationAsync(mcpFactory, ownerlessAsset, version: 0, rotation: 0, prepared: false);
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_pre_case_image_action", Change(
+            firstItem, firstAsset, "crop", "mcp:pre-case-before-register", expectedVersion: 0, rotation: 90))))
+        {
+            // A rotation alone is the page's Apply without a rectangle: the whole frame stands.
+            var result = await ReadStructuredContentAsync(response);
+            Assert.Equal(90, result.GetProperty("rotation").GetInt32());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("crop").ValueKind);
+            Assert.Equal(1, result.GetProperty("preparationVersion").GetInt64());
+        }
+
+        Guid imageIntakeId;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_unidentified_action", new
+        {
+            reference = firstReference,
+            action = "register_images",
+            reason = "The Actor read the registration from the image.",
+            vehicleRegistration = "gh12 jkl",
+            operationKey = "mcp:pre-case-register"
+        })))
+        {
+            imageIntakeId = (await ReadStructuredContentAsync(response)).GetProperty("imageIntakeId").GetGuid();
+        }
+
+        // The Vehicle images record now owns the preparation.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_pre_case_image_get", new
+        {
+            recordKind = "ImageIntake",
+            recordId = imageIntakeId
+        })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.True(detail.GetProperty("canPrepare").GetBoolean());
+            var image = Assert.Single(detail.GetProperty("images").EnumerateArray());
+            Assert.Equal(firstAsset, image.GetProperty("intakeAssetId").GetGuid());
+            Assert.Equal(90, image.GetProperty("rotation").GetInt32());
+            Assert.Equal(1, image.GetProperty("preparationVersion").GetInt64());
+        }
+
+        // The crop's key, retried through the record, is answered again and writes nothing.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(8, "pegasus_pre_case_image_action", Change(
+            imageIntakeId, firstAsset, "crop", "mcp:pre-case-before-register", expectedVersion: 0, rotation: 90, recordKind: "ImageIntake"))))
+        {
+            var replay = await ReadStructuredContentAsync(response);
+            Assert.Equal(1, replay.GetProperty("preparationVersion").GetInt64());
+        }
+
+        using (var tagged = await PostMcpAsync(client, token, ToolCallPayload(9, "pegasus_pre_case_image_action", Change(
+            imageIntakeId, firstAsset, "tag", "mcp:pre-case-after-register", tagId: Overview, recordKind: "ImageIntake"))))
+        {
+            var result = await ReadStructuredContentAsync(response);
+            Assert.Equal(Overview, Assert.Single(result.GetProperty("tags").EnumerateArray()).GetProperty("tagId").GetGuid());
+        }
+
+        await AssertPreparationAsync(mcpFactory, firstAsset, version: 1, rotation: 90, prepared: true, tags: 1);
     }
 
     [Fact]
@@ -296,13 +442,8 @@ public sealed class AutomationPreCaseImageIngressTests
             secondAssetId = images[1].GetProperty("intakeAssetId").GetGuid();
         }
 
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_pre_case_image_action", new
-        {
-            intakeAssetId = secondAssetId,
-            action = "tag",
-            tagId = Overview,
-            operationKey = "mcp:pre-case-group-tag"
-        })))
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_pre_case_image_action", Change(
+            itemId, secondAssetId, "tag", "mcp:pre-case-group-tag", tagId: Overview))))
         {
             _ = await ReadStructuredContentAsync(response);
         }
@@ -351,11 +492,11 @@ public sealed class AutomationPreCaseImageIngressTests
         // Core's own refusals of an impossible crop and rotation.
         foreach (var (rpcId, arguments, refusal) in new (int, object, string)[]
         {
-            (2, new { intakeAssetId = assetId, action = "crop", expectedVersion = 0,
-                crop = new { left = 0.9m, top = 0m, width = 0.5m, height = 1m }, operationKey = "mcp:pre-case-past-edge" },
+            (2, Change(imageIntakeId, assetId, "crop", "mcp:pre-case-past-edge", expectedVersion: 0,
+                crop: new { left = 0.9m, top = 0m, width = 0.5m, height = 1m }, recordKind: "ImageIntake"),
                 "A crop cannot extend past the right edge of the rotated source."),
-            (3, new { intakeAssetId = assetId, action = "crop", expectedVersion = 0, rotation = 45,
-                crop = new { left = 0m, top = 0m, width = 1m, height = 1m }, operationKey = "mcp:pre-case-tilt" },
+            (3, Change(imageIntakeId, assetId, "crop", "mcp:pre-case-tilt", expectedVersion: 0, rotation: 45,
+                crop: new { left = 0m, top = 0m, width = 1m, height = 1m }, recordKind: "ImageIntake"),
                 "An unrecognized rotation was supplied.")
         })
         {
@@ -363,13 +504,8 @@ public sealed class AutomationPreCaseImageIngressTests
             Assert.Contains(refusal, await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
-        using (var tagged = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_pre_case_image_action", new
-        {
-            intakeAssetId = assetId,
-            action = "tag",
-            tagId = Overview,
-            operationKey = "mcp:pre-case-record-tag"
-        })))
+        using (var tagged = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_pre_case_image_action", Change(
+            imageIntakeId, assetId, "tag", "mcp:pre-case-record-tag", tagId: Overview, recordKind: "ImageIntake"))))
         {
             _ = await ReadStructuredContentAsync(tagged);
         }
@@ -401,19 +537,46 @@ public sealed class AutomationPreCaseImageIngressTests
             Assert.Equal(Overview, Assert.Single(image.GetProperty("tags").EnumerateArray()).GetProperty("tagId").GetGuid());
         }
 
-        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_pre_case_image_action", new
-        {
-            intakeAssetId = assetId,
-            action = "untag",
-            tagId = Overview,
-            operationKey = "mcp:pre-case-record-closed"
-        })))
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_pre_case_image_action", Change(
+            imageIntakeId, assetId, "untag", "mcp:pre-case-record-closed", tagId: Overview, recordKind: "ImageIntake"))))
         {
             Assert.Contains(
                 "A terminal Image-initiated Case cannot be changed.",
                 await ReadErrorTextAsync(refused),
                 StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>The arguments of one change to a photograph, on an Unidentified item unless said otherwise.</summary>
+    private static object Change(
+        Guid recordId,
+        Guid intakeAssetId,
+        string action,
+        string operationKey,
+        long? expectedVersion = null,
+        int rotation = 0,
+        object? crop = null,
+        Guid? tagId = null,
+        string recordKind = "Unidentified") => new
+    {
+        recordKind,
+        recordId,
+        intakeAssetId,
+        action,
+        expectedVersion,
+        rotation,
+        crop,
+        tagId,
+        operationKey
+    };
+
+    /// <summary>The refusal as a client reads it: the first content block's text, decoded.</summary>
+    private static async Task<string> RefusalTextAsync(HttpResponseMessage response)
+    {
+        using var document = await ReadJsonRpcAsync(response);
+        var result = document.RootElement.GetProperty("result");
+        Assert.True(result.TryGetProperty("isError", out var isError) && isError.GetBoolean(), result.ToString());
+        return result.GetProperty("content")[0].GetProperty("text").GetString()!;
     }
 
     /// <summary>
@@ -439,5 +602,24 @@ public sealed class AutomationPreCaseImageIngressTests
         var item = Assert.IsType<UnidentifiedItem>(await services.GetRequiredService<IUnidentifiedStore>()
             .GetByOriginAsync(UnidentifiedOrigin.Receipt(receiptId), CancellationToken.None));
         return (item.Id, item.Reference, receiptId, Assert.IsType<IntakeAssetRecord>(asset).Id);
+    }
+
+    /// <summary>What is recorded on a photograph, read through Core.</summary>
+    private static async Task AssertPreparationAsync(
+        WebApplicationFactory<Program> mcpFactory,
+        Guid assetId,
+        long version,
+        int rotation,
+        bool prepared,
+        int tags = 0)
+    {
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        var recorded = await scope.ServiceProvider.GetRequiredService<IGetPreCaseImagePreparations>().ExecuteAsync(
+            ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), [assetId], CancellationToken.None);
+        var preparation = recorded.GetValueOrDefault(assetId) ?? Pegasus.Core.ImageIntake.PreCaseImagePreparation.Original(assetId);
+        Assert.Equal(version, preparation.Version);
+        Assert.Equal(rotation, (int)preparation.Rotation);
+        Assert.Equal(prepared, preparation.IsPrepared);
+        Assert.Equal(tags, preparation.Tags.Count);
     }
 }

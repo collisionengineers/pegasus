@@ -1195,18 +1195,20 @@ the corrected registration. A merged or Staff-closed record cannot be
 corrected.
 
 `pegasus_pre_case_image_get` reads the photographs of either record that
-carry a retained asset, as its page shows them: the receipt and asset
-identifiers `pegasus_pre_case_image_action` takes, and each photograph's
-recorded crop, rotation, tags and preparation version. `canPrepare` says
-whether crop and tag are offered (while Vehicle images awaits instruction or
-the Unidentified item is open), and `tagOptions` then lists the tags.
-`pegasus_pre_case_image_action` is the viewer's Crop and Tag
-([pre-Case images](image-intake.md#pre-case-images)): `crop` records a
-clockwise rotation and a crop rectangle as fractions of the rotated image,
-`clear_crop` removes both, each under the photograph's preparation version;
-`tag` and `untag` put a tag on or take it off. A stale version is refused, a
-merged or closed record or a resolved item refuses the change, and the same
-operation key with the same change records nothing again.
+carry a retained asset, as its page shows them: the receipt each came from,
+the asset identifier `pegasus_pre_case_image_action` takes, and its recorded
+crop, rotation, tags and preparation version. `canPrepare` says whether crop
+and tag are offered (while the record is open and has photographs), and
+`tagOptions` then lists the tags. `pegasus_pre_case_image_action` is the
+viewer's Crop and Tag on one of those photographs
+([pre-Case images](image-intake.md#pre-case-images)): the caller names the
+record and the photograph, and a photograph the record does not show is
+refused. `crop` records a clockwise rotation and a crop rectangle as
+fractions of the rotated image, either alone; `clear_crop` removes both, each
+under the photograph's preparation version; `tag` and `untag` put a tag on or
+take it off. A stale version is refused, a merged or closed record or a
+resolved item refuses the change, and the same operation key with the same
+change records nothing again.
 
 Correspondence follows the scopes. `mail` is the retained e-mail the material
 came in (its `retainedMessageId` opens it with `pegasus_mail_get`), carried
