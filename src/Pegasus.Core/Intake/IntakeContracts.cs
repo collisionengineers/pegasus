@@ -1496,6 +1496,14 @@ public interface IIntakeMutationStore
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Whether <paramref name="request"/> repeats a link already recorded under its operation key
+    /// (<see cref="ILinkIntake.IsRecordedAsync"/>).
+    /// </summary>
+    Task<bool> IsLinkRecordedAsync(
+        LinkIntakeRequest request,
+        CancellationToken cancellationToken) => Task.FromResult(false);
+
     /// <summary>Commit the full roster, including any open group resolution, before returning.</summary>
     Task LinkGroupAsync(
         LinkIntakeGroupRequest request,
@@ -1674,6 +1682,16 @@ public interface ILinkIntake
     Task ExecuteAsync(
         LinkIntakeRequest request,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Whether this same staff link is already on record under its operation key, so a retry of
+    /// it answers what was recorded and claims nothing: the receipt, Case, versions read, actor
+    /// and reason match. The edit lease token is not compared; a retry that held the lease
+    /// for one command holds a new token each time.
+    /// </summary>
+    Task<bool> IsRecordedAsync(
+        LinkIntakeRequest request,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
 }
 
 public interface IReverseIntakeLink

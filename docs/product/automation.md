@@ -274,7 +274,9 @@ and other Case work.
   version (`receiptVersion`) and the destinations with the version each is
   checked against (`linkDestinations`: the matched Cases, or those a
   `caseQuery` of two characters or more finds). The call takes the Case's edit
-  lease token or holds the lease for that one command. `pegasus_unidentified_resolve`
+  lease token or holds the lease for that one command; the same key repeating a
+  recorded link answers it again without a lease, and its filing steps stay with
+  the Worker. `pegasus_unidentified_resolve`
   with a destination only records it: it links and files nothing.
 - Logic a page and a tool share lives once in Core; the tools carry no
   duplicate output and no second route to the same act.

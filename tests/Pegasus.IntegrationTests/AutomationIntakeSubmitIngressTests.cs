@@ -292,6 +292,41 @@ public sealed class AutomationIntakeSubmitIngressTests
         Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT COUNT(*) FROM IntakeManualAssociations WHERE IntakeReceiptId = '{receiptId}' AND IsActive = 1 AND CaseId = '{caseId}'"));
 
+        // The same key repeating the link answers what was recorded, though the receipt, the Case and
+        // the item have all moved on and the call presents no lease token.
+        using (var replay = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_unidentified_action", new
+        {
+            reference,
+            action = "link_case",
+            reason = "The reference names this Case.",
+            operationKey = "mcp:unidentified-link-1",
+            caseId,
+            expectedReceiptVersion = receiptVersion,
+            expectedCaseVersion = caseVersion
+        })))
+        {
+            var replayed = await ReadStructuredContentAsync(replay);
+            Assert.True(replayed.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(caseId, replayed.GetProperty("linkedCaseId").GetGuid());
+        }
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM IntakeMutationHistory WHERE IntakeReceiptId = '{receiptId}' AND EventType = N'intake_case_linked'"));
+
+        // The same key with another reason is a different request and is refused, not replayed.
+        using (var changed = await PostMcpAsync(client, token, ToolCallPayload(8, "pegasus_unidentified_action", new
+        {
+            reference,
+            action = "link_case",
+            reason = "A different reason.",
+            operationKey = "mcp:unidentified-link-1",
+            caseId,
+            expectedReceiptVersion = receiptVersion,
+            expectedCaseVersion = caseVersion
+        })))
+        {
+            _ = await ReadErrorTextAsync(changed);
+        }
+
         // The item is resolved, so the record no longer offers Link to Case and a second link is refused.
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_unidentified_get", new { reference })))
         {

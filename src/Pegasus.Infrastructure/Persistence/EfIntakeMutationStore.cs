@@ -811,6 +811,28 @@ internal sealed class EfIntakeMutationStore(
             cancellationToken);
     }
 
+    public async Task<bool> IsLinkRecordedAsync(
+        LinkIntakeRequest request,
+        CancellationToken cancellationToken)
+    {
+        var operationKey = request.OperationKey.Trim();
+        var reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
+        var actorKind = request.Actor.Kind.ToString();
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await context.IntakeMutationHistory
+            .AsNoTracking()
+            .AnyAsync(item => item.OperationKey == operationKey
+                && item.EventType == "intake_case_linked"
+                && item.IntakeReceiptId == request.ReceiptId
+                && item.CaseId == request.CaseId
+                && item.ExpectedIntakeVersion == request.ExpectedIntakeVersion
+                && item.ExpectedCaseVersion == request.ExpectedCaseVersion
+                && item.ActorKind == actorKind
+                && item.ActorSubjectId == request.Actor.SubjectId
+                && item.Reason == reason,
+                cancellationToken);
+    }
+
     private static IEnumerable<CaseImageCandidate> LinkCandidates(IntakeReceiptEntity receipt, Guid caseId) =>
         IntakeFileIdentity.Ordered(EfIntakeReceiptStore.Map(receipt, isDuplicate: false))
             .Select(asset => new CaseImageCandidate(

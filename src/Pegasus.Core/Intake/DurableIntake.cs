@@ -2181,6 +2181,20 @@ public sealed class LinkIntake(
         await HandFilingToWorkerAsync(request.ReceiptId, cancellationToken);
     }
 
+    public async Task<bool> IsRecordedAsync(
+        LinkIntakeRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        IntakeCommandValidation.RequireStaffLinkMutation(
+            request.ReceiptId,
+            request.ExpectedIntakeVersion,
+            request.Actor,
+            request.OperationKey,
+            request.Reason);
+        return await store.IsLinkRecordedAsync(request, cancellationToken);
+    }
+
     public async Task ExecuteGroupAsync(
         LinkIntakeGroupRequest request,
         CancellationToken cancellationToken = default)

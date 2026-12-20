@@ -586,7 +586,7 @@ internal sealed class UnidentifiedMcpTools(
                             throw new McpException("link_case takes caseId, expectedReceiptVersion, expectedCaseVersion and reason.");
                         }
 
-                        var linked = await AutomationMcpErrors.IntakeRefusalsAsync(
+                        var (linked, linkReplayed) = await AutomationMcpErrors.IntakeRefusalsAsync(
                             "pegasus_unidentified_get",
                             () => LinkCaseAsync(
                                 context.Actor, itemContext, caseId, expectedReceiptVersion, expectedCaseVersion,
@@ -597,7 +597,7 @@ internal sealed class UnidentifiedMcpTools(
                             ImageIntakeId: null,
                             ImageIntakeReference: null,
                             Reading: null,
-                            IsReplay: false,
+                            linkReplayed,
                             key,
                             linked.CaseId,
                             linked.Reference);
@@ -663,7 +663,7 @@ internal sealed class UnidentifiedMcpTools(
     /// authority, which resolves the item. A presented lease token runs the command unchanged;
     /// with none the authority is held for this one command.
     /// </summary>
-    private async Task<IntakeAssociationDestination> LinkCaseAsync(
+    private async Task<(IntakeAssociationDestination Destination, bool IsReplay)> LinkCaseAsync(
         ActionActor actor,
         UnidentifiedItemContext itemContext,
         Guid? caseId,
@@ -674,7 +674,7 @@ internal sealed class UnidentifiedMcpTools(
         string key,
         CancellationToken cancellationToken)
     {
-        if (!OffersLinkCase(itemContext) || itemContext.Receipt is not { } receipt)
+        if (itemContext.Receipt is not { } receipt)
         {
             throw new McpException(
                 "link_case is not offered on this item; pegasus_unidentified_get canLinkCase says whether it is.");
@@ -687,6 +687,27 @@ internal sealed class UnidentifiedMcpTools(
             ?? throw new McpException("link_case needs expectedReceiptVersion, from pegasus_unidentified_get receiptVersion.");
         var caseVersion = expectedCaseVersion
             ?? throw new McpException("link_case needs expectedCaseVersion, from pegasus_unidentified_get linkDestinations.");
+        var request = new LinkIntakeRequest(
+            receipt.Id, id, receiptVersion, caseVersion, editLeaseToken ?? string.Empty, actor, key, reason);
+
+        // The same key repeating a link already on record answers what was recorded, before the
+        // offer, the versions and the lease are looked at: the link has moved the receipt, the
+        // Case and the item on. The link's filing steps after its commit (the Case's engineer
+        // told, pairing, the item resolved, the hand-off to the Worker) are not run again; they
+        // are the Worker's replay and sweep to finish, as for any link.
+        if (await linkIntake.IsRecordedAsync(request, cancellationToken))
+        {
+            var recorded = await destinations.GetAuthorityAsync(id, actor, cancellationToken)
+                ?? throw new IntakeVersionConflictException();
+            return (recorded, true);
+        }
+
+        if (!OffersLinkCase(itemContext))
+        {
+            throw new McpException(
+                "link_case is not offered on this item; pegasus_unidentified_get canLinkCase says whether it is.");
+        }
+
         if (receipt.Version != receiptVersion)
         {
             throw new IntakeVersionConflictException();
@@ -702,13 +723,11 @@ internal sealed class UnidentifiedMcpTools(
             key,
             async token =>
             {
-                await linkIntake.ExecuteAsync(
-                    new(receipt.Id, id, receiptVersion, caseVersion, token, actor, key, reason),
-                    cancellationToken);
+                await linkIntake.ExecuteAsync(request with { EditLeaseToken = token }, cancellationToken);
                 return true;
             },
             cancellationToken);
-        return destination;
+        return (destination, false);
     }
 
     private async Task<UnidentifiedToolItem> ReloadAsync(UnidentifiedItem item, CancellationToken cancellationToken) =>
