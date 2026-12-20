@@ -259,6 +259,20 @@ and other Case work.
   `category` unless `Miscellaneous`). `pegasus_mail_open_query` opens a query
   on a linked retained e-mail and requires the same `categoryType` and
   `category`.
+- `pegasus_case_task_list` reads a Case's tasks as the Tasks dialog draws them
+  (open first, then Scheduled), with each task's id, version, state, assignee,
+  When and the acts it offers, the Case version, the enabled staff Assign
+  offers and the stages a task can wait for; `canChange` is false, and no task
+  offers an act, for a Held, closed or archived Case and while a colleague is
+  editing it. `pegasus_case_task_action` is the dialog's four acts through the
+  same Core commands and fixed reasons: `add` (a `description`, a `when` of
+  `ordinary`, `current` or `stage` with its `stage` and `takeOverNextAction`,
+  an optional `assigneeId`), `assign` (an enabled `assigneeId`; a task cannot be
+  unassigned), `complete` (an open task only) and `cancel` (an open or
+  Scheduled task). Each takes the Case version and the Case's edit lease as an
+  ordinary edit does; an act on an existing task also takes its `taskId` and
+  `expectedTaskVersion`. An add made again with the same operation key answers
+  the task it created. An open task blocks only Archive.
 - Where a page offers an act only in some situations, one Core rule says
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the

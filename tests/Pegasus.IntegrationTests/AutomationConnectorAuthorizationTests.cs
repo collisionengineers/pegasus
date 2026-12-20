@@ -573,6 +573,8 @@ public sealed class AutomationConnectorAuthorizationTests
             "pegasus_case_note_add",
             "pegasus_case_query",
             "pegasus_case_search",
+            "pegasus_case_task_action",
+            "pegasus_case_task_list",
             "pegasus_case_update_details",
             "pegasus_directory_search",
             "pegasus_document_action",

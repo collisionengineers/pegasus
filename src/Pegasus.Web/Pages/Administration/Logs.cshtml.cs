@@ -539,6 +539,8 @@ public sealed partial class LogsModel(
             or "pegasus_edit_end"
             or "pegasus_case_update_details"
             or "pegasus_case_note_add"
+            or "pegasus_case_task_list"
+            or "pegasus_case_task_action"
             or "pegasus_valuation_list"
             or "pegasus_valuation_save"
             // The Automation's own Glass's session is found by its Case.

@@ -30,6 +30,8 @@ internal static class AutomationToolScopes
             "pegasus_directory_search",
             "pegasus_case_action",
             "pegasus_case_query",
+            "pegasus_case_task_list",
+            "pegasus_case_task_action",
             "pegasus_work_centre_dismiss",
             "pegasus_work_centre_list",
             "pegasus_photo_link_list",
