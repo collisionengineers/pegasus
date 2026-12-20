@@ -106,6 +106,14 @@ internal sealed class EfVehicleLookupWorkStore(
         }
     }
 
+    /// <summary>
+    /// Records the lookup's outcome on its Case. Another writer (image intake
+    /// linking the new Case above all) can advance the Case between this
+    /// read and its save, and the database then refuses the event at the
+    /// version both took. That is an ordinary lost race: each retry reads the
+    /// Case afresh, and a work item a retry finds already recorded is left as
+    /// it stands.
+    /// </summary>
     public async Task RecordOutcomeAsync(
         Guid workItemId,
         string leaseToken,
@@ -137,6 +145,21 @@ internal sealed class EfVehicleLookupWorkStore(
                 nameof(dueAtUtc));
         }
 
+        await StoreConcurrencyRetry.ExecuteAsync(
+            token => RecordOutcomeOnceAsync(
+                workItemId, leaseToken, outcome, state, dueAtUtc, recordedAtUtc, token),
+            cancellationToken);
+    }
+
+    private async Task RecordOutcomeOnceAsync(
+        Guid workItemId,
+        string leaseToken,
+        VehicleLookupProcessedOutcome outcome,
+        VehicleLookupWorkState state,
+        DateTimeOffset? dueAtUtc,
+        DateTimeOffset recordedAtUtc,
+        CancellationToken cancellationToken)
+    {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfExternalWorkStore.LockAsync(context, workItemId, cancellationToken);
