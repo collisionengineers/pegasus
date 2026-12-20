@@ -53,7 +53,6 @@ internal sealed record PreCaseImageActionToolResult(
 [McpServerToolType]
 internal sealed class PreCaseImageMcpTools(
     IImageIntakeQueries imageIntakes,
-    IUnidentifiedStore unidentified,
     GetUnidentifiedItemContext unidentifiedContexts,
     IGetPreCaseImagePreparations preparations,
     ISavePreCaseImageCrop saveCrop,
@@ -71,7 +70,7 @@ internal sealed class PreCaseImageMcpTools(
         UseStructuredContent = true)]
     [Description("Reads the photographs on one Vehicle images record (recordKind ImageIntake) or Unidentified item (recordKind Unidentified) that carry a retained asset, as its page shows them: for each, the receipt and asset identifiers pegasus_pre_case_image_action takes, its recorded crop, rotation, tags and preparation version. canPrepare says whether crop and tag are offered: while Vehicle images awaits instruction or the Unidentified item is open. tagOptions lists the tags tag and untag take, while the record can be prepared.")]
     public async Task<PreCaseImageToolDetail> GetAsync(
-        [Description(AutomationIntakeRecords.RecordKindDescription)] IntakeRecordKind recordKind,
+        [Description(AutomationIntakeRecords.RecordKindDescription)] string recordKind,
         [Description(AutomationIntakeRecords.RecordIdDescription)] Guid recordId,
         CancellationToken cancellationToken = default)
     {
@@ -81,7 +80,12 @@ internal sealed class PreCaseImageMcpTools(
             async context =>
             {
                 var record = await AutomationIntakeRecords.ResolveAsync(
-                    recordKind, recordId, imageIntakes, unidentified, cancellationToken);
+                    AutomationIntakeRecords.ParseKind(recordKind),
+                    recordId,
+                    imageIntakes,
+                    unidentifiedContexts,
+                    context.Actor,
+                    cancellationToken);
                 var images = await ImagesAsync(record, context.Actor, cancellationToken);
                 return new PreCaseImageToolDetail(
                     record.Kind.ToString(),
@@ -220,8 +224,9 @@ internal sealed class PreCaseImageMcpTools(
         }
         else
         {
-            var context = await unidentifiedContexts.ExecuteAsync(actor, record.Id, cancellationToken)
-                ?? throw new McpException("The Unidentified item was not found.");
+            // The item's context came with the record; the photographs are its
+            // material receipts' selected images, each under its own receipt.
+            var context = record.Unidentified!;
             IReadOnlyList<IntakeReceipt> receipts = context.Receipt is { } single ? [single] : context.MemberReceipts;
             photographs = receipts
                 .SelectMany(receipt => InstructionEvidenceImages.Select(receipt.AssetRecords)

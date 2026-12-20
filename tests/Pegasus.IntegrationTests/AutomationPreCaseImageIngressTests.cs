@@ -48,6 +48,18 @@ public sealed class AutomationPreCaseImageIngressTests
         }
         Assert.Equal(2, await CountScopeDenialsAsync(factory));
 
+        // The record kind is a name alone: a number or another spelling is
+        // refused before anything is read.
+        foreach (var recordKind in new[] { "1", "ImageIntake,Unidentified", "Photographs" })
+        {
+            using var refused = await PostMcpAsync(client, token, ToolCallPayload(20, "pegasus_pre_case_image_get", new
+            {
+                recordKind,
+                recordId = itemId
+            }));
+            Assert.Contains("recordKind must be ImageIntake or Unidentified.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+
         // Nothing is recorded on the photograph yet: whole frame, no rotation,
         // version 0, and the record is open so the Tag select's tags are offered.
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_pre_case_image_get", new
