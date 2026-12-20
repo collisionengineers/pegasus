@@ -83,7 +83,7 @@ internal sealed class TriageMcpTools(
             {
                 TriageState? parsedState = string.IsNullOrWhiteSpace(state)
                     ? null
-                    : AutomationMcpErrors.ParseName<TriageState>(state, "The Triage state is not recognized.");
+                    : AutomationMcpErrors.ParseName<TriageState>(state, "The Triage state is not recognized: Open, AwaitingInformation, FindingRecorded, Completed or Cancelled.");
                 var effectiveLimit = CursorPaging.NormalizeLimit(limit);
                 var result = await listTriage.ExecuteAsync(
                     new(context.Actor, parsedState, cursor, effectiveLimit), cancellationToken);

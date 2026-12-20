@@ -177,17 +177,24 @@ public sealed class ConnectorActorContextTests
             new McpProtocolException("bad", McpErrorCode.InvalidParams)));
     }
 
-    [Fact]
-    public void AWrongEnumNameIsRefusedWithTheAcceptedNamesUnlessTheRefusalAlreadyListsThem()
+    [Theory]
+    [InlineData("Held, Review")]
+    [InlineData("Held,Review")]
+    [InlineData("3")]
+    [InlineData("99")]
+    [InlineData("")]
+    public void AnEnumNameIsOneDefinedNameNeverACombinationOrANumber(string value)
     {
-        var bare = Assert.Throws<McpException>(() => AutomationMcpErrors.ParseName<CaseLifecycleState>(
-            "Closed", "The lifecycle-state filter is not recognized."));
-        Assert.Contains("Accepted values: NotReady, Held, Review, ReportPreparation, ReportSent,", bare.Message, StringComparison.Ordinal);
-
-        var listed = Assert.Throws<McpException>(() => AutomationMcpErrors.ParseName<CaseLifecycleState>(
-            "Closed", "state must be NotReady or Held."));
-        Assert.Equal("state must be NotReady or Held.", listed.Message);
+        Assert.False(AutomationMcpErrors.TryParseName<CaseLifecycleState>(value, out _));
+        Assert.Throws<McpException>(() => AutomationMcpErrors.ParseName<CaseLifecycleState>(value, "refused"));
+        Assert.False(AutomationMcpErrors.TryParseName<CaseType>("Inspection, Audit", out _));
     }
+
+    [Theory]
+    [InlineData("held", CaseLifecycleState.Held)]
+    [InlineData(" ReportSent ", CaseLifecycleState.ReportSent)]
+    public void AnEnumNameIsTakenInAnyCase(string value, CaseLifecycleState expected) =>
+        Assert.Equal(expected, AutomationMcpErrors.ParseName<CaseLifecycleState>(value, "refused"));
 
     [Fact]
     public async Task UnreadableCaseLeaseKeepsTheExistingRefusal()

@@ -338,12 +338,12 @@ silently.
 **Answers.** A structured answer fits its tool's own output schema: a value
 there is none of is written as `null`, never left out.
 
-**Refusals and faults.** A refusal the caller can act on (a name that is not
-accepted, a stale version, a lease held by someone else, an estimate the
-import cannot take) is answered as an error result that says why, and is not
-logged as an exception; a name that is not accepted lists the names that are.
-A fault is answered "The automation action failed." with nothing of the cause
-and is logged at Error.
+**Refusals and faults.** A refusal Pegasus itself raises for a call (a name
+that is not accepted, a stale version, a lease held by someone else, an
+estimate the import cannot take) is answered as an error result that says
+why, and is not logged as an exception. A fault is answered "The automation
+action failed." with nothing of the cause and is logged at Error with its
+cause.
 
 **Writes and leases.**
 

@@ -231,7 +231,7 @@ internal sealed class CaseMcpTools(
                     ? null
                     : AutomationMcpErrors.ParseName<CaseLifecycleState>(
                         state,
-                        "The lifecycle-state filter is not recognized.");
+                        "The lifecycle-state filter is not recognized: NotReady, Held, Review, ReportPreparation, ReportSent, PrincipalCancelled, CollisionEngineersRejected, CreatedInError or SourceEmailUnlinked.");
 
                 var effectiveLimit = CursorPaging.NormalizeLimit(limit);
 

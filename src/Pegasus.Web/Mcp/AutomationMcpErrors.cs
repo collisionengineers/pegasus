@@ -273,30 +273,21 @@ internal static class AutomationMcpErrors
     /// </summary>
     public static TEnum ParseName<TEnum>(string? value, string refusal)
         where TEnum : struct, Enum =>
-        TryParseName<TEnum>(value, out var parsed)
-            ? parsed
-            : throw new McpException(WithAcceptedNames<TEnum>(refusal));
-
-    /// <summary>
-    /// A refusal that does not already name the accepted values gets them, so the caller who sent
-    /// a wrong name need not guess (pegasus_case_search's lifecycle state was refused 19 times
-    /// in a week without saying which names it takes).
-    /// </summary>
-    private static string WithAcceptedNames<TEnum>(string refusal)
-        where TEnum : struct, Enum
-    {
-        var names = Enum.GetNames<TEnum>();
-        return names.Length == 0 || refusal.Contains(names[0], StringComparison.Ordinal)
-            ? refusal
-            : $"{refusal} Accepted values: {string.Join(", ", names)}.";
-    }
+        TryParseName<TEnum>(value, out var parsed) ? parsed : throw new McpException(refusal);
 
     /// <summary>As <see cref="ParseName{TEnum}"/>, for a caller that refuses more than a non-name.</summary>
     public static bool TryParseName<TEnum>(string? value, out TEnum parsed)
-        where TEnum : struct, Enum =>
-        Enum.TryParse<TEnum>(value?.Trim(), ignoreCase: true, out parsed)
+        where TEnum : struct, Enum
+    {
+        parsed = default;
+        // One name only: Enum.TryParse reads "Held, Review" as the bitwise combination of both
+        // (which names ReportPreparation) and "Inspection, Audit" as Audit's flags, so a comma is refused.
+        return value is not null
+            && !value.Contains(',', StringComparison.Ordinal)
+            && Enum.TryParse<TEnum>(value.Trim(), ignoreCase: true, out parsed)
             && Enum.IsDefined(parsed)
             && !int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _);
+    }
 
     public static byte[] DecodeContent(string contentBase64, int maximumBytes, string description)
     {
