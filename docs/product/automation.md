@@ -1164,19 +1164,26 @@ images record (`recordKind` `ImageIntake`, its id from
 `Unidentified`, `item.id` from `pegasus_unidentified_get`): its state, whether
 `pegasus_intake_record_note_add` is offered (`canAddNote`: while Vehicle
 images awaits instruction or the Unidentified item is open), Notes newest
-first with who wrote them and when, and History as one list of the record's
-events and registration readings in time order. Notes and History page
-separately in groups of 50 (`notesPage`, `historyPage`). Merge, resolution
-and closure leave both readable.
+first with who wrote them and when (the name the record resolves: a member
+of staff's username, Automation or System), and History as one list of the
+record's events and registration readings in time order; a reading of an
+open Unidentified item says whether Dismiss is offered (`canDismiss`), as
+`pegasus_unidentified_get` does. Notes and History page separately in groups
+of 50 (`notesPage`, `historyPage`). Merge, resolution and closure leave both
+readable.
 
 `pegasus_intake_record_note_add` is the pages' Add note: a note of at most
 2,000 characters under the caller's name and time, with no edit lease, which
 changes neither the record's version nor its place in the queue. It takes an
 operation key: the same key with the same note adds nothing again, and the
-same key with a different note is refused. The note stays with the record
-through merge, resolution and closure, and Register images shows an
-Unidentified item's notes on its Vehicle images record. A note on a merged or
-closed record, or on a resolved item, is refused.
+same key with a different note is refused. It answers with the record's kind
+and identifier and the operation key, the same on every retry of that key,
+whether the record has moved on since or not: a repeat of a recorded act gets
+its first answer again. The note stays with the record through merge,
+resolution and closure,
+and Register images shows an Unidentified item's notes on its Vehicle images
+record. A new note on a merged or closed record, or on a resolved item, is
+refused.
 
 `correct_registration` in `pegasus_image_intake_action` is the page's
 registration correction
