@@ -1549,6 +1549,55 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
+    /// A signatory change takes no Case lock. Meeting a confirmation that has
+    /// read the generation but not yet saved, it waits for the confirmation to
+    /// commit and then stales the generation, so the confirmation never
+    /// writes Confirmed over a Stale one. The press and the Worker's pass
+    /// share the confirmation core this drives.
+    /// </summary>
+    [Fact]
+    public async Task ASignatoryChangeMeetingAConfirmationInFlightEndsWithTheGenerationStale()
+    {
+        await using var harness = await Harness.CreateIsolatedAsync();
+        var custody = new RecordingCustody(harness)
+        {
+            Disposition = CaseArtifactCustodyDisposition.Pending
+        };
+        await harness.Generate(custody, new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        await harness.RecordCustodyOccurrenceAsync(custody, harness.OperationKey);
+        await harness.ConfirmCustodyObjectAsync(custody.VersionId!.Value);
+        var generation = Assert.Single(await harness.GenerationRowsAsync());
+        var artifact = Assert.Single(generation.Artifacts);
+        var request = new ConfirmCaseReportArtifactRequest(
+            harness.StaffActor, harness.CaseId, generation.Id, artifact.Id,
+            custody.DocumentId!.Value, custody.VersionId.Value, custody.Sha256!, custody.ContentLength,
+            generation.Snapshot.ReportFileName, "application/pdf",
+            $"box-file-{custody.VersionId:N}", $"box-version-{custody.VersionId:N}", Harness.StartUtc);
+
+        // The confirmation has read the generation and holds its row; it has not saved.
+        await using var confirming = await harness.Factory.CreateDbContextAsync();
+        await using var transaction = await confirming.Database.BeginReadCommittedAsync(CancellationToken.None);
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(
+            confirming, harness.CaseId, CancellationToken.None);
+        Assert.True(await EfCaseReportGenerationStore.ConfirmArtifactAsync(
+            confirming, request, CancellationToken.None));
+
+        var change = Task.Run(() => harness.ChangeSignatoryAsync("name"));
+        var finished = await Task.WhenAny(change, Task.Delay(TimeSpan.FromSeconds(3)));
+        await confirming.SaveChangesAsync();
+        await transaction.CommitAsync();
+        await change.WaitAsync(TimeSpan.FromSeconds(60));
+
+        // Without the generation lock the change commits first and the save
+        // above writes Confirmed over its Stale.
+        Assert.NotSame(change, finished);
+        var current = Assert.Single(await harness.GenerationRowsAsync());
+        Assert.Equal(CaseReportGenerationState.Stale, current.State);
+        Assert.Equal(CaseReportStaleReasons.SignatoryChanged, await harness.StaleReasonAsync());
+    }
+
+    /// <summary>
     /// A fee note joins a generation frozen long before. The pass goes by the
     /// fee note's own file alone: once custody has filed it, the next pass
     /// marks it stored, whatever the report's age.
