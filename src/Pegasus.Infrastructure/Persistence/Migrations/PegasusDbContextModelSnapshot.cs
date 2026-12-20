@@ -2834,8 +2834,6 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("CaseId");
-
                     b.HasIndex("Id");
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Id"), new[] { "FrozenAgreedFee" });
@@ -2843,6 +2841,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex("WorkId", "SnapshotHash")
                         .IsUnique()
                         .HasFilter("[State] <> N'Stale'");
+
+                    b.HasIndex(new[] { "CaseId" }, "IX_CaseReportGenerations_CaseId_ReportSends");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CaseId" }, "IX_CaseReportGenerations_CaseId_ReportSends"), new[] { "WorkId", "IsInitial" });
 
                     b.HasIndex(new[] { "Id" }, "IX_CaseReportGenerations_Id_FrozenOutcome");
 
@@ -8667,6 +8669,16 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.HasIndex(new[] { "State", "ObservedSentAtUtc" }, "IX_StaffMailSendOperations_CorrespondenceTidyDue")
                         .HasFilter("[TidiesCaseCorrespondence] = 1 AND [CorrespondenceMoveState] IS NULL");
+
+                    b.HasIndex(new[] { "ContextId" }, "IX_StaffMailSendOperations_ReportContext")
+                        .HasFilter("[Purpose] = N'CaseReport' AND [State] = N'Sent' AND [ObservedSentAtUtc] IS NOT NULL");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "ContextId" }, "IX_StaffMailSendOperations_ReportContext"), new[] { "ObservedSentAtUtc", "ProviderSentAtUtc", "ActorKind", "ActorSubjectId" });
+
+                    b.HasIndex(new[] { "SecondContextId" }, "IX_StaffMailSendOperations_SecondReportContext")
+                        .HasFilter("[Purpose] = N'CaseReport' AND [State] = N'Sent' AND [ObservedSentAtUtc] IS NOT NULL AND [SecondContextId] IS NOT NULL");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "SecondContextId" }, "IX_StaffMailSendOperations_SecondReportContext"), new[] { "ObservedSentAtUtc", "ProviderSentAtUtc", "ActorKind", "ActorSubjectId" });
 
                     b.ToTable("StaffMailSendOperations", null, t =>
                         {
