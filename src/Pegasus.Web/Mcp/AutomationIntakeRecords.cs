@@ -1,5 +1,6 @@
 using ModelContextProtocol;
 using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 
@@ -7,8 +8,11 @@ namespace Pegasus.Web.Mcp;
 
 /// <summary>
 /// One Vehicle images record or Unidentified item, as its record tools name
-/// it: <see cref="OriginReceiptId"/> is the receipt a Vehicle images record
-/// was registered from, null for an Unidentified item.
+/// it. <see cref="IsOpen"/> is Core's own rule for the state a record may
+/// change in, the state in which its page offers Add note and photograph
+/// preparation. <see cref="OriginReceiptId"/> is the receipt a Vehicle images
+/// record was registered from; <see cref="Unidentified"/>, for an Unidentified
+/// item, is the context its page reads, so a tool adds no second read of it.
 /// </summary>
 internal sealed record ResolvedIntakeRecord(
     IntakeRecordKind Kind,
@@ -17,14 +21,14 @@ internal sealed record ResolvedIntakeRecord(
     string Reference,
     string State,
     bool IsOpen,
-    Guid? OriginReceiptId);
+    Guid? OriginReceiptId,
+    UnidentifiedItemContext? Unidentified);
 
 /// <summary>
 /// The one lookup of a Vehicle images record or an Unidentified item for the
-/// record tools: the record's identity, its state as its getter spells it, and
-/// whether it is still open, which is when its page offers Add note and the
-/// photograph preparation. An unknown record, or a record of the other kind,
-/// is refused by name before anything else is read.
+/// record tools: the record is named by one of its two kinds and refused
+/// otherwise before anything is read; its identity, state and openness come
+/// from the same reads and rules its page uses.
 /// </summary>
 internal static class AutomationIntakeRecords
 {
@@ -32,11 +36,25 @@ internal static class AutomationIntakeRecords
 
     public const string RecordIdDescription = "The record's identifier.";
 
+    public const string RecordKindRefusal = "recordKind must be ImageIntake or Unidentified.";
+
+    /// <summary>
+    /// The record's kind by its name alone: a number, a compound or any other
+    /// spelling is refused, so no value can fall through to a real record.
+    /// </summary>
+    public static IntakeRecordKind ParseKind(string? recordKind) =>
+        string.Equals(recordKind?.Trim(), nameof(IntakeRecordKind.ImageIntake), StringComparison.OrdinalIgnoreCase)
+            ? IntakeRecordKind.ImageIntake
+            : string.Equals(recordKind?.Trim(), nameof(IntakeRecordKind.Unidentified), StringComparison.OrdinalIgnoreCase)
+                ? IntakeRecordKind.Unidentified
+                : throw new McpException(RecordKindRefusal);
+
     public static async Task<ResolvedIntakeRecord> ResolveAsync(
         IntakeRecordKind recordKind,
         Guid recordId,
         IImageIntakeQueries imageIntakes,
-        IUnidentifiedStore unidentified,
+        GetUnidentifiedItemContext unidentifiedContexts,
+        ActionActor actor,
         CancellationToken cancellationToken)
     {
         var id = AutomationMcpErrors.RequireId(recordId, "record identifier");
@@ -50,19 +68,23 @@ internal static class AutomationIntakeRecords
                 id,
                 detail.Record.ImageIntakeReference,
                 detail.State.ToString(),
-                detail.State == ImageInitiatedCaseState.AwaitingInstruction,
-                detail.Record.Origin.ReceiptId);
+                ImageIntakeLifecycleRules.IsAwaitingInstruction(detail.State),
+                detail.Record.Origin.ReceiptId,
+                Unidentified: null);
         }
 
-        var item = await unidentified.GetAsync(id, cancellationToken)
+        // The item is read once, with what its page reads beside it.
+        var context = await unidentifiedContexts.ExecuteAsync(actor, id, cancellationToken)
             ?? throw new McpException("The Unidentified item was not found.");
+        var item = context.Item;
         return new ResolvedIntakeRecord(
             IntakeRecordKind.Unidentified,
             IntakeRecord.Unidentified(id),
             id,
             item.Reference,
             item.State.ToString(),
-            item.State == UnidentifiedState.Open,
-            OriginReceiptId: null);
+            UnidentifiedValidation.IsOpen(item.State),
+            OriginReceiptId: null,
+            context);
     }
 }

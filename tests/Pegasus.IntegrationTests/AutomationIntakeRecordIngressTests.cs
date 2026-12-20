@@ -3,9 +3,13 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Web.Authentication;
 using Pegasus.Web.Mcp;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
 
@@ -26,6 +30,8 @@ namespace Pegasus.IntegrationTests;
 public sealed class AutomationIntakeRecordIngressTests
 {
     private const string ChatJid = "447700900127@s.whatsapp.net";
+
+    private const string KindRefusal = "recordKind must be ImageIntake or Unidentified.";
 
     private static readonly DateTimeOffset At = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
 
@@ -54,6 +60,32 @@ public sealed class AutomationIntakeRecordIngressTests
         }
         Assert.Equal(2, await CountScopeDenialsAsync(factory));
 
+        // The record kind is a name alone: a number, a compound or another
+        // spelling is refused before anything is read or written, so no value
+        // can fall through to a record.
+        foreach (var (rpcId, recordKind) in new[] { (30, "99"), (31, "1"), (32, "0"), (33, "ImageIntake,Unidentified"), (34, "VehicleImages") })
+        {
+            using (var refused = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_intake_record_get", new
+            {
+                recordKind,
+                recordId = imageIntakeId
+            })))
+            {
+                Assert.Contains(KindRefusal, await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            }
+
+            using (var refused = await PostMcpAsync(client, token, ToolCallPayload(rpcId + 10, "pegasus_intake_record_note_add", new
+            {
+                recordKind,
+                recordId = imageIntakeId,
+                note = "Not by a number.",
+                operationKey = $"mcp:record-note-kind-{rpcId}"
+            })))
+            {
+                Assert.Contains(KindRefusal, await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            }
+        }
+
         // The record as its page shows it: open, so Add note is offered; the
         // intake scope alone reads neither the e-mail nor the chat.
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_intake_record_get", new
@@ -71,48 +103,50 @@ public sealed class AutomationIntakeRecordIngressTests
             Assert.Equal(0, detail.GetProperty("notes").GetProperty("total").GetInt32());
             Assert.Equal(1, detail.GetProperty("notes").GetProperty("page").GetInt32());
             var events = detail.GetProperty("history").GetProperty("items").EnumerateArray().ToArray();
-            Assert.Contains(events, entry => entry.GetProperty("image").ValueKind == JsonValueKind.Object
+            var registered = Assert.Single(events, entry => entry.GetProperty("image").ValueKind == JsonValueKind.Object
                 && entry.GetProperty("image").GetProperty("eventType").GetString() == "image_intake_registered");
+            Assert.Equal("Automation", registered.GetProperty("image").GetProperty("actor").GetString());
             Assert.Equal(JsonValueKind.Null, detail.GetProperty("mail").ValueKind);
             Assert.Equal(JsonValueKind.Null, detail.GetProperty("chat").ValueKind);
         }
 
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_intake_record_note_add", new
+        // One note, and the acknowledgement that does not move with the record.
+        foreach (var (rpcId, note) in new[] { (4, "  Checked the photographs.  "), (5, "Checked the photographs.") })
         {
-            recordKind = "ImageIntake",
-            recordId = imageIntakeId,
-            note = "  Checked the photographs.  ",
-            operationKey = "mcp:record-note"
-        })))
-        {
-            var detail = await ReadStructuredContentAsync(response);
-            var note = Assert.Single(detail.GetProperty("notes").GetProperty("items").EnumerateArray());
-            Assert.Equal("Checked the photographs.", note.GetProperty("note").GetString());
-            Assert.Equal("Automation", note.GetProperty("actorKind").GetString());
-            Assert.Equal("pegasus-automation", note.GetProperty("actorSubjectId").GetString());
-            Assert.False(note.GetProperty("viaConnector").GetBoolean());
-            Assert.Equal(JsonValueKind.Null, note.GetProperty("unidentifiedReference").ValueKind);
-            Assert.Equal(1, detail.GetProperty("notes").GetProperty("total").GetInt32());
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_intake_record_note_add", new
+            {
+                recordKind = "ImageIntake",
+                recordId = imageIntakeId,
+                note,
+                operationKey = "mcp:record-note"
+            }));
+            var acknowledged = await ReadStructuredContentAsync(response);
+            Assert.Equal(
+                new[] { "ImageIntake", imageIntakeId.ToString("D"), "mcp:record-note" },
+                new[] { acknowledged.GetProperty("recordKind").GetString()!, acknowledged.GetProperty("recordId").GetGuid().ToString("D"), acknowledged.GetProperty("operationKey").GetString()! });
         }
 
-        // A note needs no lease and changes neither the record's version nor its
-        // place in the queue; the same key with the same note adds nothing again.
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_intake_record_note_add", new
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_intake_record_get", new
         {
             recordKind = "ImageIntake",
-            recordId = imageIntakeId,
-            note = "Checked the photographs.",
-            operationKey = "mcp:record-note"
+            recordId = imageIntakeId
         })))
         {
             var detail = await ReadStructuredContentAsync(response);
             Assert.Equal(1, detail.GetProperty("notes").GetProperty("total").GetInt32());
+            var entry = Assert.Single(detail.GetProperty("notes").GetProperty("items").EnumerateArray());
+            Assert.Equal("Checked the photographs.", entry.GetProperty("note").GetString());
+            Assert.Equal("Automation", entry.GetProperty("actorKind").GetString());
+            Assert.Equal("pegasus-automation", entry.GetProperty("actorSubjectId").GetString());
+            Assert.Equal("Automation", entry.GetProperty("actor").GetString());
+            Assert.False(entry.GetProperty("viaConnector").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, entry.GetProperty("unidentifiedReference").ValueKind);
         }
 
-        foreach (var (rpcId, note, refusal) in new[]
+        foreach (var (rpcId, note, key, refusal) in new[]
         {
-            (6, "A different note under the same key.", "This operation key is already associated with a different note."),
-            (7, "   ", "A note is required.")
+            (7, "A different note under the same key.", "mcp:record-note", "This operation key is already associated with a different note."),
+            (8, "   ", "mcp:record-note-blank", "A note is required.")
         })
         {
             using var refused = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_intake_record_note_add", new
@@ -120,12 +154,14 @@ public sealed class AutomationIntakeRecordIngressTests
                 recordKind = "ImageIntake",
                 recordId = imageIntakeId,
                 note,
-                operationKey = rpcId == 6 ? "mcp:record-note" : "mcp:record-note-blank"
+                operationKey = key
             }));
             Assert.Contains(refusal, await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(8, "pegasus_image_intake_get", new { imageIntakeId })))
+        // A note needs no lease and changes neither the record's version nor its
+        // place in the queue.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(9, "pegasus_image_intake_get", new { imageIntakeId })))
         {
             Assert.Equal(version, (await ReadStructuredContentAsync(response)).GetProperty("version").GetInt64());
         }
@@ -133,8 +169,8 @@ public sealed class AutomationIntakeRecordIngressTests
         // A record that is not there, or a record of the other kind, is refused by name.
         foreach (var (rpcId, recordKind, recordId, refusal) in new (int RpcId, string RecordKind, Guid RecordId, string Refusal)[]
         {
-            (9, "ImageIntake", Guid.NewGuid(), "The Image Intake record was not found."),
-            (10, "Unidentified", imageIntakeId, "The Unidentified item was not found.")
+            (10, "ImageIntake", Guid.NewGuid(), "The Image Intake record was not found."),
+            (11, "Unidentified", imageIntakeId, "The Unidentified item was not found.")
         })
         {
             using var refused = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_intake_record_get", new
@@ -145,7 +181,7 @@ public sealed class AutomationIntakeRecordIngressTests
             Assert.Contains(refusal, await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
-        using (var closed = await PostMcpAsync(client, token, ToolCallPayload(11, "pegasus_image_intake_action", new
+        using (var closed = await PostMcpAsync(client, token, ToolCallPayload(12, "pegasus_image_intake_action", new
         {
             imageIntakeId,
             action = "close",
@@ -157,8 +193,8 @@ public sealed class AutomationIntakeRecordIngressTests
             Assert.Equal("StaffClosed", (await ReadStructuredContentAsync(closed)).GetProperty("state").GetString());
         }
 
-        // Closure leaves the notes readable, without the form.
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(12, "pegasus_intake_record_get", new
+        // Closure leaves the note readable, without the form.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(13, "pegasus_intake_record_get", new
         {
             recordKind = "ImageIntake",
             recordId = imageIntakeId
@@ -171,7 +207,22 @@ public sealed class AutomationIntakeRecordIngressTests
                 .GetProperty("note").GetString());
         }
 
-        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(13, "pegasus_intake_record_note_add", new
+        // A retry of the key answered before the closure is answered the same
+        // after it; a new key on the closed record is refused.
+        using (var retried = await PostMcpAsync(client, token, ToolCallPayload(14, "pegasus_intake_record_note_add", new
+        {
+            recordKind = "ImageIntake",
+            recordId = imageIntakeId,
+            note = "Checked the photographs.",
+            operationKey = "mcp:record-note"
+        })))
+        {
+            var acknowledged = await ReadStructuredContentAsync(retried);
+            Assert.Equal(imageIntakeId, acknowledged.GetProperty("recordId").GetGuid());
+            Assert.Equal("mcp:record-note", acknowledged.GetProperty("operationKey").GetString());
+        }
+
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(15, "pegasus_intake_record_note_add", new
         {
             recordKind = "ImageIntake",
             recordId = imageIntakeId,
@@ -183,6 +234,81 @@ public sealed class AutomationIntakeRecordIngressTests
                 "A terminal Image-initiated Case cannot be changed.",
                 await ReadErrorTextAsync(refused),
                 StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// A note names its writer as the record resolves the name: a member of
+    /// staff by username, the same member of staff through their connector
+    /// with the connector mark, and the Automation Actor as Automation.
+    /// </summary>
+    [Fact]
+    public async Task ANoteNamesItsWriterAsTheRecordDoes()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var staff = IntakeWebDriver.CreateClient(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.IntakeScope);
+        var (imageIntakeId, _, _) = await RegisterRecordAsync(mcpFactory, staff, client, token, "note-writers");
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<AddIntakeRecordNote>().ExecuteAsync(
+                new(
+                    IntakeRecord.VehicleImages(imageIntakeId),
+                    ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]),
+                    "page-note",
+                    "Added on the page."),
+                CancellationToken.None);
+        }
+
+        using var connector = CreateConnector(mcpFactory);
+        var connectorToken = await ConnectorTokenAsync(mcpFactory, connector, AutomationMcp.IntakeScope);
+        using (var response = await PostMcpAsync(client, connectorToken, ToolCallPayload(1, "pegasus_intake_record_note_add", new
+        {
+            recordKind = "ImageIntake",
+            recordId = imageIntakeId,
+            note = "Added through the connector.",
+            operationKey = "mcp:connector-note"
+        })))
+        {
+            var acknowledged = await ReadStructuredContentAsync(response);
+            Assert.Equal(imageIntakeId, acknowledged.GetProperty("recordId").GetGuid());
+        }
+
+        using (var added = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_intake_record_note_add", new
+        {
+            recordKind = "ImageIntake",
+            recordId = imageIntakeId,
+            note = "Added by the Actor.",
+            operationKey = "mcp:actor-note"
+        })))
+        {
+            _ = await ReadStructuredContentAsync(added);
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_intake_record_get", new
+        {
+            recordKind = "ImageIntake",
+            recordId = imageIntakeId
+        })))
+        {
+            var notes = (await ReadStructuredContentAsync(response)).GetProperty("notes").GetProperty("items").EnumerateArray()
+                .ToDictionary(note => note.GetProperty("note").GetString()!);
+            Assert.Equal(3, notes.Count);
+            var page = notes["Added on the page."];
+            Assert.Equal("Staff", page.GetProperty("actorKind").GetString());
+            Assert.Equal(DevelopmentOfflineIdentity.UserName, page.GetProperty("actor").GetString());
+            Assert.False(page.GetProperty("viaConnector").GetBoolean());
+            var connectorNote = notes["Added through the connector."];
+            Assert.Equal("Staff", connectorNote.GetProperty("actorKind").GetString());
+            Assert.Equal(DevelopmentOfflineIdentity.UserName, connectorNote.GetProperty("actor").GetString());
+            Assert.True(connectorNote.GetProperty("viaConnector").GetBoolean());
+            var actor = notes["Added by the Actor."];
+            Assert.Equal("Automation", actor.GetProperty("actorKind").GetString());
+            Assert.Equal("Automation", actor.GetProperty("actor").GetString());
+            Assert.False(actor.GetProperty("viaConnector").GetBoolean());
         }
     }
 
@@ -223,11 +349,13 @@ public sealed class AutomationIntakeRecordIngressTests
             Assert.Equal(reference, detail.GetProperty("reference").GetString());
             Assert.Equal("Open", detail.GetProperty("state").GetString());
             Assert.True(detail.GetProperty("canAddNote").GetBoolean());
-            // History lists the registration reading with the item's events.
-            Assert.Contains(
+            // History lists the registration reading with the item's events,
+            // and says the open item offers Dismiss on it.
+            var reading = Assert.Single(
                 detail.GetProperty("history").GetProperty("items").EnumerateArray(),
-                entry => entry.GetProperty("reading").ValueKind == JsonValueKind.Object
-                    && entry.GetProperty("reading").GetProperty("outcome").GetString() == "Suggested");
+                entry => entry.GetProperty("reading").ValueKind == JsonValueKind.Object);
+            Assert.Equal("Suggested", reading.GetProperty("reading").GetProperty("outcome").GetString());
+            Assert.True(reading.GetProperty("reading").GetProperty("canDismiss").GetBoolean());
         }
 
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_intake_record_note_add", new
@@ -238,10 +366,21 @@ public sealed class AutomationIntakeRecordIngressTests
             operationKey = "mcp:item-note"
         })))
         {
-            // On its own record the note is the item's own: it names no other record.
-            var note = Assert.Single((await ReadStructuredContentAsync(response)).GetProperty("notes").GetProperty("items").EnumerateArray());
-            Assert.Equal("Customer says the car is at Yaxley.", note.GetProperty("note").GetString());
-            Assert.Equal(JsonValueKind.Null, note.GetProperty("unidentifiedReference").ValueKind);
+            var acknowledged = await ReadStructuredContentAsync(response);
+            Assert.Equal("Unidentified", acknowledged.GetProperty("recordKind").GetString());
+            Assert.Equal(itemId, acknowledged.GetProperty("recordId").GetGuid());
+        }
+
+        // A number is not a kind: the item's own id under it writes nothing.
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(10, "pegasus_intake_record_note_add", new
+        {
+            recordKind = "1",
+            recordId = itemId,
+            note = "Not by a number.",
+            operationKey = "mcp:item-note-number"
+        })))
+        {
+            Assert.Contains(KindRefusal, await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
         Guid imageIntakeId;
@@ -258,7 +397,8 @@ public sealed class AutomationIntakeRecordIngressTests
             imageIntakeId = registered.GetProperty("imageIntakeId").GetGuid();
         }
 
-        // Resolution leaves the item's notes readable, without the form.
+        // Resolution leaves the item's notes and reading readable, without the
+        // form and without Dismiss.
         long itemVersion;
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_unidentified_get", new { reference })))
         {
@@ -276,16 +416,22 @@ public sealed class AutomationIntakeRecordIngressTests
             Assert.False(detail.GetProperty("canAddNote").GetBoolean());
             Assert.Equal("Customer says the car is at Yaxley.", Assert.Single(detail.GetProperty("notes").GetProperty("items").EnumerateArray())
                 .GetProperty("note").GetString());
+            var reading = Assert.Single(
+                detail.GetProperty("history").GetProperty("items").EnumerateArray(),
+                entry => entry.GetProperty("reading").ValueKind == JsonValueKind.Object);
+            Assert.False(reading.GetProperty("reading").GetProperty("canDismiss").GetBoolean());
         }
 
-        using var refused = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_intake_record_note_add", new
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_intake_record_note_add", new
         {
             recordKind = "Unidentified",
             recordId = itemId,
             note = "Too late.",
             operationKey = "mcp:item-note-resolved"
-        }));
-        _ = await ReadErrorTextAsync(refused);
+        })))
+        {
+            _ = await ReadErrorTextAsync(refused);
+        }
 
         // Register images shows the item's notes on its Vehicle images record, with
         // the Unidentified reference linking back.
@@ -328,6 +474,62 @@ public sealed class AutomationIntakeRecordIngressTests
         }
     }
 
+    /// <summary>
+    /// An Unidentified group's History lists every member's registration
+    /// readings in member order, as its record does.
+    /// </summary>
+    [Fact]
+    public async Task AGroupsHistoryListsEveryMembersReadingsInMemberOrder()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine("AB12CDE", confidence: 0.5));
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var staff = IntakeWebDriver.CreateClient(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.IntakeScope);
+        var png = Convert.FromBase64String(MultiFormatFixture.TinyPngBase64);
+        var form = await IntakeWebDriver.GetUploadFormTokensAsync(staff);
+        var upload = await IntakeWebDriver.PostUploadManyAsync(
+            staff,
+            form.AntiforgeryToken,
+            form.ExternalReceiptToken,
+            [
+                ("first.png", "image/png", png),
+                ("second.png", "image/png", png)
+            ]);
+        var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
+        await IntakeWebDriver.ProcessQueuedAsync(mcpFactory, upload);
+        Guid itemId;
+        Guid[] memberReceiptIds;
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
+            var item = Assert.IsType<UnidentifiedItem>(await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>()
+                .GetByOriginAsync(UnidentifiedOrigin.SubmissionGroup(groupId), CancellationToken.None));
+            itemId = item.Id;
+            var context = await scope.ServiceProvider.GetRequiredService<GetUnidentifiedItemContext>()
+                .ExecuteAsync(ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]), item.Id, CancellationToken.None);
+            memberReceiptIds = context!.MemberReceipts.Select(receipt => receipt.Id).ToArray();
+        }
+        Assert.Equal(2, memberReceiptIds.Length);
+
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_intake_record_get", new
+        {
+            recordKind = "Unidentified",
+            recordId = itemId
+        }));
+        var history = (await ReadStructuredContentAsync(response)).GetProperty("history");
+        var readings = history.GetProperty("items").EnumerateArray()
+            .Where(entry => entry.GetProperty("reading").ValueKind == JsonValueKind.Object)
+            .Select(entry => entry.GetProperty("reading"))
+            .ToArray();
+        Assert.Equal(2, readings.Length);
+        Assert.Equal(
+            memberReceiptIds,
+            readings.Select(reading => reading.GetProperty("receiptId").GetGuid()).ToArray());
+        Assert.All(readings, reading => Assert.Equal("Suggested", reading.GetProperty("outcome").GetString()));
+    }
+
     [Fact]
     public async Task CorrectRegistrationChangesTheRegistrationAndKeepsTheImageReference()
     {
@@ -349,7 +551,10 @@ public sealed class AutomationIntakeRecordIngressTests
                 vehicleRegistration = "   ", operationKey = "mcp:correct-blank" },
                 "A normalized vehicle registration is required."),
             (3, new { imageIntakeId, action = "re_register", expectedVersion = version, operationKey = "mcp:correct-unknown" },
-                "action must be set_principal, close or correct_registration.")
+                "action must be set_principal, close or correct_registration."),
+            (4, new { imageIntakeId, action = "set_principal", expectedVersion = version,
+                vehicleRegistration = "ab12 cde", operationKey = "mcp:correct-stray" },
+                "set_principal takes principalId and no reason or vehicleRegistration.")
         })
         {
             using var refused = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_image_intake_action", arguments));
@@ -358,7 +563,7 @@ public sealed class AutomationIntakeRecordIngressTests
 
         // The record moves on by another change, so a correction at the version first
         // read is refused.
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_image_intake_action", new
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_image_intake_action", new
         {
             imageIntakeId,
             action = "set_principal",
@@ -370,7 +575,7 @@ public sealed class AutomationIntakeRecordIngressTests
             Assert.Equal(version + 1, (await ReadStructuredContentAsync(response)).GetProperty("version").GetInt64());
         }
 
-        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_image_intake_action", new
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_image_intake_action", new
         {
             imageIntakeId,
             action = "correct_registration",
@@ -382,13 +587,27 @@ public sealed class AutomationIntakeRecordIngressTests
             Assert.Contains("not expected version", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
+        // An explicit lease from pegasus_edit_begin carries the correction.
+        string leaseToken;
+        using (var begun = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_edit_begin", new
+        {
+            recordKind = "ImageIntake",
+            recordId = imageIntakeId,
+            expectedVersion = version + 1,
+            operationKey = "mcp:correct-lease"
+        })))
+        {
+            leaseToken = (await ReadStructuredContentAsync(begun)).GetProperty("editLeaseToken").GetString()!;
+        }
+
         long correctedVersion;
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_image_intake_action", new
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(8, "pegasus_image_intake_action", new
         {
             imageIntakeId,
             action = "correct_registration",
             expectedVersion = version + 1,
             vehicleRegistration = "ab12 cde",
+            editLeaseToken = leaseToken,
             operationKey = "mcp:correct-registration"
         })))
         {
@@ -398,47 +617,94 @@ public sealed class AutomationIntakeRecordIngressTests
             correctedVersion = detail.GetProperty("version").GetInt64();
             Assert.Equal(version + 2, correctedVersion);
             var correction = Assert.Single(
-                detail.GetProperty("history").GetProperty("items").EnumerateArray(),
+                detail.GetProperty("history").EnumerateArray(),
                 entry => entry.GetProperty("eventType").GetString() == "image_intake_registration_corrected");
             Assert.Equal("Registration corrected from EF56GHI to AB12CDE.", correction.GetProperty("reason").GetString());
             Assert.Equal(version + 1, correction.GetProperty("beforeVersion").GetInt64());
             Assert.Equal(correctedVersion, correction.GetProperty("afterVersion").GetInt64());
         }
 
-        // The record's own timeline shows the same event.
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_intake_record_get", new
+        // The record's own timeline shows the same event, with its actor named.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(9, "pegasus_intake_record_get", new
         {
             recordKind = "ImageIntake",
             recordId = imageIntakeId
         })))
         {
             var detail = await ReadStructuredContentAsync(response);
-            Assert.Contains(
+            var correction = Assert.Single(
                 detail.GetProperty("history").GetProperty("items").EnumerateArray(),
                 entry => entry.GetProperty("image").ValueKind == JsonValueKind.Object
                     && entry.GetProperty("image").GetProperty("eventType").GetString() == "image_intake_registration_corrected");
+            Assert.Equal("Automation", correction.GetProperty("image").GetProperty("actor").GetString());
         }
 
-        // A same-value correction leaves the version alone.
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(8, "pegasus_image_intake_action", new
+        // Core's correction keeps no operation key (EfImageIntakeStore.CorrectRegistrationAsync):
+        // an exact retry at the version first read is refused as stale, not answered
+        // again, and under a lease still held the same key with another plate and the
+        // next version records a second correction. Both stand as they are until the
+        // replay contract for corrections is settled.
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(10, "pegasus_image_intake_action", new
+        {
+            imageIntakeId,
+            action = "correct_registration",
+            expectedVersion = version + 1,
+            vehicleRegistration = "ab12 cde",
+            editLeaseToken = leaseToken,
+            operationKey = "mcp:correct-registration"
+        })))
+        {
+            Assert.Contains("not expected version", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(11, "pegasus_image_intake_action", new
         {
             imageIntakeId,
             action = "correct_registration",
             expectedVersion = correctedVersion,
-            vehicleRegistration = "AB12 CDE",
+            vehicleRegistration = "cd34 efg",
+            editLeaseToken = leaseToken,
+            operationKey = "mcp:correct-registration"
+        })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.Equal("CD34EFG", detail.GetProperty("registration").GetString());
+            Assert.Equal(correctedVersion + 1, detail.GetProperty("version").GetInt64());
+        }
+
+        using (var ended = await PostMcpAsync(client, token, ToolCallPayload(12, "pegasus_edit_end", new
+        {
+            recordKind = "ImageIntake",
+            recordId = imageIntakeId,
+            editLeaseToken = leaseToken,
+            operationKey = "mcp:correct-lease-end"
+        })))
+        {
+            _ = await ReadStructuredContentAsync(ended);
+        }
+
+        // With no token the change holds the record's edit scope for its one
+        // command; the same registration again leaves the version alone.
+        var currentVersion = correctedVersion + 1;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(13, "pegasus_image_intake_action", new
+        {
+            imageIntakeId,
+            action = "correct_registration",
+            expectedVersion = currentVersion,
+            vehicleRegistration = "CD34 EFG",
             operationKey = "mcp:correct-same"
         })))
         {
             var detail = await ReadStructuredContentAsync(response);
-            Assert.Equal(correctedVersion, detail.GetProperty("version").GetInt64());
-            Assert.Equal("AB12CDE", detail.GetProperty("registration").GetString());
+            Assert.Equal(currentVersion, detail.GetProperty("version").GetInt64());
+            Assert.Equal("CD34EFG", detail.GetProperty("registration").GetString());
         }
 
-        using (var closed = await PostMcpAsync(client, token, ToolCallPayload(9, "pegasus_image_intake_action", new
+        using (var closed = await PostMcpAsync(client, token, ToolCallPayload(14, "pegasus_image_intake_action", new
         {
             imageIntakeId,
             action = "close",
-            expectedVersion = correctedVersion,
+            expectedVersion = currentVersion,
             reason = "The images belong to no instruction.",
             operationKey = "mcp:correct-close"
         })))
@@ -446,12 +712,12 @@ public sealed class AutomationIntakeRecordIngressTests
             _ = await ReadStructuredContentAsync(closed);
         }
 
-        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(10, "pegasus_image_intake_action", new
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(15, "pegasus_image_intake_action", new
         {
             imageIntakeId,
             action = "correct_registration",
-            expectedVersion = correctedVersion + 1,
-            vehicleRegistration = "cd34 efg",
+            expectedVersion = currentVersion + 1,
+            vehicleRegistration = "ef56 ghi",
             operationKey = "mcp:correct-closed"
         })))
         {
@@ -459,6 +725,62 @@ public sealed class AutomationIntakeRecordIngressTests
                 "A terminal Image-initiated Case cannot be changed.",
                 await ReadErrorTextAsync(refused),
                 StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// Pairing runs again on the corrected registration: a manual upload
+    /// pairs by itself with a Case created after it registered
+    /// ([image intake], image-intake.md), so once the plate is corrected the
+    /// record joins the Case that carries it.
+    /// </summary>
+    [Fact]
+    public async Task ACorrectedRegistrationPairsTheRecordWithTheCaseItNowMatches()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var staff = IntakeWebDriver.CreateClient(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.IntakeScope);
+        var (imageIntakeId, version, _) = await RegisterRecordAsync(mcpFactory, staff, client, token, "correction-pairing");
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(mcpFactory, staff, "AB12 CDE", "MCP-CORRECT-PAIR");
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await using var context = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            // The host's clock stands still, so the Case is dated after the registration by hand.
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE Cases SET CreatedAtUtc = {At.AddMinutes(1)} WHERE Id = {caseId}");
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_image_intake_get", new { imageIntakeId })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.Equal("EF56GHI", detail.GetProperty("registration").GetString());
+            Assert.Equal(JsonValueKind.Null, detail.GetProperty("associatedCaseId").ValueKind);
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_image_intake_action", new
+        {
+            imageIntakeId,
+            action = "correct_registration",
+            expectedVersion = version,
+            vehicleRegistration = "ab12 cde",
+            operationKey = "mcp:correct-to-pair"
+        })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.Equal("AB12CDE", detail.GetProperty("registration").GetString());
+            Assert.Equal("MergedIntoInstructionCase", detail.GetProperty("state").GetString());
+            Assert.Equal(caseId, detail.GetProperty("associatedCaseId").GetGuid());
+        }
+
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var record = (await scope.ServiceProvider.GetRequiredService<IImageIntakeQueries>()
+                .GetAsync(imageIntakeId, CancellationToken.None))!;
+            Assert.Equal(caseId, record.AssociatedCaseId);
         }
     }
 
@@ -553,6 +875,61 @@ public sealed class AutomationIntakeRecordIngressTests
     }
 
     /// <summary>
+    /// A conversation longer than the tab's page continues from the cursor the
+    /// answer names, without a gap or a repeat, when every message shares one
+    /// time.
+    /// </summary>
+    [Fact]
+    public async Task ALongTiedConversationContinuesFromItsCursorWithoutAGapOrARepeat()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var mcpFactory = WithAutomationMcp(baseFactory).WithWebHostBuilder(builder =>
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-record-chat-long-mcp-token"));
+        using var staff = IntakeWebDriver.CreateClient(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.IntakeScope);
+        var (imageIntakeId, _, receiptId) = await RegisterRecordAsync(mcpFactory, staff, client, token, "record-chat-long");
+        await MakeTheRecordAChatMemberAsync(mcpFactory, imageIntakeId, receiptId, count: 53);
+
+        var withChat = await RequestTokenAsync(client, AutomationMcp.IntakeScope + " " + AutomationMcp.WhatsAppScope);
+        var seen = new List<string>();
+        DateTimeOffset? beforeUtc = null;
+        Guid? beforeId = null;
+        var pages = 0;
+        while (true)
+        {
+            using var response = await PostMcpAsync(client, withChat, ToolCallPayload(10 + pages, "pegasus_intake_record_get", new
+            {
+                recordKind = "ImageIntake",
+                recordId = imageIntakeId,
+                beforeUtc,
+                beforeId
+            }));
+            var chat = (await ReadStructuredContentAsync(response)).GetProperty("chat");
+            var messages = chat.GetProperty("messages").EnumerateArray()
+                .Select(message => message.GetProperty("providerMessageId").GetString()!)
+                .ToArray();
+            seen.AddRange(messages);
+            pages++;
+            if (chat.GetProperty("next").ValueKind == JsonValueKind.Null)
+            {
+                break;
+            }
+
+            beforeUtc = chat.GetProperty("next").GetProperty("beforeUtc").GetDateTimeOffset();
+            beforeId = chat.GetProperty("next").GetProperty("beforeId").GetGuid();
+        }
+
+        Assert.Equal(2, pages);
+        Assert.Equal(53, seen.Count);
+        Assert.Equal(53, seen.Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(
+            Enumerable.Range(1, 53).Select(index => $"m-tie-{index:D3}").Order(StringComparer.Ordinal).ToArray(),
+            seen.Order(StringComparer.Ordinal).ToArray());
+    }
+
+    /// <summary>
     /// A Vehicle images record the Actor registers from an uploaded photograph,
     /// the version the Actor reads it at, and the receipt it came from.
     /// </summary>
@@ -603,15 +980,20 @@ public sealed class AutomationIntakeRecordIngressTests
     /// <summary>
     /// The record's origin receipt becomes a WhatsApp burst's member, as
     /// production names it: the message keeps the member token, and the chat is
-    /// confirmed to the QDOS Principal's organisation.
+    /// confirmed to the QDOS Principal's organisation. With <paramref name="count"/>
+    /// the burst carries that many messages at one time instead of one.
     /// </summary>
     private static async Task MakeTheRecordAChatMemberAsync(
         WebApplicationFactory<Program> factory,
         Guid imageIntakeId,
-        Guid receiptId)
+        Guid receiptId,
+        int count = 1)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
+        WhatsAppMessageInput[] messages = count == 1
+            ? [Message("m-record", "Sam")]
+            : Enumerable.Range(1, count).Select(index => Message($"m-tie-{index:D3}", "Sam")).ToArray();
         await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, At,
@@ -619,7 +1001,7 @@ public sealed class AutomationIntakeRecordIngressTests
                 null,
                 [new WhatsAppChatInput(ChatJid, "Oakwood Repairs", false, null, null, null, null, null, false, At, 0, 0, null, false, false)],
                 null,
-                [Message("m-record", "Sam")],
+                messages,
                 null, null, null),
             WhatsAppOwnNumbers.None,
             At,
@@ -627,13 +1009,14 @@ public sealed class AutomationIntakeRecordIngressTests
         var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         await using (var context = await dbFactory.CreateDbContextAsync())
         {
-            var messageId = await context.Set<RetainedWhatsAppMessageEntity>()
-                .Where(message => message.ProviderMessageId == "m-record")
+            var firstProviderId = count == 1 ? "m-record" : "m-tie-001";
+            var firstId = await context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(message => message.ProviderMessageId == firstProviderId)
                 .Select(message => message.Id)
                 .SingleAsync(CancellationToken.None);
-            var memberToken = WhatsAppBurstIntake.GroupToken(messageId);
+            var memberToken = WhatsAppBurstIntake.GroupToken(firstId);
             await context.Database.ExecuteSqlAsync(
-                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {memberToken} WHERE ProviderMessageId = 'm-record'");
+                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {memberToken} WHERE ChatId = (SELECT ChatId FROM RetainedWhatsAppMessages WHERE Id = {firstId})");
             await context.Database.ExecuteSqlAsync(
                 $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {memberToken} WHERE Id = {receiptId}");
             await context.Database.ExecuteSqlAsync(

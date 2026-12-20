@@ -87,9 +87,9 @@ internal sealed class EditLeaseMcpTools(
     public async Task<EditLeaseToolResult> BeginAsync(
         [Description(RecordKindDescription)] string recordKind,
         [Description(RecordIdDescription)] Guid recordId,
-        [Description("The record version the caller observed; a version newer than the record's fails a fresh claim (a Case lease you already hold is resumed whatever the version).")] long expectedVersion,
+        [Description("The record version the caller observed; a version newer than the record's fails a fresh claim (a Case lease the person you act as already holds is resumed whatever the version).")] long expectedVersion,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key with the same inputs returns the same lease token while that lease is live.")] string operationKey,
-        [Description("Set true when a member of staff holds the Case or the Image Intake record: asks them to hand it over and waits up to 45 seconds for their answer (a request they can decline, not a force). On a Triage Case: takes over a staff scope at once. Leave false to claim only a free record; a Case lease you already hold is resumed either way.")] bool takeOver = false,
+        [Description("Set true when a member of staff holds the Case or the Image Intake record: asks them to hand it over and waits up to 45 seconds for their answer (a request they can decline, not a force). On a Triage Case: takes over a staff scope at once. Leave false to claim only a free record; a Case lease the person you act as already holds is resumed either way.")] bool takeOver = false,
         CancellationToken cancellationToken = default)
     {
         var kind = ParseKind(recordKind);

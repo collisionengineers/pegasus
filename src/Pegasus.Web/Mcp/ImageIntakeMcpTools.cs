@@ -191,7 +191,7 @@ internal sealed class ImageIntakeMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Gets one Image Intake record (staff label Vehicle images) as its page shows it: Image Intake Reference, registration, state and version, the known Principal, the Case it is associated with, its images, its registration readings, the eligible Cases its registration matches while it has none, why automatic association leaves it to staff, the Triage its origin opened, its history, and the active Principals pegasus_image_intake_action set_principal takes. For a record whose photographs came from a WhatsApp chat, a caller holding the WhatsApp scope as well also gets imageSource: the chat, who sent, its confirmed contacts by type and the Principals they suggest; it is read, never stored, and a suggested Principal is not the known Principal.")]
+    [Description("Gets one Image Intake record (staff label Vehicle images) as its page shows it: Image Intake Reference, registration, state and version, the known Principal, the Case it is associated with, its images, its registration readings, the eligible Cases its registration matches while it has none, why automatic association leaves it to staff, the Triage its origin opened, its history, and the active Principals pegasus_image_intake_action set_principal takes. For a record whose photographs came from a WhatsApp chat, a caller holding the WhatsApp scope as well also gets imageSource: the chat, who sent, its confirmed contacts by type and the Principals they suggest; it is read, never stored, and a suggested Principal is not the known Principal. Notes and History are read with pegasus_intake_record_get. set_principal, close and correct_registration are offered while state is AwaitingInstruction, and refused once it is MergedIntoInstructionCase or StaffClosed, when Principal, registration, notes and photographs can no longer change.")]
     public async Task<ImageIntakeToolDetail> GetAsync(
         [Description(IdDescription)] Guid imageIntakeId,
         CancellationToken cancellationToken = default)
@@ -241,7 +241,7 @@ internal sealed class ImageIntakeMcpTools(
                     case "set_principal":
                         if (reason is not null || vehicleRegistration is not null)
                         {
-                            throw new McpException("set_principal takes principalId and no reason.");
+                            throw new McpException("set_principal takes principalId and no reason or vehicleRegistration.");
                         }
 
                         break;
@@ -249,7 +249,7 @@ internal sealed class ImageIntakeMcpTools(
                         close = true;
                         if (principalId is not null || vehicleRegistration is not null)
                         {
-                            throw new McpException("close takes reason and no principalId.");
+                            throw new McpException("close takes reason and no principalId or vehicleRegistration.");
                         }
 
                         break;
