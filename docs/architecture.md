@@ -239,9 +239,11 @@ Where a change belongs:
   stale concurrency token, or a duplicate `(CaseId, AfterVersion)` in
   `CaseWorkflowEvents`) retries its whole transaction on a fresh context
   through `StoreConcurrencyRetry`, three attempts, so the loser reads the Case
-  again and takes the next version. It is not logged as an exception unless
-  the last attempt fails too. A vehicle lookup outcome recorded as image
-  intake links the new Case is the case in point. **Why.** Two system writers
+  again and takes the next version. A handled race leaves no exception in
+  Application Insights: the Worker drops Entity Framework's save-failure line,
+  and the last attempt's failure still ends the invocation and is recorded
+  there. A vehicle lookup outcome recorded as image intake links the new Case
+  is the case in point. **Why.** Two system writers
   reach a new Case within the same second, and the loser has lost nothing a
   second read does not recover.
 - **Decision.** A writer locking both WhatsApp messages and a Case takes
