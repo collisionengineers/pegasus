@@ -33,8 +33,9 @@ internal sealed class EfReportPrintPictureCandidates(
                 && (version.MediaType == ReportImageEvidence.JpegContentType || version.MediaType == ReportImageEvidence.PngContentType
                     || version.MediaType == ReportImageEvidence.WebpContentType)
             let overview = db.Set<DocumentOccurrenceTagEntity>().Any(tag => tag.OccurrenceId == occurrence.Id && tag.TagId == ImageTagVocabulary.OverviewId)
-            // A late write of an older variant can pass this count after an edit;
-            // any picture it hides is prepared on the first report press.
+            // A late write of an older variant can pass this count after an edit.
+            // Different occurrences of a version can also count each other's
+            // pictures. Anything hidden is prepared on the first report press.
             where db.Set<DocumentContentCacheEntryEntity>().Count(entry =>
                 entry.DocumentVersionId == version.Id && entry.Variant.StartsWith(prefix)
                 && entry.ExpiresAtUtc > now
