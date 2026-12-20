@@ -71,9 +71,10 @@ internal sealed class TriageMcpTools(
     private const string LeaseDescription = HeldLeaseDescription + " An identical committed retry without a lease replays without claiming one and returns current Triage detail, not the original snapshot.";
 
     [McpServerTool(Name = "pegasus_triage_list", Title = "List Triage work", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Lists a bounded page of Triage records. Each item carries caseId (the Triage Case id), its t. reference, state and version; filter by state, and pass an item's caseId as caseId to pegasus_triage_get.")]
+    [Description("Lists a bounded page of Triage records. Each item carries caseId (the Triage Case id), its t. reference, state and version; filter by state or find one Triage Case by its exact t. reference, and pass an item's caseId as caseId to pegasus_triage_get.")]
     public async Task<TriageListToolResult> ListAsync(
         [Description("Optional state filter: Open, AwaitingInformation, FindingRecorded, Completed or Cancelled.")] string? state = null,
+        [Description("Optional exact Triage reference, as written on the Case (t. followed by the Case/PO). A cursor belongs to the state and reference it was returned for.")] string? reference = null,
         [Description(AutomationToolText.Cursor)] string? cursor = null,
         [Description(AutomationToolText.PageSize)] int? limit = null,
         CancellationToken cancellationToken = default)
@@ -86,7 +87,7 @@ internal sealed class TriageMcpTools(
                     : AutomationMcpErrors.ParseName<TriageState>(state, "The Triage state is not recognized: Open, AwaitingInformation, FindingRecorded, Completed or Cancelled.");
                 var effectiveLimit = CursorPaging.NormalizeLimit(limit);
                 var result = await listTriage.ExecuteAsync(
-                    new(context.Actor, parsedState, cursor, effectiveLimit), cancellationToken);
+                    new(context.Actor, parsedState, cursor, effectiveLimit, reference), cancellationToken);
                 return new TriageListToolResult(
                     result.Items,
                     result.NextCursor,

@@ -22,7 +22,8 @@ internal sealed record CaseSearchToolItem(
     string Origin,
     [property: Description("Whether the Case holds an open query (operator, 11 October 2026); such a Case reads as the Query stage.")] bool HasOpenQuery = false,
     [property: Description("Whether the Case is archived: it takes no WhatsApp link and no new work.")] bool Archived = false,
-    [property: Description("Whether the row is a Triage Case, whose state is a Triage state rather than a Case stage.")] bool IsTriage = false);
+    [property: Description("Whether the row is a Triage Case, whose state is a Triage state rather than a Case stage.")] bool IsTriage = false,
+    [property: Description("A Triage Case's Triage state (Open, AwaitingInformation, FindingRecorded, Completed or Cancelled); null for every other Case.")] string? TriageState = null);
 
 internal sealed record CaseSearchToolResult(
     IReadOnlyList<CaseSearchToolItem> Items,
@@ -209,7 +210,7 @@ internal sealed class CaseMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Searches cases by free text, reference, registration, claimant, claim number, principal, and lifecycle state. Returns a bounded page and an opaque continuation cursor. " + AutomationToolText.ReceivedFilesDiscovery)]
+    [Description("Searches cases by free text, reference, registration, claimant, claim number, principal, and lifecycle state. Triage Cases, in any Triage state, are listed only with includeTriage and the Received files grant: a t. reference finds one. Returns a bounded page and an opaque continuation cursor. " + AutomationToolText.ReceivedFilesDiscovery)]
     public async Task<CaseSearchToolResult> SearchAsync(
         [Description("Free-text query over reference, registration, claimant, and claim number.")] string? query = null,
         [Description("Exact or partial case reference filter.")] string? caseReference = null,
@@ -218,6 +219,7 @@ internal sealed class CaseMcpTools(
         [Description("Claim number filter.")] string? claimNumber = null,
         [Description("Principal code filter.")] string? principal = null,
         [Description("Lifecycle state filter, one name: NotReady, Held, Review, ReportPreparation (With Engineer), ReportSent, PrincipalCancelled, CollisionEngineersRejected, CreatedInError or SourceEmailUnlinked.")] string? state = null,
+        [Description("Also list Triage Cases (any Triage state), as the Cases page's Search does; needs the Received files grant. A cursor belongs to the filters it was returned for.")] bool includeTriage = false,
         [Description(AutomationToolText.Cursor)] string? cursor = null,
         [Description(AutomationToolText.PageSize)] int? limit = null,
         CancellationToken cancellationToken = default)
@@ -234,6 +236,10 @@ internal sealed class CaseMcpTools(
                         "The lifecycle-state filter is not recognized: NotReady, Held, Review, ReportPreparation, ReportSent, PrincipalCancelled, CollisionEngineersRejected, CreatedInError or SourceEmailUnlinked.");
 
                 var effectiveLimit = CursorPaging.NormalizeLimit(limit);
+                if (includeTriage && !context.Scopes.Contains(AutomationMcp.IntakeScope, StringComparer.Ordinal))
+                {
+                    throw new McpException("includeTriage needs the Received files grant (automation.intake).");
+                }
 
                 var result = await searchCases.ExecuteAsync(
                     new(
@@ -245,7 +251,8 @@ internal sealed class CaseMcpTools(
                             ClaimNumber: claimNumber,
                             Principal: principal,
                             States: stateFilter is { } stateValue ? [stateValue] : null,
-                            Query: query),
+                            Query: query,
+                            IncludeTriage: includeTriage),
                         Cursor: cursor,
                         Limit: effectiveLimit),
                     cancellationToken);
@@ -417,5 +424,6 @@ internal sealed class CaseMcpTools(
         item.Origin,
         item.HasOpenQuery,
         item.Archived,
-        item.CaseType == CaseType.Triage);
+        item.CaseType == CaseType.Triage,
+        item.TriageState?.ToString());
 }

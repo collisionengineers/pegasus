@@ -281,6 +281,16 @@ and other Case work.
 - `pegasus_case_search` and `pegasus_case_get` say where Triage Cases, Unidentified items
   and Vehicle images waiting for an instruction are found: their lists and getters,
   all under the Received files grant, and each list says which getter opens its items.
+  The lists find what the Cases page's Search finds: `pegasus_triage_list` takes the
+  exact t. reference; `pegasus_case_search` with `includeTriage` lists Triage Cases in
+  any Triage state beside Cases, and refuses the flag without the Received files grant
+  (each Triage row carries its `triageState`); `pegasus_unidentified_list` with state
+  `Closed` lists the newest items closed with a reason, newest closed first, as the
+  Closed filter does (the newest page only, no continuation; each item carries its
+  `closedReason`); `pegasus_image_intake_list` takes an exact Image Intake Reference or
+  a registration and answers the records waiting for an instruction, in one bounded
+  answer with no continuation. A cursor belongs to the filters it was returned for,
+  Triage inclusion and reference among them, and is refused with any other.
 - Logic a page and a tool share lives once in Core; the tools carry no
   duplicate output and no second route to the same act.
 - A value the Automation Actor records is the Case's value, shown with its

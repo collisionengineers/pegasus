@@ -1719,19 +1719,23 @@ public sealed class SearchCasesByCursor(ICaseQueryStore store, ICursorProtector 
         var scope = CursorPaging.CreateScope(
             "SearchCases",
             query.Actor,
-            filters.CaseReference,
-            filters.Registration,
-            filters.Claimant,
-            filters.ClaimNumber,
-            filters.Principal,
-            filters.States is { } states ? string.Join(",", states) : null,
-            filters.EngineerId?.ToString(),
-            InvariantDate(filters.ReceivedDate),
-            InvariantDate(filters.FromDate),
-            InvariantDate(filters.ToDate),
-            filters.Origin,
-            filters.Query,
-            query.Order.ToString());
+            [
+                filters.CaseReference,
+                filters.Registration,
+                filters.Claimant,
+                filters.ClaimNumber,
+                filters.Principal,
+                filters.States is { } states ? string.Join(",", states) : null,
+                filters.EngineerId?.ToString(),
+                InvariantDate(filters.ReceivedDate),
+                InvariantDate(filters.FromDate),
+                InvariantDate(filters.ToDate),
+                filters.Origin,
+                filters.Query,
+                query.Order.ToString(),
+                // Triage Cases are part of the filter: a page that holds them continues only with them.
+                .. filters.IncludeTriage ? new[] { "triage" } : Array.Empty<string>(),
+            ]);
 
         DateTimeOffset? afterReceivedAtUtc = null;
         string? afterSortText = null;

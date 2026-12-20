@@ -183,6 +183,23 @@ public sealed class AutomationIntakeSubmitIngressTests
             Assert.NotEqual("Open", closed.GetProperty("state").GetString());
         }
 
+        // The Closed list is the Cases page's Closed filter: the item, with its reason, and no continuation.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(14, "pegasus_unidentified_list", new { state = "Closed" })))
+        {
+            var list = await ReadStructuredContentAsync(response);
+            var closedItem = Assert.Single(list.GetProperty("items").EnumerateArray());
+            Assert.Equal(reference, closedItem.GetProperty("reference").GetString());
+            Assert.Equal("Not ours.", closedItem.GetProperty("closedReason").GetString());
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(15, "pegasus_unidentified_list", new { })))
+        {
+            Assert.Empty((await ReadStructuredContentAsync(response)).GetProperty("items").EnumerateArray());
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(16, "pegasus_unidentified_list", new { state = "Resolved" })))
+        {
+            Assert.Contains("Open or Closed", await ReadErrorTextAsync(response), StringComparison.Ordinal);
+        }
+
         Assert.Equal(2, await (await factory.DatabaseAsync).ScalarAsync<int>(
             """
             SELECT COUNT(*) FROM ActionHistory

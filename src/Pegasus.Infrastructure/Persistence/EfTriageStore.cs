@@ -1264,6 +1264,7 @@ public sealed class EfTriageStore(
     /// </remarks>
     public async Task<TriageListSlice> ListPageAsync(
         TriageState? state,
+        string? reference,
         TriageListPosition? after,
         int limit,
         CancellationToken cancellationToken)
@@ -1290,6 +1291,12 @@ public sealed class EfTriageStore(
         if (stateCode is not null)
         {
             triage = triage.Where(item => item.State == stateCode);
+        }
+        if (reference is not null)
+        {
+            // The t. reference is the Case's own, so the filter is on its Case row.
+            triage = triage.Where(item => context.Cases.Any(
+                caseRow => caseRow.Id == item.CaseId && caseRow.Reference == reference));
         }
         if (after is { } cursor)
         {

@@ -534,6 +534,48 @@ public sealed class AutomationImageIntakeIngressTests
             CancellationToken.None);
     }
 
+    /// <summary>
+    /// A Vehicle images record is found by its exact reference or by its registration, as the Cases
+    /// page's Search finds it; a lookup is one bounded answer with no continuation.
+    /// </summary>
+    [Fact]
+    public async Task AVehicleImagesRecordIsFoundByItsReferenceOrItsRegistration()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var host = WithAutomationMcp(factory);
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, "automation.intake");
+        var (imageIntakeId, _) = await RegisterRecordAsync(host, client, token, "find");
+
+        foreach (var (rpcId, lookup) in new (int, object)[]
+        {
+            (20, new { reference = "ef56ghi-01" }),
+            (21, new { registration = "ef56 ghi" }),
+        })
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_image_intake_list", lookup));
+            var item = Assert.Single((await ReadStructuredContentAsync(response)).GetProperty("items").EnumerateArray());
+            Assert.Equal(imageIntakeId, item.GetProperty("id").GetGuid());
+        }
+
+        using (var response = await PostMcpAsync(client, token,
+            ToolCallPayload(22, "pegasus_image_intake_list", new { reference = "ZZ99ZZZ-01" })))
+        {
+            Assert.Empty((await ReadStructuredContentAsync(response)).GetProperty("items").EnumerateArray());
+        }
+        using (var response = await PostMcpAsync(client, token,
+            ToolCallPayload(23, "pegasus_image_intake_list", new { reference = "ef56ghi-01", registration = "ef56 ghi" })))
+        {
+            Assert.Contains("not both", await ReadErrorTextAsync(response), StringComparison.Ordinal);
+        }
+        using (var response = await PostMcpAsync(client, token,
+            ToolCallPayload(24, "pegasus_image_intake_list", new { registration = "ef56 ghi", cursor = "x" })))
+        {
+            Assert.Contains("no continuation", await ReadErrorTextAsync(response), StringComparison.Ordinal);
+        }
+    }
+
     private static string AskPayload(int rpcId, Guid imageIntakeId, long version, string operationKey) =>
         ToolCallPayload(rpcId, "pegasus_edit_begin", new
         {

@@ -74,6 +74,28 @@ public sealed class ListTriagePageTests
     }
 
     [Fact]
+    public async Task AReferenceFilterIsTrimmedPassedToTheStoreAndBindsTheCursor()
+    {
+        var queries = new RecordingQueries(
+            new(
+                [Summary("t.QDOS26001", Now)],
+                new(Now, Guid.Parse("22222222-2222-2222-2222-222222222222"))));
+        var useCase = new ListTriagePage(queries, new FakeCursorProtector());
+
+        var first = await useCase.ExecuteAsync(new(StaffActor(), null, null, 1, " t.QDOS26001 "));
+        Assert.Equal("t.QDOS26001", queries.LastReference);
+
+        // A cursor minted for one reference is refused for another and for none.
+        await Assert.ThrowsAsync<CursorRejectedException>(() =>
+            useCase.ExecuteAsync(new(StaffActor(), null, first.NextCursor, 1, "t.QDOS26002")));
+        await Assert.ThrowsAsync<CursorRejectedException>(() =>
+            useCase.ExecuteAsync(new(StaffActor(), null, first.NextCursor, 1)));
+        await useCase.ExecuteAsync(new(StaffActor(), null, first.NextCursor, 1, "t.QDOS26001"));
+        await useCase.ExecuteAsync(new(StaffActor(), null, null, 1, "  "));
+        Assert.Null(queries.LastReference);
+    }
+
+    [Fact]
     public async Task ANonCaseworkActorAndAnUnsupportedLimitAreRefusedBeforeAnyRead()
     {
         var queries = new RecordingQueries(new([], null));
@@ -149,14 +171,18 @@ public sealed class ListTriagePageTests
 
         public int LastLimit { get; private set; }
 
+        public string? LastReference { get; private set; }
+
         public Task<TriageListSlice> ListPageAsync(
             TriageState? state,
+            string? reference,
             TriageListPosition? after,
             int limit,
             CancellationToken cancellationToken)
         {
             Calls++;
             LastState = state;
+            LastReference = reference;
             LastPosition = after;
             LastLimit = limit;
             return Task.FromResult(Next);

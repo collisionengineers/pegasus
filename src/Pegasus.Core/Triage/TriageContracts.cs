@@ -518,6 +518,7 @@ public interface ITriageQueries
     /// </summary>
     Task<TriageListSlice> ListPageAsync(
         TriageState? state,
+        string? reference,
         TriageListPosition? after,
         int limit,
         CancellationToken cancellationToken) =>

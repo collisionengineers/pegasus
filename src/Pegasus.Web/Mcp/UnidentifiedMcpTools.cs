@@ -38,7 +38,8 @@ internal sealed record UnidentifiedQueueToolItem(
     string? EmailSubject,
     string? EmailSender,
     DateTimeOffset ReceivedAtUtc,
-    string ReasonCode);
+    string ReasonCode,
+    [property: Description("A closed item's reason for closing; null for an open item.")] string? ClosedReason = null);
 
 internal sealed record UnidentifiedToolDetail(
     UnidentifiedToolItem Item,
@@ -201,9 +202,10 @@ internal sealed class UnidentifiedMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists the open Unidentified queue. Each item has an immutable U-reference and canonical reason; pass the reference to pegasus_unidentified_get. Uses protected continuations.")]
+    [Description("Lists the open Unidentified queue, or with state Closed the newest items closed with a reason, newest closed first. Each item has an immutable U-reference and canonical reason; pass the reference to pegasus_unidentified_get. An open list uses protected continuations; the Closed list is the newest page only, as the Cases page's Closed filter is, and has no continuation.")]
     public async Task<UnidentifiedListToolResult> ListAsync(
         [Description("Optional media filter: Image, Email or Document.")] string? mediaKind = null,
+        [Description("Open (the default) or Closed.")] string? state = null,
         [Description("Opaque continuation returned by the preceding list call.")] string? cursor = null,
         [Description("Items to return; omit for the default 50, maximum 100.")] int? limit = null,
         CancellationToken cancellationToken = default)
@@ -220,6 +222,28 @@ internal sealed class UnidentifiedMcpTools(
                         "The Unidentified media filter is not recognized: Image, Email or Document.");
 
                 var effectiveLimit = CursorPaging.NormalizeLimit(limit);
+                var queueState = (state ?? "Open").Trim();
+                if (string.Equals(queueState, "Closed", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.IsNullOrWhiteSpace(cursor))
+                    {
+                        throw new McpException("The Closed list has no continuation; omit cursor.");
+                    }
+
+                    StaffAuthorization.Require(context.Actor, StaffAccessRight.PerformCasework);
+                    var closed = await store.ListClosedQueueAsync(filter, effectiveLimit, cancellationToken);
+                    return new UnidentifiedListToolResult(
+                        closed.Select(MapQueue).ToArray(),
+                        null,
+                        effectiveLimit,
+                        context.TraceIdentifier);
+                }
+
+                if (!string.Equals(queueState, "Open", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new McpException("The Unidentified state is not recognized: Open or Closed.");
+                }
+
                 var page = await listQueue.ExecuteAsync(
                     new(context.Actor, filter, cursor, effectiveLimit), cancellationToken);
                 return new UnidentifiedListToolResult(
@@ -826,7 +850,8 @@ internal sealed class UnidentifiedMcpTools(
         item.EmailSubject,
         item.EmailSender,
         item.ReceivedAtUtc,
-        item.ReasonCode.ToString());
+        item.ReasonCode.ToString(),
+        item.ResolutionReason);
 
     private static string RequireReference(string? reference)
     {

@@ -41,7 +41,8 @@ public sealed record ListTriagePageQuery(
     ActionActor Actor,
     TriageState? State,
     string? Cursor = null,
-    int? Limit = null);
+    int? Limit = null,
+    string? Reference = null);
 
 public interface IListTriage
 {
@@ -178,10 +179,12 @@ public sealed class ListTriagePage(ITriageQueries queries, ICursorProtector prot
         var limit = CursorPaging.NormalizeLimit(query.Limit);
         // The scope binds the cursor to this actor, this filter and this order.
         // A cursor minted for another one fails to unprotect and is refused.
+        var reference = string.IsNullOrWhiteSpace(query.Reference) ? null : query.Reference.Trim();
+        // The reference is part of the filter, so a cursor minted without it is refused with it.
         var scope = CursorPaging.CreateScope(
             QueryName,
             query.Actor,
-            query.State?.ToString(),
+            reference is null ? query.State?.ToString() : $"{query.State}|{reference}",
             Order);
         TriageListPosition? after = null;
         if (!string.IsNullOrWhiteSpace(query.Cursor))
@@ -190,7 +193,7 @@ public sealed class ListTriagePage(ITriageQueries queries, ICursorProtector prot
             after = new(CursorPaging.DecodeUtcTimestamp(sortKey), id);
         }
 
-        var slice = await queries.ListPageAsync(query.State, after, limit, cancellationToken);
+        var slice = await queries.ListPageAsync(query.State, reference, after, limit, cancellationToken);
         var next = slice.NextPosition is { } position
             ? protector.Protect(
                 scope,
