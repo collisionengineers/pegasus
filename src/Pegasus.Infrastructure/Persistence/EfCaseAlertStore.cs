@@ -330,7 +330,7 @@ internal static class CaseRecordEvents
         var words = await act(context, workflow);
         if (words is null)
         {
-            return;
+            return null;
         }
 
         if (request.AdvancesWorkflow)

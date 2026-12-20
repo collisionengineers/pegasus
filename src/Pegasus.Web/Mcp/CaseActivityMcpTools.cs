@@ -8,7 +8,7 @@ using Pegasus.Core.Workflow;
 namespace Pegasus.Web.Mcp;
 
 internal sealed record CaseActivityEntryToolItem(
-    [property: Description("The entry. A note's id is the noteId pegasus_case_activity_action pin_note and unpin_note take.")] Guid EntryId,
+    [property: Description("The entry. A note of the Case itself: its id is the noteId pegasus_case_activity_action pin_note and unpin_note take. A merged record's note cannot be pinned.")] Guid EntryId,
     string EventType,
     string Actor,
     string ActorKind,
@@ -16,9 +16,9 @@ internal sealed record CaseActivityEntryToolItem(
     DateTimeOffset OccurredAtUtc,
     [property: Description("A note's text, or an entry's reason.")] string? Text,
     [property: Description("Notes only: the note is pinned to the sidebar.")] bool Pinned,
-    [property: Description("On a merged record's note, the record that still owns it: its reference.")] string? SourceReference,
+    [property: Description("On a merged record's note, the record that still owns it: its reference; an Unidentified item's is the reference pegasus_unidentified_get takes.")] string? SourceReference,
     [property: Description("On a Vehicle images record's note, that record's identifier, for pegasus_image_intake_get.")] Guid? SourceImageIntakeId,
-    [property: Description("On an Unidentified item's note, that item's identifier, for pegasus_unidentified_get.")] Guid? SourceUnidentifiedItemId);
+    [property: Description("On an Unidentified item's note, that item's identifier.")] Guid? SourceUnidentifiedItemId);
 
 internal sealed record CaseActivityPageToolItem(
     IReadOnlyList<CaseActivityEntryToolItem> Items,
@@ -255,7 +255,7 @@ internal sealed class CaseActivityMcpTools(
             cancellationToken);
     }
 
-    private static CaseActivityPageToolItem Page(CaseTimelinePage page, IReadOnlyList<Guid> pinned) =>
+    internal static CaseActivityPageToolItem Page(CaseTimelinePage page, IReadOnlyList<Guid> pinned) =>
         new(
             [.. page.Items.Select(entry => new CaseActivityEntryToolItem(
                 entry.EntryId,
@@ -273,7 +273,7 @@ internal sealed class CaseActivityMcpTools(
             page.Page,
             page.PageCount);
 
-    private static CaseActivityQueryToolItem Map(CaseQueryItem item, bool mayReadMail) =>
+    internal static CaseActivityQueryToolItem Map(CaseQueryItem item, bool mayReadMail) =>
         new(
             item.Id,
             item.IsOpen ? "Open" : "Done",

@@ -1,9 +1,13 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Web.Authentication;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
 using static Pegasus.IntegrationTests.DesktopSignInTestSupport;
 
@@ -200,9 +204,9 @@ public sealed class AutomationCaseActivityIngressTests
         // An alert or a note that is not there is refused in so many words rather than as a fault.
         foreach (var missingAct in new[]
         {
-            Act(caseId, "mcp:activity-missing-acknowledge", "acknowledge_alert") { ["alertId"] = Guid.NewGuid() },
-            Act(caseId, "mcp:activity-missing-cancel", "cancel_alert") { ["alertId"] = Guid.NewGuid() },
-            Act(caseId, "mcp:activity-missing-pin", "pin_note") { ["noteId"] = Guid.NewGuid() }
+            Act(caseId, "mcp:activity-missing-acknowledge", "acknowledge_alert", ("alertId", Guid.NewGuid())),
+            Act(caseId, "mcp:activity-missing-cancel", "cancel_alert", ("alertId", Guid.NewGuid())),
+            Act(caseId, "mcp:activity-missing-pin", "pin_note", ("noteId", Guid.NewGuid()))
         })
         {
             using var missing = await PostMcpAsync(desktop, token, ToolCallPayload(++rpc, "pegasus_case_activity_action", missingAct));
@@ -339,23 +343,98 @@ public sealed class AutomationCaseActivityIngressTests
                 .OfType<string>());
     }
 
-    /// <summary>The arguments of one pegasus_case_activity_action call, before its own inputs.</summary>
-    private static Dictionary<string, object?> Act(Guid caseId, string operationKey, string action) => new()
+    [Fact]
+    public async Task AMergedRecordsNoteIsListedWithTheRecordThatOwnsItAndCannotBePinned()
     {
-        ["caseId"] = caseId,
-        ["operationKey"] = operationKey,
-        ["action"] = action
-    };
+        var (factory, services, detail) = await ImageIntakePersistenceTests.RegisteredRecordAsync("activity-inherited");
+        using var host = WithDesktopSignIn(factory);
+        using var desktop = CreateConnector(host);
+        var (_, staffToken) = await SignedInStaffAsync(host, desktop, "desktop-inherited", StaffRole.Engineer);
+        var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        var writtenAt = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+        var instruction = await services.GetRequiredService<ICreateManualCase>().ExecuteAsync(
+            new(actor, "case-for-activity", "QDOS", CaseType.Inspection,
+                new(VehicleRegistration: "XY34ZZZ", ClaimantName: "Activity Claimant", ClaimNumber: "ACT-41")),
+            CancellationToken.None);
+        var caseId = instruction.CaseId;
+        var notes = services.GetRequiredService<IIntakeRecordTimelineStore>();
+        var images = IntakeRecord.VehicleImages(detail.Record.Id);
+        await notes.AddAsync(new(images, actor, "on-images", "Photographs supplied by the garage."), writtenAt, CancellationToken.None);
+        var onImages = Assert.Single((await notes.ListNotesAsync(images, 1, CancellationToken.None)).Items);
+        var sourceItem = await services.GetRequiredService<IUnidentifiedStore>()
+            .GetByOriginAsync(UnidentifiedOrigin.Receipt(detail.Record.Origin.ReceiptId), CancellationToken.None);
+        Assert.NotNull(sourceItem);
+        var item = IntakeRecord.Unidentified(sourceItem.Id);
+        await notes.AddAsync(new(item, actor, "on-item", "The garage supplied the claim number."), writtenAt, CancellationToken.None);
+        var onItem = Assert.Single((await notes.ListNotesAsync(item, 1, CancellationToken.None)).Items);
+        var lease = await ImageIntakePersistenceTests.ClaimLeaseAsync(services, caseId, actor, "link-for-activity");
+        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(detail.Record.Origin.ReceiptId, CancellationToken.None);
+        await services.GetRequiredService<ILinkIntake>().ExecuteAsync(
+            new(receipt!.Id, caseId, receipt.Version, lease.Version, lease.Token, actor, "link",
+                "Staff confirmed the photographs belong with this instruction."),
+            CancellationToken.None);
+
+        var rpc = 0;
+        Guid onImagesId;
+        Guid onItemId;
+        using (var read = await PostMcpAsync(desktop, staffToken, ToolCallPayload(++rpc, "pegasus_case_activity_get", new { caseId })))
+        {
+            var activity = await ReadStructuredContentAsync(read);
+            var entries = activity.GetProperty("notes").GetProperty("items").EnumerateArray().ToArray();
+            var fromImages = Assert.Single(entries, entry => entry.GetProperty("text").GetString() == "Photographs supplied by the garage.");
+            onImagesId = fromImages.GetProperty("entryId").GetGuid();
+            Assert.Equal(onImages.EntryId, onImagesId);
+            Assert.Equal(detail.Record.Id, fromImages.GetProperty("sourceImageIntakeId").GetGuid());
+            Assert.Equal(detail.Record.ImageIntakeReference, fromImages.GetProperty("sourceReference").GetString());
+            Assert.Equal(JsonValueKind.Null, fromImages.GetProperty("sourceUnidentifiedItemId").ValueKind);
+            var fromItem = Assert.Single(entries, entry => entry.GetProperty("text").GetString() == "The garage supplied the claim number.");
+            onItemId = fromItem.GetProperty("entryId").GetGuid();
+            Assert.Equal(onItem.EntryId, onItemId);
+            Assert.Equal(sourceItem.Id, fromItem.GetProperty("sourceUnidentifiedItemId").GetGuid());
+            Assert.Equal(sourceItem.Reference, fromItem.GetProperty("sourceReference").GetString());
+            Assert.Equal(JsonValueKind.Null, fromItem.GetProperty("sourceImageIntakeId").ValueKind);
+        }
+
+        // Only a note of the Case itself can be pinned.
+        foreach (var (operationKey, noteId) in new[] { ("mcp:activity-pin-images", onImagesId), ("mcp:activity-pin-item", onItemId) })
+        {
+            using var refused = await PostMcpAsync(desktop, staffToken, ToolCallPayload(++rpc, "pegasus_case_activity_action",
+                Act(caseId, operationKey, "pin_note", ("noteId", noteId))));
+            Assert.Contains("was not found", await RefusalAsync(refused), StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>The arguments of one pegasus_case_activity_action call, with the inputs it names.</summary>
+    private static Dictionary<string, object?> Act(
+        Guid caseId,
+        string operationKey,
+        string action,
+        params (string Key, object? Value)[] inputs)
+    {
+        var arguments = new Dictionary<string, object?>
+        {
+            ["caseId"] = caseId,
+            ["operationKey"] = operationKey,
+            ["action"] = action
+        };
+        foreach (var (key, value) in inputs)
+        {
+            arguments[key] = value;
+        }
+
+        return arguments;
+    }
 
     /// <summary>Each act that belongs to a person, with the inputs it asks for.</summary>
     private static Dictionary<string, object?>[] PersonActs(Guid caseId) =>
     [
-        Act(caseId, "mcp:activity-actor-mark", "mark_urgent") { ["expectedVersion"] = 0 },
-        Act(caseId, "mcp:activity-actor-clear", "clear_urgent") { ["expectedVersion"] = 0 },
-        Act(caseId, "mcp:activity-actor-raise", "raise_alert") { ["text"] = "x" },
-        Act(caseId, "mcp:activity-actor-acknowledge", "acknowledge_alert") { ["alertId"] = Guid.NewGuid() },
-        Act(caseId, "mcp:activity-actor-cancel", "cancel_alert") { ["alertId"] = Guid.NewGuid() },
-        Act(caseId, "mcp:activity-actor-pin", "pin_note") { ["noteId"] = Guid.NewGuid() },
-        Act(caseId, "mcp:activity-actor-unpin", "unpin_note") { ["noteId"] = Guid.NewGuid() },
+        Act(caseId, "mcp:activity-actor-mark", "mark_urgent", ("expectedVersion", 0)),
+        Act(caseId, "mcp:activity-actor-clear", "clear_urgent", ("expectedVersion", 0)),
+        Act(caseId, "mcp:activity-actor-raise", "raise_alert", ("text", "x")),
+        Act(caseId, "mcp:activity-actor-acknowledge", "acknowledge_alert", ("alertId", Guid.NewGuid())),
+        Act(caseId, "mcp:activity-actor-cancel", "cancel_alert", ("alertId", Guid.NewGuid())),
+        Act(caseId, "mcp:activity-actor-pin", "pin_note", ("noteId", Guid.NewGuid())),
+        Act(caseId, "mcp:activity-actor-unpin", "unpin_note", ("noteId", Guid.NewGuid()))
     ];
 }

@@ -35,7 +35,7 @@ internal sealed record CaseTaskListToolResult(
     string CaseState,
     [property: Description("Whether the Tasks section offers its actions now. False for a Held, closed or archived Case and while a colleague is editing it.")] bool CanChange,
     IReadOnlyList<CaseTaskToolItem> Tasks,
-    [property: Description("The enabled staff an open task can be assigned to, as the Assign choice lists them; empty when Assign is not offered. The staff of pegasus_vocabulary_get are the same people.")] IReadOnlyList<CaseEngineerChoice> AssigneeChoices,
+    [property: Description("The enabled staff an open task can be assigned to, as the Assign choice lists them. Read while an open task is offered Assign or a task names an assignee; otherwise empty. The staff of pegasus_vocabulary_get are the same people.")] IReadOnlyList<CaseEngineerChoice> AssigneeChoices,
     [property: Description("The stages an add with when stage can wait for.")] IReadOnlyList<CaseTaskStageChoice> Stages,
     string TraceIdentifier);
 
@@ -120,7 +120,7 @@ internal sealed class CaseTaskMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One Case task act, as the Case's Tasks dialog takes it, recording the page's fixed reason. add creates an unassigned task with a description and a When choice: ordinary (the default), current (the task takes over the Case's Next action now) or stage (it waits for a stage, named by stage, and takes over the Next action when it opens if takeOverNextAction is true). assign hands an open or scheduled task to an enabled member of staff; a task cannot be unassigned. complete finishes an open task; a Scheduled task is not open yet and cannot be completed. cancel cancels an open or scheduled task. Each takes expectedVersion, the Case version from pegasus_case_task_list; assign, complete and cancel also take taskId and expectedTaskVersion from it. The same act sent again under the same operation key and inputs is answered with the task it recorded. A task act is refused for a Held, closed or archived Case and while a colleague is editing it. An open task blocks only Archive.")]
+    [Description("One Case task act, as the Case's Tasks dialog takes it, recording the page's fixed reason. add creates an unassigned task with a description and a When choice: ordinary (the default), current (the task takes over the Case's Next action now) or stage (it waits for a stage, named by stage, and takes over the Next action when it opens if takeOverNextAction is true). assign hands an open or scheduled task to an enabled member of staff; a task cannot be unassigned. complete finishes an open task; a Scheduled task is not open yet and cannot be completed. cancel cancels an open or scheduled task. Each takes expectedVersion, the Case version from pegasus_case_task_list; assign, complete and cancel also take taskId and expectedTaskVersion from it. The same act sent again under the same operation key and inputs is answered with the task it recorded. An input another act takes is refused. A task act is refused for a Held, closed or archived Case and while a colleague is editing it. An open task blocks only Archive.")]
     public async Task<CaseTaskActionToolResult> ActAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
@@ -150,8 +150,10 @@ internal sealed class CaseTaskMcpTools(
                 }
 
                 // Every input is checked before anything is read for the write, claimed or recorded,
-                // so a malformed call claims nothing.
+                // so a malformed call claims nothing. An input another act takes is refused, never
+                // dropped: each of the dialog's acts takes its own.
                 var actor = context.Actor;
+                RefuseForeignInputs(verb, description, when, stage, takeOverNextAction, assigneeId);
                 CreateCaseTaskRequest? create = null;
                 ExistingCaseTaskMutationRequest? existing = null;
                 if (verb == "add")
@@ -181,22 +183,20 @@ internal sealed class CaseTaskMcpTools(
                     };
                 }
 
-                // A repeat of a recorded act is answered from the record before any lease is
-                // claimed, as a document addition and Mark report sent are. A lease token is no
-                // part of an act's identity, so a caller holding one is answered by the write itself.
-                CaseTaskRecord? replayed = null;
-                if (string.IsNullOrWhiteSpace(editLeaseToken))
+                // A repeat of a recorded act is answered from the record before anything is read
+                // for the write or any lease is claimed, whether or not the caller presents a token:
+                // the Case may since have been held, archived or taken over by a colleague. A lease
+                // token is no part of an act's identity.
+                CaseTaskRecord? replayed;
+                try
                 {
-                    try
-                    {
-                        replayed = create is not null
-                            ? await taskStore.FindReplayAsync(create, cancellationToken)
-                            : await taskStore.FindReplayAsync(existing!, cancellationToken);
-                    }
-                    catch (KeyNotFoundException exception)
-                    {
-                        throw new McpException(exception.Message);
-                    }
+                    replayed = create is not null
+                        ? await taskStore.FindReplayAsync(create, cancellationToken)
+                        : await taskStore.FindReplayAsync(existing!, cancellationToken);
+                }
+                catch (KeyNotFoundException exception)
+                {
+                    throw new McpException(exception.Message);
                 }
 
                 var record = replayed ?? await WriteAsync(create, existing, caseId, expectedVersion, editLeaseToken, actor, key, cancellationToken);
@@ -236,7 +236,8 @@ internal sealed class CaseTaskMcpTools(
             {
                 AssignCaseTaskRequest => "assign",
                 CompleteCaseTaskRequest => "complete",
-                _ => "cancel"
+                CancelCaseTaskRequest => "cancel",
+                _ => throw new InvalidOperationException("An act on an existing task assigns, completes or cancels it.")
             };
             throw new McpException(
                 $"{offered} is not offered on this Case; pegasus_case_task_list says whether its tasks can be changed.");
@@ -256,7 +257,8 @@ internal sealed class CaseTaskMcpTools(
                     {
                         AssignCaseTaskRequest assign => assignTask.ExecuteAsync(assign with { EditLeaseToken = token }, cancellationToken),
                         CompleteCaseTaskRequest complete => completeTask.ExecuteAsync(complete with { EditLeaseToken = token }, cancellationToken),
-                        _ => cancelTask.ExecuteAsync((CancelCaseTaskRequest)existing with { EditLeaseToken = token }, cancellationToken)
+                        CancelCaseTaskRequest cancel => cancelTask.ExecuteAsync(cancel with { EditLeaseToken = token }, cancellationToken),
+                        _ => throw new InvalidOperationException("An act on an existing task assigns, completes or cancels it.")
                     },
                 cancellationToken);
         }
@@ -284,19 +286,90 @@ internal sealed class CaseTaskMcpTools(
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"case-task:{caseId:D}:{operationKey}"))[..16]);
 
     /// <summary>
+    /// An input that belongs to another of the dialog's acts is refused rather than dropped.
+    /// </summary>
+    private static void RefuseForeignInputs(
+        string verb,
+        string? description,
+        string? when,
+        string? stage,
+        bool takeOverNextAction,
+        Guid? assigneeId)
+    {
+        if (verb == "add")
+        {
+            if (assigneeId is not null)
+            {
+                throw new McpException("The add action takes no assigneeId; assign is its own act.");
+            }
+
+            return;
+        }
+
+        var foreign = new List<string>();
+        if (!string.IsNullOrWhiteSpace(description))
+        {
+            foreign.Add("description");
+        }
+
+        if (!string.IsNullOrWhiteSpace(when))
+        {
+            foreign.Add("when");
+        }
+
+        if (!string.IsNullOrWhiteSpace(stage))
+        {
+            foreign.Add("stage");
+        }
+
+        if (takeOverNextAction)
+        {
+            foreign.Add("takeOverNextAction");
+        }
+
+        if (verb != "assign" && assigneeId is not null)
+        {
+            foreign.Add("assigneeId");
+        }
+
+        if (foreign.Count > 0)
+        {
+            throw new McpException($"The {verb} action takes no {string.Join(", ", foreign)}.");
+        }
+    }
+
+    /// <summary>
     /// The When choice and its stage, each one name the New task dialog offers. A number or a
     /// comma-combined name also parses as a stage, so the stage is checked against the offered
-    /// names first.
+    /// names first. A stage is named only with when stage, and only once; an ordinary task takes
+    /// over nothing.
     /// </summary>
     private static (CaseLifecycleState? Stage, bool TakesOverNextAction) ParseWhen(string? when, string? stage, bool takeOverNextAction)
     {
         var choice = string.IsNullOrWhiteSpace(when) ? CaseTaskWhen.Ordinary : when.Trim();
         var namedStage = stage?.Trim();
+        if (!string.IsNullOrWhiteSpace(namedStage) && choice != CaseTaskWhen.Stage
+            && !choice.StartsWith(CaseTaskWhen.Stage + ":", StringComparison.Ordinal))
+        {
+            throw new McpException("add takes stage only with when stage.");
+        }
+
         if (choice.StartsWith(CaseTaskWhen.Stage + ":", StringComparison.Ordinal))
         {
             // The dialog also posts the kind and the stage together.
-            namedStage = choice[(CaseTaskWhen.Stage.Length + 1)..];
+            var posted = choice[(CaseTaskWhen.Stage.Length + 1)..];
+            if (!string.IsNullOrWhiteSpace(namedStage) && !string.Equals(posted, namedStage, StringComparison.Ordinal))
+            {
+                throw new McpException("add names two stages; name one.");
+            }
+
+            namedStage = posted;
             choice = CaseTaskWhen.Stage;
+        }
+
+        if (choice == CaseTaskWhen.Ordinary && takeOverNextAction)
+        {
+            throw new McpException("An ordinary task takes no takeOverNextAction.");
         }
 
         if (choice == CaseTaskWhen.Stage

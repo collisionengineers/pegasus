@@ -5,6 +5,7 @@ using System.Text.Json;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
+using static Pegasus.IntegrationTests.DesktopSignInTestSupport;
 
 namespace Pegasus.IntegrationTests;
 
@@ -19,12 +20,12 @@ public sealed class AutomationCaseTaskIngressTests
     public async Task TasksAreAddedScheduledAssignedCompletedAndCancelledThroughTheTools()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
-        using var mcpFactory = WithAutomationMcp(factory);
-        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
-        using var client = mcpFactory.CreateClient();
+        using var host = WithDesktopSignIn(factory);
+        var caseId = await SeedAcceptedCaseAsync(host);
+        using var client = host.CreateClient();
         var token = await RequestTokenAsync(client, AllScopes);
-        var engineerId = await AutomationCaseLifecycleIngressTests.SeedEngineerAsync(mcpFactory, "task-engineer");
-        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        var engineerId = await AutomationCaseLifecycleIngressTests.SeedEngineerAsync(host, "task-engineer");
+        var version = await GetWorkflowVersionAsync(host, caseId);
         var rpc = 0;
 
         using (var listed = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_list", new { caseId })))
@@ -32,6 +33,7 @@ public sealed class AutomationCaseTaskIngressTests
             var list = await ReadStructuredContentAsync(listed);
             Assert.True(list.GetProperty("canChange").GetBoolean());
             Assert.Empty(list.GetProperty("tasks").EnumerateArray());
+            Assert.Empty(list.GetProperty("assigneeChoices").EnumerateArray());
             Assert.Equal(version, list.GetProperty("caseVersion").GetInt64());
             Assert.Contains(
                 list.GetProperty("stages").EnumerateArray(),
@@ -49,26 +51,39 @@ public sealed class AutomationCaseTaskIngressTests
             (new { caseId, expectedVersion = version, operationKey = "mcp:task-combined-stage", action = "add", description = "x", when = "stage:Held, Review" }, "add with when stage needs stage, one of:"),
             (new { caseId, expectedVersion = version, operationKey = "mcp:task-no-id", action = "complete" }, "A non-empty task identifier is required."),
             (new { caseId, expectedVersion = version, operationKey = "mcp:task-no-assignee", action = "assign", taskId = Guid.NewGuid(), expectedTaskVersion = 0 }, "The assign action needs assigneeId."),
-            (new { caseId, expectedVersion = version, operationKey = "mcp:task-bad-action", action = "delete" }, "The action must be one of: add, assign, complete, cancel.")
+            (new { caseId, expectedVersion = version, operationKey = "mcp:task-bad-action", action = "delete" }, "The action must be one of: add, assign, complete, cancel."),
+            // An input another act takes is refused, never dropped.
+            (new { caseId, expectedVersion = version, operationKey = "mcp:task-add-assignee", action = "add", description = "x", assigneeId = engineerId }, "The add action takes no assigneeId; assign is its own act."),
+            (new { caseId, expectedVersion = version, operationKey = "mcp:task-ordinary-stage", action = "add", description = "x", stage = "Review" }, "add takes stage only with when stage."),
+            (new { caseId, expectedVersion = version, operationKey = "mcp:task-two-stages", action = "add", description = "x", when = "stage:Review", stage = "ReportSent" }, "add names two stages; name one."),
+            (new { caseId, expectedVersion = version, operationKey = "mcp:task-ordinary-takeover", action = "add", description = "x", takeOverNextAction = true }, "An ordinary task takes no takeOverNextAction."),
+            (new { caseId, expectedVersion = version, operationKey = "mcp:task-complete-foreign", action = "complete", taskId = Guid.NewGuid(), expectedTaskVersion = 0, description = "x", when = "current", takeOverNextAction = true }, "The complete action takes no description, when, takeOverNextAction."),
+            (new { caseId, expectedVersion = version, operationKey = "mcp:task-cancel-assignee", action = "cancel", taskId = Guid.NewGuid(), expectedTaskVersion = 0, assigneeId = engineerId }, "The cancel action takes no assigneeId."),
+            (new { caseId, expectedVersion = version, operationKey = "mcp:task-assign-foreign", action = "assign", taskId = Guid.NewGuid(), expectedTaskVersion = 0, assigneeId = engineerId, stage = "Review" }, "The assign action takes no stage.")
         })
         {
             using var refused = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", arguments));
-            Assert.Contains(await RefusalAsync(refused), refusal, StringComparison.Ordinal);
+            Assert.Contains(refusal, await RefusalAsync(refused), StringComparison.Ordinal);
         }
 
-        Assert.Equal(version, await GetWorkflowVersionAsync(mcpFactory, caseId));
-        Assert.Equal(0, await CountTasksAsync(mcpFactory, caseId));
+        Assert.Equal(version, await GetWorkflowVersionAsync(host, caseId));
+        Assert.Equal(0, await CountTasksAsync(host, caseId));
 
         Guid ordinary;
         long ordinaryVersion;
         const string addKey = "mcp:task-add-ordinary";
+
+        // The first add is made under a lease the Automation Actor holds, then the lease is ended.
+        var (leaseVersion, leaseToken) = await BeginEditAsync(client, token, caseId, version, 90);
+        Assert.Equal(version, leaseVersion);
         using (var added = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
         {
             caseId,
             expectedVersion = version,
             operationKey = addKey,
             action = "add",
-            description = "Ring the repairer about the parts."
+            description = "Ring the repairer about the parts.",
+            editLeaseToken = leaseToken
         })))
         {
             var result = await ReadStructuredContentAsync(added);
@@ -79,6 +94,14 @@ public sealed class AutomationCaseTaskIngressTests
             ordinaryVersion = task.GetProperty("version").GetInt64();
             Assert.Equal(version + 1, result.GetProperty("caseVersion").GetInt64());
             version = result.GetProperty("caseVersion").GetInt64();
+        }
+
+        using (var ended = await PostMcpAsync(client, token, ToolCallPayload(93, "pegasus_edit_end", new
+        {
+            recordKind = "Case", recordId = caseId, editLeaseToken = leaseToken, operationKey = "mcp:task-lease-end"
+        })))
+        {
+            _ = await ReadStructuredContentAsync(ended);
         }
 
         // A Scheduled task, so the Case moves on before the first add is sent again.
@@ -107,19 +130,44 @@ public sealed class AutomationCaseTaskIngressTests
         }
 
         // The same act under the same key is answered with the task it recorded, after the Case
-        // has moved on and with no lease to claim; other inputs under that key are refused.
-        using (var again = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
+        // has moved on: with no lease to claim, with the token of the lease that is gone, and
+        // while a colleague holds the Case. Other inputs under that key are refused.
+        using var desktopColleague = CreateConnector(host);
+        var (_, colleagueToken) = await SignedInStaffAsync(host, desktopColleague, "task-colleague", StaffRole.User);
+        var (_, colleagueLease) = await BeginEditAsync(desktopColleague, colleagueToken, caseId, version, 91);
+        foreach (var editLeaseToken in new string?[] { null, leaseToken })
         {
-            caseId,
-            expectedVersion = version - 2,
-            operationKey = addKey,
-            action = "add",
-            description = "Ring the repairer about the parts."
+            using var again = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
+            {
+                caseId,
+                expectedVersion = version - 2,
+                operationKey = addKey,
+                action = "add",
+                description = "Ring the repairer about the parts.",
+                editLeaseToken
+            }));
+            {
+                var result = await ReadStructuredContentAsync(again);
+                Assert.Equal(ordinary, result.GetProperty("task").GetProperty("taskId").GetGuid());
+                Assert.Equal(version - 1, result.GetProperty("caseVersion").GetInt64());
+            }
+        }
+
+        // A colleague holding the Case refuses a new act of the Automation Actor.
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
+        {
+            caseId, expectedVersion = version, operationKey = "mcp:task-under-colleague", action = "add", description = "Not while a colleague edits."
         })))
         {
-            var result = await ReadStructuredContentAsync(again);
-            Assert.Equal(ordinary, result.GetProperty("task").GetProperty("taskId").GetGuid());
-            Assert.Equal(version - 1, result.GetProperty("caseVersion").GetInt64());
+            Assert.Contains("add is not offered on this Case", await RefusalAsync(refused), StringComparison.Ordinal);
+        }
+
+        using (var ended = await PostMcpAsync(desktopColleague, colleagueToken, ToolCallPayload(92, "pegasus_edit_end", new
+        {
+            recordKind = "Case", recordId = caseId, editLeaseToken = colleagueLease, operationKey = "mcp:task-colleague-lease-end"
+        })))
+        {
+            _ = await ReadStructuredContentAsync(ended);
         }
 
         // Another description, or the Case version the retry reads now, is another request.
@@ -136,8 +184,8 @@ public sealed class AutomationCaseTaskIngressTests
             Assert.Contains("with different inputs", await RefusalAsync(refused), StringComparison.Ordinal);
         }
 
-        Assert.Equal(2, await CountTasksAsync(mcpFactory, caseId));
-        Assert.Equal(version, await GetWorkflowVersionAsync(mcpFactory, caseId));
+        Assert.Equal(2, await CountTasksAsync(host, caseId));
+        Assert.Equal(version, await GetWorkflowVersionAsync(host, caseId));
 
         using (var listed = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_list", new { caseId })))
         {
@@ -204,10 +252,44 @@ public sealed class AutomationCaseTaskIngressTests
             version = result.GetProperty("caseVersion").GetInt64();
         }
 
-        // A Scheduled task takes Assign too.
+        long completedAt;
+        using (var completed = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
+        {
+            caseId, expectedVersion = version, operationKey = "mcp:task-complete", action = "complete",
+            taskId = ordinary, expectedTaskVersion = ordinaryVersion
+        })))
+        {
+            var result = await ReadStructuredContentAsync(completed);
+            Assert.Equal("Completed", result.GetProperty("task").GetProperty("state").GetString());
+            completedAt = result.GetProperty("caseVersion").GetInt64();
+            version = completedAt;
+        }
+
+        // An act on an existing task is answered again under its key and inputs.
+        using (var again = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
+        {
+            caseId, expectedVersion = version - 1, operationKey = "mcp:task-complete", action = "complete",
+            taskId = ordinary, expectedTaskVersion = ordinaryVersion
+        })))
+        {
+            var result = await ReadStructuredContentAsync(again);
+            Assert.Equal("Completed", result.GetProperty("task").GetProperty("state").GetString());
+            Assert.Equal(completedAt, result.GetProperty("caseVersion").GetInt64());
+        }
+
+        // A list of one Scheduled task, unassigned, carries no assignee choices.
+        using (var listed = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_list", new { caseId })))
+        {
+            var list = await ReadStructuredContentAsync(listed);
+            Assert.Equal("Scheduled", Assert.Single(list.GetProperty("tasks").EnumerateArray()).GetProperty("state").GetString());
+            Assert.Empty(list.GetProperty("assigneeChoices").EnumerateArray());
+        }
+
+        // A Scheduled task takes Assign too; once it names an assignee the list carries the choices.
+        const string assignScheduledKey = "mcp:task-assign-scheduled";
         using (var assigned = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
         {
-            caseId, expectedVersion = version, operationKey = "mcp:task-assign-scheduled", action = "assign",
+            caseId, expectedVersion = version, operationKey = assignScheduledKey, action = "assign",
             taskId = scheduled, expectedTaskVersion = scheduledVersion, assigneeId = engineerId
         })))
         {
@@ -220,20 +302,21 @@ public sealed class AutomationCaseTaskIngressTests
         using (var listed = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_list", new { caseId })))
         {
             var list = await ReadStructuredContentAsync(listed);
-            Assert.All(
-                list.GetProperty("tasks").EnumerateArray(),
-                task => Assert.StartsWith("task-engineer-", task.GetProperty("assigneeName").GetString(), StringComparison.Ordinal));
+            var task = Assert.Single(list.GetProperty("tasks").EnumerateArray());
+            Assert.StartsWith("task-engineer-", task.GetProperty("assigneeName").GetString(), StringComparison.Ordinal);
+            Assert.Contains(
+                list.GetProperty("assigneeChoices").EnumerateArray(),
+                choice => choice.GetProperty("staffId").GetGuid() == engineerId);
         }
 
-        using (var completed = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
+        // The same assign under its key with another task version is another request.
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
         {
-            caseId, expectedVersion = version, operationKey = "mcp:task-complete", action = "complete",
-            taskId = ordinary, expectedTaskVersion = ordinaryVersion
+            caseId, expectedVersion = version, operationKey = assignScheduledKey, action = "assign",
+            taskId = scheduled, expectedTaskVersion = scheduledVersion + 1, assigneeId = engineerId
         })))
         {
-            var result = await ReadStructuredContentAsync(completed);
-            Assert.Equal("Completed", result.GetProperty("task").GetProperty("state").GetString());
-            version = result.GetProperty("caseVersion").GetInt64();
+            Assert.Contains("with different inputs", await RefusalAsync(refused), StringComparison.Ordinal);
         }
 
         using (var cancelled = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
@@ -246,7 +329,7 @@ public sealed class AutomationCaseTaskIngressTests
         }
 
         // The page's fixed reasons are the history's reasons, and the acts are the Automation Actor's.
-        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        await using var scope = host.Services.CreateAsyncScope();
         await using var db = await scope.ServiceProvider
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
         var events = await db.CaseWorkflowEvents.AsNoTracking()
@@ -261,13 +344,25 @@ public sealed class AutomationCaseTaskIngressTests
     }
 
     [Fact]
-    public async Task AHeldCaseListsItsTasksWithoutActionsAndRefusesAnAct()
+    public async Task AHeldCaseListsItsTasksWithoutActionsAndRefusesANewAct()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var mcpFactory = WithAutomationMcp(factory);
         var caseId = await SeedAcceptedCaseAsync(mcpFactory);
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AllScopes);
+        var before = await GetWorkflowVersionAsync(mcpFactory, caseId);
+
+        // A task added under a lease the Automation Actor held, before the Case was held.
+        var (_, leaseToken) = await BeginEditAsync(client, token, caseId, before, 1);
+        using (var added = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_case_task_action", new
+        {
+            caseId, expectedVersion = before, operationKey = "mcp:task-before-held", action = "add", description = "Added before the hold.", editLeaseToken = leaseToken
+        })))
+        {
+            Assert.Equal("Open", (await ReadStructuredContentAsync(added)).GetProperty("task").GetProperty("state").GetString());
+        }
+
         await using (var scope = mcpFactory.Services.CreateAsyncScope())
         {
             await using var db = await scope.ServiceProvider
@@ -278,12 +373,23 @@ public sealed class AutomationCaseTaskIngressTests
 
         var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
 
-        using (var listed = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_case_task_list", new { caseId })))
+        // The act it recorded is answered again, with the token of the lease that still stands.
+        using (var again = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_case_task_action", new
         {
-            Assert.False((await ReadStructuredContentAsync(listed)).GetProperty("canChange").GetBoolean());
+            caseId, expectedVersion = before, operationKey = "mcp:task-before-held", action = "add", description = "Added before the hold.", editLeaseToken = leaseToken
+        })))
+        {
+            Assert.Equal("Open", (await ReadStructuredContentAsync(again)).GetProperty("task").GetProperty("state").GetString());
         }
 
-        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_case_task_action", new
+        using (var listed = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_case_task_list", new { caseId })))
+        {
+            var list = await ReadStructuredContentAsync(listed);
+            Assert.False(list.GetProperty("canChange").GetBoolean());
+            Assert.Single(list.GetProperty("tasks").EnumerateArray());
+        }
+
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_case_task_action", new
         {
             caseId, expectedVersion = version, operationKey = "mcp:task-held", action = "add", description = "A held task."
         })))
@@ -294,7 +400,7 @@ public sealed class AutomationCaseTaskIngressTests
                 StringComparison.Ordinal);
         }
 
-        Assert.Equal(0, await CountTasksAsync(mcpFactory, caseId));
+        Assert.Equal(1, await CountTasksAsync(mcpFactory, caseId));
         Assert.Equal(version, await GetWorkflowVersionAsync(mcpFactory, caseId));
     }
 
