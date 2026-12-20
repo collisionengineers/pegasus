@@ -33,6 +33,9 @@ internal static class V1FoundationModelConfiguration
             e.HasIndex(x => new { x.ActorSubjectId, x.MailboxId, x.OperationKey }).IsUnique();
             // Report sends are read by time: the Work Centre's Reports sent and every Management Report (ReportSends).
             e.HasIndex(x => new { x.Purpose, x.State, x.ObservedSentAtUtc });
+            e.HasIndex(x => x.ContextId).IncludeProperties(x => new { x.Purpose, x.State });
+            e.HasIndex(x => x.SecondContextId).HasFilter("[SecondContextId] IS NOT NULL")
+                .IncludeProperties(x => new { x.Purpose, x.State });
             e.Property(x => x.ActorKind).HasConversion<string>().HasMaxLength(40);
             e.HasIndex(x => new { x.Purpose, x.State }).HasFilter("[InstructionMoveState] IS NULL");
             e.Property(x => x.InstructionMoveState).HasMaxLength(20);

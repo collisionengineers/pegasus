@@ -891,6 +891,44 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     /// </summary>
     private const int GenerateWithFeeNoteCommands = 52;
 
+    [Fact]
+    public async Task NewReportFreezeAlsoPersistsItsFeeNote()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var feeKey = harness.Key("fee-note-frozen");
+        var frozen = await harness.Store.FreezeAsync(
+            new(harness.StaffActor, harness.CaseId, 1, harness.Lease.Token, harness.OperationKey,
+                CaseReportArtifactKind.AssessmentReport, "Generate the report",
+                AssessmentReportContract.TemplateVersion, "fake",
+                FeeNoteOperationKey: feeKey, FeeNoteReason: CaseReportActs.ReasonFor(CaseReportArtifactKind.FeeNote)), default);
+
+        Assert.Equal(CaseReportFreezeOutcome.Frozen, frozen.Outcome);
+        var generation = Assert.Single(await harness.GenerationRowsAsync());
+        Assert.Equal(2, generation.Artifacts.Count);
+        Assert.Contains(generation.Artifacts, artifact => artifact.Kind == CaseReportArtifactKind.FeeNote
+            && artifact.OperationKey == feeKey && artifact.Status == CaseReportArtifactStatus.Pending);
+        Assert.Equal(2, await harness.ActionHistoryCountAsync("case_report_generation_frozen"));
+    }
+
+    [Fact]
+    public async Task FailedReportDrawingLeavesFeeNoteForNextPress()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var keys = new CaseReportCompanionKeys(harness.Key("fee-note-retry"), null, null, null);
+        var first = await ActsFor(harness.Generate(new RecordingCustody(harness), new RefusingRenderer()))
+            .GenerateReportAsync(harness.Request(), keys, CancellationToken.None);
+        Assert.NotNull(Assert.Single(first).Failure);
+        var generation = Assert.Single(await harness.GenerationRowsAsync());
+        Assert.Contains(generation.Artifacts, artifact => artifact.Kind == CaseReportArtifactKind.FeeNote
+            && artifact.Status == CaseReportArtifactStatus.Pending);
+
+        var second = await ActsFor(harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness)))
+            .GenerateReportAsync(harness.Request(), keys, CancellationToken.None);
+        Assert.Equal(2, second.Count);
+        Assert.All(second, document => Assert.Equal(CaseReportGenerationOutcome.Generated, document.Result!.Outcome));
+        Assert.Equal(2, Assert.Single(await harness.GenerationRowsAsync()).Artifacts.Count);
+    }
+
     /// <summary>
     /// A report and its fee note made by one press of Generate report, in one
     /// custody batch, as the Case page and the MCP tool make them (#1952),
