@@ -471,14 +471,14 @@ public sealed class PrincipalApiCaseReadTests
         var secondAuditGen = await SeedGenerationAsync(
             api.Services, pairedAuditCaseId, secondAuditWorkId, BaseTime.AddHours(2),
             TotalLossSnapshotJson(pairedAuditCaseId, "ap.QDOS26206-p", 200m, 100m, 50m, 150m, 0m, 500m, 100m, 600m, 8000.00m, "S", 800.00m));
-        await SeedObservedSendAsync(api.Services, firstAuditGen, providerSentAtUtc: BaseTime.AddHours(2), observedSentAtUtc: BaseTime.AddHours(2));
-        await SeedObservedSendAsync(api.Services, secondAuditGen, providerSentAtUtc: BaseTime.AddHours(3), observedSentAtUtc: BaseTime.AddHours(3));
+        await SeedObservedSendAsync(api.Services, firstAuditGen, providerSentAtUtc: BaseTime.AddHours(3), observedSentAtUtc: BaseTime.AddHours(3), secondGenerationId: secondAuditGen);
 
         using (var pairedAuditResponse = await SendAsync(client, HttpMethod.Get, $"{CasesPath}/ap.QDOS26206-p", qdosSecret))
         {
             Assert.Equal(HttpStatusCode.OK, pairedAuditResponse.StatusCode);
             var item = await ReadJsonAsync(pairedAuditResponse);
             Assert.Equal("a.QDOS26206-p", item.GetProperty("caseReference").GetString());
+            Assert.Equal(BaseTime.AddHours(3), item.GetProperty("lastActivityAtUtc").GetDateTimeOffset());
             var reports = item.GetProperty("reports");
             Assert.Equal(2, reports.GetArrayLength());
             Assert.Equal("audit", reports[0].GetProperty("kind").GetString());
@@ -1002,7 +1002,8 @@ public sealed class PrincipalApiCaseReadTests
         Guid generationId,
         DateTimeOffset providerSentAtUtc,
         DateTimeOffset observedSentAtUtc,
-        Guid? operationId = null)
+        Guid? operationId = null,
+        Guid? secondGenerationId = null)
     {
         await using var scope = services.CreateAsyncScope();
         var contextFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
@@ -1020,6 +1021,8 @@ public sealed class PrincipalApiCaseReadTests
             Purpose = StaffMailPurpose.CaseReport,
             ContextId = generationId,
             ContextVersion = 1,
+            SecondContextId = secondGenerationId,
+            SecondContextVersion = secondGenerationId.HasValue ? 1 : null,
             ComposeMode = StaffMailComposeMode.New,
             RecipientsJson = "[]",
             Subject = "report",
