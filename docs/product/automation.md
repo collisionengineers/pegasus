@@ -346,11 +346,13 @@ there is none of is written as `null`, never left out.
   key is refused. A Triage replay returns the current detail, not the first answer. Other one-command writes still need their lease before their
   own replay check. A new write with a stale version is refused and nothing
   is written.
-- An ordinary edit given no edit lease token runs under the lease a member of
-  staff already holds on the Case, or else claims the record's lease through
-  the same Core port as staff, runs its one command and releases it. A note
-  and a query act take no lease and no version, and report generation only
-  checks a token it is given. While
+- An ordinary edit given no edit lease token runs under the Case lease the
+  member of staff the call acts as already holds (a colleague's lease refuses
+  the call), or else claims the record's lease through the same Core port as
+  staff, runs its one command and releases it. `pegasus_case_note_add` and
+  `pegasus_case_query` take no lease and no version (`pegasus_triage_note_add`
+  takes the Triage version and scope). Report generation needs a lease but
+  does not consume a token it is given. While
   another editor holds the record, or the expected version is newer than the
   record's, the claim is refused. When a Case is held by a named member of
   staff, the refusal names the Case and editor; if the holder is Automation
