@@ -13,16 +13,15 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
             migrationBuilder.CreateIndex(
                 name: "IX_StaffMailSendOperations_ReportContext",
                 table: "StaffMailSendOperations",
-                column: "ContextId",
-                filter: "[Purpose] = N'CaseReport' AND [State] = N'Sent' AND [ObservedSentAtUtc] IS NOT NULL")
-                .Annotation("SqlServer:Include", new[] { "ObservedSentAtUtc", "ProviderSentAtUtc", "ActorKind", "ActorSubjectId" });
+                column: "ContextId")
+                .Annotation("SqlServer:Include", new[] { "Purpose", "State", "ObservedSentAtUtc", "ProviderSentAtUtc", "ActorKind", "ActorSubjectId" });
 
             migrationBuilder.CreateIndex(
                 name: "IX_StaffMailSendOperations_SecondReportContext",
                 table: "StaffMailSendOperations",
                 column: "SecondContextId",
-                filter: "[Purpose] = N'CaseReport' AND [State] = N'Sent' AND [ObservedSentAtUtc] IS NOT NULL AND [SecondContextId] IS NOT NULL")
-                .Annotation("SqlServer:Include", new[] { "ObservedSentAtUtc", "ProviderSentAtUtc", "ActorKind", "ActorSubjectId" });
+                filter: "[SecondContextId] IS NOT NULL")
+                .Annotation("SqlServer:Include", new[] { "Purpose", "State", "ObservedSentAtUtc", "ProviderSentAtUtc", "ActorKind", "ActorSubjectId" });
 
             migrationBuilder.CreateIndex(
                 name: "IX_CaseReportGenerations_CaseId_ReportSends",

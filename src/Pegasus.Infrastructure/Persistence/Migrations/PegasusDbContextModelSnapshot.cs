@@ -8670,15 +8670,14 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex(new[] { "State", "ObservedSentAtUtc" }, "IX_StaffMailSendOperations_CorrespondenceTidyDue")
                         .HasFilter("[TidiesCaseCorrespondence] = 1 AND [CorrespondenceMoveState] IS NULL");
 
-                    b.HasIndex(new[] { "ContextId" }, "IX_StaffMailSendOperations_ReportContext")
-                        .HasFilter("[Purpose] = N'CaseReport' AND [State] = N'Sent' AND [ObservedSentAtUtc] IS NOT NULL");
+                    b.HasIndex(new[] { "ContextId" }, "IX_StaffMailSendOperations_ReportContext");
 
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "ContextId" }, "IX_StaffMailSendOperations_ReportContext"), new[] { "ObservedSentAtUtc", "ProviderSentAtUtc", "ActorKind", "ActorSubjectId" });
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "ContextId" }, "IX_StaffMailSendOperations_ReportContext"), new[] { "Purpose", "State", "ObservedSentAtUtc", "ProviderSentAtUtc", "ActorKind", "ActorSubjectId" });
 
                     b.HasIndex(new[] { "SecondContextId" }, "IX_StaffMailSendOperations_SecondReportContext")
-                        .HasFilter("[Purpose] = N'CaseReport' AND [State] = N'Sent' AND [ObservedSentAtUtc] IS NOT NULL AND [SecondContextId] IS NOT NULL");
+                        .HasFilter("[SecondContextId] IS NOT NULL");
 
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "SecondContextId" }, "IX_StaffMailSendOperations_SecondReportContext"), new[] { "ObservedSentAtUtc", "ProviderSentAtUtc", "ActorKind", "ActorSubjectId" });
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "SecondContextId" }, "IX_StaffMailSendOperations_SecondReportContext"), new[] { "Purpose", "State", "ObservedSentAtUtc", "ProviderSentAtUtc", "ActorKind", "ActorSubjectId" });
 
                     b.ToTable("StaffMailSendOperations", null, t =>
                         {
