@@ -40,9 +40,11 @@ public sealed class AutomationRefusalLoggingTests
         // A required argument left out is refused in the SDK's words, naming it, and is not logged at Error either.
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_case_get", new { })))
         {
+            // The helper returns the result as JSON, which escapes the apostrophes; read the refusal's own text.
+            using var refusal = System.Text.Json.JsonDocument.Parse(await ReadErrorTextAsync(response));
             Assert.Contains(
                 "missing a value for the required parameter 'caseId'",
-                await ReadErrorTextAsync(response),
+                refusal.RootElement.GetProperty("content")[0].GetProperty("text").GetString(),
                 StringComparison.Ordinal);
         }
 
