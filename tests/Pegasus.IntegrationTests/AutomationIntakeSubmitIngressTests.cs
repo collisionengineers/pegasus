@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Web.Mcp;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
@@ -321,7 +322,23 @@ public sealed class AutomationIntakeSubmitIngressTests
             expectedCaseVersion = caseVersion
         })))
         {
-            _ = await ReadErrorTextAsync(changed);
+            Assert.DoesNotContain("isReplay", await ReadErrorTextAsync(changed), StringComparison.Ordinal);
+        }
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM IntakeMutationHistory WHERE OperationKey = N'mcp:unidentified-link-1'"));
+
+        // A key whose letters differ only in case is another request, not the recorded one.
+        using (var recased = await PostMcpAsync(client, token, ToolCallPayload(9, "pegasus_unidentified_action", new
+        {
+            reference,
+            action = "link_case",
+            operationKey = "mcp:Unidentified-Link-1",
+            caseId,
+            expectedReceiptVersion = receiptVersion,
+            expectedCaseVersion = caseVersion
+        })))
+        {
+            Assert.DoesNotContain("isReplay", await ReadErrorTextAsync(recased), StringComparison.Ordinal);
         }
 
         // The item is resolved, so the record no longer offers Link to Case and a second link is refused.
@@ -342,6 +359,42 @@ public sealed class AutomationIntakeSubmitIngressTests
         })))
         {
             Assert.Contains("not offered", await ReadErrorTextAsync(again), StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// The item's source e-mail is found the way the record finds it: by the item's own message, and
+    /// by the receipt's token when the mail was retained after the item was registered.
+    /// </summary>
+    [Fact]
+    public async Task AnUnidentifiedItemNamesItsSourceEmailIncludingMailRetainedAfterRegistration()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var messageId = await UnidentifiedRecordWebTests.SeedSourceMessageAsync(factory, sendReady: false);
+        var (_, itemId, reference) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
+            factory, Pegasus.Core.Intake.Unidentified.UnidentifiedReasonCode.UnreadableOrCorruptContent,
+            sourceMessageId: messageId);
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_unidentified_get", new { reference })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.Equal(messageId, detail.GetProperty("sourceMessageId").GetGuid());
+        }
+
+        await using (var db = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            // The mail was retained after the item was registered: the item holds no message of its own.
+            await db.UnidentifiedItems.Where(item => item.Id == itemId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.SourceMessageId, (Guid?)null));
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_unidentified_get", new { reference })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.Equal(messageId, detail.GetProperty("sourceMessageId").GetGuid());
         }
     }
 

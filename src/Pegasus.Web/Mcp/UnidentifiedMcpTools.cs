@@ -552,7 +552,7 @@ internal sealed class UnidentifiedMcpTools(
         [Description("link_case only: the Case or Triage Case identifier from pegasus_unidentified_get linkDestinations.")] Guid? caseId = null,
         [Description("link_case only: the item's received file version, from pegasus_unidentified_get receiptVersion.")] long? expectedReceiptVersion = null,
         [Description("link_case only: the version of the Case or Triage Case caseId names, from pegasus_unidentified_get linkDestinations (the Case workflow version, or the Triage version).")] long? expectedCaseVersion = null,
-        [Description("link_case only: the edit lease token from pegasus_edit_begin of the Case or Triage Case caseId names; omit it and the tool holds that authority for this one command, or a member of staff's own connector that already holds the Case's lease runs under it.")] string? editLeaseToken = null,
+        [Description("link_case only: the edit lease token from pegasus_edit_begin of the Case or Triage Case caseId names; omit it and the tool runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or else holds that authority for this one command.")] string? editLeaseToken = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -623,7 +623,7 @@ internal sealed class UnidentifiedMcpTools(
                     {
                         if (vehicleRegistration is not null || readingId is not null)
                         {
-                            throw new McpException("link_case takes caseId, expectedReceiptVersion, expectedCaseVersion and reason.");
+                            throw new McpException("link_case takes caseId, expectedReceiptVersion, expectedCaseVersion and editLeaseToken only.");
                         }
 
                         var (linked, linkReplayed) = await AutomationMcpErrors.IntakeRefusalsAsync(
@@ -732,9 +732,10 @@ internal sealed class UnidentifiedMcpTools(
 
         // The same key repeating a link already on record answers what was recorded, before the
         // offer, the versions and the lease are looked at: the link has moved the receipt, the
-        // Case and the item on. The link's filing steps after its commit (the Case's engineer
-        // told, pairing, the item resolved, the hand-off to the Worker) are not run again; they
-        // are the Worker's replay and sweep to finish, as for any link.
+        // Case and the item on. The steps after the commit (the Case's engineer told, pairing, the
+        // item resolved, the hand-off) are not run again here. The hand-off leaves the filing to
+        // the Worker, which finishes it; the engineer's notification is separate from that filing
+        // and is not repeated by a retry.
         if (await linkIntake.IsRecordedAsync(request, cancellationToken))
         {
             var recorded = await destinations.GetAuthorityAsync(id, actor, cancellationToken)
