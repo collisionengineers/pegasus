@@ -268,6 +268,8 @@ Where a change belongs:
   directory is permanent; a message nobody linked to a Case is deleted after
   the retention setting's days, and a linked one never is. Provider message
   ids and JIDs are compared byte for byte, so a replayed batch stores once.
+  Readers' batches are applied one at a time, so two readers that both send a
+  message store it once.
   **Why.** Staff see WhatsApp without Pegasus holding a session in it, and
   unlinked chatter does not accumulate.
 - **Decision.** A state change and its outbound work row commit together;
