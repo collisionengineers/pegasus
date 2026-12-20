@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -102,10 +103,11 @@ public sealed class AutomationIntakeRecordIngressTests
             Assert.True(detail.GetProperty("canAddNote").GetBoolean());
             Assert.Equal(0, detail.GetProperty("notes").GetProperty("total").GetInt32());
             Assert.Equal(1, detail.GetProperty("notes").GetProperty("page").GetInt32());
-            var events = detail.GetProperty("history").GetProperty("items").EnumerateArray().ToArray();
-            var registered = Assert.Single(events, entry => entry.GetProperty("image").ValueKind == JsonValueKind.Object
-                && entry.GetProperty("image").GetProperty("eventType").GetString() == "image_intake_registered");
-            Assert.Equal("Automation", registered.GetProperty("image").GetProperty("actor").GetString());
+            // The History is the record's lifecycle events, as its page reads them:
+            // a registration is kept in the intake mutation history, not here.
+            Assert.Empty(detail.GetProperty("history").GetProperty("items").EnumerateArray());
+            Assert.Equal(0, detail.GetProperty("history").GetProperty("total").GetInt32());
+            Assert.Equal(1, detail.GetProperty("history").GetProperty("page").GetInt32());
             Assert.Equal(JsonValueKind.Null, detail.GetProperty("mail").ValueKind);
             Assert.Equal(JsonValueKind.Null, detail.GetProperty("chat").ValueKind);
         }
@@ -893,39 +895,51 @@ public sealed class AutomationIntakeRecordIngressTests
         await MakeTheRecordAChatMemberAsync(mcpFactory, imageIntakeId, receiptId, count: 53);
 
         var withChat = await RequestTokenAsync(client, AutomationMcp.IntakeScope + " " + AutomationMcp.WhatsAppScope);
-        var seen = new List<string>();
-        DateTimeOffset? beforeUtc = null;
-        Guid? beforeId = null;
-        var pages = 0;
-        while (true)
+
+        // The tab's page, then the three it leaves for the cursor it names: two
+        // calls, so a cursor that repeats its page fails here rather than looping.
+        string[] firstPage;
+        DateTimeOffset beforeUtc;
+        Guid beforeId;
+        using (var response = await PostMcpAsync(client, withChat, ToolCallPayload(10, "pegasus_intake_record_get", new
         {
-            using var response = await PostMcpAsync(client, withChat, ToolCallPayload(10 + pages, "pegasus_intake_record_get", new
-            {
-                recordKind = "ImageIntake",
-                recordId = imageIntakeId,
-                beforeUtc,
-                beforeId
-            }));
+            recordKind = "ImageIntake",
+            recordId = imageIntakeId
+        })))
+        {
             var chat = (await ReadStructuredContentAsync(response)).GetProperty("chat");
-            var messages = chat.GetProperty("messages").EnumerateArray()
+            firstPage = chat.GetProperty("messages").EnumerateArray()
                 .Select(message => message.GetProperty("providerMessageId").GetString()!)
                 .ToArray();
-            seen.AddRange(messages);
-            pages++;
-            if (chat.GetProperty("next").ValueKind == JsonValueKind.Null)
-            {
-                break;
-            }
-
+            Assert.Equal(50, firstPage.Length);
             beforeUtc = chat.GetProperty("next").GetProperty("beforeUtc").GetDateTimeOffset();
             beforeId = chat.GetProperty("next").GetProperty("beforeId").GetGuid();
         }
 
-        Assert.Equal(2, pages);
-        Assert.Equal(53, seen.Count);
+        string[] secondPage;
+        using (var response = await PostMcpAsync(client, withChat, ToolCallPayload(11, "pegasus_intake_record_get", new
+        {
+            recordKind = "ImageIntake",
+            recordId = imageIntakeId,
+            beforeUtc,
+            beforeId
+        })))
+        {
+            var chat = (await ReadStructuredContentAsync(response)).GetProperty("chat");
+            secondPage = chat.GetProperty("messages").EnumerateArray()
+                .Select(message => message.GetProperty("providerMessageId").GetString()!)
+                .ToArray();
+            Assert.Equal(3, secondPage.Length);
+            Assert.Equal(JsonValueKind.Null, chat.GetProperty("next").ValueKind);
+        }
+
+        string[] seen = [.. firstPage, .. secondPage];
         Assert.Equal(53, seen.Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(
-            Enumerable.Range(1, 53).Select(index => $"m-tie-{index:D3}").Order(StringComparer.Ordinal).ToArray(),
+            Enumerable.Range(1, 53)
+                .Select(index => "m-tie-" + index.ToString("D3", CultureInfo.InvariantCulture))
+                .Order(StringComparer.Ordinal)
+                .ToArray(),
             seen.Order(StringComparer.Ordinal).ToArray());
     }
 
@@ -993,7 +1007,9 @@ public sealed class AutomationIntakeRecordIngressTests
         var services = scope.ServiceProvider;
         WhatsAppMessageInput[] messages = count == 1
             ? [Message("m-record", "Sam")]
-            : Enumerable.Range(1, count).Select(index => Message($"m-tie-{index:D3}", "Sam")).ToArray();
+            : Enumerable.Range(1, count)
+                .Select(index => Message("m-tie-" + index.ToString("D3", CultureInfo.InvariantCulture), "Sam"))
+                .ToArray();
         await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, At,

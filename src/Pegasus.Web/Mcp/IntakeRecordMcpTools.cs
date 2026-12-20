@@ -226,7 +226,7 @@ internal sealed class IntakeRecordMcpTools(
     private static bool MayReadMail(AutomationActorContext context) =>
         context.Scopes.Contains(AutomationMcp.MailScope, StringComparer.Ordinal);
 
-    private static async Task<ResolvedIntakeRecord> ResolveAsync(
+    private async Task<ResolvedIntakeRecord> ResolveAsync(
         string recordKind,
         Guid recordId,
         ActionActor actor,
