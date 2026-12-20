@@ -16,7 +16,9 @@ internal sealed record CaseActivityEntryToolItem(
     DateTimeOffset OccurredAtUtc,
     [property: Description("A note's text, or an entry's reason.")] string? Text,
     [property: Description("Notes only: the note is pinned to the sidebar.")] bool Pinned,
-    [property: Description("On a merged record's note, the record that still owns it: its reference.")] string? SourceReference);
+    [property: Description("On a merged record's note, the record that still owns it: its reference.")] string? SourceReference,
+    [property: Description("On a Vehicle images record's note, that record's identifier, for pegasus_image_intake_get.")] Guid? SourceImageIntakeId,
+    [property: Description("On an Unidentified item's note, that item's identifier, for pegasus_unidentified_get.")] Guid? SourceUnidentifiedItemId);
 
 internal sealed record CaseActivityPageToolItem(
     IReadOnlyList<CaseActivityEntryToolItem> Items,
@@ -37,7 +39,10 @@ internal sealed record CaseActivityQueryToolItem(
     DateTimeOffset? ClosedAtUtc,
     string? ClosedBy,
     string? AssignedTo,
-    [property: Description("The e-mail that raised the query, when it came by e-mail: its subject.")] string? MessageSubject);
+    [property: Description("The member of staff the query is assigned to; null while Unassigned.")] Guid? AssigneeStaffId,
+    [property: Description("The retained e-mail that raised the query, when it came by e-mail: its identifier, for pegasus_mail_get.")] Guid? RetainedMessageId,
+    [property: Description("The retained e-mail's subject. Given only to a caller holding Mail.")] string? MessageSubject,
+    [property: Description("The WhatsApp message that raised the query, when it came from one: its identifier.")] Guid? WhatsAppMessageId);
 
 internal sealed record CaseActivityAlertToolItem(
     [property: Description("The alert: pass it as alertId to acknowledge_alert or cancel_alert.")] Guid AlertId,
@@ -55,9 +60,9 @@ internal sealed record CaseActivityToolResult(
     [property: Description("The Case version: urgency acts take it as expectedVersion.")] long CaseVersion,
     string CaseState,
     bool IsUrgent,
-    [property: Description("Raise and cancel an alert, and mark or clear urgency, are offered: false for a closed or archived Case and while a colleague is editing it.")] bool CanManageAlerts,
-    [property: Description("Acknowledge an alert is offered: false for a closed or archived Case.")] bool CanAcknowledgeAlerts,
-    [property: Description("Pin and unpin a note are offered: false for a closed or archived Case.")] bool CanPinNotes,
+    [property: Description("Raise and cancel an alert, and mark or clear urgency, are offered to the member of staff this connection acts as: false for the Automation Actor, a closed or archived Case and while a colleague is editing it.")] bool CanManageAlerts,
+    [property: Description("Acknowledge an alert is offered to the member of staff this connection acts as: false for the Automation Actor and a closed or archived Case.")] bool CanAcknowledgeAlerts,
+    [property: Description("Pin and unpin a note are offered to the member of staff this connection acts as: false for the Automation Actor and a closed or archived Case.")] bool CanPinNotes,
     [property: Description("The Case's own notes and merged records' notes, newest first, 50 a page.")] CaseActivityPageToolItem Notes,
     [property: Description("Every other history entry, newest first, 50 a page.")] CaseActivityPageToolItem History,
     [property: Description("Open queries first, then Done ones; withdrawn queries are not listed.")] IReadOnlyList<CaseActivityQueryToolItem> Queries,
@@ -69,12 +74,14 @@ internal sealed record CaseActivityToolResult(
 internal sealed record CaseActivityActionToolResult(
     string Action,
     Guid CaseId,
+    [property: Description("raise_alert: the alert raised, as pegasus_case_activity_get lists it.")] Guid? AlertId,
     string OperationKey);
 
 /// <summary>
 /// A Case's notes, history, queries and alerts as the Case page reads them, and the staff acts
 /// that belong to a person (an urgent mark, an alert, a pin), through the same Core commands.
-/// An alert, a pin and an urgent mark are a member of staff's: the Automation Actor takes none.
+/// Core's own rule for those acts is the staff application's access right, so the Automation
+/// Actor is offered none and refused each.
 /// </summary>
 [McpServerToolType]
 internal sealed class CaseActivityMcpTools(
@@ -93,6 +100,13 @@ internal sealed class CaseActivityMcpTools(
     private static readonly string[] Actions =
         ["mark_urgent", "clear_urgent", "raise_alert", "acknowledge_alert", "cancel_alert", "pin_note", "unpin_note"];
 
+    /// <summary>
+    /// Whether Core lets <paramref name="actor"/> take an act that belongs to a person: the
+    /// access right every alert, pin and urgency command asks of its actor.
+    /// </summary>
+    private static bool MayTakePersonActs(ActionActor actor) =>
+        StaffAuthorization.IsAuthorized(actor, StaffAccessRight.AccessStaffApplication);
+
     [McpServerTool(
         Name = "pegasus_case_activity_get",
         Title = "Get Case activity",
@@ -101,13 +115,14 @@ internal sealed class CaseActivityMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Reads what has been said and done on a Case, as the Case page reads it: Notes (the Case's own notes and those of merged records, each with whether it is pinned) and History (every other entry) each newest first, 50 an entry page; the Case's queries, open first; its active and past alerts, with whether the member of staff this connection acts as has acknowledged each; whether the Case is marked urgent; and the Case version urgency acts take. canManageAlerts, canAcknowledgeAlerts and canPinNotes say which acts are offered now.")]
+    [Description("Reads what has been said and done on a Case, as the Case page reads it: Notes (the Case's own notes and those of merged records, each with whether it is pinned) and History (every other entry) each newest first, 50 an entry page; the Case's queries, open first; its active and past alerts, with whether the member of staff this connection acts as has acknowledged each; whether the Case is marked urgent; and the Case version urgency acts take. canManageAlerts, canAcknowledgeAlerts and canPinNotes say which acts are offered to the member of staff this connection acts as; the Automation Actor is offered none.")]
     public async Task<CaseActivityToolResult> GetAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("The Notes page, from 1.")] int notesPage = 1,
         [Description("The History page, from 1.")] int historyPage = 1,
-        CancellationToken cancellationToken = default) =>
-        await auditor.CallAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return await auditor.CallAsync(
             "pegasus_case_activity_get",
             AutomationMcpAuditor.Resource(caseId),
             async context =>
@@ -118,39 +133,43 @@ internal sealed class CaseActivityMcpTools(
                     throw new McpException("The page must be 1 or more.");
                 }
 
-                var frame = await getFrame.ExecuteAsync(new(caseId, context.Actor), cancellationToken)
+                var actor = context.Actor;
+                var frame = await getFrame.ExecuteAsync(new(caseId, actor), cancellationToken)
                     ?? throw new McpException("The case was not found.");
                 var colleagueIsEditing = frame.ActiveEditLease is { } lease
-                    && !CaseEditAuthority.IsHolder(lease.HolderKind, lease.Holder, context.Actor);
+                    && !CaseEditAuthority.IsHolder(lease.HolderKind, lease.Holder, actor);
                 var query = new GetCaseSectionQuery(
-                    caseId, context.Actor, Frame: frame, ColleagueIsEditing: colleagueIsEditing,
+                    caseId, actor, Frame: frame, ColleagueIsEditing: colleagueIsEditing,
                     NotesPage: notesPage, HistoryPage: historyPage);
                 var notes = await getNotes.ExecuteAsync(query, cancellationToken)
                     ?? throw new McpException("The case was not found.");
                 var queries = await getQueries.ExecuteAsync(query, cancellationToken) ?? throw new McpException("The case was not found.");
                 var alerts = await getAlerts.ExecuteAsync(query, cancellationToken) ?? throw new McpException("The case was not found.");
                 var urgent = await urgency.FindUrgentAsync([caseId], cancellationToken);
-                Guid? viewer = context.Actor.Kind == ActorKind.Staff && Guid.TryParse(context.Actor.SubjectId, out var staffId)
+                var person = MayTakePersonActs(actor);
+                Guid? viewer = actor.Kind == ActorKind.Staff && Guid.TryParse(actor.SubjectId, out var staffId)
                     ? staffId
                     : null;
+                var mayReadMail = context.Scopes.Contains(AutomationMcp.MailScope, StringComparer.Ordinal);
                 return new CaseActivityToolResult(
                     caseId,
                     frame.Summary.Reference,
                     frame.Workflow.Version,
                     frame.Workflow.State.ToString(),
                     urgent.Contains(caseId),
-                    CaseAlertActions.MayManage(frame.Workflow, colleagueIsEditing),
-                    CaseAlertActions.MayAcknowledge(frame.Workflow),
-                    CaseAlertActions.MayPin(frame.Workflow),
+                    person && CaseAlertActions.MayManage(frame.Workflow, colleagueIsEditing),
+                    person && CaseAlertActions.MayAcknowledge(frame.Workflow),
+                    person && CaseAlertActions.MayPin(frame.Workflow),
                     Page(notes.Notes, notes.PinnedNoteIds),
                     Page(notes.History, []),
-                    [.. queries.Queries.Select(Map)],
+                    [.. queries.Queries.Select(item => Map(item, mayReadMail))],
                     [.. alerts.Active.Select(item => Map(item, viewer))],
                     [.. alerts.Past.Select(item => Map(item, viewer))],
                     alerts.EnabledStaff,
                     context.TraceIdentifier);
             },
             cancellationToken);
+    }
 
     [McpServerTool(
         Name = "pegasus_case_activity_action",
@@ -169,8 +188,9 @@ internal sealed class CaseActivityMcpTools(
         [Description("raise_alert: the alert's words, at most 500 characters.")] string? text = null,
         [Description("acknowledge_alert and cancel_alert: the alert.")] Guid? alertId = null,
         [Description("pin_note and unpin_note: the note, from pegasus_case_activity_get notes entryId.")] Guid? noteId = null,
-        CancellationToken cancellationToken = default) =>
-        await auditor.CallAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return await auditor.CallAsync(
             "pegasus_case_activity_action",
             AutomationMcpAuditor.Resource(caseId),
             operationKey,
@@ -184,47 +204,56 @@ internal sealed class CaseActivityMcpTools(
                 }
 
                 var actor = context.Actor;
-                if (actor.Kind != ActorKind.Staff)
+                if (!MayTakePersonActs(actor))
                 {
                     throw new McpException(
                         $"The {verb} action is a member of staff's: the Automation Actor takes no urgent mark, alert or pin.");
                 }
 
-                switch (verb)
+                Guid? raised = null;
+                try
                 {
-                    case "mark_urgent":
-                    case "clear_urgent":
-                        await setUrgency.ExecuteAsync(
-                            new(caseId, actor, key, verb == "mark_urgent",
-                                expectedVersion ?? throw new McpException($"The {verb} action needs expectedVersion, from pegasus_case_activity_get caseVersion.")),
-                            cancellationToken);
-                        break;
-                    case "raise_alert":
-                        await raiseAlert.ExecuteAsync(
-                            new(caseId, actor, key, text ?? throw new McpException("The raise_alert action needs text.")),
-                            cancellationToken);
-                        break;
-                    case "acknowledge_alert":
-                        await acknowledgeAlert.ExecuteAsync(
-                            new(caseId, AutomationMcpErrors.RequireId(alertId ?? Guid.Empty, "alert identifier"), actor, key),
-                            cancellationToken);
-                        break;
-                    case "cancel_alert":
-                        await cancelAlert.ExecuteAsync(
-                            new(caseId, AutomationMcpErrors.RequireId(alertId ?? Guid.Empty, "alert identifier"), actor, key),
-                            cancellationToken);
-                        break;
-                    default:
-                        await setPin.ExecuteAsync(
-                            new(caseId, AutomationMcpErrors.RequireId(noteId ?? Guid.Empty, "note identifier"), actor, key,
-                                verb == "pin_note"),
-                            cancellationToken);
-                        break;
+                    switch (verb)
+                    {
+                        case "mark_urgent":
+                        case "clear_urgent":
+                            await setUrgency.ExecuteAsync(
+                                new(caseId, actor, key, verb == "mark_urgent",
+                                    expectedVersion ?? throw new McpException($"The {verb} action needs expectedVersion, from pegasus_case_activity_get caseVersion.")),
+                                cancellationToken);
+                            break;
+                        case "raise_alert":
+                            raised = await raiseAlert.ExecuteAsync(
+                                new(caseId, actor, key, text ?? throw new McpException("The raise_alert action needs text.")),
+                                cancellationToken);
+                            break;
+                        case "acknowledge_alert":
+                            await acknowledgeAlert.ExecuteAsync(
+                                new(caseId, AutomationMcpErrors.RequireId(alertId ?? Guid.Empty, "alert identifier"), actor, key),
+                                cancellationToken);
+                            break;
+                        case "cancel_alert":
+                            await cancelAlert.ExecuteAsync(
+                                new(caseId, AutomationMcpErrors.RequireId(alertId ?? Guid.Empty, "alert identifier"), actor, key),
+                                cancellationToken);
+                            break;
+                        default:
+                            await setPin.ExecuteAsync(
+                                new(caseId, AutomationMcpErrors.RequireId(noteId ?? Guid.Empty, "note identifier"), actor, key,
+                                    verb == "pin_note"),
+                                cancellationToken);
+                            break;
+                    }
+                }
+                catch (KeyNotFoundException exception)
+                {
+                    throw new McpException(exception.Message);
                 }
 
-                return new CaseActivityActionToolResult(verb, caseId, key);
+                return new CaseActivityActionToolResult(verb, caseId, raised, key);
             },
             cancellationToken);
+    }
 
     private static CaseActivityPageToolItem Page(CaseTimelinePage page, IReadOnlyList<Guid> pinned) =>
         new(
@@ -237,12 +266,14 @@ internal sealed class CaseActivityMcpTools(
                 entry.OccurredAtUtc,
                 entry.Reason,
                 pinned.Contains(entry.EntryId),
-                entry.ImageIntakeReference ?? entry.UnidentifiedReference))],
+                entry.ImageIntakeReference ?? entry.UnidentifiedReference,
+                entry.ImageIntakeId,
+                entry.UnidentifiedItemId))],
             page.Total,
             page.Page,
             page.PageCount);
 
-    private static CaseActivityQueryToolItem Map(CaseQueryItem item) =>
+    private static CaseActivityQueryToolItem Map(CaseQueryItem item, bool mayReadMail) =>
         new(
             item.Id,
             item.IsOpen ? "Open" : "Done",
@@ -256,7 +287,10 @@ internal sealed class CaseActivityMcpTools(
             item.ClosedAtUtc,
             item.ClosedByDisplayName,
             item.AssignedTo,
-            item.Message?.Subject);
+            item.AssigneeStaffId,
+            item.Message?.RetainedMessageId,
+            mayReadMail ? item.Message?.Subject : null,
+            item.WhatsAppMessage?.MessageId);
 
     private static CaseActivityAlertToolItem Map(CaseAlertListing item, Guid? viewer) =>
         new(

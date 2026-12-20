@@ -35,16 +35,9 @@ internal sealed record CaseTaskListToolResult(
     string CaseState,
     [property: Description("Whether the Tasks section offers its actions now. False for a Held, closed or archived Case and while a colleague is editing it.")] bool CanChange,
     IReadOnlyList<CaseTaskToolItem> Tasks,
-    [property: Description("The enabled staff an open task can be assigned to, as the Assign choice lists them; empty when Assign is not offered.")] IReadOnlyList<CaseEngineerChoice> AssigneeChoices,
+    [property: Description("The enabled staff an open task can be assigned to, as the Assign choice lists them; empty when Assign is not offered. The staff of pegasus_vocabulary_get are the same people.")] IReadOnlyList<CaseEngineerChoice> AssigneeChoices,
     [property: Description("The stages an add with when stage can wait for.")] IReadOnlyList<CaseTaskStageChoice> Stages,
     string TraceIdentifier);
-
-internal sealed record CaseTaskActionToolResult(
-    string Action,
-    Guid CaseId,
-    [property: Description("The Case version after the act.")] long CaseVersion,
-    [property: Description("The task after the act. Its offers are in pegasus_case_task_list.")] CaseTaskResultItem Task,
-    string OperationKey);
 
 internal sealed record CaseTaskResultItem(
     Guid TaskId,
@@ -54,6 +47,13 @@ internal sealed record CaseTaskResultItem(
     Guid? AssigneeId,
     string? ScheduledStage,
     bool TakesOverNextAction);
+
+internal sealed record CaseTaskActionToolResult(
+    string Action,
+    Guid CaseId,
+    [property: Description("The Case version after the act, as it stood when the act was recorded.")] long CaseVersion,
+    [property: Description("The task after the act. Its offers are in pegasus_case_task_list.")] CaseTaskResultItem Task,
+    string OperationKey);
 
 /// <summary>
 /// Case tasks, as the Case's Tasks dialog takes them: read the list, then add, assign, complete or
@@ -68,7 +68,7 @@ internal sealed class CaseTaskMcpTools(
     IAssignCaseTask assignTask,
     ICompleteCaseTask completeTask,
     ICancelCaseTask cancelTask,
-    ICaseWorkflowQueries workflows,
+    ICaseTaskStore taskStore,
     AutomationMcpAuditor auditor,
     OneCommandEdit leases)
 {
@@ -85,17 +85,15 @@ internal sealed class CaseTaskMcpTools(
     [Description("Lists a Case's tasks as the Case's Tasks dialog does: open ones first, with each task's identifier, version, state, assignee and the acts it offers, the Case version to quote, the enabled staff an open task can be assigned to and the stages a task can wait for. A Scheduled task waits for its stage and opens when the Case reaches it; a task that takes over the Next action stands in for the computed step while it is open. canChange is false, and no task offers an act, for a Held, closed or archived Case and while a colleague is editing it. Pass a task's taskId and version to pegasus_case_task_action.")]
     public async Task<CaseTaskListToolResult> ListAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
-        CancellationToken cancellationToken = default) =>
-        await auditor.CallAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return await auditor.CallAsync(
             "pegasus_case_task_list",
             AutomationMcpAuditor.Resource(caseId),
             async context =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
-                var frame = await getFrame.ExecuteAsync(new(caseId, context.Actor), cancellationToken)
-                    ?? throw new McpException("The case was not found.");
-                var colleagueIsEditing = frame.ActiveEditLease is { } lease
-                    && !CaseEditAuthority.IsHolder(lease.HolderKind, lease.Holder, context.Actor);
+                var (frame, colleagueIsEditing) = await ReadFrameAsync(caseId, context.Actor, cancellationToken);
                 var section = await getTasks.ExecuteAsync(
                     new GetCaseSectionQuery(caseId, context.Actor, Frame: frame, ColleagueIsEditing: colleagueIsEditing),
                     cancellationToken) ?? throw new McpException("The case was not found.");
@@ -112,6 +110,7 @@ internal sealed class CaseTaskMcpTools(
                     context.TraceIdentifier);
             },
             cancellationToken);
+    }
 
     [McpServerTool(
         Name = "pegasus_case_task_action",
@@ -121,7 +120,7 @@ internal sealed class CaseTaskMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One Case task act, as the Case's Tasks dialog takes it, recording the page's fixed reason. add creates a task with a description and a When choice: ordinary (the default), current (the task takes over the Case's Next action now) or stage (it waits for a stage, named by stage, and takes over the Next action when it opens if takeOverNextAction is true), optionally assigned to a member of staff. assign hands an open or scheduled task to an enabled member of staff; a task cannot be unassigned. complete finishes an open task; a Scheduled task is not open yet and cannot be completed. cancel cancels an open or scheduled task. Each takes expectedVersion, the Case version from pegasus_case_task_list; assign, complete and cancel also take taskId and expectedTaskVersion from it. A task act is refused for a Held, closed or archived Case and while a colleague is editing it. An open task blocks only Archive.")]
+    [Description("One Case task act, as the Case's Tasks dialog takes it, recording the page's fixed reason. add creates an unassigned task with a description and a When choice: ordinary (the default), current (the task takes over the Case's Next action now) or stage (it waits for a stage, named by stage, and takes over the Next action when it opens if takeOverNextAction is true). assign hands an open or scheduled task to an enabled member of staff; a task cannot be unassigned. complete finishes an open task; a Scheduled task is not open yet and cannot be completed. cancel cancels an open or scheduled task. Each takes expectedVersion, the Case version from pegasus_case_task_list; assign, complete and cancel also take taskId and expectedTaskVersion from it. The same act sent again under the same operation key and inputs is answered with the task it recorded. A task act is refused for a Held, closed or archived Case and while a colleague is editing it. An open task blocks only Archive.")]
     public async Task<CaseTaskActionToolResult> ActAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
@@ -131,12 +130,13 @@ internal sealed class CaseTaskMcpTools(
         [Description("assign, complete and cancel: the task's version, from pegasus_case_task_list.")] long? expectedTaskVersion = null,
         [Description("add: what the task is. Required; no length limit.")] string? description = null,
         [Description("add: when the task applies: ordinary (the default), current or stage.")] string? when = null,
-        [Description("add with when stage: the stage the task waits for, from pegasus_case_task_list stages.")] string? stage = null,
+        [Description("add with when stage: the stage the task waits for, one of pegasus_case_task_list stages.")] string? stage = null,
         [Description("add with when stage: the task takes over the Next action when the stage is reached.")] bool takeOverNextAction = false,
-        [Description("add and assign: the enabled member of staff, from pegasus_case_task_list assigneeChoices. Required for assign; optional for add.")] Guid? assigneeId = null,
+        [Description("assign: the enabled member of staff, an id from pegasus_case_task_list assigneeChoices or pegasus_vocabulary_get staff.")] Guid? assigneeId = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
-        CancellationToken cancellationToken = default) =>
-        await auditor.CallAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return await auditor.CallAsync(
             "pegasus_case_task_action",
             AutomationMcpAuditor.Resource(caseId),
             operationKey,
@@ -149,22 +149,11 @@ internal sealed class CaseTaskMcpTools(
                     throw new McpException("The action must be one of: " + string.Join(", ", Actions) + ".");
                 }
 
-                // Every input is checked before the lease is claimed, so a malformed call claims nothing.
-                var existing = Guid.Empty;
-                var existingVersion = 0L;
-                if (verb != "add")
-                {
-                    existing = AutomationMcpErrors.RequireId(taskId ?? Guid.Empty, "task identifier");
-                    existingVersion = expectedTaskVersion
-                        ?? throw new McpException($"The {verb} action needs expectedTaskVersion, from pegasus_case_task_list.");
-                }
-
-                if (verb == "assign" && assigneeId is null)
-                {
-                    throw new McpException("The assign action needs assigneeId, from pegasus_case_task_list assigneeChoices.");
-                }
-
-                (CaseLifecycleState? scheduledStage, bool takesOver) = (null, false);
+                // Every input is checked before anything is read for the write, claimed or recorded,
+                // so a malformed call claims nothing.
+                var actor = context.Actor;
+                CreateCaseTaskRequest? create = null;
+                ExistingCaseTaskMutationRequest? existing = null;
                 if (verb == "add")
                 {
                     if (string.IsNullOrWhiteSpace(description))
@@ -172,62 +161,161 @@ internal sealed class CaseTaskMcpTools(
                         throw new McpException("The add action needs description.");
                     }
 
+                    var (scheduledStage, takesOver) = ParseWhen(when, stage, takeOverNextAction);
+                    create = new CreateCaseTaskRequest(
+                        caseId, TaskIdFor(caseId, key), expectedVersion, actor, key, TaskLabels.AddReason, string.Empty,
+                        description, null, scheduledStage, takesOver);
+                }
+                else
+                {
+                    var id = AutomationMcpErrors.RequireId(taskId ?? Guid.Empty, "task identifier");
+                    var taskVersion = expectedTaskVersion
+                        ?? throw new McpException($"The {verb} action needs expectedTaskVersion, from pegasus_case_task_list.");
+                    existing = verb switch
+                    {
+                        "assign" => assigneeId is { } assignee
+                            ? new AssignCaseTaskRequest(caseId, id, expectedVersion, taskVersion, actor, key, TaskLabels.AssignReason, string.Empty, assignee)
+                            : throw new McpException("The assign action needs assigneeId."),
+                        "complete" => new CompleteCaseTaskRequest(caseId, id, expectedVersion, taskVersion, actor, key, TaskLabels.CompleteReason, string.Empty),
+                        _ => new CancelCaseTaskRequest(caseId, id, expectedVersion, taskVersion, actor, key, TaskLabels.CancelReason, string.Empty)
+                    };
+                }
+
+                // A repeat of a recorded act is answered from the record before any lease is
+                // claimed, as a document addition and Mark report sent are. A lease token is no
+                // part of an act's identity, so a caller holding one is answered by the write itself.
+                CaseTaskRecord? replayed = null;
+                if (string.IsNullOrWhiteSpace(editLeaseToken))
+                {
                     try
                     {
-                        (scheduledStage, takesOver) = CaseTaskWhen.Parse(when, stage, takeOverNextAction);
+                        replayed = create is not null
+                            ? await taskStore.FindReplayAsync(create, cancellationToken)
+                            : await taskStore.FindReplayAsync(existing!, cancellationToken);
                     }
-                    catch (ArgumentException refusal) when (refusal.ParamName == "when")
+                    catch (KeyNotFoundException exception)
                     {
-                        throw new McpException(
-                            "when must be ordinary, current or stage, and stage one of: "
-                            + string.Join(", ", CaseTaskWhen.StageChoices.Select(choice => choice.Value)) + ".");
+                        throw new McpException(exception.Message);
                     }
                 }
 
-                var actor = context.Actor;
-                var record = await leases.RunCaseAsync(
-                    caseId,
-                    expectedVersion,
-                    editLeaseToken,
-                    actor,
-                    key,
-                    token => verb switch
-                    {
-                        "add" => createTask.ExecuteAsync(
-                            new(caseId, TaskIdFor(caseId, key), expectedVersion, actor, key, TaskLabels.AddReason, token,
-                                description!, assigneeId, scheduledStage, takesOver),
-                            cancellationToken),
-                        "assign" => assignTask.ExecuteAsync(
-                            new(caseId, existing, expectedVersion, existingVersion, actor, key, TaskLabels.AssignReason, token,
-                                assigneeId),
-                            cancellationToken),
-                        "complete" => completeTask.ExecuteAsync(
-                            new(caseId, existing, expectedVersion, existingVersion, actor, key, TaskLabels.CompleteReason, token),
-                            cancellationToken),
-                        _ => cancelTask.ExecuteAsync(
-                            new(caseId, existing, expectedVersion, existingVersion, actor, key, TaskLabels.CancelReason, token),
-                            cancellationToken)
-                    },
-                    cancellationToken);
-                var workflow = await workflows.GetAsync(caseId, cancellationToken)
-                    ?? throw new McpException("The case was not found.");
+                var record = replayed ?? await WriteAsync(create, existing, caseId, expectedVersion, editLeaseToken, actor, key, cancellationToken);
                 return new CaseTaskActionToolResult(
                     verb,
                     caseId,
-                    workflow.Version,
+                    record.CaseVersion,
                     new CaseTaskResultItem(
                         record.Id, record.Description, record.State.ToString(), record.Version, record.AssigneeId,
                         record.ScheduledStage?.ToString(), record.TakesOverNextAction),
                     key);
             },
             cancellationToken);
+    }
 
     /// <summary>
-    /// The task's identifier for an add is the call's own, so a replay of the same key and inputs
-    /// finds the task it created: Core compares the identifier with the recorded request.
+    /// One task act under the Case's lease. The Tasks dialog offers its acts only where Core's
+    /// <see cref="CaseTaskActions.MayChange"/> says, so a write the page would not offer is
+    /// refused before a lease is claimed. A caller that presents no token claims the Case for this
+    /// one command under a key of its own: a retry whose first attempt recorded nothing needs a
+    /// fresh claim.
+    /// </summary>
+    private async Task<CaseTaskRecord> WriteAsync(
+        CreateCaseTaskRequest? create,
+        ExistingCaseTaskMutationRequest? existing,
+        Guid caseId,
+        long expectedVersion,
+        string? editLeaseToken,
+        ActionActor actor,
+        string operationKey,
+        CancellationToken cancellationToken)
+    {
+        var (frame, colleagueIsEditing) = await ReadFrameAsync(caseId, actor, cancellationToken);
+        if (!CaseTaskActions.MayChange(frame.Workflow, colleagueIsEditing))
+        {
+            var offered = create is not null ? "add" : existing switch
+            {
+                AssignCaseTaskRequest => "assign",
+                CompleteCaseTaskRequest => "complete",
+                _ => "cancel"
+            };
+            throw new McpException(
+                $"{offered} is not offered on this Case; pegasus_case_task_list says whether its tasks can be changed.");
+        }
+
+        try
+        {
+            return await leases.RunCaseAsync(
+                caseId,
+                expectedVersion,
+                editLeaseToken,
+                actor,
+                OneCommandEditAuthority.DeriveOperationKey(operationKey, $":{Guid.NewGuid():N}"),
+                token => create is not null
+                    ? createTask.ExecuteAsync(create with { EditLeaseToken = token }, cancellationToken)
+                    : existing switch
+                    {
+                        AssignCaseTaskRequest assign => assignTask.ExecuteAsync(assign with { EditLeaseToken = token }, cancellationToken),
+                        CompleteCaseTaskRequest complete => completeTask.ExecuteAsync(complete with { EditLeaseToken = token }, cancellationToken),
+                        _ => cancelTask.ExecuteAsync((CancelCaseTaskRequest)existing with { EditLeaseToken = token }, cancellationToken)
+                    },
+                cancellationToken);
+        }
+        catch (KeyNotFoundException exception)
+        {
+            throw new McpException(exception.Message);
+        }
+    }
+
+    private async Task<(CaseSectionFrame Frame, bool ColleagueIsEditing)> ReadFrameAsync(
+        Guid caseId,
+        ActionActor actor,
+        CancellationToken cancellationToken)
+    {
+        var frame = await getFrame.ExecuteAsync(new(caseId, actor), cancellationToken)
+            ?? throw new McpException("The case was not found.");
+        return (frame, frame.ActiveEditLease is { } lease && !CaseEditAuthority.IsHolder(lease.HolderKind, lease.Holder, actor));
+    }
+
+    /// <summary>
+    /// The task's identifier for an add is the call's own, so the same act sent again asks for
+    /// the task it created: Core compares the identifier with the recorded request.
     /// </summary>
     private static Guid TaskIdFor(Guid caseId, string operationKey) =>
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"case-task:{caseId:D}:{operationKey}"))[..16]);
+
+    /// <summary>
+    /// The When choice and its stage, each one name the New task dialog offers. A number or a
+    /// comma-combined name also parses as a stage, so the stage is checked against the offered
+    /// names first.
+    /// </summary>
+    private static (CaseLifecycleState? Stage, bool TakesOverNextAction) ParseWhen(string? when, string? stage, bool takeOverNextAction)
+    {
+        var choice = string.IsNullOrWhiteSpace(when) ? CaseTaskWhen.Ordinary : when.Trim();
+        var namedStage = stage?.Trim();
+        if (choice.StartsWith(CaseTaskWhen.Stage + ":", StringComparison.Ordinal))
+        {
+            // The dialog also posts the kind and the stage together.
+            namedStage = choice[(CaseTaskWhen.Stage.Length + 1)..];
+            choice = CaseTaskWhen.Stage;
+        }
+
+        if (choice == CaseTaskWhen.Stage
+            && (namedStage is null || !CaseTaskWhen.StageChoices.Any(item => string.Equals(item.Value, namedStage, StringComparison.Ordinal))))
+        {
+            throw new McpException(
+                "add with when stage needs stage, one of: "
+                + string.Join(", ", CaseTaskWhen.StageChoices.Select(item => item.Value)) + ".");
+        }
+
+        try
+        {
+            return CaseTaskWhen.Parse(choice, namedStage, takeOverNextAction);
+        }
+        catch (ArgumentException refusal) when (refusal.ParamName == "when")
+        {
+            throw new McpException("when must be ordinary, current or stage.");
+        }
+    }
 
     private static CaseTaskToolItem Map(
         CaseTaskRecord task,

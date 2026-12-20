@@ -19,6 +19,7 @@ internal sealed record CaseUpdateDetailsToolResult(
 
 internal sealed record CaseNoteAddToolResult(
     Guid CaseId,
+    [property: Description("The note's history entry: the noteId pegasus_case_activity_action pin_note and unpin_note take.")] Guid NoteId,
     string OperationKey);
 
 internal sealed record AssessmentFieldVocabularyItem(
@@ -366,13 +367,15 @@ internal sealed class CaseEditMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
-                if (pin && context.Actor.Kind != ActorKind.Staff)
+                // A pin is an act Core asks the staff application's access right for, as an
+                // alert and an urgent mark are; the Automation Actor is refused before the write.
+                if (pin && !StaffAuthorization.IsAuthorized(context.Actor, StaffAccessRight.AccessStaffApplication))
                 {
                     throw new McpException("A pin is a member of staff's: the Automation Actor takes none.");
                 }
 
-                await addCaseNote.ExecuteAsync(new(caseId, context.Actor, key, note) { Pin = pin }, cancellationToken);
-                return new CaseNoteAddToolResult(caseId, key);
+                var noteId = await addCaseNote.ExecuteAsync(new(caseId, context.Actor, key, note) { Pin = pin }, cancellationToken);
+                return new CaseNoteAddToolResult(caseId, noteId, key);
             },
             cancellationToken);
     }

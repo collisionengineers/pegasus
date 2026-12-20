@@ -228,9 +228,12 @@ and other Case work.
 ## Casework parity
 
 - Within casework the Automation Actor may do anything a member of staff
-  with the casework right can, through the same Core command, with two
-  exceptions: it never puts an estimate in use (**Use repair spec**), and it
-  runs no Glass's session, because it has no Glass's login. A member of staff
+  with the casework right can, through the same Core command, with three
+  exceptions: it never puts an estimate in use (**Use repair spec**), it runs
+  no Glass's session, because it has no Glass's login, and it takes none of the
+  acts that belong to a person, an urgent mark, a Case alert or a note pin
+  (`pegasus_case_activity_action`, and `pin` on `pegasus_case_note_add`). A
+  member of staff
   through a connector is held to the first exception too. Their connector runs
   Glass's sessions under their own stored login, which the server signs in with
   and no tool exposes; it acts in a member of staff's open Glass's window
@@ -261,27 +264,39 @@ and other Case work.
   `category`.
 - `pegasus_case_task_list` reads a Case's tasks as the Tasks dialog draws them
   (open first, then Scheduled), with each task's id, version, state, assignee,
-  When and the acts it offers, the Case version, the enabled staff Assign
-  offers and the stages a task can wait for; `canChange` is false, and no task
-  offers an act, for a Held, closed or archived Case and while a colleague is
-  editing it. `pegasus_case_task_action` is the dialog's four acts through the
-  same Core commands and fixed reasons: `add` (a `description`, a `when` of
-  `ordinary`, `current` or `stage` with its `stage` and `takeOverNextAction`,
-  an optional `assigneeId`), `assign` (an enabled `assigneeId`; a task cannot be
-  unassigned), `complete` (an open task only) and `cancel` (an open or
-  Scheduled task). Each takes the Case version and the Case's edit lease as an
-  ordinary edit does; an act on an existing task also takes its `taskId` and
-  `expectedTaskVersion`. An add made again with the same operation key answers
-  the task it created. An open task blocks only Archive.
+  When and the acts it offers, the Case version, the stages a task can wait for
+  and the enabled staff an open task can be assigned to (`assigneeChoices`,
+  which the dialog reads only while an open task is offered Assign, so a list
+  of Scheduled tasks alone carries none; `pegasus_vocabulary_get` staff lists
+  the same people). `canChange` is false, and no task offers an act, for a Held,
+  closed or archived Case and while a colleague is editing it.
+  `pegasus_case_task_action` is the dialog's four acts through the same Core
+  commands and fixed reasons: `add` (a `description` and a `when` of
+  `ordinary`, `current` or `stage` with its `stage`, one of the offered stage
+  names, and `takeOverNextAction`; the task starts Unassigned, as the dialog's
+  does), `assign` (an enabled `assigneeId`; a task cannot be unassigned),
+  `complete` (an open task only) and `cancel` (an open or Scheduled task). Each
+  takes the Case version and the Case's edit lease as an ordinary edit does; an
+  act on an existing task also takes its `taskId` and `expectedTaskVersion`. An
+  act the dialog would not offer (a Held Case, or one a colleague is editing) is
+  refused before a lease is claimed; a closed or archived Case is Core's
+  refusal. The same act sent again under the same operation key, by the same
+  caller with the same inputs and Case version, is answered with the task it
+  recorded, before any lease is claimed; the key with other inputs is refused.
+  An open task blocks only Archive.
 - `pegasus_case_activity_get` reads a Case's Notes (its own notes and merged
-  records', each marked pinned or not), History, queries (open first), active
-  and past alerts and urgent mark as the Case page reads them, 50 entries a
-  Notes or History page, with the Case version and which acts are offered.
-  `pegasus_case_activity_action` is the acts that belong to a person: mark or
-  clear the urgent mark (taking the Case version), raise, acknowledge or cancel
-  an alert and pin or unpin a note. Each is a member of staff's, so the
-  Automation Actor is refused it, and none takes an edit lease. `pegasus_case_note_add`
-  takes `pin` to pin the note as it is added, again for a member of staff only.
+  records', each marked pinned or not and, on a merged record's, naming that
+  record), History, queries (open first; each names the retained e-mail or
+  WhatsApp message that raised it, with the e-mail's subject to a caller holding
+  Mail), active and past alerts and urgent mark as the Case page reads them, 50
+  entries a Notes or History page, with the Case version and which acts are
+  offered. `pegasus_case_activity_action` is the acts that belong to a person:
+  mark or clear the urgent mark (taking the Case version), raise, acknowledge or
+  cancel an alert and pin or unpin a note; `raise_alert` answers its `alertId`.
+  Each is a member of staff's, so the Automation Actor is offered none and
+  refused each, and none takes an edit lease. `pegasus_case_note_add` answers
+  the note's `noteId` and takes `pin` to pin the note as it is added, again for
+  a member of staff only.
 - Where a page offers an act only in some situations, one Core rule says
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the
@@ -363,10 +378,10 @@ there is none of is written as `null`, never left out.
 
 **Writes and leases.**
 
-- Every change takes an operation key. Document add, Mark report sent, and
-  Triage note, finding, response-evidence and state changes check an identical
-  repeat before claiming a one-command lease; a changed request with the same
-  key is refused. A Triage replay returns the current detail, not the first answer. Other one-command writes still need their lease before their
+- Every change takes an operation key. Document add, Case task acts, Mark
+  report sent, and Triage note, finding, response-evidence and state changes
+  check an identical repeat before claiming a one-command lease; a changed
+  request with the same key is refused. A Triage replay returns the current detail, not the first answer. Other one-command writes still need their lease before their
   own replay check. A new write with a stale version is refused and nothing
   is written.
 - An ordinary edit given no edit lease token runs under the Case lease the
@@ -1207,3 +1222,14 @@ Quoted exactly:
   and "A garage audit cannot have an audit created from it." On a standalone
   Audit Case, saving an original report field on the second Audit is refused
   with "Original report fields can be saved only on the first audit."
+- Case tasks: "{act} is not offered on this Case; pegasus_case_task_list says
+  whether its tasks can be changed.", "when must be ordinary, current or
+  stage.", "add with when stage needs stage, one of: NotReady, Review,
+  ReportPreparation, ReportSent.", "The add action needs description.", "The
+  assign action needs assigneeId." and "The {act} action needs
+  expectedTaskVersion, from pegasus_case_task_list."
+- Case activity: "The {act} action is a member of staff's: the Automation Actor
+  takes no urgent mark, alert or pin.", "A pin is a member of staff's: the
+  Automation Actor takes none.", "The raise_alert action needs text.", "The
+  {act} action needs expectedVersion, from pegasus_case_activity_get
+  caseVersion." and "The page must be 1 or more."
