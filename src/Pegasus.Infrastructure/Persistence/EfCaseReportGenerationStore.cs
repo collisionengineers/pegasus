@@ -1484,13 +1484,18 @@ public sealed class EfCaseReportGenerationStore(
     }
 
     /// <summary>
-    /// Takes the generation's row <c>UPDLOCK, HOLDLOCK</c> for the rest of the
+    /// Takes the generation's row <c>XLOCK, HOLDLOCK</c> for the rest of the
     /// caller's transaction, before the confirmation reads it. A signatory
-    /// change stales generations in the account change's own transaction and
-    /// holds no Case lock (<see cref="MarkChangedSignatoriesStaleAsync"/>), so
+    /// change stales generations in the account change's own transaction (a
+    /// Serializable one, which keeps a shared lock on every generation it reads)
+    /// and holds no Case lock (<see cref="MarkChangedSignatoriesStaleAsync"/>), so
     /// this row is where the two meet: the change either committed first, and
     /// the confirmation reads the generation Stale and writes no ready event,
-    /// or it waits here for the confirmation to commit and then stales it.
+    /// or it waits for the confirmation to commit and then stales it. The lock
+    /// is exclusive, not an update lock, so a change that already holds its
+    /// shared lock on the row is not left waiting to convert it against the
+    /// confirmation's: the confirmation waits for it instead, and neither
+    /// is a deadlock victim.
     /// </summary>
     private static async Task LockGenerationAsync(
         PegasusDbContext context, Guid generationId, CancellationToken cancellationToken)
@@ -1502,7 +1507,7 @@ public sealed class EfCaseReportGenerationStore(
 
         await context.Database.ExecuteSqlAsync($"""
             DECLARE @locked uniqueidentifier;
-            SELECT @locked = [Id] FROM [CaseReportGenerations] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {generationId};
+            SELECT @locked = [Id] FROM [CaseReportGenerations] WITH (XLOCK, HOLDLOCK) WHERE [Id] = {generationId};
             """, cancellationToken).ConfigureAwait(false);
     }
 

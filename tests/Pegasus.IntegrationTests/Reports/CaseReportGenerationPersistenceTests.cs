@@ -1549,31 +1549,19 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
-    /// A signatory change takes no Case lock. Meeting a confirmation that has
-    /// read the generation but not yet saved, it waits for the confirmation to
-    /// commit and then stales the generation, so the confirmation never
-    /// writes Confirmed over a Stale one. The press and the Worker's pass
-    /// share the confirmation core this drives.
+    /// A signatory change takes no Case lock, and its own transaction is a
+    /// Serializable one that keeps a shared lock on every generation it reads.
+    /// A confirmation that has read the generation but not yet saved holds its
+    /// row exclusively, so the change waits for the confirmation to commit and
+    /// then stales the generation; the confirmation never writes Confirmed over
+    /// a Stale one. The press and the Worker's pass share the confirmation core
+    /// this drives.
     /// </summary>
     [Fact]
-    public async Task ASignatoryChangeMeetingAConfirmationInFlightEndsWithTheGenerationStale()
+    public async Task ASignatoryChangeMeetingAConfirmationInFlightWaitsForItAndThenStalesTheGeneration()
     {
         await using var harness = await Harness.CreateIsolatedAsync();
-        var custody = new RecordingCustody(harness)
-        {
-            Disposition = CaseArtifactCustodyDisposition.Pending
-        };
-        await harness.Generate(custody, new RecordingRenderer(harness))
-            .ExecuteAsync(harness.Request(), CancellationToken.None);
-        await harness.RecordCustodyOccurrenceAsync(custody, harness.OperationKey);
-        await harness.ConfirmCustodyObjectAsync(custody.VersionId!.Value);
-        var generation = Assert.Single(await harness.GenerationRowsAsync());
-        var artifact = Assert.Single(generation.Artifacts);
-        var request = new ConfirmCaseReportArtifactRequest(
-            harness.StaffActor, harness.CaseId, generation.Id, artifact.Id,
-            custody.DocumentId!.Value, custody.VersionId.Value, custody.Sha256!, custody.ContentLength,
-            generation.Snapshot.ReportFileName, "application/pdf",
-            $"box-file-{custody.VersionId:N}", $"box-version-{custody.VersionId:N}", Harness.StartUtc);
+        var (request, generationId) = await harness.PendingConfirmationAsync();
 
         // The confirmation has read the generation and holds its row; it has not saved.
         await using var confirming = await harness.Factory.CreateDbContextAsync();
@@ -1583,18 +1571,54 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.True(await EfCaseReportGenerationStore.ConfirmArtifactAsync(
             confirming, request, CancellationToken.None));
 
+        // Another connection cannot take the row meanwhile. Old code held nothing here.
+        await using (var probe = new Microsoft.Data.SqlClient.SqlConnection(
+            confirming.Database.GetConnectionString()))
+        {
+            await probe.OpenAsync();
+            await using var command = probe.CreateCommand();
+            command.CommandText =
+                "SELECT [Id] FROM [CaseReportGenerations] WITH (UPDLOCK, NOWAIT) WHERE [Id] = @id";
+            command.Parameters.AddWithValue("@id", generationId);
+            var refused = await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(
+                () => command.ExecuteScalarAsync());
+            Assert.Equal(1222, refused.Number);
+        }
+
         var change = Task.Run(() => harness.ChangeSignatoryAsync("name"));
-        var finished = await Task.WhenAny(change, Task.Delay(TimeSpan.FromSeconds(3)));
         await confirming.SaveChangesAsync();
         await transaction.CommitAsync();
         await change.WaitAsync(TimeSpan.FromSeconds(60));
 
-        // Without the generation lock the change commits first and the save
-        // above writes Confirmed over its Stale.
-        Assert.NotSame(change, finished);
         var current = Assert.Single(await harness.GenerationRowsAsync());
         Assert.Equal(CaseReportGenerationState.Stale, current.State);
         Assert.Equal(CaseReportStaleReasons.SignatoryChanged, await harness.StaleReasonAsync());
+        // The confirmation committed first, when the generation was ready.
+        Assert.Single(await harness.ReadyEventsAsync());
+    }
+
+    /// <summary>
+    /// The other order: the change committed before the confirmation read the
+    /// generation. The Worker's pass confirms the file and leaves the generation
+    /// Stale, with no ready event.
+    /// </summary>
+    [Fact]
+    public async Task APassConfirmingAfterASignatoryChangeLeavesTheGenerationStaleWithNoReadyEvent()
+    {
+        await using var harness = await Harness.CreateIsolatedAsync();
+        await harness.PendingConfirmationAsync();
+
+        await harness.ChangeSignatoryAsync("name");
+        var settled = await harness.SettleAt(Harness.StartUtc.AddMinutes(1))
+            .ExecuteAsync(50, CancellationToken.None);
+
+        Assert.Equal(1, settled);
+        var generation = Assert.Single(await harness.GenerationRowsAsync());
+        Assert.Equal(CaseReportGenerationState.Stale, generation.State);
+        Assert.Equal(
+            CaseReportArtifactStatus.Confirmed,
+            Assert.Single(generation.Artifacts).Status);
+        Assert.Empty(await harness.ReadyEventsAsync());
     }
 
     /// <summary>
@@ -4301,6 +4325,31 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                 InReport = false
             });
             await context.SaveChangesAsync();
+        }
+
+        /// <summary>
+        /// A generated report whose file custody has filed but nothing has
+        /// confirmed yet, and the request that would confirm it.
+        /// </summary>
+        public async Task<(ConfirmCaseReportArtifactRequest Request, Guid GenerationId)> PendingConfirmationAsync()
+        {
+            var custody = new RecordingCustody(this)
+            {
+                Disposition = CaseArtifactCustodyDisposition.Pending
+            };
+            await Generate(custody, new RecordingRenderer(this))
+                .ExecuteAsync(Request(), CancellationToken.None);
+            await RecordCustodyOccurrenceAsync(custody, OperationKey);
+            await ConfirmCustodyObjectAsync(custody.VersionId!.Value);
+            var generation = Assert.Single(await GenerationRowsAsync());
+            var artifact = Assert.Single(generation.Artifacts);
+            return (
+                new ConfirmCaseReportArtifactRequest(
+                    StaffActor, CaseId, generation.Id, artifact.Id,
+                    custody.DocumentId!.Value, custody.VersionId.Value, custody.Sha256!, custody.ContentLength,
+                    generation.Snapshot.ReportFileName, "application/pdf",
+                    $"box-file-{custody.VersionId:N}", $"box-version-{custody.VersionId:N}", StartUtc),
+                generation.Id);
         }
 
         /// <summary>The Worker's settle pass, clocked to the given instant.</summary>
