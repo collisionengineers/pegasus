@@ -260,18 +260,24 @@ generation:
    images document before the figure breakdown.
 
 The documents are made together: each is
-drawn in that order and goes to Box while the next is drawn, and the press
-ends once every filing has. A report that cannot be frozen or drawn makes
+drawn in that order and recorded while the next is drawn, and the press
+ends once every document is recorded. No upload is waited for: the Worker's
+pending-custody sweep files each document to Box on its next run, and the
+report's own record is marked stored once its file is in Box
+([documents](documents.md)). A report that cannot be frozen or drawn makes
 none of the others. Each document stands or fails alone, and Generate report
 is offered again while one is outstanding. The section menu's Generate makes
 the Repair Spec or images alone. A companion that fails shows beside the
 report's success; the Automation call fails.
 
 - **Report filing fails, companion filed.** The report reads Storing or
-  Storage failed with the usual sentences and cannot be sent: a generation is
-  confirmed only once its report is stored. A companion filed beside it stays
-  filed. The next Generate report replays the report's key and makes nothing
-  twice.
+  Storage failed with the usual sentences. A generation is confirmed once its
+  report is stored and can be sent once its report is recorded: a report
+  reading Storing is sent from the copy Pegasus keeps for filing it, and one
+  reading Storage failed, Not confirmed or Not generated cannot be sent. A
+  companion filed beside it stays filed. The next Generate report replays the
+  report's key and makes nothing twice; a document stored or recorded is not
+  made again.
 - **Companions.** The Repair Spec (figure breakdown) is drawn from the
   estimate the generation pinned and fails closed if that has moved on. The
   images document is the report's images alone, in its rows and page style.
@@ -294,12 +300,20 @@ report's success; the Automation call fails.
   recipient edits do not. A stale generation cannot be sent or given a
   separate fee note. Generation refuses a Case version the browser no
   longer holds.
-- **Storage.** A stored report opens once in the viewer. The section reads
-  Stored, Storing, Storage failed, Not confirmed or Not generated; "The
-  report is still being filed to Box." is never a confirmation. The Worker
-  marks a late-filed file stored (leaving the last three minutes alone); a
-  retry never redraws a held file; regenerations are Box versions
-  ([documents](documents.md)).
+- **Storage.** A generated report with a recorded copy opens once in the
+  viewer straight after the press, and Open report is offered while Storing
+  as well as once Stored, read from Pegasus's verified recovery copy until
+  Box confirms it. A document recorded on its way to Box is, for everything
+  the page offers and says after a press, the stored document (operator, 19
+  December 2026: "Yes, as before"): the press reads "The report was
+  generated.", the companions are offered, and the next press makes only
+  what is outstanding, not what is recorded. The section reads Stored,
+  Storing, Storage failed, Not confirmed or Not generated; "The report is
+  still being filed to Box." is never a confirmation, and is shown only for
+  a press with a document custody could not account for. The Worker's run that
+  files a report to Box marks its own record stored too; a retry never
+  redraws a held file;
+  regenerations are Box versions ([documents](documents.md)).
 - **Failures** read one sentence naming the document: "… took too long to
   generate.", "… could not be stored in Box just now.", the refusal's reason,
   or "… could not be generated.".
@@ -307,7 +321,8 @@ report's success; the Automation call fails.
   opening a stored file records `case_report_artifact_downloaded` once per
   file, staff member and London day.
 - **Approval** is a separate act of the Automation Actor's report tool, not a
-  send; state changes are in [cases](cases.md). An issued file keeps its
+  send, on a generated document stored or storing; state changes are in
+  [cases](cases.md). An issued file keeps its
   identity and hash; a correction is a new generation.
 
 **Print Repair Spec** prints any saved estimate version as an unretained
@@ -506,7 +521,10 @@ attachment.
 ## Sending a report
 
 **Send report** opens only in the viewer's edit session with the report
-stored, and stays offered after a send. A Case with active alerts shows them
+stored or storing, and stays offered after a send. A report or companion
+still storing is attached from the copy Pegasus keeps for filing it, checked
+against the version's hash and length, so the e-mail carries the bytes Box
+is given. A Case with active alerts shows them
 before Generate report and before this dialogue opens
 ([Case alerts](case-workspace.md#case-alerts)). The dialogue holds From, To, Cc,
 Subject, the covering message, Files and the Delete case correspondence tick.
@@ -519,8 +537,8 @@ Subject, the covering message, Files and the Delete case correspondence tick.
   companions are ticked and fixed; the send is refused while one is not
   generated.
 - **Choice.** No choice (Automation only) sends every document of the
-  generation, and the whole send is refused while any of them is not
-  confirmed; any choice, an empty one included, sends the report plus exactly
+  generation, and the whole send is refused while any of them is neither
+  stored nor storing; any choice, an empty one included, sends the report plus exactly
   the chosen documents and the required companions.
 - **Renames** hold for that send only. Generated documents keep `.pdf`, Case
   files their own extension; Reset restores the name. Unfileable characters
@@ -534,7 +552,8 @@ Subject, the covering message, Files and the Delete case correspondence tick.
 - **Message** starts as the Case report delivery template
   ([administration](administration.md)); not blank, at most 5,000 characters.
 - **Recheck.** Just before sending, readiness, the generation, every
-  attachment (byte for byte), the sender and the mailbox are rechecked. A
+  attachment (byte for byte, whether its document is stored or still
+  storing), the sender and the mailbox are rechecked. A
   file no longer offered refuses with "One or more selected attachments
   changed or are no longer available. Review the attachments and try
   again." A report stale at this check is recorded Failed (not sent).

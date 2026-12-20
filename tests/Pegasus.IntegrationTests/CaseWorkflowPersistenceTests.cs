@@ -252,6 +252,62 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.Equal(later.EvidenceId, replay.ReportSentEvidence?.EvidenceId);
     }
 
+    /// <summary>
+    /// A report is marked sent as it is sent: once it is recorded on its way
+    /// to Box (the generation, its report and the version Pending, with the
+    /// copy kept for filing), not only once Box confirms it. A report whose
+    /// filing reads failed is refused.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AReportOnItsWayToBoxCanBeMarkedSent(bool failed)
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var started = await new StartCaseWork(harness.Store).ExecuteAsync(
+            new ChangeCaseStateRequest(
+                harness.CaseId, 0, actor, "start-storing-mark", "Inspection work started",
+                (await harness.Store.ClaimAsync(new(harness.CaseId, 0, actor, "claim-start-storing-mark"), default)).Token),
+            default);
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(5));
+        var generationId = await SeedConfirmedReportGenerationAsync(harness, harness.CaseId);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.Set<CaseReportGenerationEntity>().Where(item => item.Id == generationId)
+                .ExecuteUpdateAsync(set => set.SetProperty(item => item.State, nameof(CaseReportGenerationState.Pending)));
+            var versionId = await context.Set<GeneratedCaseArtifactEntity>()
+                .Where(item => item.GenerationId == generationId)
+                .Select(item => item.VersionId!.Value)
+                .SingleAsync();
+            await context.Set<GeneratedCaseArtifactEntity>().Where(item => item.GenerationId == generationId)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(item => item.State, failed
+                        ? nameof(CaseReportArtifactStatus.Failed)
+                        : nameof(CaseReportArtifactStatus.Pending))
+                    .SetProperty(item => item.Sha256, (string?)null));
+            await context.Set<DocumentVersionEntity>().Where(item => item.Id == versionId)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(item => item.CustodyStatus, DocumentCustodyStatus.Pending)
+                    .SetProperty(item => item.PendingContentStorageKey, "sha256/DD/" + new string('D', 64)));
+        }
+        var markLease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, started.Version, actor, "claim-storing-mark"), default);
+        var request = new MarkReportSentRequest(
+            harness.CaseId, started.Version, actor, "mark-storing-report", string.Empty,
+            markLease.Token, CaseWorkSelector.Current, generationId, ReportSendChannel.WhatsApp);
+
+        if (failed)
+        {
+            var refused = await Assert.ThrowsAnyAsync<InvalidOperationException>(
+                () => harness.Store.MarkReportSentAsync(request, default));
+            Assert.Equal("Generate and confirm the report before marking it sent.", refused.Message);
+            return;
+        }
+        var marked = await harness.Store.MarkReportSentAsync(request, default);
+        Assert.Equal(CaseLifecycleState.ReportSent, marked.Workflow.State);
+    }
+
     [Fact]
     public async Task WhatsAppMarkCreatesTasksAndRemovalRetiresOnlyTheMark()
     {

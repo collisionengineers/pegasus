@@ -199,6 +199,24 @@ internal sealed partial class CachedDocumentContentStore(
             return await ServeAsync(
                 request, confirmed, CachedReader(assetEntry, confirmed, request.Seekable), cancellationToken);
         }
+        if (request.PendingCopy && request.VersionId is { } versionId)
+        {
+            DocumentVersionEntity version;
+            DocumentContentCacheEntryEntity? versionEntry;
+            string? caseRootRemoteId;
+            await using (var db = await dbContextFactory.CreateDbContextAsync(cancellationToken))
+            {
+                (version, versionEntry, caseRootRemoteId) =
+                    await LoadAuthorizedVersionAsync(db, versionId, request, cancellationToken);
+            }
+            if (version.CustodyStatus == DocumentCustodyStatus.Pending)
+            {
+                return await OpenPendingCopyAsync(request, version, cancellationToken);
+            }
+            var confirmed = ConfirmedVersionSource(version, caseRootRemoteId);
+            return await ServeAsync(
+                request, confirmed, CachedReader(versionEntry, confirmed, request.Seekable), cancellationToken);
+        }
         var (source, entry) = await ResolveAuthorizedSourceAsync(request, cancellationToken);
         return await ServeAsync(
             request, source, CachedReader(entry, source, request.Seekable), cancellationToken);
@@ -220,6 +238,22 @@ internal sealed partial class CachedDocumentContentStore(
             ? retained
             : throw new IntakeCustodyUnavailableException(
                 "Durable custody has not confirmed the retained intake file and no retained copy is held.");
+
+    /// <summary>
+    /// A read of a pending Case document version while its Box custody is not
+    /// yet confirmed: the recovery copy named in
+    /// <see cref="DocumentVersionEntity.PendingContentStorageKey"/>, verified
+    /// and handed over without a cache entry (the cache holds confirmed copies
+    /// only). No pending copy is the same refusal an unavailable version gets.
+    /// </summary>
+    private async Task<LogicalDocumentContent> OpenPendingCopyAsync(
+        ReadLogicalDocumentVersionRequest request,
+        DocumentVersionEntity version,
+        CancellationToken cancellationToken) =>
+        intakeArtifacts is not null
+            && await PendingVersionCopy.OpenAsync(intakeArtifacts, version, request, cancellationToken) is { } copy
+            ? copy
+            : throw new FileNotFoundException("The authorized document version is unavailable.");
 
     /// <summary>
     /// The lookups for several versions of one Case in two SQL calls whatever
@@ -642,6 +676,64 @@ internal sealed partial class CachedDocumentContentStore(
         && !string.IsNullOrWhiteSpace(asset.BoxFileId)
         && !string.IsNullOrWhiteSpace(asset.BoxVersionId)
         && !string.IsNullOrWhiteSpace(asset.BoxParentFolderId);
+
+    /// <summary>
+    /// One round trip for a <see cref="ReadLogicalDocumentVersionRequest.PendingCopy"/>
+    /// read: the version (Confirmed or Pending, not logically removed), its
+    /// cache entry and its Case custody folder.
+    /// </summary>
+    private static async Task<(
+        DocumentVersionEntity Version,
+        DocumentContentCacheEntryEntity? Entry,
+        string? CaseRootRemoteId)> LoadAuthorizedVersionAsync(
+        PegasusDbContext db,
+        Guid versionId,
+        ReadLogicalDocumentVersionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var row = await (
+            from documentVersion in db.Set<DocumentVersionEntity>().AsNoTracking()
+            join document in db.Set<CaseDocumentEntity>().AsNoTracking()
+                on documentVersion.DocumentId equals document.Id
+            join caseEntity in db.Cases.AsNoTracking()
+                on document.CaseId equals caseEntity.Id
+            where documentVersion.Id == versionId
+                && documentVersion.DocumentId == request.DocumentId
+                && document.CaseId == request.CaseId
+                && (documentVersion.CustodyStatus == DocumentCustodyStatus.Confirmed
+                    || documentVersion.CustodyStatus == DocumentCustodyStatus.Pending)
+                && !documentVersion.IsLogicallyRemoved
+            select new
+            {
+                Version = documentVersion,
+                Entry = db.Set<DocumentContentCacheEntryEntity>().AsNoTracking()
+                    .FirstOrDefault(entry => entry.Variant == OriginalVariant
+                        && entry.DocumentVersionId == documentVersion.Id),
+                // The document's own folder: the a. folder for an Audit report.
+                CaseRootRemoteId = CaseCustodyFolders.RootOf(
+                    document.CustodyFolder,
+                    document.CustodySubfolder,
+                    caseEntity.CustodyRootRemoteId,
+                    caseEntity.AuditCustodyRemoteId,
+                    caseEntity.MarketResearchCustodyRemoteId)
+            }).SingleOrDefaultAsync(cancellationToken)
+            ?? throw new FileNotFoundException("The authorized document version is unavailable.");
+        return (row.Version, row.Entry, row.CaseRootRemoteId);
+    }
+
+    private static ResolvedSource ConfirmedVersionSource(
+        DocumentVersionEntity version,
+        string? caseRootRemoteId) =>
+        ResolvedSource.Create(
+            version.Id,
+            intakeAssetId: null,
+            version.BoxFileId,
+            version.BoxVersionId,
+            version.Sha256,
+            version.ContentLength,
+            version.FileName,
+            version.MediaType,
+            caseRootRemoteId);
 
     /// <summary>
     /// The authorised source and, read in the same query, its cache entry

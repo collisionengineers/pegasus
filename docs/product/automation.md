@@ -289,7 +289,7 @@ and other Case work.
   approval and marking send nothing. An approval, archive, evidence link or
   report-sent mark it records reads back as the Automation actor.
 - `mark_report_sent` in `pegasus_report_action` records that the selected
-  confirmed report was sent by E-mail or WhatsApp; E-mail requires an
+  report, stored or storing, was sent by E-mail or WhatsApp; E-mail requires an
   approved sending mailbox and can link the exact retained message. It does
   not send mail. `pegasus_report_list` includes the active mark's channel and
   time. `unlink_sent_evidence` removes a mark by its listed `declarationId`

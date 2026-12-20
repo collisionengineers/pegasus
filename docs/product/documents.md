@@ -10,7 +10,10 @@ the Automation Actor all file and read documents through the same rules.
 ## In short
 
 - Box holds every Case file for good. Staging areas and caches are
-  temporary, rebuildable and never prove custody.
+  temporary, rebuildable and never prove custody. A generated report
+  recorded on its way to Box is opened from the Report section and sent from
+  the copy Pegasus keeps for filing it, checked against its hash, which is
+  the file Box is given.
 - Original bytes are kept before anything is read from them, and active
   content is never run.
 - Scanned document pages go to OCR. Photographs, readable pages and
@@ -398,7 +401,11 @@ Box is the custody system for every accepted Case file. SQL keeps each
 document's identity, versions, provenance and the Box folder that holds it.
 Intake staging keeps the original bytes until the handover to Box is
 verified. Derived images and cache copies serve processing and display, are
-rebuilt from the kept source, and are never a second custody owner.
+rebuilt from the kept source, and are never a second custody owner. A
+generated document keeps the copy it is filed from, under its own hash; the
+report and its companions are opened and sent from that copy, verified
+against the version's hash and length, while their filing is pending
+([reports-and-sending](reports-and-sending.md#sending-a-report)).
 
 ### Folders
 
@@ -473,6 +480,12 @@ files from 2; the numbers are part of their Box names.
   Box completes the Case's images or ends a garage wait when the file
   qualifies. If someone is editing the Case, the garage wait ends on a later
   sweep once the edit lease is no longer held.
+- A document Generate report makes (the report, its separate fee note, the
+  Principal's own invoice and the companion documents) is staged and recorded
+  pending in the same way, and the press ends there: no request uploads it.
+  The next sweep files it to Box once its folder exists, without waiting the
+  two-minute grace, and the report's own record is then marked stored
+  ([reports-and-sending](reports-and-sending.md)).
 - When mail moves to another Case its pending records stay on the first
   Case. Once that Case has a Box folder, reconciliation records the move
   once and stops trying. Filing can resume if the mail returns and the
@@ -625,7 +638,7 @@ is the answer at once.
 | What | Retry |
 | --- | --- |
 | An upload of a new Case's initial files or a Vehicle images folder's files, a holding upload, and every read of a Case document's content from Box | Within the call, three attempts in all. The wait is 250 ms, then 500 ms, or Box's `Retry-After` when longer, never over 10 seconds. Reads also share a limit of four Box reads at a time per process. A read whose bytes fail their check is not retried. |
-| Any later Case filing (uploads, generated documents, follow-up and Glass's or valuation files) | No resend within the call. The version stays pending and reconciliation offers it again after 1, 2, 4 and 8 minutes, then every 10 minutes, after a failed filing and after finding its Case with no Box folder yet alike (one history row for each attempt). A newly recorded version is left to its own request for two minutes first, except when a mail-linked or directly added file was recorded for the Case's main folder before that folder existed and before any upload began: the next sweep offers it once the folder is there, and if that upload does not complete the two-minute grace and failure waits apply as normal. |
+| Any later Case filing (uploads, generated documents, follow-up and Glass's or valuation files) | No resend within the call. The version stays pending and reconciliation offers it again after 1, 2, 4 and 8 minutes, then every 10 minutes, after a failed filing and after finding its Case with no Box folder yet alike (one history row for each attempt). A newly recorded version is left to its own request for two minutes first, except a version no request uploads: a mail-linked or directly added file recorded for the Case's main folder before that folder existed and before any upload began, or a document Generate report recorded for the Worker to file. The next sweep offers it once its folder is there, and if that upload does not complete the two-minute grace and failure waits apply as normal. |
 | A series upload Box answers 412 (another version arrived) | The file is read again and the upload retried once; a second 412 leaves the version pending ([Regenerated documents](#regenerated-documents)). |
 | Automatic intake evidence promotion | Any HTTP failure from Box is transient and goes back to intake's own bounded retry before the item fails ([intake](intake.md)). |
 | Queued holding custody after a 404 on the configured holding folder's own identity check | The work item waits without spending an attempt. Automatic recovery resumes it after a read-only proof confirms the folder is present; an inconclusive proof leaves it waiting. |
@@ -692,11 +705,16 @@ exact version are checked whatever the physical source.
   and type.
 - Every read re-verifies the content hash and serves only confirmed custody.
   A known file whose custody is unconfirmed answers with its availability,
-  never staging bytes; an unknown identity is not found. The one exception
-  for staff is the upload review, which shows an uploaded image from its
-  verified intake bytes before custody confirms it ([intake](intake.md)).
-  OCR and the instruction reading after it, which show nothing, also read
-  the retained copy before custody ([scanned pages and
+  never staging bytes; an unknown identity is not found. Two staff reads are
+  served before custody confirms: the upload review shows an uploaded image
+  from its verified intake bytes ([intake](intake.md)), and opening a
+  generated report from the Report section, or sending it, while its filing
+  is still pending serves Pegasus's own recovery copy verified against the
+  version's SHA-256 and length, with no cache entry ([reports and
+  sending](reports-and-sending.md)). The same document in Files shows its
+  usual placeholder until Box confirms it. OCR and
+  the instruction reading after it, which show nothing, also read the
+  retained copy before custody ([scanned pages and
   OCR](#scanned-pages-and-ocr)).
 - A gallery never hides an image whose custody is pending or failed: it shows
   a placeholder naming the file and its custody state. The Images and

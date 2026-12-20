@@ -297,21 +297,9 @@ public static class CaseNextAction
         {
             return new(generate, "report");
         }
-        // A report that is not stored cannot be delivered. One on its way to
-        // Box is waited for; one never drawn, failed or not confirmed is
-        // generated again.
-        var reportFiling = report.Artifacts
-            .FirstOrDefault(artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport)
-            ?.Filing;
-        if (reportFiling != CaseReportArtifactFiling.Stored)
-        {
-            return new(
-                reportFiling == CaseReportArtifactFiling.BeingStored
-                    ? CaseWorkspaceLabels.ReportDelivery.WaitingForStorage
-                    : generate,
-                "report");
-        }
-        return null;
+        // A report in Box, or recorded on its way there, is delivered; one
+        // never drawn, failed or not confirmed is generated again.
+        return CaseReportDeliveryPolicy.IsDeliverable(report) ? null : new CaseNextActionStep(generate, "report");
     }
 
     // Send report, or Send initial report while the stored report is one.

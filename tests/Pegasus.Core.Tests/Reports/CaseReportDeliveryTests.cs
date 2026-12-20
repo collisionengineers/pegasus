@@ -237,19 +237,19 @@ public sealed class CaseReportDeliveryTests
     }
 
     /// <summary>
-    /// With the report confirmed and its fee note not, a send that chooses no
-    /// documents and one that names the fee note are refused; an empty choice
-    /// sends the report alone.
+    /// With the report confirmed and its fee note never drawn, a send that
+    /// chooses no documents and one that names the fee note are refused; an
+    /// empty choice sends the report alone.
     /// </summary>
     [Fact]
-    public void AnUnconfirmedFeeNoteRefusesEverySendButOneThatLeavesItOut()
+    public void AFeeNoteNotDrawnRefusesEverySendButOneThatLeavesItOut()
     {
         var plan = ReportDispatchPolicy.Plan(Facts(Every([])), GeneratedAtUtc);
         CaseReportArtifactKind[] confirmed = [CaseReportArtifactKind.AssessmentReport];
         IReadOnlyList<CaseReportArtifactRecord> artifacts =
         [
             Artifact(CaseReportArtifactStatus.Confirmed, CaseReportArtifactKind.AssessmentReport),
-            Artifact(CaseReportArtifactStatus.Pending, CaseReportArtifactKind.FeeNote)
+            NotDrawn(CaseReportArtifactKind.FeeNote)
         ];
         IReadOnlyList<StaffMailAttachment> Sent(CaseReportArtifactKind[]? requested) =>
             CaseReportDeliveryPolicy.Attachments(
@@ -271,58 +271,101 @@ public sealed class CaseReportDeliveryTests
 
     // ---- generation and readiness ------------------------------------------------
 
+    /// <summary>
+    /// A generation is delivered once its report is in Box or recorded on its
+    /// way there: a Pending generation whose report has its version is
+    /// deliverable; one whose report was never drawn, failed or is not
+    /// confirmed is not, and a stale one never is.
+    /// </summary>
     [Theory]
-    [InlineData(CaseReportGenerationState.Pending, true)]
-    [InlineData(CaseReportGenerationState.Stale, true)]
-    [InlineData(CaseReportGenerationState.Confirmed, false)]
-    public void DeliveryRequiresACurrentConfirmedGeneration(CaseReportGenerationState state, bool refused)
+    [InlineData(CaseReportGenerationState.Confirmed, CaseReportArtifactStatus.Confirmed, true, true)]
+    [InlineData(CaseReportGenerationState.Pending, CaseReportArtifactStatus.Pending, true, true)]
+    [InlineData(CaseReportGenerationState.Pending, CaseReportArtifactStatus.Pending, false, false)]
+    [InlineData(CaseReportGenerationState.Pending, CaseReportArtifactStatus.Failed, true, false)]
+    [InlineData(CaseReportGenerationState.Pending, CaseReportArtifactStatus.Unknown, true, false)]
+    [InlineData(CaseReportGenerationState.Stale, CaseReportArtifactStatus.Confirmed, true, false)]
+    [InlineData(CaseReportGenerationState.Stale, CaseReportArtifactStatus.Pending, true, false)]
+    public void DeliveryRequiresACurrentGenerationWhoseReportIsRecorded(
+        CaseReportGenerationState state, CaseReportArtifactStatus reportStatus, bool recorded, bool deliverable)
     {
-        var generationId = Guid.NewGuid();
-        if (refused)
+        var report = recorded ? Artifact(reportStatus) : NotDrawn(CaseReportArtifactKind.AssessmentReport);
+        var generation = Generation() with { State = state, Artifacts = [report] };
+
+        Assert.Equal(deliverable, CaseReportDeliveryPolicy.IsDeliverable(generation));
+        if (deliverable)
         {
-            Assert.Throws<InvalidOperationException>(
-                () => CaseReportDeliveryPolicy.RequireDeliverable(
-                    generationId, state, isCurrent: true, version: 3, expectedVersion: 3));
+            CaseReportDeliveryPolicy.RequireDeliverable(generation, expectedVersion: 1);
         }
         else
         {
-            CaseReportDeliveryPolicy.RequireDeliverable(
-                generationId, state, isCurrent: true, version: 3, expectedVersion: 3);
+            Assert.Throws<InvalidOperationException>(
+                () => CaseReportDeliveryPolicy.RequireDeliverable(generation, expectedVersion: 1));
         }
     }
 
     [Fact]
     public void DeliveryRequiresTheSupersededGenerationToStayRefused()
     {
+        var superseded = Generation() with { SupersededById = Guid.NewGuid() };
+
+        Assert.False(CaseReportDeliveryPolicy.IsDeliverable(superseded));
         Assert.Throws<InvalidOperationException>(
-            () => CaseReportDeliveryPolicy.RequireDeliverable(
-                Guid.NewGuid(), CaseReportGenerationState.Confirmed, isCurrent: false, version: 3,
-                expectedVersion: 3));
+            () => CaseReportDeliveryPolicy.RequireDeliverable(superseded, expectedVersion: 1));
     }
 
     [Fact]
     public void DeliveryRequiresTheExpectedGenerationVersion()
     {
         Assert.Throws<InvalidOperationException>(
-            () => CaseReportDeliveryPolicy.RequireDeliverable(
-                Guid.NewGuid(), CaseReportGenerationState.Confirmed, isCurrent: true, version: 4,
-                expectedVersion: 3));
+            () => CaseReportDeliveryPolicy.RequireDeliverable(Generation() with { Version = 4 }, expectedVersion: 3));
     }
 
     [Fact]
-    public void AttachmentsRequireEveryArtifactConfirmedAndPresent()
+    public void AttachmentsRequireEveryArtifactDeliverableAndPresent()
     {
         var generationId = Guid.NewGuid();
         Assert.Throws<InvalidOperationException>(
             () => CaseReportDeliveryPolicy.Attachments(generationId, []));
         Assert.Throws<InvalidOperationException>(
-            () => CaseReportDeliveryPolicy.Attachments(generationId, [Artifact(CaseReportArtifactStatus.Pending)]));
+            () => CaseReportDeliveryPolicy.Attachments(
+                generationId, [NotDrawn(CaseReportArtifactKind.AssessmentReport)]));
+        Assert.Throws<InvalidOperationException>(
+            () => CaseReportDeliveryPolicy.Attachments(generationId, [Artifact(CaseReportArtifactStatus.Failed)]));
+        Assert.Throws<InvalidOperationException>(
+            () => CaseReportDeliveryPolicy.Attachments(
+                generationId,
+                [Artifact(CaseReportArtifactStatus.Confirmed),
+                 Artifact(CaseReportArtifactStatus.Unknown, CaseReportArtifactKind.FeeNote)]));
 
         var attachments = CaseReportDeliveryPolicy.Attachments(
             generationId,
             [Artifact(CaseReportArtifactStatus.Confirmed, CaseReportArtifactKind.FeeNote),
              Artifact(CaseReportArtifactStatus.Confirmed, CaseReportArtifactKind.AssessmentReport)]);
         Assert.Equal([ReportAttachment, FeeAttachment], attachments);
+    }
+
+    /// <summary>
+    /// A report recorded on its way to Box attaches exactly as it does once Box
+    /// confirms it, so a send drawn before the confirmation is still ready
+    /// after it, and its readiness holds on both sides of the confirmation.
+    /// </summary>
+    [Fact]
+    public void ARecordedReportAttachesAsTheStoredReportDoes()
+    {
+        var recorded = Recorded(CaseReportArtifactKind.AssessmentReport);
+        var pending = Generation() with { State = CaseReportGenerationState.Pending, Artifacts = [recorded] };
+
+        Assert.Equal(CaseReportArtifactFiling.BeingStored, recorded.Filing);
+        Assert.False(CaseReportDeliveryPolicy.IsDeliverable(recorded with { Sha256 = null }));
+        Assert.Equal(
+            CaseReportDeliveryPolicy.AttachmentOf(Artifact(CaseReportArtifactStatus.Confirmed)),
+            CaseReportDeliveryPolicy.AttachmentOf(recorded));
+        Assert.Equal([ReportAttachment], CaseReportDeliveryPolicy.Attachments(GenerationId, [recorded]));
+        CaseReportDeliveryPolicy.RequireReady(ReadyRequest(), pending);
+        CaseReportDeliveryPolicy.RequireReady(ReadyRequest(), Generation());
+        Assert.Throws<InvalidOperationException>(
+            () => CaseReportDeliveryPolicy.RequireReady(
+                ReadyRequest(), pending with { Artifacts = [Artifact(CaseReportArtifactStatus.Failed)] }));
     }
 
     [Fact]
@@ -1514,18 +1557,43 @@ public sealed class CaseReportDeliveryTests
     }
 
     /// <summary>
-    /// A generation whose report is not confirmed has nothing to attach, and
-    /// the transport is never invoked.
+    /// A generation whose report failed or was never drawn has nothing to
+    /// attach, and the transport is never invoked.
     /// </summary>
     [Fact]
-    public async Task SendRefusesAGenerationWithoutAConfirmedReport()
+    public async Task SendRefusesAGenerationWithoutADeliverableReport()
     {
-        var generation = Generation() with { Artifacts = [Artifact(CaseReportArtifactStatus.Pending)] };
+        foreach (var report in new[] { Artifact(CaseReportArtifactStatus.Failed), NotDrawn(CaseReportArtifactKind.AssessmentReport) })
+        {
+            var generation = Generation() with { State = CaseReportGenerationState.Pending, Artifacts = [report] };
+            var send = new RecordingSend();
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Use(new FixedGenerations(generation), send)
+                .ExecuteAsync(Request(), CancellationToken.None));
+            Assert.Empty(send.Commands);
+        }
+    }
+
+    /// <summary>
+    /// A report recorded on its way to Box is sent with the same attachment,
+    /// and the same readiness request, as once Box has confirmed it.
+    /// </summary>
+    [Fact]
+    public async Task SendAttachesAReportRecordedOnItsWayToBox()
+    {
+        var generation = Generation() with
+        {
+            State = CaseReportGenerationState.Pending,
+            Artifacts = [Recorded(CaseReportArtifactKind.AssessmentReport)]
+        };
         var send = new RecordingSend();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Use(new FixedGenerations(generation), send)
-            .ExecuteAsync(Request(), CancellationToken.None));
-        Assert.Empty(send.Commands);
+        await Use(new FixedGenerations(generation), send).ExecuteAsync(Request(), CancellationToken.None);
+
+        var command = Assert.Single(send.Commands);
+        var attachment = Assert.Single(command.Report.Artifacts);
+        Assert.Equal(ReportAttachment, attachment);
+        Assert.Equal(StaffMailPurpose.CaseReport, command.Mail.Purpose);
     }
 
     /// <summary>
@@ -2164,6 +2232,29 @@ public sealed class CaseReportDeliveryTests
             attachment.ContentLength, attachment.FileName, attachment.MediaType,
             "box-file", "box-version", null, null);
     }
+
+    /// <summary>A generated document recorded on its way to Box: custody gave it a version and holds its copy.</summary>
+    private static CaseReportArtifactRecord Recorded(CaseReportArtifactKind kind) =>
+        Artifact(CaseReportArtifactStatus.Pending, kind) with
+        {
+            BoxFileId = null,
+            BoxVersionId = null,
+            PendingContentStorageKey = "sha256/AA/" + new string('A', 64),
+        };
+
+    /// <summary>A generated document frozen but never drawn: custody gave it no version.</summary>
+    private static CaseReportArtifactRecord NotDrawn(CaseReportArtifactKind kind) =>
+        Artifact(CaseReportArtifactStatus.Pending, kind) with
+        {
+            DocumentId = null,
+            VersionId = null,
+            Sha256 = null,
+            ContentLength = null,
+            FileName = null,
+            MediaType = null,
+            BoxFileId = null,
+            BoxVersionId = null,
+        };
 
     private static ApprovedMailbox Mailbox(
         IReadOnlyList<ApprovedMailboxRouteScope>? scopes = null,

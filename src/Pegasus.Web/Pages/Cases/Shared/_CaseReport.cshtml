@@ -50,12 +50,16 @@
         artifact.Kind == CaseReportArtifactKind.AssessmentReport);
     // Where the report's file stands, as Core reads it from the row.
     var reportFiling = reportArtifact?.Filing ?? CaseReportArtifactFiling.NotProduced;
+    // A report stored, or recorded on its way to Box, is made: Core's one
+    // rule (operator, 19 December 2026: "Yes, as before"). Only a report that
+    // is neither is retried under its own key.
+    var reportMade = reportArtifact is not null && CaseReportDeliveryPolicy.IsDeliverable(reportArtifact);
     var reportRetryArtifact = generation is not { State: CaseReportGenerationState.Stale }
-        && reportArtifact?.Status != CaseReportArtifactStatus.Confirmed
+        && !reportMade
         ? reportArtifact
         : null;
-    var reportAlreadyConfirmed = generation is not { State: CaseReportGenerationState.Stale }
-        && reportArtifact?.Status == CaseReportArtifactStatus.Confirmed;
+    var reportAlreadyMade = generation is not { State: CaseReportGenerationState.Stale }
+        && reportMade;
     // Generate report and its companion documents are offered in and out of
     // edit mode (operator, 26 and 28 September 2026). Outside it the handler
     // claims the lease for the one generation, so they are not offered while
@@ -65,20 +69,21 @@
     var feeNoteArtifact = generation?.Artifacts
         .FirstOrDefault(artifact => artifact.Kind == CaseReportArtifactKind.FeeNote);
     var canGenerateCompanion = canClaimGeneration
-        && generation is { State: CaseReportGenerationState.Confirmed };
+        && generation is not null
+        && CaseReportDeliveryPolicy.IsDeliverable(generation);
     // Generate report makes the report and then its separate fee note
-    // (operator, 7 October 2026), so it is offered again for a confirmed
-    // report whose fee note is not: the report's own key replays the report
-    // and the fee note is made.
+    // (operator, 7 October 2026), so it is offered again for a report stored
+    // or recorded whose fee note is neither: the report's own key replays the
+    // report and the fee note is made.
     var feeNoteOutstanding = canGenerateCompanion
-        && reportAlreadyConfirmed
+        && reportAlreadyMade
         && GenerateCaseReport.FeeNoteTargetOf(CaseReportArtifactKind.AssessmentReport, generation) is not null;
     // The Principal's own invoice follows the fee note the same way, when
     // Core pairs one with this generation; it has no control of its own.
     var principalInvoiceArtifact = generation?.Artifacts
         .FirstOrDefault(artifact => artifact.Kind == CaseReportArtifactKind.PrincipalInvoice);
     var principalInvoiceOutstanding = canGenerateCompanion
-        && reportAlreadyConfirmed
+        && reportAlreadyMade
         && GenerateCaseReport.PrincipalInvoiceTargetOf(CaseReportArtifactKind.AssessmentReport, generation) is not null;
     // It then makes each companion Send report would require, so it is
     // offered again while one of those is not generated.
@@ -88,14 +93,14 @@
         artifact.Kind == CaseReportArtifactKind.ImagePack);
     var frozenImageCount = generation?.Snapshot.Images.Count ?? 0;
     var companionOutstanding = canGenerateCompanion
-        && reportAlreadyConfirmed
+        && reportAlreadyMade
         && CaseReportActs.RequiredCompanionKinds(Model.DeliveryDispatchPlan?.MissingCompanions ?? [], frozenImageCount).Count > 0;
     var canGenerate = canClaimGeneration
         && (reportRetryArtifact is not null
             || feeNoteOutstanding
             || principalInvoiceOutstanding
             || companionOutstanding
-            || !reportAlreadyConfirmed && draftCondition is null);
+            || !reportAlreadyMade && draftCondition is null);
     var reportOperationKey = (feeNoteOutstanding || principalInvoiceOutstanding || companionOutstanding ? reportArtifact : reportRetryArtifact)?.OperationKey
         ?? Model.GenerateReportOperationKey;
     // Only a retry of this generation's fee note reuses its key; a new
@@ -109,10 +114,11 @@
         ?? Model.GenerateImagePackOperationKey;
     var reportRepairSpecOperationKey = (companionOutstanding ? repairSpecArtifact : null)?.OperationKey
         ?? Model.GenerateRepairSpecOperationKey;
-    // What the preview card opens: the stored report, and a separate fee
-    // note once it is confirmed (the Fee tab's own rule).
-    var cardReport = reportArtifact is { Filing: CaseReportArtifactFiling.Stored } ? reportArtifact : null;
-    var cardFeeNote = feeNoteArtifact is { Status: CaseReportArtifactStatus.Confirmed } ? feeNoteArtifact : null;
+    // What the preview card opens: a report or separate fee note with a
+    // recorded version — stored in Box, or pending settlement (the Fee tab
+    // follows the same rule).
+    var cardReport = DetailsModel.CanOpenReportArtifact(reportArtifact) ? reportArtifact : null;
+    var cardFeeNote = DetailsModel.CanOpenReportArtifact(feeNoteArtifact) ? feeNoteArtifact : null;
     // The working draft is the current work's projection; the Inspection view
     // has its generated file to open instead.
     var canPreview = offersHead && !Model.IsPrimaryView && draftCondition is null;
@@ -131,9 +137,9 @@
     // the lease-holding session (v48 item H). Model.CanSendReport is the one
     // answer the head, the aside's step and the dialog read.
     var canGenerateRepairSpec = canGenerateCompanion
-        && repairSpecArtifact?.Status != CaseReportArtifactStatus.Confirmed;
+        && !(repairSpecArtifact is not null && CaseReportDeliveryPolicy.IsDeliverable(repairSpecArtifact));
     var canGenerateImagePack = canGenerateCompanion
-        && imagePackArtifact?.Status != CaseReportArtifactStatus.Confirmed
+        && !(imagePackArtifact is not null && CaseReportDeliveryPolicy.IsDeliverable(imagePackArtifact))
         && (imagePackArtifact is not null || frozenImageCount > 0);
     var repairSpecOperationKey = repairSpecArtifact?.OperationKey ?? Model.GenerateRepairSpecOperationKey;
     var imagePackOperationKey = imagePackArtifact?.OperationKey ?? Model.GenerateImagePackOperationKey;
@@ -314,8 +320,8 @@
                 <div class="cluster">
                     @if (cardReport is { } storedReport)
                     {
-                        @* The stored report in the page's document viewer, as
-                           Preview opens the draft; without script the link
+                        @* The generated report in the page's document viewer,
+                           as Preview opens the draft; without script the link
                            itself gives the file. The report Generate has just
                            made is opened once, by the script, on the page that
                            follows. The mark is always written, true or false:
@@ -508,12 +514,12 @@
             <div class="fg">
                 @{ await Field(AssessmentVocabulary.FeeDescriptionLines, labels[AssessmentVocabulary.FeeDescriptionLines], multi: true); }
             </div>
-            @if (feeNoteArtifact is { Status: CaseReportArtifactStatus.Confirmed } confirmedFeeNote && generation is not null)
+            @if (cardFeeNote is { } downloadableFeeNote && generation is not null)
             {
                 <div class="cluster">
                     <a class="btn btn--small" asp-page="/Cases/Details" asp-page-handler="GeneratedArtifact"
                        asp-route-id="@caseId" asp-route-generationId="@generation.Id"
-                       asp-route-artifactId="@confirmedFeeNote.Id" asp-route-view="@Model.ViewRoute"
+                       asp-route-artifactId="@downloadableFeeNote.Id" asp-route-view="@Model.ViewRoute"
                        target="_blank" rel="noopener" data-report-fee-artifact>
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-download")" /></svg>
                         <span>@ReportLabels.DownloadFeeNote</span>

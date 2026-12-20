@@ -14,7 +14,7 @@ public sealed record ReportSendReadinessRequest(
 
 /// <summary>
 /// The last check before a report is sent refused it: the generation is
-/// missing, superseded, changed or not Confirmed, or an attachment is no
+/// missing, superseded, changed or not deliverable, or an attachment is no
 /// longer what it was. Nothing has been sent.
 /// </summary>
 public sealed class ReportSendNotReadyException(string message, Exception? innerException = null)
@@ -665,16 +665,16 @@ public static class CaseReportDeliveryPolicy
     /// stands (no choice, null, means every document of the generation; an
     /// empty choice is the report alone), and every companion the Principal
     /// requires is added to it and never removed. A required companion that
-    /// is not confirmed refuses.
+    /// is not deliverable refuses.
     /// </summary>
     public static IReadOnlyList<CaseReportArtifactKind>? AttachChoice(
         ReportDispatchPlan plan,
         IReadOnlyList<CaseReportArtifactKind>? requested,
-        IReadOnlyCollection<CaseReportArtifactKind> confirmed)
+        IReadOnlyCollection<CaseReportArtifactKind> deliverable)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        ArgumentNullException.ThrowIfNull(confirmed);
-        var missing = plan.RequiredCompanions.Where(kind => !confirmed.Contains(kind)).ToArray();
+        ArgumentNullException.ThrowIfNull(deliverable);
+        var missing = plan.RequiredCompanions.Where(kind => !deliverable.Contains(kind)).ToArray();
         if (missing.Length > 0)
         {
             throw new InvalidOperationException(
@@ -723,40 +723,74 @@ public static class CaseReportDeliveryPolicy
     };
 
     /// <summary>
-    /// A generation is deliverable only while it is its work's current one,
-    /// Confirmed (its report's filing is confirmed), and at the version the
-    /// caller last saw. The Inspection
-    /// report of a Case that has its Audit stays deliverable on its own work
-    /// (operator, 1 October 2026).
+    /// Whether a generated document may go with a send: its file is in Box,
+    /// or it is recorded with its hash and on its way there. A recorded
+    /// document is sent from Pegasus's own copy of the file Box is given,
+    /// checked against the version's hash and length, so the bytes sent are
+    /// the bytes filed. A document never drawn, failed or not confirmed is not.
     /// </summary>
-    public static void RequireDeliverable(
-        Guid generationId,
-        CaseReportGenerationState state,
-        bool isCurrent,
-        long version,
-        long expectedVersion)
+    public static bool IsDeliverable(CaseReportArtifactRecord artifact)
     {
-        if (!isCurrent || state != CaseReportGenerationState.Confirmed)
+        ArgumentNullException.ThrowIfNull(artifact);
+        return artifact.Filing switch
+        {
+            CaseReportArtifactFiling.Stored => true,
+            CaseReportArtifactFiling.BeingStored => !string.IsNullOrWhiteSpace(artifact.Sha256),
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// Whether a generation may be sent: its work's current one, not stale,
+    /// with exactly one assessment report and that report deliverable
+    /// (<see cref="IsDeliverable(CaseReportArtifactRecord)"/>). A generation
+    /// is Confirmed once Box confirms its report; it is deliverable from the
+    /// moment the report is recorded. The Inspection report of a Case that
+    /// has its Audit stays deliverable on its own work (operator, 1 October
+    /// 2026).
+    /// </summary>
+    public static bool IsDeliverable(CaseReportGenerationRecord generation)
+    {
+        ArgumentNullException.ThrowIfNull(generation);
+        if (generation.SupersededById is not null || generation.State == CaseReportGenerationState.Stale)
+        {
+            return false;
+        }
+        var reports = generation.Artifacts
+            .Where(artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport)
+            .ToArray();
+        return reports.Length == 1 && IsDeliverable(reports[0]);
+    }
+
+    /// <summary>
+    /// A generation is delivered only while it is deliverable
+    /// (<see cref="IsDeliverable(CaseReportGenerationRecord)"/>) and at the
+    /// version the caller last saw.
+    /// </summary>
+    public static void RequireDeliverable(CaseReportGenerationRecord generation, long expectedVersion)
+    {
+        ArgumentNullException.ThrowIfNull(generation);
+        if (!IsDeliverable(generation))
         {
             throw new InvalidOperationException(
-                $"Case report generation '{generationId}' is {(isCurrent ? state.ToString() : "superseded")} and cannot be delivered.");
+                $"Case report generation '{generation.Id}' is {(generation.SupersededById is null ? generation.State.ToString() : "superseded")} and cannot be delivered.");
         }
 
-        if (version != expectedVersion)
+        if (generation.Version != expectedVersion)
         {
             throw new InvalidOperationException(
-                $"Case report generation '{generationId}' is at version {version}, not expected version {expectedVersion}.");
+                $"Case report generation '{generation.Id}' is at version {generation.Version}, not expected version {expectedVersion}.");
         }
     }
 
     /// <summary>
     /// The attachments one generation delivers: the assessment report and the
     /// companion documents the operator chose to attach (v28 P22), each
-    /// Confirmed, taken exactly from the confirmed rows. Without a choice every
-    /// artifact the generation holds attaches. With a choice, the one
-    /// assessment report is always included and exactly the chosen companion
-    /// kinds must be present and Confirmed; an empty choice is the report
-    /// alone.
+    /// deliverable (<see cref="IsDeliverable(CaseReportArtifactRecord)"/>),
+    /// taken exactly from their rows. Without a choice every artifact the
+    /// generation holds attaches. With a choice, the one assessment report is
+    /// always included and exactly the chosen companion kinds must be present
+    /// and deliverable; an empty choice is the report alone.
     /// </summary>
     public static IReadOnlyList<StaffMailAttachment> Attachments(
         Guid generationId,
@@ -783,11 +817,10 @@ public static class CaseReportDeliveryPolicy
         var reports = artifacts
             .Where(artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport)
             .ToArray();
-        if (reports.Length != 1
-            || reports[0].Status != CaseReportArtifactStatus.Confirmed)
+        if (reports.Length != 1 || !IsDeliverable(reports[0]))
         {
             throw new InvalidOperationException(
-                $"Case report generation '{generationId}' must have exactly one confirmed assessment report to deliver.");
+                $"Case report generation '{generationId}' must have exactly one deliverable assessment report.");
         }
 
         var chosen = attach is not null
@@ -795,10 +828,10 @@ public static class CaseReportDeliveryPolicy
                 || attach.Contains(artifact.Kind)).ToArray()
             : artifacts;
         if (chosen.Count == 0
-            || chosen.Any(artifact => artifact.Status != CaseReportArtifactStatus.Confirmed))
+            || chosen.Any(artifact => !IsDeliverable(artifact)))
         {
             throw new InvalidOperationException(
-                $"Case report generation '{generationId}' has no fully confirmed artifacts to deliver.");
+                $"Case report generation '{generationId}' has a document to deliver that is not deliverable.");
         }
         if (attach is not null
             && attach.Distinct().Any(kind => !chosen.Any(artifact => artifact.Kind == kind)))
@@ -812,9 +845,9 @@ public static class CaseReportDeliveryPolicy
 
     /// <summary>
     /// The send boundary's re-check, made again just before the mail is
-    /// submitted: a casework sender, the generation still its work's current one
-    /// and confirmed at the version the send named, and every attachment
-    /// byte-identical to a confirmed artifact row as it is now. A delivery may
+    /// submitted: a casework sender, the generation still deliverable at the
+    /// version the send named, and every attachment byte-identical to a
+    /// deliverable artifact row as it is now. A delivery may
     /// attach a subset of the generation's documents (v28 P22), so each
     /// attachment is matched, not the two lists compared. A send may also
     /// attach the Case's recognised filed estimates and the offered Case
@@ -837,33 +870,32 @@ public static class CaseReportDeliveryPolicy
                 "The case report generation does not belong to the named Case.");
         }
 
-        RequireDeliverable(
-            generation.Id,
-            generation.State,
-            generation.SupersededById is null,
-            generation.Version,
-            request.ExpectedGenerationVersion);
-        var confirmed = generation.Artifacts
-            .Where(artifact => artifact.Status == CaseReportArtifactStatus.Confirmed)
+        RequireDeliverable(generation, request.ExpectedGenerationVersion);
+        var deliverable = generation.Artifacts
+            .Where(IsDeliverable)
             .Select(AttachmentOf)
             .Concat(filedEstimates ?? [])
             .Concat(offeredFiles ?? [])
             .ToArray();
         if (request.Artifacts.Count == 0
-            || request.Artifacts.Any(attachment => !confirmed.Contains(attachment)))
+            || request.Artifacts.Any(attachment => !deliverable.Contains(attachment)))
         {
             throw new InvalidOperationException(
-                $"An attachment of case report generation '{generation.Id}' no longer matches its confirmed artifact's hash, length or identity.");
+                $"An attachment of case report generation '{generation.Id}' no longer matches its artifact's hash, length or identity.");
         }
     }
 
+    /// <summary>
+    /// The attachment a deliverable generated document is sent as: the same
+    /// version, hash and length whether Box has confirmed it yet or not.
+    /// </summary>
     public static StaffMailAttachment AttachmentOf(CaseReportArtifactRecord artifact)
     {
         ArgumentNullException.ThrowIfNull(artifact);
-        if (artifact.Status != CaseReportArtifactStatus.Confirmed)
+        if (!IsDeliverable(artifact))
         {
             throw new InvalidOperationException(
-                $"Generated artifact '{artifact.Id}' is {artifact.Status}, not Confirmed.");
+                $"Generated artifact '{artifact.Id}' is {artifact.Filing} and cannot be delivered.");
         }
 
         return new(
@@ -876,7 +908,7 @@ public static class CaseReportDeliveryPolicy
     }
 
     private static InvalidOperationException Missing(CaseReportArtifactRecord artifact, string fact) =>
-        new($"Confirmed generated artifact '{artifact.Id}' carries no {fact}.");
+        new($"Generated artifact '{artifact.Id}' carries no {fact}.");
 
     private static StaffMailRecipient? Recipient(string? address, string? displayName)
     {
@@ -931,7 +963,7 @@ public sealed class ReportSendReadiness(
         var carriesOther = request.Artifacts.Any(attachment =>
             !filedAttachments.Contains(attachment)
             && !generation.Artifacts.Any(artifact =>
-                artifact.Status == CaseReportArtifactStatus.Confirmed
+                CaseReportDeliveryPolicy.IsDeliverable(artifact)
                 && artifact.VersionId == attachment.VersionId));
         IReadOnlyList<OfferedCaseFile> offerable = carriesOther
             ? await filedEstimates.ListOfferableAsync(request.CaseId, cancellationToken).ConfigureAwait(false)
@@ -1005,13 +1037,13 @@ public sealed class SendCaseReport(
         // v28 P23: what the work has already sent decides the report's name,
         // read with the generation this delivery sends.
         var history = await sendHistory.GetAsync(request.CaseId, request.Work, cancellationToken).ConfigureAwait(false);
-        var confirmed = generation.Artifacts
-            .Where(artifact => artifact.Status == CaseReportArtifactStatus.Confirmed)
+        var deliverable = generation.Artifacts
+            .Where(CaseReportDeliveryPolicy.IsDeliverable)
             .Select(artifact => artifact.Kind)
             .ToArray();
         var facts = (await recipientSuggestions.GetAsync(request.CaseId, request.Work, cancellationToken).ConfigureAwait(false)
             ?? throw new KeyNotFoundException($"Case '{request.CaseId}' was not found."))
-            with { History = history, ConfirmedArtifacts = confirmed, InitialReport = generation.IsInitial };
+            with { History = history, ConfirmedArtifacts = deliverable, InitialReport = generation.IsInitial };
 
         // The plan is the one reading of the Principal's rules: a rule's
         // Stop needs a stated reason, and each hold is ticked as done.
@@ -1046,7 +1078,7 @@ public sealed class SendCaseReport(
         // name each document for the send (v48 item E), and each Case file,
         // its own extension kept; one not named keeps the name
         // it was filed under.
-        var attachChoice = CaseReportDeliveryPolicy.AttachChoice(plan, request.Attach, confirmed);
+        var attachChoice = CaseReportDeliveryPolicy.AttachChoice(plan, request.Attach, deliverable);
         var offered = CaseReportDeliveryPolicy.OfferedChoice(plan, request.OfferedFileIds);
         (Guid OccurrenceId, StaffMailAttachment File)[] caseFiles =
         [
@@ -1095,12 +1127,12 @@ public sealed class SendCaseReport(
                 },
                 cancellationToken).ConfigureAwait(false);
             // The Principal's attachment rules hold for this report too: its
-            // required companions must be confirmed and go with it.
-            var secondConfirmed = second.Artifacts
-                .Where(artifact => artifact.Status == CaseReportArtifactStatus.Confirmed)
+            // required companions must be deliverable and go with it.
+            var secondDeliverable = second.Artifacts
+                .Where(CaseReportDeliveryPolicy.IsDeliverable)
                 .Select(artifact => artifact.Kind)
                 .ToArray();
-            var secondChoice = CaseReportDeliveryPolicy.AttachChoice(plan, secondReport.Attach, secondConfirmed);
+            var secondChoice = CaseReportDeliveryPolicy.AttachChoice(plan, secondReport.Attach, secondDeliverable);
             secondAttachments = CaseReportDeliveryPolicy.Attachments(second.Id, second.Artifacts, secondChoice);
             var secondHistory = await sendHistory.GetAsync(request.CaseId, otherWork, cancellationToken).ConfigureAwait(false);
             named =

@@ -998,12 +998,17 @@ public sealed partial class EfCaseWorkflowStore(
             var workId = pastWork?.Id
                 ?? selectedCurrentWorkId
                 ?? await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+            // A document still on its way to Box carries its hash on its
+            // version until the settle pass writes it on the artifact row.
             if (await (
                     from artifact in context.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
                     join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
                         on artifact.GenerationId equals generation.Id
+                    join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                        on artifact.VersionId equals version.Id into versions
+                    from version in versions.DefaultIfEmpty()
                     where generation.CaseId == workflow.CaseId
-                        && artifact.Sha256 == approvedSha256
+                        && (artifact.Sha256 ?? version.Sha256) == approvedSha256
                         && generation.WorkId != workId
                     select artifact.Id)
                 .AnyAsync(cancellationToken))
@@ -1360,7 +1365,9 @@ public sealed partial class EfCaseWorkflowStore(
         Guid generationId,
         CancellationToken cancellationToken)
     {
-        var latestConfirmedGenerationId = await (
+        // The report is marked as it is sent: in Box, or recorded on its way
+        // there with Pegasus's own copy (CaseReportDeliveryPolicy.IsDeliverable).
+        var deliverableGenerationId = await (
                 from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
                 join artifact in context.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
                     on generation.Id equals artifact.GenerationId
@@ -1369,17 +1376,21 @@ public sealed partial class EfCaseWorkflowStore(
                 where generation.Id == generationId
                     && generation.CaseId == caseId
                     && generation.WorkId == workId
-                    && generation.State == nameof(CaseReportGenerationState.Confirmed)
+                    && generation.State != nameof(CaseReportGenerationState.Stale)
                     && generation.SupersededById == null
                     && !generation.IsInitial
                     && artifact.Kind == nameof(CaseReportArtifactKind.AssessmentReport)
-                    && artifact.State == nameof(CaseReportArtifactStatus.Confirmed)
-                    && artifact.Sha256 == version.Sha256
-                    && version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                    && ((artifact.State == nameof(CaseReportArtifactStatus.Confirmed)
+                            && artifact.Sha256 == version.Sha256
+                            && version.CustodyStatus == DocumentCustodyStatus.Confirmed)
+                        || (artifact.State == nameof(CaseReportArtifactStatus.Pending)
+                            && (version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                                || (version.CustodyStatus == DocumentCustodyStatus.Pending
+                                    && version.PendingContentStorageKey != null))))
                 orderby generation.GeneratedAtUtc descending, generation.Id descending
                 select generation.Id)
             .FirstOrDefaultAsync(cancellationToken);
-        if (latestConfirmedGenerationId != generationId)
+        if (deliverableGenerationId != generationId)
         {
             throw new InvalidOperationException("Generate and confirm the report before marking it sent.");
         }

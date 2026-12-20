@@ -985,8 +985,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             CaseReportArtifactStatus.Confirmed,
             Assert.Single(generation.Artifacts, artifact => artifact.Kind == CaseReportArtifactKind.FeeNote).Status);
         Assert.Empty(await harness.ReadyEventsAsync());
-        Assert.Throws<InvalidOperationException>(() => CaseReportDeliveryPolicy.RequireDeliverable(
-            generation.Id, generation.State, generation.SupersededById is null, generation.Version, generation.Version));
+        Assert.Throws<InvalidOperationException>(
+            () => CaseReportDeliveryPolicy.RequireDeliverable(generation, generation.Version));
 
         var custody = new RecordingCustody(harness);
         var second = await ActsFor(harness.Generate(custody, new RecordingRenderer(harness)))
@@ -1007,10 +1007,10 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
     /// <summary>
     /// A generation is Confirmed when its report is. A fee note confirmed while
-    /// its report is still being filed leaves the generation Pending, writes no
-    /// ready event and makes nothing deliverable; the report's own
-    /// confirmation then confirms the generation and writes the ready event
-    /// once.
+    /// its report is still being filed leaves the generation Pending and writes
+    /// no ready event; the report, recorded on its way to Box, is already
+    /// deliverable. The report's own confirmation then confirms the generation
+    /// and writes the ready event once.
     /// </summary>
     [Fact]
     public async Task AFeeNoteConfirmedBeforeItsReportLeavesTheReadyEventToTheReport()
@@ -1041,12 +1041,9 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             CaseReportArtifactStatus.Pending,
             Assert.Single(feeNote.Generation.Artifacts, artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport).Status);
         Assert.Empty(await harness.ReadyEventsAsync());
-        Assert.Throws<InvalidOperationException>(() => CaseReportDeliveryPolicy.RequireDeliverable(
-            feeNote.Generation.Id,
-            feeNote.Generation.State,
-            feeNote.Generation.SupersededById is null,
-            feeNote.Generation.Version,
-            feeNote.Generation.Version));
+        // The report is recorded on its way to Box, so the generation may be
+        // sent from Pegasus's own copy while it stays Pending.
+        CaseReportDeliveryPolicy.RequireDeliverable(feeNote.Generation, feeNote.Generation.Version);
 
         await harness.ConfirmCustodyObjectAsync(custody.VersionId!.Value);
         var status = new RecordingCustodyStatus
@@ -1396,9 +1393,10 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
-    /// A request can end while its file is still on its way to Box. Custody
-    /// files it afterwards, and the Worker's pass then records the report as
-    /// stored, so nobody has to press Generate report again.
+    /// A press ends while its file is still on its way to Box. Custody files
+    /// it afterwards, and the Worker's pass then records the report as stored
+    /// on its next run, however soon that is, so nobody has to press Generate
+    /// report again.
     /// </summary>
     [Fact]
     public async Task APendingReportWhoseFileIsFiledLaterIsSettledWithoutAnotherGenerate()
@@ -1412,10 +1410,11 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             .ExecuteAsync(harness.Request(), CancellationToken.None);
         Assert.Equal(CaseReportGenerationOutcome.Pending, pending.Outcome);
         await harness.RecordCustodyOccurrenceAsync(custody, harness.OperationKey);
-        var later = Harness.StartUtc.AddMinutes(4);
+        // One minute on, the Worker's next run after the press.
+        var nextRun = Harness.StartUtc.AddMinutes(1);
 
-        // Nothing is filed yet, so there is nothing to settle however old it is.
-        Assert.Equal(0, await harness.SettleAt(later).ExecuteAsync(50, CancellationToken.None));
+        // Nothing is filed yet, so there is nothing to settle.
+        Assert.Equal(0, await harness.SettleAt(nextRun).ExecuteAsync(50, CancellationToken.None));
         Assert.Equal(
             CaseReportArtifactStatus.Pending,
             Assert.Single(Assert.Single(await harness.GenerationRowsAsync()).Artifacts).Status);
@@ -1423,7 +1422,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         // Custody files the version out of process, as its reconciliation does.
         await harness.ConfirmCustodyObjectAsync(custody.VersionId!.Value);
 
-        Assert.Equal(1, await harness.SettleAt(later).ExecuteAsync(50, CancellationToken.None));
+        Assert.Equal(1, await harness.SettleAt(nextRun).ExecuteAsync(50, CancellationToken.None));
 
         var generation = Assert.Single(await harness.GenerationRowsAsync());
         Assert.Equal(CaseReportGenerationState.Confirmed, generation.State);
@@ -1439,7 +1438,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         var confirmed = Assert.Single(await harness.ArtifactConfirmedEventsAsync());
         Assert.Equal(nameof(ActorKind.SystemWorker), confirmed.ActorKind);
         Assert.Equal(EfSettleFiledCaseReportArtifacts.ActorId, confirmed.ActorSubjectId);
-        Assert.Equal(later, confirmed.OccurredAtUtc);
+        Assert.Equal(nextRun, confirmed.OccurredAtUtc);
         Assert.Equal(harness.OperationKey, confirmed.CorrelationId);
         using var after = JsonDocument.Parse(confirmed.AfterJson!);
         Assert.Equal(generation.Snapshot.ReportFileName, after.RootElement.GetProperty("fileName").GetString());
@@ -1450,7 +1449,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.Equal(EfSettleFiledCaseReportArtifacts.ActorId, ready.ActorSubjectId);
 
         // A second pass finds nothing left to settle and writes nothing more.
-        Assert.Equal(0, await harness.SettleAt(later).ExecuteAsync(50, CancellationToken.None));
+        Assert.Equal(0, await harness.SettleAt(nextRun).ExecuteAsync(50, CancellationToken.None));
         Assert.Single(await harness.ArtifactConfirmedEventsAsync());
         Assert.Single(await harness.ReadyEventsAsync());
 
@@ -1463,12 +1462,13 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
-    /// The production case: the file was filed while the request still ran,
-    /// and the request recorded Pending. The pass leaves the report to its
-    /// request until it was frozen more than three minutes ago.
+    /// The file was filed within a minute of the press that recorded it
+    /// Pending. No request is left to confirm the report, so the pass marks it
+    /// stored on its next run instead of leaving it to a request for three
+    /// minutes.
     /// </summary>
     [Fact]
-    public async Task AFiledReportFrozenWithinThreeMinutesIsLeftToItsRequest()
+    public async Task AReportFiledWithinAMinuteOfItsPressIsMarkedStoredByTheNextPass()
     {
         await using var harness = await Harness.CreateAsync(database);
         var custody = new RecordingCustody(harness)
@@ -1485,30 +1485,76 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         await harness.RecordCustodyOccurrenceAsync(custody, harness.OperationKey);
 
         Assert.Equal(
-            0,
-            await harness.SettleAt(Harness.StartUtc.AddMinutes(3)).ExecuteAsync(50, CancellationToken.None));
-
-        var untouched = Assert.Single(await harness.GenerationRowsAsync());
-        Assert.Equal(CaseReportGenerationState.Pending, untouched.State);
-        Assert.Equal(CaseReportArtifactStatus.Pending, Assert.Single(untouched.Artifacts).Status);
-        Assert.Empty(await harness.ArtifactConfirmedEventsAsync());
-
-        Assert.Equal(
             1,
-            await harness.SettleAt(Harness.StartUtc.AddMinutes(3).AddSeconds(1))
-                .ExecuteAsync(50, CancellationToken.None));
-        Assert.Equal(
-            CaseReportGenerationState.Confirmed,
-            Assert.Single(await harness.GenerationRowsAsync()).State);
+            await harness.SettleAt(Harness.StartUtc.AddMinutes(1)).ExecuteAsync(50, CancellationToken.None));
+
+        var generation = Assert.Single(await harness.GenerationRowsAsync());
+        Assert.Equal(CaseReportGenerationState.Confirmed, generation.State);
+        Assert.Equal(CaseReportArtifactStatus.Confirmed, Assert.Single(generation.Artifacts).Status);
+        Assert.Single(await harness.ArtifactConfirmedEventsAsync());
     }
 
     /// <summary>
-    /// A fee note joins a report frozen long before, so the report's age
-    /// says nothing about the request producing the fee note. The pass goes
-    /// by when custody recorded the file as well.
+    /// A retry of Generate report can confirm a filed file in the moment
+    /// between the Worker's pass reading it and confirming it. The pass's
+    /// confirm step then runs against a row the retry has already confirmed:
+    /// under the Case's lock it finds the same bytes, writes nothing, and no
+    /// second history event or ready event is written.
     /// </summary>
     [Fact]
-    public async Task ACompanionDocumentIsLeftToItsRequestHoweverOldItsReportIs()
+    public async Task APassAfterARetryPressConfirmedTheFileWritesNothingMore()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var custody = new RecordingCustody(harness)
+        {
+            Disposition = CaseArtifactCustodyDisposition.Pending
+        };
+        await harness.Generate(custody, new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        await harness.RecordCustodyOccurrenceAsync(custody, harness.OperationKey);
+        await harness.ConfirmCustodyObjectAsync(custody.VersionId!.Value);
+
+        // The retry asks custody first and confirms the filed file itself. It
+        // runs between the pass's read and the pass's confirm step.
+        var status = new RecordingCustodyStatus
+        {
+            Result = new(
+                CaseArtifactCustodyDisposition.Confirmed, custody.DocumentId, custody.VersionId, custody.OccurrenceId,
+                $"box-file-{custody.VersionId:N}", $"box-version-{custody.VersionId:N}",
+                custody.Sha256, custody.ContentLength, "application/pdf", null, null)
+        };
+        var confirmedByRetry = false;
+        var factory = new InterleavingContextFactory(harness.Factory, async () =>
+        {
+            var retry = await harness.Generate(new RecordingCustody(harness), new RefusingRenderer(), status)
+                .ExecuteAsync(harness.Request(), CancellationToken.None);
+            Assert.Equal(CaseReportGenerationOutcome.Generated, retry.Outcome);
+            confirmedByRetry = true;
+        });
+        var pass = new EfSettleFiledCaseReportArtifacts(factory, Harness.Clock);
+
+        var settled = await pass.ExecuteAsync(50, CancellationToken.None);
+
+        // The pass read the freshly filed file, so asked for a second context;
+        // the retry confirmed it there, and the pass's own confirm step then
+        // found it confirmed and wrote nothing.
+        Assert.True(confirmedByRetry, "The pass did not read the filed file, so the retry never ran.");
+        Assert.Equal(0, settled);
+        Assert.Equal(
+            CaseReportGenerationState.Confirmed,
+            Assert.Single(await harness.GenerationRowsAsync()).State);
+        var confirmed = Assert.Single(await harness.ArtifactConfirmedEventsAsync());
+        Assert.Equal(nameof(ActorKind.Staff), confirmed.ActorKind);
+        Assert.Single(await harness.ReadyEventsAsync());
+    }
+
+    /// <summary>
+    /// A fee note joins a generation frozen long before. The pass goes by the
+    /// fee note's own file alone: once custody has filed it, the next pass
+    /// marks it stored, whatever the report's age.
+    /// </summary>
+    [Fact]
+    public async Task ACompanionIsMarkedStoredByTheNextPassHoweverOldItsReportIs()
     {
         await using var harness = await Harness.CreateAsync(database);
         var report = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
@@ -1531,11 +1577,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         await harness.RecordCustodyOccurrenceAsync(custody, feeOperationKey, asked);
 
         Assert.Equal(
-            0,
-            await harness.SettleAt(asked.AddMinutes(2)).ExecuteAsync(50, CancellationToken.None));
-        Assert.Equal(
             1,
-            await harness.SettleAt(asked.AddMinutes(4)).ExecuteAsync(50, CancellationToken.None));
+            await harness.SettleAt(asked.AddMinutes(1)).ExecuteAsync(50, CancellationToken.None));
 
         var generation = Assert.Single(await harness.GenerationRowsAsync());
         Assert.Equal(CaseReportGenerationState.Confirmed, generation.State);
@@ -1570,7 +1613,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         {
             // The pass's read and its confirmation both run under the real runtime role.
             var settled = await new EfSettleFiledCaseReportArtifacts(
-                    new ConnectedContextFactory(connection), Harness.ClockAt(Harness.StartUtc.AddMinutes(4)))
+                    new ConnectedContextFactory(connection), Harness.ClockAt(Harness.StartUtc.AddMinutes(1)))
                 .ExecuteAsync(50, CancellationToken.None);
 
             Assert.Equal(1, settled);
@@ -1598,6 +1641,11 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             content,
             scope.ServiceProvider.GetRequiredService<Pegasus.Core.Intake.IIntakeQuarantineArtifactStore>(),
             Harness.Clock);
+        var sweep = new ReconcilePendingArtifactCustody(
+            harness.Factory,
+            content,
+            scope.ServiceProvider.GetRequiredService<Pegasus.Core.Intake.IIntakeArtifactStore>(),
+            Harness.ClockAt(Harness.StartUtc.AddMinutes(1)));
 
         var pending = await harness.GenerateThroughCustody(custody, new RecordingRenderer(harness))
             .ExecuteAsync(harness.Request(), CancellationToken.None);
@@ -1609,21 +1657,21 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         // A second press asks custody first. Drawing again could never match
         // the bytes custody holds, so the renderer here refuses every call.
+        // The report's row already holds the version custody recorded, so
+        // nothing is written again.
         harness.Sequence.Clear();
         var pressedAgain = await harness.GenerateThroughCustody(custody, new RefusingRenderer())
             .ExecuteAsync(harness.Request(), CancellationToken.None);
         Assert.Equal(CaseReportGenerationOutcome.Pending, pressedAgain.Outcome);
-        Assert.Equal(["freeze", "record"], harness.Sequence);
+        Assert.Equal(["freeze"], harness.Sequence);
 
+        // With no folder to file into, the sweep inside the inline-filing
+        // grace offers nothing, flag or no flag.
+        Assert.Equal(0, (await sweep.ExecuteAsync(10, CancellationToken.None)).Candidates);
         await harness.RecordCaseFolderAsync("case-root");
-        // The sweep leaves a newly recorded version to its request for the
-        // inline-filing grace, so it runs once that has passed.
-        var reconciled = await new ReconcilePendingArtifactCustody(
-                harness.Factory,
-                content,
-                scope.ServiceProvider.GetRequiredService<Pegasus.Core.Intake.IIntakeArtifactStore>(),
-                Harness.ClockAt(Harness.StartUtc + PendingCustodyRetryPolicy.InlineFilingGrace))
-            .ExecuteAsync(10, CancellationToken.None);
+        // The version was recorded for the Worker to file, so the next sweep
+        // files it now that the folder exists, without waiting for the grace.
+        var reconciled = await sweep.ExecuteAsync(10, CancellationToken.None);
         Assert.Equal(1, reconciled.Confirmed);
         Assert.Equal(
             DocumentCustodyStatus.Confirmed,
@@ -1633,9 +1681,11 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             CaseReportArtifactStatus.Pending,
             Assert.Single(Assert.Single(await harness.GenerationRowsAsync()).Artifacts).Status);
 
+        // The Worker runs the pass straight after the sweep, so the report is
+        // marked stored in the same run that filed it.
         Assert.Equal(
             1,
-            await harness.SettleAt(Harness.StartUtc.AddMinutes(4)).ExecuteAsync(50, CancellationToken.None));
+            await harness.SettleAt(Harness.StartUtc.AddMinutes(1)).ExecuteAsync(50, CancellationToken.None));
 
         var generation = Assert.Single(await harness.GenerationRowsAsync());
         Assert.Equal(CaseReportGenerationState.Confirmed, generation.State);
@@ -1646,6 +1696,185 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.Equal(new RecordingRenderer(harness).Sha256, settled.Sha256);
         Assert.Null(settled.FailureCode);
         Assert.Null(settled.PendingContentStorageKey);
+        Assert.Single(await harness.ReadyEventsAsync());
+    }
+
+    /// <summary>
+    /// A press of Generate report through custody itself ends once the report
+    /// and its fee note are recorded. Nothing is uploaded, nothing is confirmed
+    /// and no outcome is recorded through the report's store, and the Case's
+    /// workflow lock is taken once per document frozen and never to record or
+    /// confirm one. Custody's record step gives each artifact row its version
+    /// in the same save, so the stored record reads both as being stored. A
+    /// second press while they are asks custody first and draws nothing: the
+    /// report is answered as recorded with no outcome written again, and the
+    /// fee note, already recorded, is not made again.
+    /// </summary>
+    [Fact]
+    public async Task APressEndsOnceItsDocumentsAreRecordedWithoutUploadingOrRecordingAnOutcome()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var scope = harness.CreateScope();
+        var counter = new SqlStatementCounter();
+        var counted = new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>()
+                .UseSqlServer(harness.ConnectionString)
+                .AddInterceptors(counter)
+                .Options);
+        var content = new CountingContentStore(scope.ServiceProvider.GetRequiredService<IDocumentContentStore>());
+        var custody = new EfCaseArtifactCustody(
+            counted, content, scope.ServiceProvider.GetRequiredService<Pegasus.Core.Intake.IIntakeQuarantineArtifactStore>(), Harness.Clock);
+        var keys = new CaseReportCompanionKeys(harness.Key("fee-note-recorded"), null, null, null);
+        counter.Reset();
+
+        var documents = await ActsFor(new GenerateCaseReport(
+                new RecordingStore(harness.StoreUsing(counted), harness.Sequence),
+                new FakeContentSource(harness),
+                new RecordingRenderer(harness),
+                Harness.RefusingRepairSpecificationDocumentsForTest(),
+                custody,
+                custody,
+                Harness.Clock))
+            .GenerateReportAsync(harness.Request(), keys, CancellationToken.None);
+
+        Assert.Equal(
+            [CaseReportArtifactKind.AssessmentReport, CaseReportArtifactKind.FeeNote],
+            documents.Select(document => document.Request.Kind));
+        Assert.All(documents, document =>
+        {
+            Assert.Null(document.Failure);
+            Assert.Equal(CaseReportGenerationOutcome.Pending, document.Result!.Outcome);
+        });
+        var recorded = CaseReportActs.GenerationAfter(documents)!;
+        Assert.All(recorded.Artifacts, artifact => Assert.Equal(CaseReportArtifactFiling.BeingStored, artifact.Filing));
+        Assert.Equal(0, content.Writes);
+        // No outcome is recorded and nothing confirmed through the report's
+        // store, and the Case's workflow lock is taken once per document frozen
+        // and never to record or confirm one.
+        Assert.DoesNotContain(harness.Sequence, step => step is "record" or "confirm");
+        const string workflowLock = "[CaseWorkflows] WITH (UPDLOCK, HOLDLOCK)";
+        Assert.True(counter.CountContaining(workflowLock) <= documents.Count, counter.Describe());
+
+        // The stored record says what the press answered: each artifact has the
+        // version recorded for it, Pending with its pending copy and marked for
+        // the next sweep.
+        var generation = Assert.Single(await harness.GenerationRowsAsync());
+        Assert.Equal(CaseReportGenerationState.Pending, generation.State);
+        Assert.Equal(2, generation.Artifacts.Count);
+        Assert.All(generation.Artifacts, artifact =>
+        {
+            Assert.Equal(CaseReportArtifactStatus.Pending, artifact.Status);
+            Assert.Equal("case_custody_pending", artifact.FailureCode);
+            Assert.NotNull(artifact.VersionId);
+            Assert.NotNull(artifact.PendingContentStorageKey);
+        });
+        var versionIds = generation.Artifacts.Select(artifact => artifact.VersionId!.Value).ToArray();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var versions = await context.Set<DocumentVersionEntity>().AsNoTracking()
+                .Where(version => versionIds.Contains(version.Id))
+                .ToArrayAsync();
+            Assert.Equal(2, versions.Length);
+            Assert.All(versions, version =>
+            {
+                Assert.Equal(DocumentCustodyStatus.Pending, version.CustodyStatus);
+                Assert.NotNull(version.PendingContentStorageKey);
+                Assert.True(version.CanFileBeforeInlineGrace);
+            });
+        }
+
+        // A second press while the documents are on their way asks custody
+        // first and draws nothing. The report answers as recorded without its
+        // outcome being written again, and the recorded fee note counts as
+        // made, so only the report is pressed.
+        harness.Sequence.Clear();
+        var pressedAgain = await ActsFor(harness.GenerateThroughCustody(custody, new RefusingRenderer()))
+            .GenerateReportAsync(harness.Request(), keys, CancellationToken.None);
+        var again = Assert.Single(pressedAgain);
+        Assert.Equal(CaseReportArtifactKind.AssessmentReport, again.Request.Kind);
+        Assert.Equal(CaseReportGenerationOutcome.Pending, again.Result!.Outcome);
+        Assert.True(CaseReportDeliveryPolicy.IsDeliverable(again.Result.Generation!));
+        Assert.Equal(["freeze"], harness.Sequence);
+        Assert.Equal(0, content.Writes);
+    }
+
+    /// <summary>
+    /// The Worker files what a press recorded. Its next sweep uploads both
+    /// versions once, inside the inline-filing grace, and confirms them; a
+    /// second sweep finds nothing. The settle pass, which the Worker runs
+    /// straight after, then records the report and its fee note as stored in
+    /// the same run and the generation is confirmed, with one ready event.
+    /// Nothing is marked stored before the files are in Box.
+    /// </summary>
+    [Fact]
+    public async Task TheNextSweepFilesAPresssDocumentsAndThePassThenMarksTheReportStored()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var scope = harness.CreateScope();
+        var content = new CountingContentStore(scope.ServiceProvider.GetRequiredService<IDocumentContentStore>());
+        var custody = new EfCaseArtifactCustody(
+            harness.Factory,
+            content,
+            scope.ServiceProvider.GetRequiredService<Pegasus.Core.Intake.IIntakeQuarantineArtifactStore>(),
+            Harness.Clock);
+        await harness.RecordCaseFolderAsync("case-root");
+        // One minute on, still inside the inline-filing grace: the Worker's
+        // next run, its sweep and then its pass.
+        var nextRunClock = Harness.ClockAt(Harness.StartUtc.AddMinutes(1));
+        var sweep = new ReconcilePendingArtifactCustody(
+            harness.Factory,
+            content,
+            scope.ServiceProvider.GetRequiredService<Pegasus.Core.Intake.IIntakeArtifactStore>(),
+            nextRunClock);
+        var pass = new EfSettleFiledCaseReportArtifacts(harness.Factory, nextRunClock);
+
+        var documents = await ActsFor(harness.GenerateThroughCustody(custody, new RecordingRenderer(harness)))
+            .GenerateReportAsync(
+                harness.Request(),
+                new CaseReportCompanionKeys(harness.Key("fee-note-filed-by-sweep"), null, null, null),
+                CancellationToken.None);
+        var recorded = CaseReportActs.GenerationAfter(documents)!;
+        Assert.Equal(2, recorded.Artifacts.Count);
+        Assert.All(recorded.Artifacts, artifact => Assert.Equal(CaseReportArtifactFiling.BeingStored, artifact.Filing));
+        Assert.Equal(0, content.Writes);
+
+        // The pass goes by the file alone: nothing is filed, so nothing is
+        // marked stored, a minute on or at any time.
+        Assert.Equal(0, await pass.ExecuteAsync(50, CancellationToken.None));
+
+        var filed = await sweep.ExecuteAsync(10, CancellationToken.None);
+        Assert.Equal((2, 2, 0, 0), (filed.Candidates, filed.Confirmed, filed.Retained, filed.Failures));
+        Assert.Equal(2, content.Writes);
+        foreach (var artifact in recorded.Artifacts)
+        {
+            Assert.Equal(DocumentCustodyStatus.Confirmed, await harness.CustodyStatusAsync(artifact.VersionId!.Value));
+        }
+        // Each version's one early offer is spent.
+        Assert.Equal(0, (await sweep.ExecuteAsync(10, CancellationToken.None)).Candidates);
+        Assert.Equal(2, content.Writes);
+
+        // Filing the versions leaves the report's own record as it was.
+        Assert.All(
+            Assert.Single(await harness.GenerationRowsAsync()).Artifacts,
+            artifact => Assert.Equal(CaseReportArtifactStatus.Pending, artifact.Status));
+
+        // The pass of the same run marks both stored, with no wait.
+        Assert.Equal(2, await pass.ExecuteAsync(50, CancellationToken.None));
+        var generation = Assert.Single(await harness.GenerationRowsAsync());
+        Assert.Equal(CaseReportGenerationState.Confirmed, generation.State);
+        Assert.Equal(2, generation.Artifacts.Count);
+        Assert.All(generation.Artifacts, artifact =>
+        {
+            Assert.Equal(CaseReportArtifactStatus.Confirmed, artifact.Status);
+            Assert.NotNull(artifact.Sha256);
+            Assert.Null(artifact.FailureCode);
+            Assert.Null(artifact.PendingContentStorageKey);
+        });
+        Assert.Equal(2, (await harness.ArtifactConfirmedEventsAsync()).Count);
+        Assert.Single(await harness.ReadyEventsAsync());
+        // A second pass writes nothing more.
+        Assert.Equal(0, await pass.ExecuteAsync(50, CancellationToken.None));
+        Assert.Equal(2, (await harness.ArtifactConfirmedEventsAsync()).Count);
         Assert.Single(await harness.ReadyEventsAsync());
     }
 
@@ -2970,12 +3199,148 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.Equal(renderer.Pdf, buffer.ToArray());
         Assert.Equal(renderer.Sha256, content.Sha256);
         Assert.Equal(artifact.VersionId, content.VersionId);
+        Assert.False(Assert.Single(harness.DocumentReadRequests).PendingCopy);
 
         // A generation the operator never generated has nothing to reopen.
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => harness.Store.OpenAsync(
                 harness.StaffActor, harness.CaseId, generated.Generation.Id, Guid.NewGuid(),
                 CancellationToken.None));
+    }
+
+    /// <summary>
+    /// A pending generated artifact that carries a recorded recovery copy opens
+    /// through the logical reader with PendingCopy set, exposes its version's
+    /// SHA-256 and records the download event once per staff day.
+    /// </summary>
+    [Fact]
+    public async Task ReopeningAPendingGeneratedArtifactWithAPendingCopyReadsFromItAndRecordsDownloadOnce()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var renderer = new RecordingRenderer(harness);
+        var pending = await harness.Generate(
+                new RecordingCustody(harness) { Disposition = CaseArtifactCustodyDisposition.Pending },
+                renderer)
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        Assert.Equal(CaseReportGenerationOutcome.Pending, pending.Outcome);
+        var artifact = Assert.Single(pending.Generation!.Artifacts);
+        Assert.Equal(CaseReportArtifactStatus.Pending, artifact.Status);
+        Assert.False(string.IsNullOrWhiteSpace(artifact.PendingContentStorageKey));
+        Assert.Equal(renderer.Sha256, artifact.Sha256);
+
+        var sameDayStore = harness.StoreAt(Harness.StartUtc.AddHours(1));
+        await using (var content = await sameDayStore.OpenAsync(
+            harness.StaffActor, harness.CaseId, pending.Generation.Id, artifact.Id,
+            CancellationToken.None))
+        {
+            using var buffer = new MemoryStream();
+            await content.Content.CopyToAsync(buffer);
+            Assert.Equal(renderer.Pdf, buffer.ToArray());
+            Assert.Equal(renderer.Sha256, content.Sha256);
+            Assert.Equal(artifact.VersionId, content.VersionId);
+        }
+
+        Assert.True(Assert.Single(harness.DocumentReadRequests).PendingCopy);
+
+        // A second open the same London day dedupes the download event.
+        await using (await sameDayStore.OpenAsync(
+            harness.StaffActor, harness.CaseId, pending.Generation.Id, artifact.Id,
+            CancellationToken.None))
+        {
+        }
+
+        Assert.Single(await harness.CaseHistoryEventsAsync("case_report_artifact_downloaded"));
+    }
+
+    /// <summary>
+    /// Between the Worker confirming a version in Box (which clears its pending
+    /// key) and the settle pass confirming the generated artifact row, the
+    /// artifact still opens from its recorded version — even with
+    /// PendingContentStorageKey cleared and without relying on Box ids.
+    /// </summary>
+    [Fact]
+    public async Task ReopeningAPendingGeneratedArtifactWhoseVersionIsAlreadyInBoxSucceedsBeforeSettlement()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var renderer = new RecordingRenderer(harness);
+        var pending = await harness.Generate(
+                new RecordingCustody(harness) { Disposition = CaseArtifactCustodyDisposition.Pending },
+                renderer)
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        var artifact = Assert.Single(pending.Generation!.Artifacts);
+
+        await harness.ConfirmCustodyObjectAsync(artifact.VersionId!.Value);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var version = await context.Set<DocumentVersionEntity>()
+                .SingleAsync(item => item.Id == artifact.VersionId!.Value);
+            version.BoxFileId = null;
+            version.BoxVersionId = null;
+            await context.SaveChangesAsync();
+        }
+
+        var reloaded = await harness.Store.GetAsync(
+            harness.StaffActor, harness.CaseId, pending.Generation.Id, CancellationToken.None);
+        var beforeSettlement = Assert.Single(reloaded!.Artifacts);
+        Assert.Equal(CaseReportArtifactStatus.Pending, beforeSettlement.Status);
+        Assert.NotNull(beforeSettlement.VersionId);
+        Assert.Null(beforeSettlement.PendingContentStorageKey);
+
+        await using var content = await harness.Store.OpenAsync(
+            harness.StaffActor, harness.CaseId, pending.Generation.Id, artifact.Id,
+            CancellationToken.None);
+        using var buffer = new MemoryStream();
+        await content.Content.CopyToAsync(buffer);
+
+        Assert.Equal(renderer.Pdf, buffer.ToArray());
+        Assert.Equal(renderer.Sha256, content.Sha256);
+        Assert.True(Assert.Single(harness.DocumentReadRequests).PendingCopy);
+    }
+
+    /// <summary>
+    /// A pending artifact with no recorded version (NotProduced), or a failed
+    /// artifact, is still refused on open and records no download event.
+    /// </summary>
+    [Fact]
+    public async Task ReopeningAnUnrecordedPendingArtifactOrAFailedArtifactIsRefused()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var renderer = new RecordingRenderer(harness);
+        var pending = await harness.Generate(
+                new RecordingCustody(harness) { Disposition = CaseArtifactCustodyDisposition.Pending },
+                renderer)
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        var artifact = Assert.Single(pending.Generation!.Artifacts);
+
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var row = await context.Set<GeneratedCaseArtifactEntity>()
+                .SingleAsync(item => item.Id == artifact.Id);
+            row.VersionId = null;
+            await context.SaveChangesAsync();
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => harness.Store.OpenAsync(
+                harness.StaffActor, harness.CaseId, pending.Generation.Id, artifact.Id,
+                CancellationToken.None));
+
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var row = await context.Set<GeneratedCaseArtifactEntity>()
+                .SingleAsync(item => item.Id == artifact.Id);
+            row.VersionId = artifact.VersionId;
+            row.State = nameof(CaseReportArtifactStatus.Failed);
+            await context.SaveChangesAsync();
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => harness.Store.OpenAsync(
+                harness.StaffActor, harness.CaseId, pending.Generation.Id, artifact.Id,
+                CancellationToken.None));
+
+        Assert.Empty(harness.DocumentReadRequests);
+        Assert.Empty(await harness.CaseHistoryEventsAsync("case_report_artifact_downloaded"));
     }
 
     /// <summary>The report is filed and sent under one standard name.</summary>
@@ -3231,6 +3596,9 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         /// <summary>The bytes each fake custody object retained, by version.</summary>
         public Dictionary<Guid, byte[]> RetainedContent { get; } = [];
 
+        /// <summary>Every logical document read made through the harness's fake reader.</summary>
+        public List<ReadLogicalDocumentVersionRequest> DocumentReadRequests { get; } = [];
+
         /// <summary>The seeded evidence bytes a frozen image hash pins.</summary>
         public Dictionary<string, byte[]> EvidenceContent { get; } =
             new(StringComparer.Ordinal);
@@ -3346,6 +3714,9 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         public static IRenderCaseEstimateDocument RenderedRepairSpecificationDocumentsForTest() =>
             new RenderedRepairSpecificationDocuments();
+
+        public static IRenderCaseEstimateDocument RefusingRepairSpecificationDocumentsForTest() =>
+            new RefusingRepairSpecificationDocuments();
 
         public EfCaseReportGenerationStore StoreUsing(IDbContextFactory<PegasusDbContext> factory) =>
             new(factory, snapshotSource, new FakeDocumentReader(this), Clock);
@@ -3895,6 +4266,27 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                     && item.AggregateId == CaseId.ToString("D")
                     && item.EventKind == EfCaseReportGenerationStore.ArtifactConfirmedEventKind)
                 .ToArrayAsync();
+        }
+
+        /// <summary>
+        /// What <c>EfCaseArtifactCustody</c> does for a version it records
+        /// for the Worker to file: the generated artifact under the
+        /// retention's operation key, unless already confirmed, is Pending
+        /// with that version.
+        /// </summary>
+        public async Task GiveGeneratedArtifactItsVersionAsync(string operationKey, Guid versionId)
+        {
+            await using var context = await Factory.CreateDbContextAsync();
+            var artifact = await context.Set<GeneratedCaseArtifactEntity>()
+                .SingleOrDefaultAsync(item => item.OperationKey == operationKey);
+            if (artifact is null || artifact.State == nameof(CaseReportArtifactStatus.Confirmed))
+            {
+                return;
+            }
+            artifact.State = nameof(CaseReportArtifactStatus.Pending);
+            artifact.VersionId = versionId;
+            artifact.FailureCode = "case_custody_pending";
+            await context.SaveChangesAsync();
         }
 
         public async Task ConfirmCustodyObjectAsync(Guid versionId)
@@ -4554,6 +4946,72 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                 "A retry that custody already settled must not render the same bytes again.");
     }
 
+    /// <summary>
+    /// The harness's local content store, counting each version written to it,
+    /// so a test can say whether a request or a sweep uploaded anything.
+    /// </summary>
+    private sealed class CountingContentStore(IDocumentContentStore inner) : IDocumentContentStore
+    {
+        private int writes;
+
+        public int Writes => writes;
+
+        public bool RequiresCaseRootFolder => inner.RequiresCaseRootFolder;
+
+        public Task StoreAsync(
+            Guid caseId, string caseReference, Guid versionId, ReadOnlyMemory<byte> content,
+            string expectedSha256, CancellationToken cancellationToken) =>
+            inner.StoreAsync(caseId, caseReference, versionId, content, expectedSha256, cancellationToken);
+
+        public async Task<DocumentContentWriteResult> StoreVersionAsync(
+            ManagedDocumentContentAddress address, ReadOnlyMemory<byte> content,
+            string expectedSha256, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref writes);
+            return await inner.StoreVersionAsync(address, content, expectedSha256, cancellationToken);
+        }
+
+        public async Task<DocumentContentWriteResult> StoreVersionAsync(
+            ManagedDocumentContentAddress address, Stream content, long contentLength,
+            string expectedSha256, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref writes);
+            return await inner.StoreVersionAsync(address, content, contentLength, expectedSha256, cancellationToken);
+        }
+
+        public Task<Stream> OpenReadAsync(
+            Guid caseId, string caseReference, Guid versionId, string expectedSha256, long expectedLength,
+            CancellationToken cancellationToken) =>
+            inner.OpenReadAsync(caseId, caseReference, versionId, expectedSha256, expectedLength, cancellationToken);
+
+        public Task DeleteAsync(Guid caseId, string caseReference, Guid versionId, CancellationToken cancellationToken) =>
+            inner.DeleteAsync(caseId, caseReference, versionId, cancellationToken);
+    }
+
+    /// <summary>
+    /// The harness's context factory, running <paramref name="beforeSecondContext"/>
+    /// before the second context it is asked for. The settle pass reads with
+    /// its first context and confirms each file with its next, so a test can
+    /// put a request between its read and its confirm step.
+    /// </summary>
+    private sealed class InterleavingContextFactory(
+        IDbContextFactory<PegasusDbContext> inner,
+        Func<Task> beforeSecondContext) : IDbContextFactory<PegasusDbContext>
+    {
+        private int contexts;
+
+        public PegasusDbContext CreateDbContext() => inner.CreateDbContext();
+
+        public async Task<PegasusDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref contexts) == 2)
+            {
+                await beforeSecondContext();
+            }
+            return await inner.CreateDbContextAsync(cancellationToken);
+        }
+    }
+
     private sealed class RecordingCustody(CaseReportGenerationPersistenceTests.Harness harness)
         : ICaseArtifactCustody
     {
@@ -4613,6 +5071,13 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
             var confirmed = ConfirmedInCustody || Disposition == CaseArtifactCustodyDisposition.Confirmed;
             var retained = await harness.RetainArtifactAsync(request, buffer.ToArray(), confirmed);
+            if (Disposition == CaseArtifactCustodyDisposition.Pending && !request.FileInline)
+            {
+                // As the real custody does, the version recorded for a
+                // document left to the Worker is given to its artifact row
+                // in the same step; Core writes no outcome for it.
+                await harness.GiveGeneratedArtifactItsVersionAsync(request.OperationKey, retained.VersionId);
+            }
             DocumentId = retained.DocumentId;
             VersionId = retained.VersionId;
             OccurrenceId = retained.OccurrenceId;
@@ -4867,6 +5332,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             ReadLogicalDocumentVersionRequest request, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(request);
+            harness.DocumentReadRequests.Add(request);
             var versionId = request.VersionId
                 ?? throw new InvalidOperationException("A logical version identity is required.");
             if (!harness.RetainedContent.TryGetValue(versionId, out var content))

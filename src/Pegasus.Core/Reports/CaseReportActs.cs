@@ -140,7 +140,8 @@ public sealed class CaseReportActs(
     /// <summary>
     /// The companion documents a report request makes with it after its fee
     /// note and the Principal's own invoice, under the same lease and version:
-    /// each one Send report would require and is not yet confirmed, as
+    /// each one Send report would require and is neither stored nor recorded
+    /// on its way to Box yet, as
     /// <see cref="ReportDispatchPolicy.Plan"/> reads the Principal's rules for
     /// the Case now, the images before the Repair Spec. None unless
     /// <paramref name="report"/> asked for the report and
@@ -175,7 +176,7 @@ public sealed class CaseReportActs(
                 ConfirmedArtifacts =
                 [
                     .. generation.Artifacts
-                        .Where(artifact => artifact.Status == CaseReportArtifactStatus.Confirmed)
+                        .Where(CaseReportDeliveryPolicy.IsDeliverable)
                         .Select(artifact => artifact.Kind)
                 ],
             },

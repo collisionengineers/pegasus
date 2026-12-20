@@ -393,6 +393,229 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// A pending Case document version with a recorded pending recovery copy is
+    /// served from that copy when the request asks for it with
+    /// <see cref="ReadLogicalDocumentVersionRequest.PendingCopy"/>: Box is not
+    /// called, no cache entry is written, and a read without the flag still
+    /// refuses the pending version.
+    /// </summary>
+    [Fact]
+    public async Task PendingDocumentVersionWithPendingCopyFlagIsServedFromItsRecoveryCopy()
+    {
+        var bytes = "generated report pending Box filing"u8.ToArray();
+        var estate = await Estate.CreateDocumentAsync(bytes);
+        await using (estate)
+        {
+            const string storageKey = "sha256/ab/pending-report-copy";
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var version = await db.Set<DocumentVersionEntity>().SingleAsync();
+                version.CustodyStatus = DocumentCustodyStatus.Pending;
+                version.BoxFileId = null;
+                version.BoxVersionId = null;
+                version.PendingContentStorageKey = storageKey;
+                await db.SaveChangesAsync();
+            }
+            var reader = await estate.RetainedCopyPublisherAsync(
+                new RetainedCopies(new() { [storageKey] = bytes }));
+
+            // Every other reader keeps its Confirmed-only rule.
+            await Assert.ThrowsAsync<FileNotFoundException>(
+                () => reader.OpenAsync(estate.Request, CancellationToken.None));
+
+            await using var read = await reader.OpenAsync(
+                estate.Request with { PendingCopy = true }, CancellationToken.None);
+
+            Assert.Equal(bytes, await ReadAsync(read.Content));
+            Assert.Equal(estate.Request.DocumentId, read.DocumentId);
+            Assert.Equal(estate.Request.VersionId, read.VersionId);
+            Assert.Null(read.IntakeAssetId);
+            Assert.Equal(0, estate.Box.Downloads);
+            Assert.Equal(0, estate.Blob.UploadCount);
+            await using var check = await estate.Database.CreateContextAsync();
+            Assert.False(await check.Set<DocumentContentCacheEntryEntity>().AnyAsync());
+        }
+    }
+
+    /// <summary>
+    /// A pending Case document version without a pending recovery copy key or
+    /// whose recovery blob is missing is refused even with PendingCopy set.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("sha256/ab/missing-copy")]
+    public async Task PendingDocumentVersionWithPendingCopyFlagRefusesMissingOrUnkeyedCopy(string? storageKey)
+    {
+        var estate = await Estate.CreateDocumentAsync("pending without copy"u8.ToArray());
+        await using (estate)
+        {
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var version = await db.Set<DocumentVersionEntity>().SingleAsync();
+                version.CustodyStatus = DocumentCustodyStatus.Pending;
+                version.BoxFileId = null;
+                version.BoxVersionId = null;
+                version.PendingContentStorageKey = storageKey;
+                await db.SaveChangesAsync();
+            }
+            var reader = await estate.RetainedCopyPublisherAsync(new RetainedCopies(new()));
+
+            await Assert.ThrowsAsync<FileNotFoundException>(
+                () => reader.OpenAsync(estate.Request with { PendingCopy = true }, CancellationToken.None));
+            Assert.Equal(0, estate.Box.Downloads);
+        }
+    }
+
+    /// <summary>
+    /// A pending recovery copy whose bytes do not match the version's recorded
+    /// SHA-256 and length is refused, not handed over.
+    /// </summary>
+    [Fact]
+    public async Task PendingDocumentVersionWithPendingCopyFlagRefusesAlteredCopy()
+    {
+        var estate = await Estate.CreateDocumentAsync("generated report as recorded"u8.ToArray());
+        await using (estate)
+        {
+            const string storageKey = "sha256/ab/altered-copy";
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var version = await db.Set<DocumentVersionEntity>().SingleAsync();
+                version.CustodyStatus = DocumentCustodyStatus.Pending;
+                version.BoxFileId = null;
+                version.BoxVersionId = null;
+                version.PendingContentStorageKey = storageKey;
+                await db.SaveChangesAsync();
+            }
+            var reader = await estate.RetainedCopyPublisherAsync(
+                new RetainedCopies(new() { [storageKey] = "generated report as altered!"u8.ToArray() }));
+
+            await Assert.ThrowsAsync<InvalidDataException>(
+                () => reader.OpenAsync(estate.Request with { PendingCopy = true }, CancellationToken.None));
+            Assert.Equal(0, estate.Box.Downloads);
+        }
+    }
+
+    /// <summary>
+    /// PendingCopy serves only a non-removed Pending (or Confirmed) version:
+    /// Failed and logically removed versions are refused even when their
+    /// pending recovery blob still holds matching bytes.
+    /// </summary>
+    [Theory]
+    [InlineData(DocumentCustodyStatus.Failed, false)]
+    [InlineData(DocumentCustodyStatus.Pending, true)]
+    [InlineData(DocumentCustodyStatus.Confirmed, true)]
+    public async Task PendingCopyFlagRefusesFailedAndRemovedVersions(
+        DocumentCustodyStatus custodyStatus, bool logicallyRemoved)
+    {
+        var bytes = "refused pending copy version"u8.ToArray();
+        var estate = await Estate.CreateDocumentAsync(bytes);
+        await using (estate)
+        {
+            const string storageKey = "sha256/ab/refused-copy";
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var version = await db.Set<DocumentVersionEntity>().SingleAsync();
+                version.CustodyStatus = custodyStatus;
+                version.IsLogicallyRemoved = logicallyRemoved;
+                version.BoxFileId = null;
+                version.BoxVersionId = null;
+                version.PendingContentStorageKey = storageKey;
+                await db.SaveChangesAsync();
+            }
+            var reader = await estate.RetainedCopyPublisherAsync(
+                new RetainedCopies(new() { [storageKey] = bytes }));
+
+            await Assert.ThrowsAsync<FileNotFoundException>(
+                () => reader.OpenAsync(estate.Request with { PendingCopy = true }, CancellationToken.None));
+            Assert.Equal(0, estate.Box.Downloads);
+        }
+    }
+
+    /// <summary>
+    /// Once custody is confirmed the PendingCopy flag changes nothing: the
+    /// confirmed Box copy is served and cached as usual, not any pending copy.
+    /// </summary>
+    [Fact]
+    public async Task PendingCopyFlagWithConfirmedVersionServesConfirmedCustodyAsUsual()
+    {
+        var bytes = "confirmed report in Box"u8.ToArray();
+        var estate = await Estate.CreateDocumentAsync(bytes);
+        await using (estate)
+        {
+            var reader = await estate.RetainedCopyPublisherAsync(
+                new RetainedCopies(new() { ["sha256/ab/decoy"] = "must not be read"u8.ToArray() }));
+
+            await using var read = await reader.OpenAsync(
+                estate.Request with { PendingCopy = true }, CancellationToken.None);
+
+            Assert.Equal(bytes, await ReadAsync(read.Content));
+            Assert.Equal(1, estate.Box.Downloads);
+        }
+    }
+
+    /// <summary>
+    /// The offline logical reader honours PendingCopy the same way, serving a
+    /// pending version from its verified recovery copy without requiring a
+    /// filed copy in local custody and refusing removed or failed versions.
+    /// </summary>
+    [Fact]
+    public async Task LocalLogicalDocumentVersionReaderServesVerifiedPendingCopy()
+    {
+        var bytes = "offline pending report bytes"u8.ToArray();
+        var estate = await Estate.CreateDocumentAsync(bytes);
+        await using (estate)
+        {
+            const string storageKey = "sha256/cd/local-pending-copy";
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var version = await db.Set<DocumentVersionEntity>().SingleAsync();
+                version.CustodyStatus = DocumentCustodyStatus.Pending;
+                version.BoxFileId = null;
+                version.BoxVersionId = null;
+                version.PendingContentStorageKey = storageKey;
+                db.Add(new DocumentOccurrenceEntity
+                {
+                    Id = Guid.NewGuid(),
+                    CaseId = estate.Request.CaseId!.Value,
+                    DocumentId = version.DocumentId,
+                    VersionId = version.Id,
+                    Ordinal = 1,
+                    SemanticRole = DocumentSemanticRole.EngineerReport,
+                    Source = DocumentSource.Generated,
+                    SourceOccurrenceIdentity = "local-pending-report",
+                    RecordedAtUtc = version.CreatedAtUtc,
+                    OperationKey = $"local-pending:{version.Id:N}"
+                });
+                await db.SaveChangesAsync();
+            }
+
+            await using var scope = estate.Database.CreateAsyncScope();
+            var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            var reader = new LocalLogicalDocumentVersionReader(
+                factory,
+                new LocalDocumentContentStore(Path.Combine(Path.GetTempPath(), $"pegasus-local-pending-{Guid.NewGuid():N}")),
+                new RetainedCopies(new() { [storageKey] = bytes }));
+
+            await using (var read = await reader.OpenAsync(
+                estate.Request with { PendingCopy = true }, CancellationToken.None))
+            {
+                Assert.Equal(bytes, await ReadAsync(read.Content));
+                Assert.Equal(estate.Request.VersionId, read.VersionId);
+            }
+
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).CustodyStatus = DocumentCustodyStatus.Failed;
+                await db.SaveChangesAsync();
+            }
+
+            await Assert.ThrowsAsync<FileNotFoundException>(
+                () => reader.OpenAsync(estate.Request with { PendingCopy = true }, CancellationToken.None));
+        }
+    }
+
     [Fact]
     public async Task AColdDocumentReadEmitsOnlyAllowlistedCacheProviderAndVerificationPhases()
     {

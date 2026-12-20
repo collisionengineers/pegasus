@@ -1437,12 +1437,13 @@ public sealed class CaseEditModeWebTests
     }
 
     /// <summary>
-    /// A report still on its way to Box is not a success. The Case says so in
-    /// the warning notice, never the green confirmation, and marks no report
-    /// to open.
+    /// A press answered Pending with no report recorded (custody could not
+    /// account for the file) is not a success. The Case says so in the warning
+    /// notice, never the green confirmation, and marks no report to open. A
+    /// report recorded on its way to Box is the confirmation instead.
     /// </summary>
     [Fact]
-    public async Task AReportStillBeingFiledIsAWarningNotAConfirmation()
+    public async Task APendingPressWithNoRecordedReportIsAWarningNotAConfirmation()
     {
         var store = new RecordingCaseDetailsStore { State = CaseLifecycleState.ReportPreparation };
         var generator = new RecordingGenerateReport { Outcome = CaseReportGenerationOutcome.Pending };
@@ -1477,6 +1478,41 @@ public sealed class CaseEditModeWebTests
 
         var after = await GenerateReportAndReadTheCaseAsync(workspace);
 
+        var notices = Notices(after);
+        Assert.Contains("data-confirmation", notices, StringComparison.Ordinal);
+        Assert.Contains(
+            $"<span>{CaseWorkspaceLabels.ReportDelivery.ReportGenerated}</span>",
+            notices,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-warning", notices, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A press whose report is recorded on its way to Box reads as a generated
+    /// report did (operator, 19 December 2026: "Yes, as before"): the green
+    /// Report generated, no warning beside it.
+    /// </summary>
+    [Fact]
+    public async Task AReportRecordedOnItsWayToBoxIsAConfirmationNotAWarning()
+    {
+        var store = new RecordingCaseDetailsStore { State = CaseLifecycleState.ReportPreparation };
+        var generator = new RecordingGenerateReport
+        {
+            Outcome = CaseReportGenerationOutcome.Pending,
+            // The report and its fee note, both recorded on their way to Box.
+            Generation = new AssessmentReportDraftWebTests.FakeCurrentGeneration(
+                store.CaseId,
+                feeNoteStatus: CaseReportArtifactStatus.Pending,
+                reportStatus: CaseReportArtifactStatus.Pending,
+                reportFiled: true,
+                feeNoteFiled: true).Record,
+        };
+        using var workspace = await OpenEngineerWorkspaceAsync(store, services =>
+            ReadyReportPorts(services, store, generator));
+
+        var after = await GenerateReportAndReadTheCaseAsync(workspace);
+
+        Assert.Single(generator.Requests);
         var notices = Notices(after);
         Assert.Contains("data-confirmation", notices, StringComparison.Ordinal);
         Assert.Contains(

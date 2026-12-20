@@ -169,7 +169,7 @@ internal sealed class ReportMcpTools(
                 var generations = await reportGenerations.ListAsync(context.Actor, caseId, selector, cancellationToken);
                 var current = generations.FirstOrDefault(generation => generation.SupersededById is null);
                 var available = await availableEvidence.ListAsync(cancellationToken);
-                var markableGeneration = current is { State: CaseReportGenerationState.Confirmed, IsInitial: false }
+                var markableGeneration = current is { IsInitial: false } && CaseReportDeliveryPolicy.IsDeliverable(current)
                     ? current
                     : null;
                 var senders = markableGeneration is null
@@ -487,7 +487,7 @@ internal sealed class ReportMcpTools(
                 approved = generations.FirstOrDefault(generation => generation.Artifacts.Any(item => item.Id == id))
                     ?? throw new McpException("The artifact is not a report artifact of this work.");
                 var artifact = approved.Artifacts.Single(item => item.Id == id);
-                if (artifact.Status != CaseReportArtifactStatus.Confirmed || string.IsNullOrWhiteSpace(artifact.Sha256))
+                if (!CaseReportDeliveryPolicy.IsDeliverable(artifact) || string.IsNullOrWhiteSpace(artifact.Sha256))
                 {
                     throw new McpException("Only a stored generated artifact can be approved.");
                 }

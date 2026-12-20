@@ -222,13 +222,11 @@ public sealed partial class DetailsModel
 
     /// <summary>
     /// Whether the other work's report can go in the same send, by the rule
-    /// the viewed report's own send follows: a confirmed generation with its
-    /// confirmed report.
+    /// the viewed report's own send follows
+    /// (<see cref="CaseReportDeliveryPolicy.IsDeliverable(CaseReportGenerationRecord)"/>).
     /// </summary>
     public bool OtherReportSendable =>
-        OtherReportGeneration is { State: CaseReportGenerationState.Confirmed } other
-        && other.Artifacts.Any(artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport
-            && artifact.Status == CaseReportArtifactStatus.Confirmed);
+        OtherReportGeneration is { } other && CaseReportDeliveryPolicy.IsDeliverable(other);
 
     /// <summary>The name the other work's report would be attached under, as the send names it.</summary>
     public string? OtherReportDeliveryFileName => OtherReportGeneration is { } other
@@ -242,14 +240,14 @@ public sealed partial class DetailsModel
         : null;
 
     /// <summary>
-    /// Whether the viewed work's report can be sent: a confirmed generation
-    /// with its confirmed report. A delivery may attach a subset of the
-    /// generation's documents (v28 P22), so this needs no other artifact.
+    /// Whether the viewed work's report can be sent: its generation is
+    /// deliverable, its report stored or storing
+    /// (<see cref="CaseReportDeliveryPolicy.IsDeliverable(CaseReportGenerationRecord)"/>).
+    /// A delivery may attach a subset of the generation's documents (v28
+    /// P22), so this needs no other artifact.
     /// </summary>
     public bool ReportSendable =>
-        CurrentReportGeneration is { State: CaseReportGenerationState.Confirmed } generation
-        && generation.Artifacts.Any(artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport
-            && artifact.Status == CaseReportArtifactStatus.Confirmed);
+        CurrentReportGeneration is { } generation && CaseReportDeliveryPolicy.IsDeliverable(generation);
 
     /// <summary>
     /// Whether this page offers Send report: the Report section is in the
@@ -342,7 +340,8 @@ public sealed partial class DetailsModel
     private async Task<string> RenderReportDeliveryMessageAsync(
         ActionActor actor, CancellationToken cancellationToken)
     {
-        if (CurrentReportGeneration is not { State: CaseReportGenerationState.Confirmed } generation
+        if (CurrentReportGeneration is not { } generation
+            || !CaseReportDeliveryPolicy.IsDeliverable(generation)
             || !SectionIsEditable("report")
             || !StaffAuthorization.IsAuthorized(actor, StaffAccessRight.PerformCasework))
         {
@@ -485,9 +484,9 @@ public sealed partial class DetailsModel
     private const string OpenReportKey = "CaseOpenReport";
 
     /// <summary>
-    /// The report Generate report has just stored, carried to the one page
-    /// that follows so that page opens it in the viewer. Null on every later
-    /// read of the Case.
+    /// The report Generate report has just recorded or stored, carried to the
+    /// one page that follows so that page opens it in the viewer. Null on every
+    /// later read of the Case.
     /// </summary>
     public Guid? OpenReportArtifactId => TempData[OpenReportKey] switch
     {
@@ -837,8 +836,9 @@ public sealed partial class DetailsModel
     }
 
     /// <summary>
-    /// How one document's generation reads back. A generated document answers
-    /// no action; every other outcome answers the action that ends the
+    /// How one document's generation reads back. A generated document, or one
+    /// recorded on its way to Box, answers no action; every other outcome
+    /// answers the action that ends the
     /// request. One made with its report (<paramref name="followOn"/>) leaves
     /// the report's confirmation standing.
     /// </summary>
@@ -879,24 +879,19 @@ public sealed partial class DetailsModel
                     string.Join("; ", result.Reasons.Select(reason =>
                         $"{reason.Requirement}: {reason.WhyOutstanding}")));
                 return RedirectToReport(id);
-            case CaseReportGenerationOutcome.Pending:
-                // Not yet stored is not success: the page says so in amber.
+            case CaseReportGenerationOutcome.Pending when !IsRecorded(kind, result.Generation):
+                // Not recorded is not success: the page says so in amber.
                 TempData["CaseWarning"] = Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerationPending;
                 return RedirectToReport(id);
             case CaseReportGenerationOutcome.Failed:
                 TempData["CaseError"] = NotGenerated(kind);
                 return RedirectToReport(id);
             default:
+                // Generated, or recorded on its way to Box: a recorded document
+                // is presented as a stored one is (operator, 19 December 2026:
+                // "Yes, as before"); only its filing reads Storing.
                 ClearLeaseState();
-                if (kind == CaseReportArtifactKind.AssessmentReport
-                    && result.Generation?.Artifacts.FirstOrDefault(artifact => artifact is
-                    {
-                        Kind: CaseReportArtifactKind.AssessmentReport,
-                        Filing: CaseReportArtifactFiling.Stored,
-                    }) is { } stored)
-                {
-                    TempData[OpenReportKey] = stored.Id.ToString("D");
-                }
+                MarkReportToOpen(kind, result.Generation);
                 // The fee note, the Principal's own invoice and the companions
                 // made with their report leave its confirmation standing.
                 if (!followOn && kind is not (CaseReportArtifactKind.FeeNote or CaseReportArtifactKind.PrincipalInvoice))
@@ -946,10 +941,40 @@ public sealed partial class DetailsModel
         _ => Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.ImagesNotGenerated,
     };
 
+    private void MarkReportToOpen(CaseReportArtifactKind kind, CaseReportGenerationRecord? generation)
+    {
+        if (kind == CaseReportArtifactKind.AssessmentReport
+            && generation?.Artifacts.FirstOrDefault(artifact =>
+                artifact.Kind == CaseReportArtifactKind.AssessmentReport
+                && CanOpenReportArtifact(artifact)) is { } openable)
+        {
+            TempData[OpenReportKey] = openable.Id.ToString("D");
+        }
+    }
+
     /// <summary>
-    /// Reopens a confirmed artifact's immutable bytes — never a regeneration
-    /// and never a Pending, Failed or Unknown artifact (the store refuses
-    /// those; the page does not decide).
+    /// Whether the press's document of <paramref name="kind"/> is recorded:
+    /// stored, or on its way to Box with its version and hash
+    /// (<see cref="CaseReportDeliveryPolicy.IsDeliverable(CaseReportArtifactRecord)"/>).
+    /// </summary>
+    private static bool IsRecorded(CaseReportArtifactKind kind, CaseReportGenerationRecord? generation) =>
+        generation?.Artifacts.FirstOrDefault(artifact => artifact.Kind == kind) is { } artifact
+        && CaseReportDeliveryPolicy.IsDeliverable(artifact);
+
+    /// <summary>
+    /// Whether a generated artifact has a recorded file that can be opened:
+    /// confirmed in Box, or pending settlement with a recorded version (read
+    /// from Pegasus's recovery copy while filing is pending, or from Box once
+    /// custody confirms it).
+    /// </summary>
+    public static bool CanOpenReportArtifact(CaseReportArtifactRecord? artifact) =>
+        artifact is { Filing: CaseReportArtifactFiling.Stored or CaseReportArtifactFiling.BeingStored };
+
+    /// <summary>
+    /// Reopens a generated artifact's immutable bytes — confirmed in Box or
+    /// pending Box filing from its verified recovery copy — never a
+    /// regeneration and never an unrecorded, Failed or Unknown artifact (the
+    /// store refuses those; the page does not decide).
     /// </summary>
     public async Task<IActionResult> OnGetGeneratedArtifactAsync(
         Guid id,
