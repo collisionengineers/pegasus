@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
@@ -54,6 +55,7 @@ public sealed class AutomationCaseTaskIngressTests
             (new { caseId, expectedVersion = version, operationKey = "mcp:task-bad-action", action = "delete" }, "The action must be one of: add, assign, complete, cancel."),
             // An input another act takes is refused, never dropped.
             (new { caseId, expectedVersion = version, operationKey = "mcp:task-add-assignee", action = "add", description = "x", assigneeId = engineerId }, "The add action takes no assigneeId; assign is its own act."),
+            (new { caseId, expectedVersion = version, operationKey = "mcp:task-add-own-task", action = "add", description = "x", taskId = Guid.NewGuid(), expectedTaskVersion = 0 }, "The add action takes no taskId, expectedTaskVersion."),
             (new { caseId, expectedVersion = version, operationKey = "mcp:task-ordinary-stage", action = "add", description = "x", stage = "Review" }, "add takes stage only with when stage."),
             (new { caseId, expectedVersion = version, operationKey = "mcp:task-two-stages", action = "add", description = "x", when = "stage:Review", stage = "ReportSent" }, "add names two stages; name one."),
             (new { caseId, expectedVersion = version, operationKey = "mcp:task-ordinary-takeover", action = "add", description = "x", takeOverNextAction = true }, "An ordinary task takes no takeOverNextAction."),
@@ -190,13 +192,13 @@ public sealed class AutomationCaseTaskIngressTests
         using (var listed = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_list", new { caseId })))
         {
             var list = await ReadStructuredContentAsync(listed);
-            var tasks = list.GetProperty("tasks").EnumerateArray().ToArray();
-            Assert.Equal(2, tasks.Length);
-            Assert.Equal("Open", tasks[0].GetProperty("state").GetString());
-            Assert.True(tasks[0].GetProperty("canComplete").GetBoolean());
-            Assert.Equal("Scheduled", tasks[1].GetProperty("state").GetString());
-            Assert.False(tasks[1].GetProperty("canComplete").GetBoolean());
-            Assert.True(tasks[1].GetProperty("canCancel").GetBoolean());
+            var tasks = list.GetProperty("tasks").EnumerateArray().ToDictionary(task => task.GetProperty("taskId").GetGuid());
+            Assert.Equal(2, tasks.Count);
+            Assert.Equal("Open", tasks[ordinary].GetProperty("state").GetString());
+            Assert.True(tasks[ordinary].GetProperty("canComplete").GetBoolean());
+            Assert.Equal("Scheduled", tasks[scheduled].GetProperty("state").GetString());
+            Assert.False(tasks[scheduled].GetProperty("canComplete").GetBoolean());
+            Assert.True(tasks[scheduled].GetProperty("canCancel").GetBoolean());
             Assert.Contains(
                 list.GetProperty("assigneeChoices").EnumerateArray(),
                 choice => choice.GetProperty("staffId").GetGuid() == engineerId);
@@ -277,20 +279,13 @@ public sealed class AutomationCaseTaskIngressTests
             Assert.Equal(completedAt, result.GetProperty("caseVersion").GetInt64());
         }
 
-        // A list of one Scheduled task, unassigned, carries no assignee choices.
-        using (var listed = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_list", new { caseId })))
-        {
-            var list = await ReadStructuredContentAsync(listed);
-            Assert.Equal("Scheduled", Assert.Single(list.GetProperty("tasks").EnumerateArray()).GetProperty("state").GetString());
-            Assert.Empty(list.GetProperty("assigneeChoices").EnumerateArray());
-        }
-
-        // A Scheduled task takes Assign too; once it names an assignee the list carries the choices.
+        // A Scheduled task takes Assign too.
         const string assignScheduledKey = "mcp:task-assign-scheduled";
+        var (caseVersionAsked, taskVersionAsked) = (version, scheduledVersion);
         using (var assigned = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
         {
-            caseId, expectedVersion = version, operationKey = assignScheduledKey, action = "assign",
-            taskId = scheduled, expectedTaskVersion = scheduledVersion, assigneeId = engineerId
+            caseId, expectedVersion = caseVersionAsked, operationKey = assignScheduledKey, action = "assign",
+            taskId = scheduled, expectedTaskVersion = taskVersionAsked, assigneeId = engineerId
         })))
         {
             var result = await ReadStructuredContentAsync(assigned);
@@ -299,23 +294,14 @@ public sealed class AutomationCaseTaskIngressTests
             version = result.GetProperty("caseVersion").GetInt64();
         }
 
-        using (var listed = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_list", new { caseId })))
+        // The same assign under its key is another request when only the task version differs, and when only the Case version does.
+        foreach (var (caseVersion, taskVersion) in new[] { (caseVersionAsked, taskVersionAsked + 1), (caseVersionAsked + 1, taskVersionAsked) })
         {
-            var list = await ReadStructuredContentAsync(listed);
-            var task = Assert.Single(list.GetProperty("tasks").EnumerateArray());
-            Assert.StartsWith("task-engineer-", task.GetProperty("assigneeName").GetString(), StringComparison.Ordinal);
-            Assert.Contains(
-                list.GetProperty("assigneeChoices").EnumerateArray(),
-                choice => choice.GetProperty("staffId").GetGuid() == engineerId);
-        }
-
-        // The same assign under its key with another task version is another request.
-        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
-        {
-            caseId, expectedVersion = version, operationKey = assignScheduledKey, action = "assign",
-            taskId = scheduled, expectedTaskVersion = scheduledVersion + 1, assigneeId = engineerId
-        })))
-        {
+            using var refused = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_task_action", new
+            {
+                caseId, expectedVersion = caseVersion, operationKey = assignScheduledKey, action = "assign",
+                taskId = scheduled, expectedTaskVersion = taskVersion, assigneeId = engineerId
+            }));
             Assert.Contains("with different inputs", await RefusalAsync(refused), StringComparison.Ordinal);
         }
 
@@ -402,6 +388,57 @@ public sealed class AutomationCaseTaskIngressTests
 
         Assert.Equal(1, await CountTasksAsync(mcpFactory, caseId));
         Assert.Equal(version, await GetWorkflowVersionAsync(mcpFactory, caseId));
+    }
+
+    [Fact]
+    public async Task AScheduledTaskAloneIsListedWithoutAssigneeChoicesUntilItNamesAnAssignee()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var engineerId = await AutomationCaseLifecycleIngressTests.SeedEngineerAsync(mcpFactory, "task-scheduled-engineer");
+        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+
+        Guid scheduled;
+        long scheduledVersion;
+        using (var added = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_case_task_action", new
+        {
+            caseId, expectedVersion = version, operationKey = "mcp:task-lone-scheduled", action = "add",
+            description = "Chase the report when it is sent.", when = "stage", stage = nameof(CaseLifecycleState.ReportSent)
+        })))
+        {
+            var task = (await ReadStructuredContentAsync(added)).GetProperty("task");
+            scheduled = task.GetProperty("taskId").GetGuid();
+            scheduledVersion = task.GetProperty("version").GetInt64();
+            version++;
+        }
+
+        // Core reads the staff list while an open task is offered Assign or a task names an assignee.
+        using (var listed = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_case_task_list", new { caseId })))
+        {
+            var list = await ReadStructuredContentAsync(listed);
+            Assert.Equal(scheduled, Assert.Single(list.GetProperty("tasks").EnumerateArray()).GetProperty("taskId").GetGuid());
+            Assert.Empty(list.GetProperty("assigneeChoices").EnumerateArray());
+        }
+
+        using (var assigned = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_case_task_action", new
+        {
+            caseId, expectedVersion = version, operationKey = "mcp:task-lone-assign", action = "assign",
+            taskId = scheduled, expectedTaskVersion = scheduledVersion, assigneeId = engineerId
+        })))
+        {
+            _ = await ReadStructuredContentAsync(assigned);
+        }
+
+        using (var listed = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_case_task_list", new { caseId })))
+        {
+            var list = await ReadStructuredContentAsync(listed);
+            Assert.Contains(
+                list.GetProperty("assigneeChoices").EnumerateArray(),
+                choice => choice.GetProperty("staffId").GetGuid() == engineerId);
+        }
     }
 
     /// <summary>

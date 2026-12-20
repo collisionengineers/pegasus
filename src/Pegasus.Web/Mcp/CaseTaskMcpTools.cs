@@ -82,7 +82,7 @@ internal sealed class CaseTaskMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists a Case's tasks as the Case's Tasks dialog does: open ones first, with each task's identifier, version, state, assignee and the acts it offers, the Case version to quote, the enabled staff an open task can be assigned to and the stages a task can wait for. A Scheduled task waits for its stage and opens when the Case reaches it; a task that takes over the Next action stands in for the computed step while it is open. canChange is false, and no task offers an act, for a Held, closed or archived Case and while a colleague is editing it. Pass a task's taskId and version to pegasus_case_task_action.")]
+    [Description("Lists a Case's tasks as the Case's Tasks dialog does: open ones first, with each task's identifier, version, state, assignee and the acts it offers, the Case version to quote, the enabled staff an open task can be assigned to and the stages a task can wait for. A Scheduled task waits for its stage and opens when the Case reaches it, and one scheduled for a stage the Case is already at or past opens at once; a task that takes over the Next action stands in for the computed step while it is open, and of several open tasks that ask for it the oldest does. canChange is false, and no task offers an act, for a Held, closed or archived Case and while a colleague is editing it. Pass a task's taskId and version to pegasus_case_task_action.")]
     public async Task<CaseTaskListToolResult> ListAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         CancellationToken cancellationToken = default)
@@ -120,7 +120,7 @@ internal sealed class CaseTaskMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One Case task act, as the Case's Tasks dialog takes it, recording the page's fixed reason. add creates an unassigned task with a description and a When choice: ordinary (the default), current (the task takes over the Case's Next action now) or stage (it waits for a stage, named by stage, and takes over the Next action when it opens if takeOverNextAction is true). assign hands an open or scheduled task to an enabled member of staff; a task cannot be unassigned. complete finishes an open task; a Scheduled task is not open yet and cannot be completed. cancel cancels an open or scheduled task. Each takes expectedVersion, the Case version from pegasus_case_task_list; assign, complete and cancel also take taskId and expectedTaskVersion from it. The same act sent again under the same operation key and inputs is answered with the task it recorded. An input another act takes is refused. A task act is refused for a Held, closed or archived Case and while a colleague is editing it. An open task blocks only Archive.")]
+    [Description("One Case task act, as the Case's Tasks dialog takes it, recording the page's fixed reason. add creates an unassigned task with a description and a When choice: ordinary (the default), current (the task takes over the Case's Next action now) or stage (it waits for a stage, named by stage, and takes over the Next action when it opens if takeOverNextAction is true). assign hands an open or scheduled task to an enabled member of staff; a task cannot be unassigned. complete finishes an open task; a Scheduled task is not open yet and cannot be completed. cancel cancels an open or scheduled task. A task scheduled for a stage the Case is already at or past opens at once; of several open tasks that ask for the Next action, the oldest takes it. Each takes expectedVersion, the Case version from pegasus_case_task_list; assign, complete and cancel also take taskId and expectedTaskVersion from it. The same act sent again under the same operation key and inputs is answered with the task it recorded. An input another act takes is refused. A task act is refused for a Held, closed or archived Case and while a colleague is editing it. An open task blocks only Archive.")]
     public async Task<CaseTaskActionToolResult> ActAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
@@ -153,7 +153,7 @@ internal sealed class CaseTaskMcpTools(
                 // so a malformed call claims nothing. An input another act takes is refused, never
                 // dropped: each of the dialog's acts takes its own.
                 var actor = context.Actor;
-                RefuseForeignInputs(verb, description, when, stage, takeOverNextAction, assigneeId);
+                RefuseForeignInputs(verb, taskId, expectedTaskVersion, description, when, stage, takeOverNextAction, assigneeId);
                 CreateCaseTaskRequest? create = null;
                 ExistingCaseTaskMutationRequest? existing = null;
                 if (verb == "add")
@@ -290,23 +290,41 @@ internal sealed class CaseTaskMcpTools(
     /// </summary>
     private static void RefuseForeignInputs(
         string verb,
+        Guid? taskId,
+        long? expectedTaskVersion,
         string? description,
         string? when,
         string? stage,
         bool takeOverNextAction,
         Guid? assigneeId)
     {
+        if (assigneeId is not null && verb != "assign")
+        {
+            throw new McpException(
+                verb == "add" ? "The add action takes no assigneeId; assign is its own act." : $"The {verb} action takes no assigneeId.");
+        }
+
+        var foreign = new List<string>();
         if (verb == "add")
         {
-            if (assigneeId is not null)
+            if (taskId is not null)
             {
-                throw new McpException("The add action takes no assigneeId; assign is its own act.");
+                foreign.Add("taskId");
+            }
+
+            if (expectedTaskVersion is not null)
+            {
+                foreign.Add("expectedTaskVersion");
+            }
+
+            if (foreign.Count > 0)
+            {
+                throw new McpException($"The add action takes no {string.Join(", ", foreign)}.");
             }
 
             return;
         }
 
-        var foreign = new List<string>();
         if (!string.IsNullOrWhiteSpace(description))
         {
             foreign.Add("description");
@@ -325,11 +343,6 @@ internal sealed class CaseTaskMcpTools(
         if (takeOverNextAction)
         {
             foreign.Add("takeOverNextAction");
-        }
-
-        if (verb != "assign" && assigneeId is not null)
-        {
-            foreign.Add("assigneeId");
         }
 
         if (foreign.Count > 0)

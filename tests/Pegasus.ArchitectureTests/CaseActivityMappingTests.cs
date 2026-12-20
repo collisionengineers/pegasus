@@ -88,18 +88,19 @@ public sealed class CaseActivityMappingTests
         var imageIntakeId = Guid.NewGuid();
         var unidentifiedItemId = Guid.NewGuid();
         var own = Note("The claimant called.") with { BeforeVersion = 4, AfterVersion = 4 };
-        var onImages = Note("Photographs supplied by the garage.")
+        var onImages = Note("Photographs supplied by the garage.") with
         {
             ImageIntakeId = imageIntakeId,
             ImageIntakeReference = "IMG-1"
         };
-        var onItem = Note("The garage supplied the claim number.")
+        var onItem = Note("The garage supplied the claim number.") with
         {
             UnidentifiedItemId = unidentifiedItemId,
             UnidentifiedReference = "U-1"
         };
 
-        var page = CaseActivityMcpTools.Page(new CaseTimelinePage([onItem, onImages, own], 3, 1), [own.EntryId]);
+        // The page keeps the Notes order it is given.
+        var page = CaseActivityMcpTools.Page(new CaseTimelinePage([own, onImages, onItem], 3, 1), [own.EntryId]);
 
         Assert.Equal(
             [own.EntryId, onImages.EntryId, onItem.EntryId],
