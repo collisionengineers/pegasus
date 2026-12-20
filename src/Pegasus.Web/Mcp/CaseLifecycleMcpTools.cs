@@ -79,7 +79,7 @@ internal sealed class CaseLifecycleMcpTools(
         [Description("Why (case history reason, at most 500 characters). Required for every act except assign_engineer, create_audit, vehicle_lookup, vehicle_history_check, manual_chase and authorise_garage, which take none.")] string? reason = null,
         [Description("assign_engineer: the staff identifier of the Engineer to assign, from pegasus_vocabulary_get staff; the account must exist and be enabled. Omitted, the Case is Unassigned.")] Guid? engineerId = null,
         [Description("hold: the optional date, yyyy-MM-dd (Europe/London, today or later), to look at the Case again; it is the held Case's due date in the Work Centre. Nothing is sent on it.")] string? reviewOn = null,
-        [Description("close: the terminal outcome, one of PrincipalCancelled, CollisionEngineersRejected, CreatedInError or SourceEmailUnlinked. Which outcomes the Case's state allows is Core's decision.")] string? outcome = null,
+        [Description("close: the terminal outcome, PrincipalCancelled or CollisionEngineersRejected (which one the Case's state allows is Core's decision). Created in error is the create_linked_replacement act, and a Case cancelled by unlinking its e-mail is closed by unlinking it.")] string? outcome = null,
         [Description("reopen: where the closed Case goes, one of NotReady, Review, ReportPreparation (Unassigned when the Case has no Engineer) or ReportSent (needs linked report-Sent evidence or an active report-sent mark). A Case created in error is never reopened.")] string? destination = null,
         [Description("create_linked_replacement: the Principal code of the corrected replacement Case.")] string? replacementPrincipalCode = null,
         [Description("vehicle_lookup and vehicle_history_check: the Case's accepted registration.")] string? registration = null,
@@ -286,7 +286,7 @@ internal sealed class CaseLifecycleMcpTools(
     private static CaseClosureOutcome ParseClosureOutcome(string? value) =>
         AutomationMcpErrors.ParseName<CaseClosureOutcome>(
             value,
-            "The close action needs outcome, one of: " + string.Join(", ", Enum.GetNames<CaseClosureOutcome>()) + ".");
+            "The close action needs outcome, one of: " + nameof(CaseClosureOutcome.PrincipalCancelled) + ", " + nameof(CaseClosureOutcome.CollisionEngineersRejected) + ".");
 
     private static CaseReopenDestination ParseReopenDestination(string? value) =>
         AutomationMcpErrors.ParseName<CaseReopenDestination>(

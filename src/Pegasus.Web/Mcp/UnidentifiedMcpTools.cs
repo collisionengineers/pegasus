@@ -217,7 +217,7 @@ internal sealed class UnidentifiedMcpTools(
                     ? null
                     : AutomationMcpErrors.ParseName<UnidentifiedMediaKind>(
                         mediaKind,
-                        "The Unidentified media filter is not recognized.");
+                        "The Unidentified media filter is not recognized: Image, Email or Document.");
 
                 var effectiveLimit = CursorPaging.NormalizeLimit(limit);
                 var page = await listQueue.ExecuteAsync(
