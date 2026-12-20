@@ -107,6 +107,61 @@ public sealed class DesktopConnectorIngressTests
     }
 
     /// <summary>
+    /// Every caller is offered the same tool list, so each description or input
+    /// that says what a lease does across writes says what a write from Pegasus
+    /// Desktop does to it: it ends the lease, so a token carries one write
+    /// (case-workspace, The Automation Actor, connectors and Pegasus Desktop).
+    /// </summary>
+    [Fact]
+    public async Task EveryLeaseSentenceTheListOffersADesktopSignInNamesWhatADesktopWriteDoes()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithDesktopSignIn(factory);
+        using var desktop = CreateConnector(host);
+        var (_, token) = await SignedInStaffAsync(host, desktop, "desktop-lease-text", StaffRole.User);
+
+        using var list = await PostMcpAsync(desktop, token, ToolsListPayload(1));
+        using var document = await ReadJsonRpcAsync(list);
+        var texts = new List<(string Where, string Text)>();
+        foreach (var tool in document.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray())
+        {
+            var name = tool.GetProperty("name").GetString()!;
+            if (tool.TryGetProperty("description", out var description) && description.GetString() is { } toolText)
+            {
+                texts.Add((name, toolText));
+            }
+
+            if (tool.TryGetProperty("inputSchema", out var schema)
+                && schema.TryGetProperty("properties", out var properties))
+            {
+                foreach (var property in properties.EnumerateObject())
+                {
+                    if (property.Value.TryGetProperty("description", out var text) && text.GetString() is { } value)
+                    {
+                        texts.Add(($"{name}.{property.Name}", value));
+                    }
+                }
+            }
+        }
+
+        var leaseSentences = texts
+            .Where(item => item.Text.Contains("token carries", StringComparison.Ordinal)
+                || item.Text.Contains("keeps the lease", StringComparison.Ordinal)
+                || item.Text.Contains("ends the lease", StringComparison.Ordinal))
+            .ToArray();
+        Assert.Contains(leaseSentences, item => item.Where == "pegasus_edit_begin");
+        Assert.Contains(leaseSentences, item => item.Where == "pegasus_case_edit.editLeaseToken"
+            || item.Where.EndsWith(".editLeaseToken", StringComparison.Ordinal));
+        Assert.All(leaseSentences, item => Assert.True(
+            item.Text.Contains("Pegasus Desktop", StringComparison.Ordinal),
+            $"{item.Where} speaks of what a lease carries or ends and does not name Pegasus Desktop: {item.Text}"));
+        Assert.DoesNotContain(
+            texts,
+            item => item.Text.Contains("presented on every write", StringComparison.Ordinal)
+                || item.Text.Contains("carries every write", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// Under their name, but marked AI: an estimate typed in is the
     /// person's and an AI draft that waits for Use repair spec, a document
     /// added is the person's act and keeps the Automation source that draws

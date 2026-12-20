@@ -14,7 +14,17 @@ internal static class AutomationToolText
 
     public const string OperationKey = "Caller idempotency key prefixed 'mcp:'.";
 
-    public const string EditLeaseToken = "Edit lease token from pegasus_edit_begin for multi-step work, presented on every write until pegasus_edit_end; omit it and the tool holds the lease for this one command.";
+    // What a lease does across a write, by who writes: docs/product/automation.md (Writes and
+    // leases) and docs/product/case-workspace.md (The Automation Actor, connectors and Pegasus
+    // Desktop). One sentence, shared by every description that speaks of it.
+    public const string LeaseAcrossWrites = "A write by the Automation Actor or through a connector keeps the lease, so one token carries the whole piece of work until pegasus_edit_end or it lapses; a write from Pegasus Desktop ends the lease, so a token carries one write.";
+
+    public const string EditLeaseToken = "Edit lease token from pegasus_edit_begin. " + LeaseAcrossWrites + " Omit it and a call resumes the lease a member of staff already holds on the Case, or claims the Case for that one command and releases it.";
+
+    // The Triage and Image Intake scopes: no own-lease resume is documented for them.
+    public const string TriageLeaseToken = "Edit lease token from pegasus_edit_begin. " + LeaseAcrossWrites + " Omit it and the tool claims the Triage lease for that one command and releases it.";
+
+    public const string ImageIntakeLeaseToken = "Edit lease token from pegasus_edit_begin (recordKind ImageIntake). " + LeaseAcrossWrites + " Omit it and the tool claims the record's edit scope for that one command and releases it.";
 
     public const string Cursor = "Opaque cursor returned by the previous page; omit for the first page.";
 

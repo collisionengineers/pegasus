@@ -222,7 +222,7 @@ internal sealed class ImageIntakeMcpTools(
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("set_principal only: the active Principal's identifier; omit for Not known.")] Guid? principalId = null,
         [Description("close only: why the record is closed, at most 500 characters.")] string? reason = null,
-        [Description("Edit lease token from pegasus_edit_begin (recordKind ImageIntake) for multi-step work; omit it and the tool holds the record's edit scope for this one command.")] string? editLeaseToken = null,
+        [Description(AutomationToolText.ImageIntakeLeaseToken)] string? editLeaseToken = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
