@@ -39,12 +39,12 @@ public sealed class CaseAlertTests
 
         public Guid StaffId { get; private set; }
 
-        public Task RaiseAsync(
+        public Task<Guid> RaiseAsync(
             RaiseCaseAlertRequest request, Guid staffId, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken)
         {
             RaisedText = request.Text;
             StaffId = staffId;
-            return Task.CompletedTask;
+            return Task.FromResult(Guid.NewGuid());
         }
 
         public Task AcknowledgeAsync(

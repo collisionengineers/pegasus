@@ -15,12 +15,16 @@ namespace Pegasus.Infrastructure.Persistence;
 /// </summary>
 internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> contextFactory) : ICaseAlertStore
 {
-    public Task RaiseAsync(
+    public async Task<Guid> RaiseAsync(
         RaiseCaseAlertRequest request,
         Guid staffId,
         DateTimeOffset occurredAtUtc,
-        CancellationToken cancellationToken) =>
-        CaseRecordEvents.ActAsync(
+        CancellationToken cancellationToken)
+    {
+        // The alert's identifier travels with its history entry, so a repeat of the act
+        // answers the alert it raised.
+        var alertId = Guid.NewGuid();
+        var entry = await CaseRecordEvents.ActAsync(
             contextFactory,
             new(request.CaseId, request.Actor, request.OperationKey, RaiseCaseAlert.EventType, request.Text),
             occurredAtUtc,
@@ -29,7 +33,7 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
                 RequireNoColleagueEditing(workflow, request.Actor, occurredAtUtc);
                 context.CaseAlerts.Add(new()
                 {
-                    Id = Guid.NewGuid(),
+                    Id = alertId,
                     CaseId = request.CaseId,
                     Text = request.Text,
                     RaisedByStaffId = staffId,
@@ -37,7 +41,12 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
                 });
                 return Task.FromResult<string?>(request.Text);
             },
-            cancellationToken);
+            cancellationToken,
+            JsonSerializer.Serialize(alertId)) ?? throw new InvalidDataException("A raised alert records a history entry.");
+        return entry.ResultJson is { } recorded
+            ? JsonSerializer.Deserialize<Guid>(recorded)
+            : throw new InvalidDataException("A raised alert's history entry names no alert.");
+    }
 
     public Task AcknowledgeAsync(
         CaseAlertRequest request,
@@ -276,14 +285,18 @@ internal static class CaseRecordEvents
     /// <summary>
     /// Runs one act under the Case's lock, on a Case neither closed nor
     /// archived. <paramref name="act"/> answers the history entry's words, or
-    /// null when there was nothing to do and nothing is recorded.
+    /// null when there was nothing to do and nothing is recorded. Answers the
+    /// entry a repeat of the act found, the one it wrote, or null when nothing
+    /// was recorded; <paramref name="resultJson"/> is kept on a written entry
+    /// for a later repeat to read back.
     /// </summary>
-    public static async Task ActAsync(
+    public static async Task<CaseWorkflowEventEntity?> ActAsync(
         IDbContextFactory<PegasusDbContext> contextFactory,
         CaseRecordAct request,
         DateTimeOffset occurredAtUtc,
         Func<PegasusDbContext, CaseWorkflowEntity, Task<string?>> act,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? resultJson = null)
     {
         var requestHash = CaseOperationReplay.Hash(JsonSerializer.Serialize(new
         {
@@ -300,17 +313,16 @@ internal static class CaseRecordEvents
         var replay = await context.CaseWorkflowEvents
             .AsNoTracking()
             .Where(item => item.CaseId == request.CaseId && item.OperationKey == request.OperationKey)
-            .Select(item => item.RequestHash)
             .SingleOrDefaultAsync(cancellationToken);
         if (replay is not null)
         {
-            if (!CaseOperationReplay.FixedTimeEquals(replay, requestHash))
+            if (!CaseOperationReplay.FixedTimeEquals(replay.RequestHash, requestHash))
             {
                 throw new InvalidOperationException(
                     "This operation key is already associated with a different Case action.");
             }
 
-            return;
+            return replay;
         }
 
         var workflow = await CaseMutationGuard.RequireMutableAsync(context, request.CaseId, cancellationToken);
@@ -327,9 +339,11 @@ internal static class CaseRecordEvents
         }
         var entry = Entry(workflow, request.Actor, request.EventType, request.OperationKey, requestHash, words, occurredAtUtc);
         entry.BeforeVersion = beforeVersion;
+        entry.ResultJson = resultJson;
         context.CaseWorkflowEvents.Add(entry);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        return entry;
     }
 
     public static CaseWorkflowEventEntity Entry(

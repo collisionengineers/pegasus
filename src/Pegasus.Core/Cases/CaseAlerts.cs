@@ -67,7 +67,8 @@ public sealed record CaseAlertRequest(Guid CaseId, Guid AlertId, ActionActor Act
 
 public interface ICaseAlertStore
 {
-    Task RaiseAsync(
+    /// <summary>Raises the alert, or recognises a repeat of it, and answers the alert's identifier.</summary>
+    Task<Guid> RaiseAsync(
         RaiseCaseAlertRequest request,
         Guid staffId,
         DateTimeOffset occurredAtUtc,
@@ -123,7 +124,8 @@ public sealed class RaiseCaseAlert(ICaseAlertStore store, TimeProvider timeProvi
     public const string EventType = "case_alert_raised";
     public const int MaximumLength = 500;
 
-    public Task ExecuteAsync(RaiseCaseAlertRequest request, CancellationToken cancellationToken)
+    /// <summary>Answers the alert's identifier, which an acknowledgement or cancellation names.</summary>
+    public Task<Guid> ExecuteAsync(RaiseCaseAlertRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         var staffId = CaseAlertRequests.RequireStaff(request.Actor, request.CaseId, request.OperationKey);

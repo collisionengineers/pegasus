@@ -98,13 +98,13 @@ public sealed class AddCaseNoteTests
             DateTimeOffset occurredAtUtc,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task AddAsync(
+        public Task<Guid> AddAsync(
             AddCaseNoteRequest request,
             DateTimeOffset occurredAtUtc,
             CancellationToken cancellationToken)
         {
             Last = request;
-            return Task.CompletedTask;
+            return Task.FromResult(Guid.NewGuid());
         }
     }
 }

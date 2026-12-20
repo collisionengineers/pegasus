@@ -43,7 +43,8 @@ public sealed record CasePinnedNote(
 
 public interface IAddCaseNote
 {
-    Task ExecuteAsync(AddCaseNoteRequest request, CancellationToken cancellationToken);
+    /// <summary>Answers the note's history entry: the note a later pin names.</summary>
+    Task<Guid> ExecuteAsync(AddCaseNoteRequest request, CancellationToken cancellationToken);
 }
 
 public interface ICaseNoteStore
@@ -55,7 +56,8 @@ public interface ICaseNoteStore
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken);
 
-    Task AddAsync(
+    /// <summary>Adds the note, or recognises a repeat of it, and answers the note's history entry.</summary>
+    Task<Guid> AddAsync(
         AddCaseNoteRequest request,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken);
@@ -72,7 +74,7 @@ public sealed class AddCaseNote(ICaseNoteStore store, TimeProvider timeProvider)
 
     public const int MaximumLength = 2000;
 
-    public Task ExecuteAsync(AddCaseNoteRequest request, CancellationToken cancellationToken)
+    public Task<Guid> ExecuteAsync(AddCaseNoteRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Actor);
