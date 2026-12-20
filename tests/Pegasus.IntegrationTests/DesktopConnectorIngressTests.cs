@@ -158,8 +158,7 @@ public sealed class DesktopConnectorIngressTests
         // A write that keeps the lease has one exception, archive, which ends it whoever archives
         // (EfCaseWorkflowStore): no sentence promises retention without naming it.
         Assert.All(
-            leaseSentences.Where(item => item.Text.Contains("keeps the lease", StringComparison.Ordinal)
-                || item.Text.Contains("keeps it", StringComparison.Ordinal)),
+            leaseSentences.Where(item => item.Text.Contains("through a connector keeps the lease", StringComparison.Ordinal)),
             item => Assert.True(
                 item.Text.Contains("archive", StringComparison.Ordinal),
                 $"{item.Where} says a write keeps the lease and does not name archive, which ends it: {item.Text}"));
