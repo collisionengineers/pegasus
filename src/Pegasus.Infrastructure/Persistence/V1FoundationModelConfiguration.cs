@@ -36,11 +36,10 @@ internal static class V1FoundationModelConfiguration
             // The Case activity read joins each generation to both possible
             // report contexts. Keep the observed sends seekable in either direction.
             e.HasIndex(x => x.ContextId, "IX_StaffMailSendOperations_ReportContext")
-                .HasFilter("[Purpose] = N'CaseReport' AND [State] = N'Sent' AND [ObservedSentAtUtc] IS NOT NULL")
-                .IncludeProperties(x => new { x.ObservedSentAtUtc, x.ProviderSentAtUtc, x.ActorKind, x.ActorSubjectId });
+                .IncludeProperties(x => new { x.Purpose, x.State, x.ObservedSentAtUtc, x.ProviderSentAtUtc, x.ActorKind, x.ActorSubjectId });
             e.HasIndex(x => x.SecondContextId, "IX_StaffMailSendOperations_SecondReportContext")
-                .HasFilter("[Purpose] = N'CaseReport' AND [State] = N'Sent' AND [ObservedSentAtUtc] IS NOT NULL AND [SecondContextId] IS NOT NULL")
-                .IncludeProperties(x => new { x.ObservedSentAtUtc, x.ProviderSentAtUtc, x.ActorKind, x.ActorSubjectId });
+                .HasFilter("[SecondContextId] IS NOT NULL")
+                .IncludeProperties(x => new { x.Purpose, x.State, x.ObservedSentAtUtc, x.ProviderSentAtUtc, x.ActorKind, x.ActorSubjectId });
             e.Property(x => x.ActorKind).HasConversion<string>().HasMaxLength(40);
             e.HasIndex(x => new { x.Purpose, x.State }).HasFilter("[InstructionMoveState] IS NULL");
             e.Property(x => x.InstructionMoveState).HasMaxLength(20);
