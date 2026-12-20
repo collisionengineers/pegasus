@@ -26,6 +26,36 @@ public sealed class EfCaseTaskStore(
             item => item.CaseId == caseId && item.OperationKey == operationKey.Trim(),
             cancellationToken);
     }
+
+    public async Task<CaseTaskRecord?> FindReplayAsync(
+        CreateCaseTaskRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var replay = await FindReplayAsync(context, request.CaseId, request.OperationKey, cancellationToken);
+        return replay is null
+            ? null
+            : RequireExactReplay(
+                replay, CreatedEventKind, CreateRequestHash(request), request.CaseId, request.OperationKey.Trim());
+    }
+
+    public async Task<CaseTaskRecord?> FindReplayAsync(
+        ExistingCaseTaskMutationRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
+        var eventKind = EventKindOf(request);
+        var assigneeId = (request as AssignCaseTaskRequest)?.AssigneeId;
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var replay = await FindReplayAsync(context, request.CaseId, request.OperationKey, cancellationToken);
+        return replay is null
+            ? null
+            : RequireExactReplay(
+                replay, eventKind, MutateRequestHash(eventKind, request, assigneeId), request.CaseId, request.OperationKey.Trim());
+    }
     public async Task<IReadOnlyList<CaseTaskRecord>> ListAsync(
         Guid caseId,
         CancellationToken cancellationToken)
@@ -166,21 +196,8 @@ public sealed class EfCaseTaskStore(
         CancellationToken cancellationToken)
     {
         CaseTaskRules.ValidateCreate(request);
-        var eventKind = "case_task_created";
-        var requestHash = RequestHash(
-            eventKind,
-            request.CaseId,
-            request.TaskId,
-            request.ExpectedCaseVersion,
-            expectedTaskVersion: null,
-            request.Actor,
-            request.OperationKey,
-            request.Reason,
-            request.EditLeaseToken,
-            request.Description,
-            request.AssigneeId,
-            request.ScheduledStage,
-            request.TakesOverNextAction);
+        const string eventKind = CreatedEventKind;
+        var requestHash = CreateRequestHash(request);
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
@@ -256,7 +273,7 @@ public sealed class EfCaseTaskStore(
         CaseTaskRules.ValidateAssigneeId(request.AssigneeId, nameof(request));
         return MutateAsync(
             request,
-            "case_task_assigned",
+            AssignedEventKind,
             request.AssigneeId,
             async (context, task, token) =>
             {
@@ -273,7 +290,7 @@ public sealed class EfCaseTaskStore(
         CaseTaskRules.ValidateExisting(request);
         return MutateAsync(
             request,
-            "case_task_completed",
+            CompletedEventKind,
             assigneeId: null,
             static (context, task, token) =>
             {
@@ -290,7 +307,7 @@ public sealed class EfCaseTaskStore(
         CaseTaskRules.ValidateExisting(request);
         return MutateAsync(
             request,
-            "case_task_cancelled",
+            CancelledEventKind,
             assigneeId: null,
             static (context, task, token) =>
             {
@@ -319,7 +336,7 @@ public sealed class EfCaseTaskStore(
         string reason,
         DateTimeOffset occurredAtUtc)
     {
-        const string eventKind = "case_task_created";
+        const string eventKind = CreatedEventKind;
         var beforeCaseVersion = workflow.Version;
         var requestHash = RequestHash(
             eventKind,
@@ -330,7 +347,6 @@ public sealed class EfCaseTaskStore(
             actor,
             operationKey,
             reason,
-            editLeaseToken: "consequence-of-recorded-fact",
             description,
             assigneeId: null);
         var task = new CaseTaskEntity
@@ -397,7 +413,7 @@ public sealed class EfCaseTaskStore(
                 actor,
                 operationKey,
                 reason,
-                "case_task_cancelled",
+                CancelledEventKind,
                 Map(task, caseVersionAfter),
                 before,
                 occurredAtUtc);
@@ -412,18 +428,7 @@ public sealed class EfCaseTaskStore(
         CancellationToken cancellationToken)
         where TRequest : ExistingCaseTaskMutationRequest
     {
-        var requestHash = RequestHash(
-            eventKind,
-            request.CaseId,
-            request.TaskId,
-            request.ExpectedCaseVersion,
-            request.ExpectedTaskVersion,
-            request.Actor,
-            request.OperationKey,
-            request.Reason,
-            request.EditLeaseToken,
-            description: null,
-            assigneeId);
+        var requestHash = MutateRequestHash(eventKind, request, assigneeId);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken);
@@ -449,7 +454,7 @@ public sealed class EfCaseTaskStore(
                 $"Case task '{request.TaskId}' was not found on case '{request.CaseId}'.");
         RequireTaskVersion(task, request.ExpectedTaskVersion);
         var before = Map(task, workflow.Version);
-        if (eventKind == "case_task_completed")
+        if (eventKind == CompletedEventKind)
         {
             CaseTaskRules.RequireOpen(before, "completed");
         }
@@ -457,8 +462,8 @@ public sealed class EfCaseTaskStore(
         {
             CaseTaskRules.RequireOpenOrScheduled(before, eventKind switch
             {
-                "case_task_assigned" => "assigned, reassigned or unassigned",
-                "case_task_cancelled" => "cancelled",
+                AssignedEventKind => "assigned, reassigned or unassigned",
+                CancelledEventKind => "cancelled",
                 _ => "changed"
             });
         }
@@ -646,6 +651,50 @@ public sealed class EfCaseTaskStore(
             : throw new InvalidDataException(
                 $"Unknown persisted case lifecycle state '{value}'.");
 
+    private const string CreatedEventKind = "case_task_created";
+
+    private const string AssignedEventKind = "case_task_assigned";
+
+    private const string CompletedEventKind = "case_task_completed";
+
+    private const string CancelledEventKind = "case_task_cancelled";
+
+    /// <summary>An add's identity: everything the caller asked for. A lease token is not part of it.</summary>
+    private static string CreateRequestHash(CreateCaseTaskRequest request) =>
+        RequestHash(
+            CreatedEventKind,
+            request.CaseId,
+            request.TaskId,
+            request.ExpectedCaseVersion,
+            expectedTaskVersion: null,
+            request.Actor,
+            request.OperationKey,
+            request.Reason,
+            request.Description,
+            request.AssigneeId,
+            request.ScheduledStage,
+            request.TakesOverNextAction);
+
+    private static string MutateRequestHash(string eventKind, ExistingCaseTaskMutationRequest request, Guid? assigneeId) =>
+        RequestHash(
+            eventKind,
+            request.CaseId,
+            request.TaskId,
+            request.ExpectedCaseVersion,
+            request.ExpectedTaskVersion,
+            request.Actor,
+            request.OperationKey,
+            request.Reason,
+            description: null,
+            assigneeId);
+
+    private static string EventKindOf(ExistingCaseTaskMutationRequest request) => request switch
+    {
+        AssignCaseTaskRequest => AssignedEventKind,
+        CompleteCaseTaskRequest => CompletedEventKind,
+        _ => CancelledEventKind
+    };
+
     private static string RequestHash(
         string eventKind,
         Guid caseId,
@@ -655,7 +704,6 @@ public sealed class EfCaseTaskStore(
         ActionActor actor,
         string operationKey,
         string reason,
-        string editLeaseToken,
         string? description,
         Guid? assigneeId,
         CaseLifecycleState? scheduledStage = null,
@@ -674,7 +722,6 @@ public sealed class EfCaseTaskStore(
             ["actorRoles"] = actor.Roles.OrderBy(role => role).Select(role => role.ToString()).ToArray(),
             ["operationKey"] = operationKey.Trim(),
             ["reason"] = reason.Trim(),
-            ["editLeaseTokenHash"] = Hash(editLeaseToken),
             ["description"] = description?.Trim(),
             ["assigneeId"] = assigneeId
         };

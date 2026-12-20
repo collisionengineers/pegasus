@@ -140,9 +140,26 @@ public sealed record CancelCaseTaskRequest(
 /// <summary>
 /// Atomic persistence port for case-task mutations. Implementations own the case/task
 /// concurrency checks, active edit-lease check, idempotent replay and permanent history write.
+/// A lease token is no part of an act's identity: the same act by the same actor under the same
+/// operation key is a replay whichever token it presents.
 /// </summary>
 public interface ICaseTaskStore
 {
+    /// <summary>
+    /// The task an identical add under this operation key left, for a caller that holds no
+    /// lease yet: null when the key is unused, the recorded task when the same actor asks again
+    /// with the same inputs, and <see cref="CaseOperationConflictException"/> when
+    /// the key was used by another act or with other inputs.
+    /// </summary>
+    Task<CaseTaskRecord?> FindReplayAsync(
+        CreateCaseTaskRequest request,
+        CancellationToken cancellationToken);
+
+    /// <summary>As <see cref="FindReplayAsync(CreateCaseTaskRequest, CancellationToken)"/>, for an act on an existing task.</summary>
+    Task<CaseTaskRecord?> FindReplayAsync(
+        ExistingCaseTaskMutationRequest request,
+        CancellationToken cancellationToken);
+
     Task<bool> HasOperationAsync(
         Guid caseId,
         string operationKey,
