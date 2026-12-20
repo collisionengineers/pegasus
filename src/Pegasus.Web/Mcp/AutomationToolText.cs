@@ -19,7 +19,7 @@ internal static class AutomationToolText
     // Desktop). One sentence, shared by every description that speaks of it.
     public const string LeaseAcrossWrites = "A write by the Automation Actor or through a connector keeps the lease (archive always ends it), so one token carries the whole piece of work until pegasus_edit_end or it lapses; a write from Pegasus Desktop ends the lease, so a token carries one write.";
 
-    public const string EditLeaseToken = "Edit lease token from pegasus_edit_begin. " + LeaseAcrossWrites + " Omit it and the tool claims the Case for that one command and releases it, or, for a member of staff's own connector that already holds the Case's lease, runs under that lease.";
+    public const string EditLeaseToken = "Edit lease token from pegasus_edit_begin. " + LeaseAcrossWrites + " Omit it and the tool runs under the lease a member of staff already holds on the Case, or else claims the Case for that one command and releases it.";
 
     // The Triage and Image Intake scopes: no own-lease resume is documented for them.
     public const string TriageLeaseToken = "Edit lease token from pegasus_edit_begin. " + LeaseAcrossWrites + " Omit it and the tool claims the Triage lease for that one command and releases it.";

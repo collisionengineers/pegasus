@@ -165,7 +165,18 @@ public sealed class DesktopConnectorIngressTests
         Assert.DoesNotContain(
             texts,
             item => item.Text.Contains("presented on every write", StringComparison.Ordinal)
-                || item.Text.Contains("carries every write", StringComparison.Ordinal));
+                || item.Text.Contains("carries every write", StringComparison.Ordinal)
+                || item.Text.Contains("every write tool", StringComparison.Ordinal)
+                || item.Text.Contains("member of staff's own connector", StringComparison.Ordinal));
+
+        // An omitted token runs under the lease the staff member already holds (Desktop included),
+        // and the tools that take no lease say so.
+        Assert.Contains(
+            leaseSentences,
+            item => item.Where.EndsWith(".editLeaseToken", StringComparison.Ordinal)
+                && item.Text.Contains("runs under the lease a member of staff already holds", StringComparison.Ordinal));
+        Assert.Contains("needs no version or edit lease", texts.Single(item => item.Where == "pegasus_case_note_add").Text, StringComparison.Ordinal);
+        Assert.Contains("with no edit lease", texts.Single(item => item.Where == "pegasus_case_query").Text, StringComparison.Ordinal);
     }
 
     /// <summary>
