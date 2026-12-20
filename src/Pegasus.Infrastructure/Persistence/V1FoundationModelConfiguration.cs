@@ -33,6 +33,13 @@ internal static class V1FoundationModelConfiguration
             e.HasIndex(x => new { x.ActorSubjectId, x.MailboxId, x.OperationKey }).IsUnique();
             // Report sends are read by time: the Work Centre's Reports sent and every Management Report (ReportSends).
             e.HasIndex(x => new { x.Purpose, x.State, x.ObservedSentAtUtc });
+            // The Case activity read joins each generation to both possible
+            // report contexts. Keep the observed sends seekable in either direction.
+            e.HasIndex(x => x.ContextId, "IX_StaffMailSendOperations_ReportContext")
+                .IncludeProperties(x => new { x.Purpose, x.State, x.ObservedSentAtUtc, x.ProviderSentAtUtc, x.ActorKind, x.ActorSubjectId });
+            e.HasIndex(x => x.SecondContextId, "IX_StaffMailSendOperations_SecondReportContext")
+                .HasFilter("[SecondContextId] IS NOT NULL")
+                .IncludeProperties(x => new { x.Purpose, x.State, x.ObservedSentAtUtc, x.ProviderSentAtUtc, x.ActorKind, x.ActorSubjectId });
             e.Property(x => x.ActorKind).HasConversion<string>().HasMaxLength(40);
             e.HasIndex(x => new { x.Purpose, x.State }).HasFilter("[InstructionMoveState] IS NULL");
             e.Property(x => x.InstructionMoveState).HasMaxLength(20);
@@ -129,6 +136,8 @@ internal static class V1FoundationModelConfiguration
             e.HasOne(x => x.Work).WithMany().HasForeignKey(x => x.WorkId).OnDelete(DeleteBehavior.Restrict);
             // A generation record names its work's kind.
             e.Navigation(x => x.Work).AutoInclude();
+            e.HasIndex(x => x.CaseId, "IX_CaseReportGenerations_CaseId_ReportSends")
+                .IncludeProperties(x => new { x.WorkId, x.IsInitial });
             e.Property(x => x.SnapshotHash).HasMaxLength(64).IsFixedLength();
             // The frozen fee stands beside the snapshot, so the activity
             // reads take it from a narrow index on the Id instead of opening
