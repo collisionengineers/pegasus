@@ -40,6 +40,7 @@ public sealed partial class ConnectorToolAnnotationTests
         "pegasus_image_preparation_get",
         "pegasus_intake_get",
         "pegasus_intake_queue_list",
+        "pegasus_intake_record_get",
         "pegasus_mail_attachment_text",
         "pegasus_mail_get",
         "pegasus_mail_link_destinations",

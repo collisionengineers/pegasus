@@ -208,6 +208,7 @@ public static class AutomationMcpExtensions
             .WithTools<UnidentifiedMcpTools>(ToolJson)
             .WithTools<ImageIntakeMcpTools>(ToolJson)
             .WithTools<UploadGroupMcpTools>(ToolJson)
+            .WithTools<IntakeRecordMcpTools>(ToolJson)
             .WithTools<TriageMcpTools>(ToolJson)
             .WithTools<AiJobMcpTools>(ToolJson)
             .WithTools<MarketResearchMcpTools>(ToolJson)

@@ -21,7 +21,7 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class AutomationMcpIngressTests
 {
-    // The approved inventory, 101 tools on the one server: the
+    // The approved inventory, 104 tools on the one server: the
     // edit-lease tools once, the shared reads once, sorted as a list is read.
     // A member of staff signed in from Pegasus Desktop is listed the same.
     internal static readonly string[] ExpectedTools =
@@ -65,6 +65,8 @@ public sealed class AutomationMcpIngressTests
         "pegasus_intake_action",
         "pegasus_intake_get",
         "pegasus_intake_queue_list",
+        "pegasus_intake_record_get",
+        "pegasus_intake_record_note_add",
         "pegasus_intake_submit",
         "pegasus_mail_action",
         "pegasus_mail_attachment_text",

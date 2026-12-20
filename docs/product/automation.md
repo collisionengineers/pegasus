@@ -1154,6 +1154,47 @@ WhatsApp message, Case or classification. Production also keeps runs in the
 agent's own storage. Administration › Mail classifier shows the runs of both
 classifiers ([administration](administration.md)).
 
+## Vehicle images and Unidentified records
+
+The two record pages share one Notes box, one History and one Correspondence
+tab ([image intake](image-intake.md#the-two-record-pages)). Under
+`automation.intake`, `pegasus_intake_record_get` reads them for a Vehicle
+images record (`recordKind` `ImageIntake`, its id from
+`pegasus_image_intake_get`) or an Unidentified item (`recordKind`
+`Unidentified`, `item.id` from `pegasus_unidentified_get`): its state, whether
+`pegasus_intake_record_note_add` is offered (`canAddNote`: while Vehicle
+images awaits instruction or the Unidentified item is open), Notes newest
+first with who wrote them and when, and History as one list of the record's
+events and registration readings in time order. Notes and History page
+separately in groups of 50 (`notesPage`, `historyPage`). Merge, resolution
+and closure leave both readable.
+
+`pegasus_intake_record_note_add` is the pages' Add note: a note of at most
+2,000 characters under the caller's name and time, with no edit lease, which
+changes neither the record's version nor its place in the queue. It takes an
+operation key: the same key with the same note adds nothing again, and the
+same key with a different note is refused. The note stays with the record
+through merge, resolution and closure, and Register images shows an
+Unidentified item's notes on its Vehicle images record. A note on a merged or
+closed record, or on a resolved item, is refused.
+
+`correct_registration` in `pegasus_image_intake_action` is the page's
+registration correction
+([image intake](image-intake.md#image-intake-records)): `vehicleRegistration`
+with no reason, under the record version and edit lease the other changes
+take. The Image reference keeps its name, the correction is a named history
+event that states the old and the new registration, and pairing runs again on
+the corrected registration. A merged or Staff-closed record cannot be
+corrected.
+
+Correspondence follows the scopes. `mail` is the retained e-mail the material
+came in (its `retainedMessageId` opens it with `pegasus_mail_get`), carried
+only for a client whose grant also holds `automation.mail`. `chat` is the
+record's WhatsApp conversation, newest first, with `next` naming where the
+page of earlier messages starts (`beforeUtc`, `beforeId`), carried only for a
+client whose grant also holds `automation.whatsapp` and only where the reader
+is configured. Any other caller gets the record without them.
+
 ## Wording an Automation client reads
 
 Quoted exactly:
