@@ -346,8 +346,11 @@ there is none of is written as `null`, never left out.
   key is refused. A Triage replay returns the current detail, not the first answer. Other one-command writes still need their lease before their
   own replay check. A new write with a stale version is refused and nothing
   is written.
-- A write given no edit lease token claims the record's lease through the
-  same Core port as staff, runs its one command and releases it. While
+- An ordinary edit given no edit lease token runs under the lease a member of
+  staff already holds on the Case, or else claims the record's lease through
+  the same Core port as staff, runs its one command and releases it. A note
+  and a query act take no lease and no version, and report generation only
+  checks a token it is given. While
   another editor holds the record, or the expected version is newer than the
   record's, the claim is refused. When a Case is held by a named member of
   staff, the refusal names the Case and editor; if the holder is Automation
