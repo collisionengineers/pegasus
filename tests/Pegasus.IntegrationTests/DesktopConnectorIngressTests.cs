@@ -179,6 +179,14 @@ public sealed class DesktopConnectorIngressTests
         Assert.Contains("A fresh claim fails closed when the expected version is newer", begin, StringComparison.Ordinal);
         Assert.Contains("already holds on a Case is resumed before that check", begin, StringComparison.Ordinal);
         Assert.DoesNotContain("The claim fails closed", begin, StringComparison.Ordinal);
+        Assert.DoesNotContain("you already hold", begin, StringComparison.Ordinal);
+        foreach (var input in texts.Where(item => item.Where is "pegasus_edit_begin.expectedVersion" or "pegasus_edit_begin.takeOver"))
+        {
+            Assert.Contains("the person you act as already holds", input.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("you already hold", input.Text, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(2, texts.Count(item => item.Where is "pegasus_edit_begin.expectedVersion" or "pegasus_edit_begin.takeOver"));
         Assert.Contains("pegasus_case_note_add and pegasus_case_query need no lease", begin, StringComparison.Ordinal);
         Assert.Contains("report generation needs one but does not consume a token it is given", begin, StringComparison.Ordinal);
         Assert.DoesNotContain("A note and a query act", begin, StringComparison.Ordinal);
