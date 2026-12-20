@@ -25,13 +25,29 @@ internal static class AutomationRefusalFilter
             }
             catch (McpException exception) when (IsRefusal(exception))
             {
-                return new CallToolResult
-                {
-                    IsError = true,
-                    Content = [new TextContentBlock { Text = $"An error occurred invoking '{request.Params?.Name}': {exception.Message}" }]
-                };
+                return Refused(request.Params?.Name, exception.Message);
+            }
+            catch (ArgumentException exception) when (IsMissingArgument(exception))
+            {
+                // The SDK's own binder, before any tool runs: a caller that left out a required
+                // argument is told which one, in the SDK's words.
+                return Refused(
+                    request.Params?.Name,
+                    exception.Message.Replace(" (Parameter 'arguments')", string.Empty, StringComparison.Ordinal));
             }
         };
+
+    private static CallToolResult Refused(string? tool, string message) => new()
+    {
+        IsError = true,
+        Content = [new TextContentBlock { Text = $"An error occurred invoking '{tool}': {message}" }]
+    };
+
+    internal static bool IsMissingArgument(ArgumentException exception) =>
+        exception.ParamName == "arguments"
+        && exception.Message.StartsWith(
+            "The arguments dictionary is missing a value for the required parameter",
+            StringComparison.Ordinal);
 
     internal static bool IsRefusal(McpException exception) =>
         exception is not AutomationFaultException and not McpProtocolException;

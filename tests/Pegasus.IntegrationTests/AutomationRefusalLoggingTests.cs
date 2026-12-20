@@ -36,6 +36,17 @@ public sealed class AutomationRefusalLoggingTests
         }
 
         Assert.DoesNotContain(logs.Errors, entry => entry.Contains("pegasus_case_search", StringComparison.Ordinal));
+
+        // A required argument left out is refused in the SDK's words, naming it, and is not logged at Error either.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_case_get", new { })))
+        {
+            Assert.Contains(
+                "missing a value for the required parameter 'caseId'",
+                await ReadErrorTextAsync(response),
+                StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain(logs.Errors, entry => entry.Contains("pegasus_case_get", StringComparison.Ordinal));
     }
 
     [Fact]
