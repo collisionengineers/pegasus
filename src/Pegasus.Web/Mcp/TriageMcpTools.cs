@@ -71,7 +71,7 @@ internal sealed class TriageMcpTools(
     private const string LeaseDescription = HeldLeaseDescription + " An identical committed retry without a lease replays without claiming one and returns current Triage detail, not the original snapshot.";
 
     [McpServerTool(Name = "pegasus_triage_list", Title = "List Triage work", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Lists a bounded page of Triage records. Each item carries the Triage Case id, its t. reference, state and version.")]
+    [Description("Lists a bounded page of Triage records. Each item carries the Triage Case id, its t. reference, state and version. Find a Triage Case by state and its t. reference, then pass its id to pegasus_triage_get.")]
     public async Task<TriageListToolResult> ListAsync(
         [Description("Optional state filter: Open, AwaitingInformation, FindingRecorded, Completed or Cancelled.")] string? state = null,
         [Description(AutomationToolText.Cursor)] string? cursor = null,

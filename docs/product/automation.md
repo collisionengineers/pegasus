@@ -278,6 +278,9 @@ and other Case work.
   recorded link answers it again without a lease, and its filing steps stay with
   the Worker. `pegasus_unidentified_resolve`
   with a destination only records it: it links and files nothing.
+- `pegasus_case_search` and `pegasus_case_get` say where Triage Cases, Unidentified items
+  and Vehicle images waiting for an instruction are found: their lists and getters,
+  all under the Received files grant, and each list says which getter opens its items.
 - Logic a page and a tool share lives once in Core; the tools carry no
   duplicate output and no second route to the same act.
 - A value the Automation Actor records is the Case's value, shown with its

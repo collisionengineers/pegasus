@@ -26,6 +26,12 @@ internal static class AutomationToolText
 
     public const string ImageIntakeLeaseToken = "Edit lease token from pegasus_edit_begin (recordKind ImageIntake). " + LeaseAcrossWrites + " Omit it and the tool claims the record's edit scope for that one command and releases it.";
 
+    // Intake discovery (#2866): where a caller looking for Triage Cases, Unidentified items or
+    // Vehicle images finds them. The three lists sit under the Received files grant
+    // (docs/product/automation.md, scopes table; CONTEXT.md: Triage Case, Unidentified item,
+    // Vehicle images).
+    public const string ReceivedFilesDiscovery = "For Triage Cases use pegasus_triage_list and pegasus_triage_get, for Unidentified items pegasus_unidentified_list and pegasus_unidentified_get, and for Vehicle images waiting for an instruction pegasus_image_intake_list and pegasus_image_intake_get, all under the Received files grant.";
+
     public const string Cursor = "Opaque cursor returned by the previous page; omit for the first page.";
 
     public const string PageSize = "Page size between 1 and 100; omit for 50.";
