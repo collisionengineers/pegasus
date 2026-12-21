@@ -120,9 +120,9 @@ does not fill what the person left unticked.
   ([Registration changes](#registration-changes)); when that is cancelled the
   press does not run. The dialog never changes the registration.
 - **Rows.** Make, Model, Year, Vehicle type, Engine, Fuel, Colour, Tax expiry,
-  MOT expiry and Mileage, each with a tick box, the Case's value with its source
-  tag under **On the Case** and DVLA and DVSA's value under **DVLA and DVSA**.
-  A row the lookup gave no value for has no tick box and shows "—", or for
+  MOT expiry and Mileage: the Case's value with its source tag under **On the
+  Case** and DVLA and DVSA's value under **DVLA and DVSA**. A row that differs
+  has a tick box. A row the lookup gave no value for has no tick box and shows "—", or for
   Mileage the reason ("No MOT history", "No recent MOT" or "MOT readings
   disagree"). The lookup's MOT figure is an estimate and says so unless it is an
   exact reading.
@@ -171,11 +171,12 @@ recorded it (typed values included):
 
 - Make, Model and Year; Vehicle type, VIN, Body, Transmission, Engine, Fuel,
   Colour, Tax expiry and MOT expiry.
-- The Valuation section: every guide card (Glass's, Brego, Super CAP, CAP,
-  Cazana and market research) is blanked, its row staying; the chosen card;
-  Retail, Trade and the Engineer's Value; the previous-total-loss percentage,
-  additions and condition deduction; the PAV commentary. Cards and saved
-  calculations stay as the previous vehicle's history and no reader takes them
+- The Valuation section: every guide card (Glass's, Brego, Super CAP, CAP and
+  Cazana) is blanked, its row staying; the chosen card; Retail, Trade and the
+  Engineer's Value; the previous-total-loss percentage, additions and condition
+  deduction; the PAV commentary. Market research and Engineer's Value cards are
+  not blanked, since a research card always carries its value. Every card and
+  saved calculation stays as the previous vehicle's history and no reader takes them
   as the new vehicle's: not the cards, the connector's valuation list, the
   report's guide sources nor Glass's use. A card recorded afterwards is a new
   one, and AI research asked for the previous vehicle is not current whenever it
@@ -196,8 +197,7 @@ observations and paid answers are not touched. The Engine to MOT expiry facts
 return from the new registration's automatic lookup or from the dialog.
 
 **History.** One line: "Registration changed from {old} to {new}; vehicle
-details, valuations and Experian check cleared." with the registration mark for
-an emptied one, and below it the ordinary line for whatever else the same save
+details, valuations and Experian check cleared." with — for an emptied one, and below it the ordinary line for whatever else the same save
 changed. A generated report is marked stale.
 
 **Every answer is kept.** Each lookup records an observation with its

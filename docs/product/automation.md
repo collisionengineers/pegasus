@@ -271,8 +271,9 @@ and other Case work.
   the call sends `clearVehicleData`, which accepts that the vehicle details,
   valuations and Experian check are cleared, as the Case page's question does
   ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md#registration-changes));
-  a value sent for any of them in the same call is not recorded. A Case's first
-  registration needs no flag.
+  the make, model and year the same call sends are recorded as the new
+  registration's, after the clearing, and the ones it does not send are cleared
+  with the rest. A Case's first registration needs no flag.
   Recent history carries the changed Case-data summary; it does not list every
   separately stored workflow value, such as the Sign-off Engineer pick.
 - `pegasus_case_query` opens a logged query (`open`: `channel`, required
