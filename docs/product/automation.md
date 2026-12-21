@@ -496,8 +496,8 @@ Estimate document. A delivered document records
 `case_estimate_document_previewed`. If it cannot be returned inline, it says "Open it on
 the Case page." The document has no stored download link. For an estimate
 document, file with `semanticRole` `ExternalEstimate`. Repeat a Pending filing
-with the same content and operation key to read its current custody state.
-An AlreadyHeld result has no occurrence or version identifier. Wait for
+with identical inputs and operation key to read its current custody state.
+Wait for
 `pegasus_document_add.custodyState` to be `Confirmed`, then
 pass its `occurrenceId`, `versionId` as `documentVersionId`, and `sha256` to
 import. Take `expectedVersion` from `pegasus_assessment_get.caseVersion` and
