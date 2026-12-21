@@ -292,11 +292,15 @@ public sealed record ReportImageEvidence(
     string? BoxVersionId = null,
     bool FullPage = false)
 {
+    public const string JpegContentType = "image/jpeg";
+    public const string PngContentType = "image/png";
+    public const string WebpContentType = "image/webp";
+
     [JsonIgnore]
     public CaseAssetCrop AppliedCrop => Crop ?? CaseAssetCrop.Full;
 
     public static bool IsAcceptedContentType(string? contentType) =>
-        contentType is "image/jpeg" or "image/png" or "image/webp";
+        contentType is JpegContentType or PngContentType or WebpContentType;
 
     public void Validate()
     {

@@ -135,12 +135,15 @@ internal sealed class EfCaseReportSendHistoryQueries(
     {
         var observed =
             from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
-         from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
-         where (generation.Id == send.ContextId || generation.Id == send.SecondContextId)
-             && generation.WorkId == workId
-             && !generation.IsInitial
-             && send.Purpose == StaffMailPurpose.CaseReport
-             && send.State == StaffMailState.Sent
+            join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking() on send.ContextId equals generation.Id
+            where generation.WorkId == workId && !generation.IsInitial
+                && send.Purpose == StaffMailPurpose.CaseReport && send.State == StaffMailState.Sent
+            select (Guid?)send.Id;
+        var observedSecond =
+            from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+            join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking() on send.SecondContextId equals (Guid?)generation.Id
+            where generation.WorkId == workId && !generation.IsInitial
+                && send.Purpose == StaffMailPurpose.CaseReport && send.State == StaffMailState.Sent
             select (Guid?)send.Id;
         var declared =
             from declaration in context.CaseDeclaredReportSends.AsNoTracking()
@@ -151,7 +154,7 @@ internal sealed class EfCaseReportSendHistoryQueries(
                 && declaration.UndoneAtUtc == null
                 && !generation.IsInitial
             select (Guid?)declaration.Id;
-        return observed.Concat(declared).CountAsync(cancellationToken);
+        return observed.Concat(observedSecond).Concat(declared).CountAsync(cancellationToken);
     }
 
     internal static async Task<bool> InitialAndRealReportSentAsync(
