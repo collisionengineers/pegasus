@@ -161,9 +161,8 @@ public sealed partial class OneCommandEdit(
     /// caller that presents none gets the lease for that one command, claimed with a key derived
     /// from the command's so a replay replays the claim (operator, 1 October 2026). A member of
     /// staff who already holds the Case's lease runs the command under that lease
-    /// (<see cref="ResumeOwnCaseLeaseAsync"/>): a write from Pegasus Desktop ends it as every staff
-    /// change does, one through their connector leaves it standing
-    /// (<see cref="CaseEditAuthority.WriteEndsLease"/>), and
+    /// (<see cref="ResumeOwnCaseLeaseAsync"/>): a write from Pegasus Desktop or through their
+    /// connector leaves it standing (<see cref="CaseEditAuthority.WriteEndsLease"/>), and
     /// a refused command leaves it as it was, since it was never this command's to give back.
     /// </summary>
     public async Task<T> RunCaseAsync<T>(

@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Triage;
 using Pegasus.Core.Workflow;
 using Pegasus.Web.Mcp;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
@@ -104,6 +105,99 @@ public sealed class DesktopConnectorIngressTests
             $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'{AutomationMcpAuditor.AutomationAggregateType}'"));
         Assert.Equal(0, await database.ScalarAsync<int>(
             "SELECT COUNT(*) FROM SecurityEvents WHERE ReasonCode LIKE N'automation[_]%'"));
+    }
+
+    /// <summary>
+    /// Every caller is offered the same tool list and one lease rule (operator, 21 December 2026:
+    /// "make desktop follow the connector lease rule"), so a description or input that says what a
+    /// lease does across writes says it once, for every caller, and names no caller.
+    /// </summary>
+    [Fact]
+    public async Task EveryLeaseSentenceTheListOffersADesktopSignInSaysTheSameForEveryCaller()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithDesktopSignIn(factory);
+        using var desktop = CreateConnector(host);
+        var (_, token) = await SignedInStaffAsync(host, desktop, "desktop-lease-text", StaffRole.User);
+
+        using var list = await PostMcpAsync(desktop, token, ToolsListPayload(1));
+        using var document = await ReadJsonRpcAsync(list);
+        var texts = new List<(string Where, string Text)>();
+        foreach (var tool in document.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray())
+        {
+            var name = tool.GetProperty("name").GetString()!;
+            if (tool.TryGetProperty("description", out var description) && description.GetString() is { } toolText)
+            {
+                texts.Add((name, toolText));
+            }
+
+            if (tool.TryGetProperty("inputSchema", out var schema)
+                && schema.TryGetProperty("properties", out var properties))
+            {
+                foreach (var property in properties.EnumerateObject())
+                {
+                    if (property.Value.TryGetProperty("description", out var text) && text.GetString() is { } value)
+                    {
+                        texts.Add(($"{name}.{property.Name}", value));
+                    }
+                }
+            }
+        }
+
+        var leaseSentences = texts
+            .Where(item => item.Text.Contains("token carries", StringComparison.Ordinal)
+                || item.Text.Contains("keeps the lease", StringComparison.Ordinal)
+                || item.Text.Contains("keeps it (archive", StringComparison.Ordinal)
+                || item.Text.Contains("ends the lease", StringComparison.Ordinal))
+            .ToArray();
+        Assert.Contains(leaseSentences, item => item.Where == "pegasus_edit_begin");
+        Assert.Contains(leaseSentences, item => item.Where.EndsWith(".editLeaseToken", StringComparison.Ordinal));
+
+        // One sentence for every caller, with the one exception, archive, which ends the lease
+        // whoever archives (EfCaseWorkflowStore): no sentence promises retention without naming it,
+        // and none says what a write does for one caller only.
+        Assert.All(
+            leaseSentences.Where(item => item.Where == "pegasus_edit_begin"
+                || item.Where.EndsWith(".editLeaseToken", StringComparison.Ordinal)),
+            item => Assert.Contains(
+                "A write under the lease keeps it (archive always ends it)", item.Text, StringComparison.Ordinal));
+        Assert.All(texts, item =>
+        {
+            Assert.DoesNotContain("from Pegasus Desktop ends", item.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("write from Pegasus Desktop", item.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("through a connector keeps", item.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("a token carries one write", item.Text, StringComparison.Ordinal);
+        });
+        Assert.DoesNotContain(
+            texts,
+            item => item.Text.Contains("presented on every write", StringComparison.Ordinal)
+                || item.Text.Contains("carries every write", StringComparison.Ordinal)
+                || item.Text.Contains("every write tool", StringComparison.Ordinal)
+                || item.Text.Contains("member of staff's own connector", StringComparison.Ordinal));
+
+        // An omitted token runs under the lease the staff member already holds (Desktop included),
+        // and the tools that take no lease say so.
+        Assert.Contains(
+            leaseSentences,
+            item => item.Where.EndsWith(".editLeaseToken", StringComparison.Ordinal)
+                && item.Text.Contains("the member of staff you act as already holds (a colleague's lease refuses the call)", StringComparison.Ordinal));
+        var begin = texts.Single(item => item.Where == "pegasus_edit_begin").Text;
+        Assert.Contains("A fresh claim fails closed when the expected version is newer", begin, StringComparison.Ordinal);
+        Assert.Contains("already holds on a Case is resumed before that check", begin, StringComparison.Ordinal);
+        Assert.DoesNotContain("The claim fails closed", begin, StringComparison.Ordinal);
+        Assert.DoesNotContain("you already hold", begin, StringComparison.Ordinal);
+        foreach (var input in texts.Where(item => item.Where is "pegasus_edit_begin.expectedVersion" or "pegasus_edit_begin.takeOver"))
+        {
+            Assert.Contains("the person you act as already holds", input.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("you already hold", input.Text, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(2, texts.Count(item => item.Where is "pegasus_edit_begin.expectedVersion" or "pegasus_edit_begin.takeOver"));
+        Assert.Contains("pegasus_case_note_add and pegasus_case_query need no lease", begin, StringComparison.Ordinal);
+        Assert.Contains("report generation needs one but does not consume a token it is given", begin, StringComparison.Ordinal);
+        Assert.DoesNotContain("A note and a query act", begin, StringComparison.Ordinal);
+        Assert.Contains("needs no version or edit lease", texts.Single(item => item.Where == "pegasus_case_note_add").Text, StringComparison.Ordinal);
+        Assert.Contains("with no edit lease", texts.Single(item => item.Where == "pegasus_case_query").Text, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -285,12 +379,14 @@ public sealed class DesktopConnectorIngressTests
     }
 
     /// <summary>
-    /// Leases follow the staff rule: a call from Pegasus Desktop resumes the
-    /// lease the person already holds, as a second browser tab does, a
-    /// colleague is refused meanwhile, and the write ends the lease.
+    /// Leases follow the connector rule (operator, 21 December 2026: "make desktop follow the
+    /// connector lease rule"): a call from Pegasus Desktop resumes the lease the person already
+    /// holds, as a second browser tab does, a colleague is refused meanwhile, and its writes keep
+    /// the lease, so one token carries several until pegasus_edit_end. The person's own window,
+    /// which read the Case before those writes, is refused as changed.
     /// </summary>
     [Fact]
-    public async Task ADesktopCallResumesTheLeaseThePersonHoldsAndTheWriteEndsIt()
+    public async Task ADesktopCallResumesTheLeaseThePersonHoldsAndItsWritesKeepIt()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var host = WithDesktopSignIn(factory);
@@ -331,28 +427,63 @@ public sealed class DesktopConnectorIngressTests
             Assert.False((await ReadStructuredContentAsync(written)).GetProperty("isReplay").GetBoolean());
         }
 
-        // ...and ends it, as every staff change does: the token carries no second write,
-        using (var spent = await PostMcpAsync(desktop, token, ToolCallPayload(4, "pegasus_document_add", new
+        // ...and keeps it, as a connector's write does: the token carries a second write,
+        var second = "desktop lease fixture, second write"u8.ToArray();
+        using (var carried = await PostMcpAsync(desktop, token, ToolCallPayload(4, "pegasus_document_add", new
         {
             caseId,
             fileName = "second.txt",
             mediaType = "text/plain",
-            contentBase64 = Convert.ToBase64String(content),
+            contentBase64 = Convert.ToBase64String(second),
             semanticRole = "Other",
             expectedCaseVersion = await GetWorkflowVersionAsync(host, caseId),
             operationKey = "mcp:desktop-lease-own-2",
             editLeaseToken = browserToken
         })))
         {
-            Assert.Contains("no active edit authority is held", await ReadErrorTextAsync(spent), StringComparison.Ordinal);
+            Assert.False((await ReadStructuredContentAsync(carried)).GetProperty("isReplay").GetBoolean());
         }
 
-        // and the Case is free for the colleague.
-        using (var free = await PostMcpAsync(
+        // the colleague is still refused,
+        using (var stillHeld = await PostMcpAsync(
             desktop,
             colleagueToken,
             AddDocumentPayload(
                 5, caseId, await GetWorkflowVersionAsync(host, caseId), "mcp:desktop-lease-colleague-2", content)))
+        {
+            Assert.Contains("is currently being edited by desktop-holder. Try again once they finish.", await ReadErrorTextAsync(stillHeld), StringComparison.Ordinal);
+        }
+
+        // the person's own window, which read the Case before those writes, is refused as changed,
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            await Assert.ThrowsAsync<CaseVersionConflictException>(() =>
+                scope.ServiceProvider.GetRequiredService<IAddCaseDocument>().ExecuteAsync(
+                    new AddCaseDocumentCommand(
+                        caseId, "window.txt", "text/plain", "from the window"u8.ToArray(),
+                        DocumentSemanticRole.Other, DocumentSource.StaffUpload, "browser-window-stale",
+                        ActionActor.Staff(staffId, [StaffRole.User]), "browser-window-stale-1",
+                        resumed.CaseVersion, browserToken),
+                    CancellationToken.None));
+        }
+
+        // and pegasus_edit_end frees the Case for the colleague.
+        using (var ended = await PostMcpAsync(desktop, token, ToolCallPayload(6, "pegasus_edit_end", new
+        {
+            recordKind = "Case",
+            recordId = caseId,
+            editLeaseToken = browserToken,
+            operationKey = "mcp:desktop-lease-end"
+        })))
+        {
+            _ = await ReadStructuredContentAsync(ended);
+        }
+
+        using (var free = await PostMcpAsync(
+            desktop,
+            colleagueToken,
+            AddDocumentPayload(
+                7, caseId, await GetWorkflowVersionAsync(host, caseId), "mcp:desktop-lease-colleague-3", "colleague's own file"u8.ToArray())))
         {
             Assert.False((await ReadStructuredContentAsync(free)).GetProperty("isReplay").GetBoolean());
         }
@@ -360,6 +491,186 @@ public sealed class DesktopConnectorIngressTests
         // Resuming one's own lease is nobody's takeover.
         Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT COUNT(*) FROM CaseWorkflowEvents WHERE CaseId = '{caseId:D}' AND EventType = N'edit_lease_taken_over'"));
+    }
+
+    /// <summary>
+    /// A Triage Case's scope follows the same rule from Pegasus Desktop (operator, 21 December 2026):
+    /// the call is handed the scope the person holds, which is nobody's takeover, its writes leave
+    /// the scope standing, and the person's own page at the version it read before is refused as
+    /// changed. A begin on a held scope at a version newer than the record's is refused, while a
+    /// begin on a held Case resumes whatever version it sends.
+    /// </summary>
+    [Fact]
+    public async Task ADesktopResumesItsPersonsTriageScopeAndKeepsItAcrossWritesWhileOnlyACaseBeginIgnoresTheVersion()
+    {
+        using var factory = new IntakeWebApplicationFactory("Development", true);
+        using var host = WithDesktopSignIn(factory);
+        _ = await MailboxIntakeTestData.SubmitAndProcessAsync(host.Services, IntakeTestEvidence.CreateEmail(
+            "triage-request.eml",
+            "Triage Only Request\r\nClaimant Name: Triage Claimant\r\nClaim Number: TRIAGE-DESKTOP\r\nVehicle Registration: AB12 CDE"));
+        using var desktop = CreateConnector(host);
+        var (staffId, token) = await SignedInStaffAsync(host, desktop, "desktop-scope", StaffRole.User);
+        var person = ActionActor.Staff(staffId, [StaffRole.User]);
+
+        Guid triageId;
+        long version;
+        using (var listed = await PostMcpAsync(desktop, token, ToolCallPayload(1, "pegasus_triage_list", new { limit = 10 })))
+        {
+            var item = Assert.Single((await ReadStructuredContentAsync(listed)).GetProperty("items").EnumerateArray());
+            triageId = item.GetProperty("caseId").GetGuid();
+            version = item.GetProperty("version").GetInt64();
+        }
+
+        string personsToken;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var held = await scope.ServiceProvider.GetRequiredService<IEditScopeLeases>().ClaimAsync(
+                new(EditScopeKind.Triage, triageId, version, person, "browser-desktop-scope"),
+                CancellationToken.None);
+            personsToken = held.Token;
+        }
+
+        // A begin at a version newer than the record's is refused for a scope, held or not...
+        using (var future = await PostMcpAsync(desktop, token, ToolCallPayload(2, "pegasus_edit_begin", new
+        {
+            recordKind = "Triage",
+            recordId = triageId,
+            expectedVersion = version + 5,
+            operationKey = "mcp:desktop-scope-future"
+        })))
+        {
+            _ = await ReadErrorTextAsync(future);
+        }
+
+        // ...and at the version read, Desktop is handed the scope the person holds.
+        using (var begun = await PostMcpAsync(desktop, token, ToolCallPayload(3, "pegasus_edit_begin", new
+        {
+            recordKind = "Triage",
+            recordId = triageId,
+            expectedVersion = version,
+            operationKey = "mcp:desktop-scope-begin"
+        })))
+        {
+            Assert.Equal(
+                personsToken, (await ReadStructuredContentAsync(begun)).GetProperty("editLeaseToken").GetString());
+        }
+
+        var current = version;
+        foreach (var note in new[] { "First from Desktop.", "Second from Desktop." })
+        {
+            using var noted = await PostMcpAsync(desktop, token, ToolCallPayload(4, "pegasus_triage_note_add", new
+            {
+                caseId = triageId,
+                expectedVersion = current,
+                note,
+                editLeaseToken = personsToken,
+                operationKey = "mcp:" + Guid.NewGuid().ToString("N")
+            }));
+            current = (await ReadStructuredContentAsync(noted))
+                .GetProperty("detail").GetProperty("record").GetProperty("version").GetInt64();
+        }
+
+        Assert.True(current > version, "Desktop's notes must move the Triage version.");
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            await Assert.ThrowsAsync<TriageVersionConflictException>(() =>
+                scope.ServiceProvider.GetRequiredService<AddTriageNote>().ExecuteAsync(
+                    new(triageId, version, person, "browser-desktop-scope-stale", "From the version read before.")
+                    {
+                        EditLeaseToken = personsToken
+                    },
+                    CancellationToken.None));
+        }
+
+        var database = await factory.DatabaseAsync;
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM EditScopes WHERE ScopeKind = N'Triage' AND RecordId = '{triageId:D}' AND Holder IS NOT NULL"));
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM TriageHistory WHERE TriageCaseId = '{triageId:D}' AND EventType = N'edit_lease_taken_over'"));
+
+        // A begin on a Case the person holds resumes whatever version it sends.
+        var caseId = await SeedAcceptedCaseAsync(host);
+        string caseToken;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, 0, person, "browser-desktop-case"),
+                CancellationToken.None);
+            caseToken = lease.Token;
+        }
+
+        var resumed = await BeginEditAsync(desktop, token, caseId, 9999, rpcId: 5);
+        Assert.Equal(caseToken, resumed.LeaseToken);
+    }
+
+    /// <summary>
+    /// A Desktop begin never widens what it asked for: on a Triage scope a colleague holds it is
+    /// refused unless it asks to take over, and asking still works; its own held scope is handed
+    /// back with the same token and nothing recorded.
+    /// </summary>
+    [Fact]
+    public async Task ADesktopBeginOnAColleaguesTriageScopeIsRefusedUntilItAsksToTakeOver()
+    {
+        using var factory = new IntakeWebApplicationFactory("Development", true);
+        using var host = WithDesktopSignIn(factory);
+        _ = await MailboxIntakeTestData.SubmitAndProcessAsync(host.Services, IntakeTestEvidence.CreateEmail(
+            "triage-request.eml",
+            "Triage Only Request\r\nClaimant Name: Triage Claimant\r\nClaim Number: TRIAGE-DESKTOP-2\r\nVehicle Registration: AB12 CDE"));
+        using var desktop = CreateConnector(host);
+        var (_, token) = await SignedInStaffAsync(host, desktop, "desktop-asker", StaffRole.User);
+        var (colleagueId, _) = await SignedInStaffAsync(host, desktop, "desktop-holder-2", StaffRole.User);
+
+        Guid triageId;
+        long version;
+        using (var listed = await PostMcpAsync(desktop, token, ToolCallPayload(1, "pegasus_triage_list", new { limit = 10 })))
+        {
+            var item = Assert.Single((await ReadStructuredContentAsync(listed)).GetProperty("items").EnumerateArray());
+            triageId = item.GetProperty("caseId").GetGuid();
+            version = item.GetProperty("version").GetInt64();
+        }
+
+        string colleagueToken;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var held = await scope.ServiceProvider.GetRequiredService<IEditScopeLeases>().ClaimAsync(
+                new(EditScopeKind.Triage, triageId, version, ActionActor.Staff(colleagueId, [StaffRole.User]), "colleague-scope"),
+                CancellationToken.None);
+            colleagueToken = held.Token;
+        }
+
+        async Task<System.Text.Json.JsonElement> BeginAsync(int rpcId, bool takeOver)
+        {
+            using var response = await PostMcpAsync(desktop, token, ToolCallPayload(rpcId, "pegasus_edit_begin", new
+            {
+                recordKind = "Triage",
+                recordId = triageId,
+                expectedVersion = version,
+                takeOver,
+                operationKey = "mcp:desktop-asker-" + rpcId
+            }));
+            return (await ReadStructuredContentAsync(response)).Clone();
+        }
+
+        using (var refused = await PostMcpAsync(desktop, token, ToolCallPayload(2, "pegasus_edit_begin", new
+        {
+            recordKind = "Triage",
+            recordId = triageId,
+            expectedVersion = version,
+            operationKey = "mcp:desktop-asker-refused"
+        })))
+        {
+            Assert.Contains("currently being edited", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+
+        var taken = (await BeginAsync(3, takeOver: true)).GetProperty("editLeaseToken").GetString()!;
+        Assert.NotEqual(colleagueToken, taken);
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM TriageHistory WHERE TriageCaseId = '{triageId:D}' AND EventType = N'edit_lease_taken_over'"));
+
+        // Their own scope now: a begin that does not ask to take over is handed it back, nothing recorded.
+        Assert.Equal(taken, (await BeginAsync(4, takeOver: false)).GetProperty("editLeaseToken").GetString());
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM TriageHistory WHERE TriageCaseId = '{triageId:D}' AND EventType = N'edit_lease_taken_over'"));
     }
 
     /// <summary>

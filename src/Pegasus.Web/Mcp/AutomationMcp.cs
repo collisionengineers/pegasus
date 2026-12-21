@@ -162,11 +162,16 @@ public static class AutomationMcp
     // operator approved as built; the take-over clause added 10 November 2026.
     private const string Paging = "Lists page by cursor, 50 by default and 100 at most.";
     private const string OneCommandLease =
-        "A write takes expectedVersion and operationKey and accepts an editLeaseToken from "
-        + "pegasus_edit_begin; without one it holds the record's edit lease for that one command.";
+        "An ordinary edit of a record takes expectedVersion and operationKey and accepts an editLeaseToken from "
+        + "pegasus_edit_begin; without one it runs under the Case lease the member of staff you act as already "
+        + "holds (a colleague's lease refuses the call), or else holds the record's edit lease for that one "
+        + "command. pegasus_case_note_add and pegasus_case_query need no lease or version "
+        + "(pegasus_triage_note_add takes the Triage version and scope). Report generation needs a lease "
+        + "but does not consume a token it is given.";
     private const string ExplicitLease =
         "pegasus_edit_begin, pegasus_edit_renew and pegasus_edit_end hold a record for multi-step work; "
-        + "pegasus_edit_begin with takeOver asks the member of staff editing a Case to hand it over.";
+        + "pegasus_edit_begin with takeOver asks the member of staff editing a Case to hand it over. "
+        + "A write under the lease keeps it, so a token carries the whole piece of work; archive ends it whoever archives.";
     private const string NativeContent =
         "A download returns the file as content: an image as an image, a PDF as its page text, "
         + "a small text file as text, and anything else as metadata and an authenticated URL for "

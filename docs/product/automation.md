@@ -346,20 +346,32 @@ there is none of is written as `null`, never left out.
   key is refused. A Triage replay returns the current detail, not the first answer. Other one-command writes still need their lease before their
   own replay check. A new write with a stale version is refused and nothing
   is written.
-- A write given no edit lease token claims the record's lease through the
-  same Core port as staff, runs its one command and releases it. While
+- An ordinary edit given no edit lease token runs under the Case lease the
+  member of staff the call acts as already holds (a colleague's lease refuses
+  the call), or else claims the record's lease through the same Core port as
+  staff, runs its one command and releases it. `pegasus_case_note_add` and
+  `pegasus_case_query` take no lease and no version (`pegasus_triage_note_add`
+  takes the Triage version and scope). Report generation needs a lease but
+  does not consume a token it is given. While
   another editor holds the record, or the expected version is newer than the
-  record's, the claim is refused. When a Case is held by a named member of
+  record's, a fresh claim is refused; a Case lease the person the call acts as
+  already holds is resumed before that version check. When a Case is held by a named member of
   staff, the refusal names the Case and editor; if the holder is Automation
   or cannot be named, it keeps the general refusal. An act missing an input
   is refused before any lease is claimed.
 - `pegasus_edit_begin`, `pegasus_edit_renew` and `pegasus_edit_end` hold a
   Case, a Triage Case or a Vehicle images record for multi-step work. A
-  write by the Automation Actor or through a connector keeps the lease, so one
-  token carries the whole piece of work. A connector's lease is its person's: a
-  begin resumes the lease they hold, an end or a lapse ends their own window's
-  edit too, and that window, when it read the record before the connector's
-  last write, is refused as changed. Renew is a heartbeat with no version; a replayed begin
+  write under the lease keeps it (archive always ends it), so one
+  token carries the whole piece of work, whoever writes: the Automation Actor, or a
+  member of staff through a connector or signed in from Pegasus Desktop
+  ([case-workspace](case-workspace.md); operator, 21 December 2026: "make desktop follow the
+  connector lease rule"). A member of staff's lease is theirs: a
+  begin on a Case resumes the lease they hold whatever `expectedVersion` it sends
+  (a fresh claim at a version newer than the record's is refused); a begin on a
+  Triage Case or Vehicle images record resumes the scope they hold, and a version
+  newer than the record's is refused there as it is for a fresh claim; an end or a lapse ends their own window's
+  edit too, and that window, when it read the record before the last write
+  made under the lease, is refused as changed. Renew is a heartbeat with no version; a replayed begin
   returns the same token while the lease is live; an end on a released lease
   answers `released` false. Lease timing is
   [case-workspace](case-workspace.md)'s.
@@ -502,8 +514,8 @@ Pegasus can schedule mail for the Worker to dispatch in their name. EVA submissi
   its tag.
 - **Report send** ticks no hold and overrides no Stop of the Principal's
   report sending rules. Leaving `attach` out sends every document of the
-  generation, and the whole send is refused while any of them is not
-  confirmed; any `attach` list, an empty one included, sends the report plus
+  generation, and the whole send is refused while any of them is neither
+  stored nor storing; any `attach` list, an empty one included, sends the report plus
   exactly those documents and any companion the Principal requires (likewise
   `otherAttach` and the staff page). The result's `attachments` lists the
   file names the e-mail carries, in order, and the caller reports what was

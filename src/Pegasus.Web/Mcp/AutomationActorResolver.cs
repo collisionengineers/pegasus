@@ -79,7 +79,7 @@ internal sealed class AutomationActorContext
         IReadOnlyList<string> scopes,
         string traceIdentifier) =>
         ForStaff(
-            ActionActor.Staff(staffId, [role]),
+            ActionActor.StaffFromDesktop(staffId, [role]),
             AutomationClientRegistry.DesktopAggregateType,
             scopes,
             traceIdentifier);

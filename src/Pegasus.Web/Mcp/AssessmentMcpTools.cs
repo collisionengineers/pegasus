@@ -222,7 +222,7 @@ internal sealed class AssessmentMcpTools(
         [Description("The estimate's name on its tab (at most 100 characters).")] string name,
         [Description("The retained document's occurrence identifier (from pegasus_case_get).")] Guid occurrenceId,
         [Description("The retained document's exact version identifier.")] Guid documentVersionId,
-        [Description("The retained document's SHA-256, as pegasus_case_get and the download report it.")] string sha256,
+        [Description("The retained document's SHA-256, as pegasus_document_download reports it.")] string sha256,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
         [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
@@ -576,7 +576,7 @@ internal sealed class AssessmentMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Records assessment fields that staff record on the Case, professional findings included (for example assessment.outcome, assessment.legal_status for roadworthiness, assessment.salvage_category, assessment.values.engineer), under the expected case version. pegasus_vocabulary_get lists every path with its accepted codes, and the unroadworthy wordings bank staff choose assessment.unroadworthy_reason from. A value written by automation is the Case's value, recorded under whom this connection acts as and shown with its source tag. Case-owned facts (use pegasus_case_update_details), fields the DVLA/DVSA vehicle lookup fills and fields with no staff editor on the Case are refused, naming the field.")]
+    [Description("Records assessment fields that staff record on the Case, professional findings included (for example assessment.outcome, assessment.legal_status for roadworthiness, assessment.category, assessment.values.engineer), under the expected case version. pegasus_vocabulary_get lists every path with its accepted codes, and the unroadworthy wordings bank staff choose assessment.unroadworthy_reason from. A value written by automation is the Case's value, recorded under whom this connection acts as and shown with its source tag. Case-owned facts (use pegasus_case_update_details), fields the DVLA/DVSA vehicle lookup fills and fields with no staff editor on the Case are refused, naming the field.")]
     public async Task<AssessmentUpdateToolResult> UpdateAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,

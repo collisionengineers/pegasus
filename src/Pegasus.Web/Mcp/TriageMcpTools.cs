@@ -67,7 +67,7 @@ internal sealed class TriageMcpTools(
     private const string TriageIdDescription = "The Triage Case identifier (caseId from pegasus_triage_list).";
     private const string VersionDescription = "The Triage version the caller observed; a stale value fails closed.";
     private const string ReasonDescription = "Why, for the Triage history (at most 500 characters).";
-    private const string HeldLeaseDescription = "Edit lease token from pegasus_edit_begin for multi-step work, presented on every write until pegasus_edit_end; omit it and the tool holds the Triage lease for this one command.";
+    private const string HeldLeaseDescription = AutomationToolText.TriageLeaseToken;
     private const string LeaseDescription = HeldLeaseDescription + " An identical committed retry without a lease replays without claiming one and returns current Triage detail, not the original snapshot.";
 
     [McpServerTool(Name = "pegasus_triage_list", Title = "List Triage work", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
@@ -133,7 +133,7 @@ internal sealed class TriageMcpTools(
     }
 
     [McpServerTool(Name = "pegasus_triage_await_information", Title = "Mark Triage awaiting information", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Marks the Triage Awaiting information, as the staff action does; it writes its own history text and takes no reason.")]
+    [Description("Marks the Triage Awaiting information, which only Automation does; it writes its own history text and takes no reason.")]
     public Task<TriageDetailToolResult> AwaitInformationAsync(
         [Description(TriageIdDescription)] Guid caseId,
         [Description(VersionDescription)] long expectedVersion,

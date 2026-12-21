@@ -30,6 +30,7 @@ public sealed class ConnectorActorContextTests
         Assert.Equal(ActorKind.Automation, context.Actor.Kind);
         Assert.Equal("pegasus-automation", context.Actor.SubjectId);
         Assert.False(context.Actor.ViaConnector);
+        Assert.False(context.Actor.ThroughAssistant);
         Assert.Equal("pegasus-automation", context.UploadOwner);
         Assert.Equal(ActorKind.Automation, context.UploadActor.Kind);
         Assert.Equal("pegasus-automation", context.UploadActor.SubjectId);
@@ -59,6 +60,8 @@ public sealed class ConnectorActorContextTests
         Assert.Equal($"staff:{StaffId:D}", context.IntakeSubmitter);
         Assert.Equal(AutomationClientRegistry.DesktopAggregateType, context.AuditArea);
         Assert.False(context.Actor.ViaConnector);
+        Assert.True(context.Actor.FromDesktop);
+        Assert.True(context.Actor.ThroughAssistant);
 
         // Under their name, but marked AI.
         Assert.Equal(DocumentSource.Automation, context.DocumentSource);
