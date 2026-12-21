@@ -43,6 +43,14 @@ public sealed partial class DetailsModel
 
     /// <summary>The query value the registration question is drawn open by, without script.</summary>
     public const string RegistrationChangeDialogKey = "registration-change";
+    private const string ProposedRegistrationQuery = "proposed";
+
+    /// <summary>The registration box holds at most twenty characters.</summary>
+    private static string ProposedRegistrationOf(string? typed)
+    {
+        var text = (typed ?? string.Empty).Trim();
+        return text.Length > 20 ? text[..20] : text;
+    }
 
     public VehicleLookupDialogView? VehicleLookup { get; private set; }
 

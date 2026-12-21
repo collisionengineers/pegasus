@@ -728,7 +728,15 @@ public sealed partial class DetailsModel(
             OpenDialog ??= tasksOpen
                 ? "tasks"
                 : alertsOpen ? "alerts"
-                : dialog is "hold" or "close" or VehicleLookupDialogKey or RegistrationChangeDialogKey ? dialog : null;
+                : dialog is "hold" or "close" or VehicleLookupDialogKey
+                    // The question is asked only with what was proposed: an
+                    // address without it never offers a change to nothing.
+                    || (dialog == RegistrationChangeDialogKey && Request.Query.ContainsKey(ProposedRegistrationQuery))
+                    ? dialog
+                    : null;
+            ProposedRegistration = OpenDialog == RegistrationChangeDialogKey
+                ? ProposedRegistrationOf(Request.Query[ProposedRegistrationQuery].ToString())
+                : null;
             using (DocumentReadTelemetry.Start("web.case.extras"))
             {
                 await LoadExtrasAsync(id, actor, cancellationToken);
@@ -1979,7 +1987,11 @@ public sealed partial class DetailsModel(
                     id = caseId,
                     view = ReturnView,
                     section = "vehicle",
-                    dialog = RegistrationChangeDialogKey
+                    dialog = RegistrationChangeDialogKey,
+                    // The proposal travels with the address, apart from the
+                    // refused form's retained values: a full form drops
+                    // those, and a reload consumes them. Empty is a proposal.
+                    proposed = ProposedRegistrationOf(vehicleRegistration)
                 })
                 : RedirectToSection(caseId, section, savedEstimate),
             keepEditing: true,
@@ -2477,7 +2489,6 @@ public sealed partial class DetailsModel(
             return;
         }
 
-        ProposedRegistration = retained?.FirstOrDefault(value => value.Field == "vehicleRegistration")?.Value;
         ProposedValues = retained is null
             ? []
             : retained

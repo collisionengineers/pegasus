@@ -1400,6 +1400,8 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
             question = refused.Headers.Location!.OriginalString;
         }
         Assert.Contains("dialog=registration-change", question, StringComparison.Ordinal);
+        // What was proposed is in the address, so a reload asks the same.
+        Assert.Equal("CD34EFG", InputValue(await GetHtmlAsync(client, question), "vehicleRegistration"));
         var asking = await GetHtmlAsync(client, question);
         Assert.Contains(
             CaseWorkspaceLabels.Vehicle.RegistrationChangeWarning, asking, StringComparison.Ordinal);
@@ -1427,6 +1429,55 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         Assert.Contains(">CD34EFG</span>", RibbonRegistrationCell(saved), StringComparison.Ordinal);
         var search = await GetHtmlAsync(client, "/Search?registration=CD34EFG");
         Assert.Contains(caseId.ToString("D"), search, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The registration question is never offered without what was proposed, and
+    /// a form too large to retain still asks about the registration typed.
+    /// </summary>
+    [Fact]
+    public async Task TheRegistrationQuestionKeepsItsProposalWhateverTheFormHolds()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            useIntegrationTestAuthentication: true);
+        var caseId = await AcceptCaseAsync(
+            factory, "accept-case-vehicle-registration-proposal", withMileage: true);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+
+        // An address that names no proposal asks nothing.
+        var bare = await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=vehicle&dialog=registration-change");
+        Assert.DoesNotContain(
+            "id=\"case-registration-change-dialog\" class=\"dialog-backdrop\" data-dialog=\"case-registration-change-dialog\" data-dialog-open-on-load",
+            bare, StringComparison.Ordinal);
+
+        // A form over the retained size, proposing nothing at all: the question names the empty proposal.
+        var big = new string('x', 1900);
+        string[] large = ["claimantAddress", "accidentCircumstances", "storageLocation", "repairerAddress", "inspectionAddress"];
+        string question;
+        using (var refused = await client.PostAsync(
+                   $"/Cases/{caseId:D}?handler=Save",
+                   Form(
+                       AntiforgeryValue(editing),
+                       [
+                           .. CurrentCaseSaveValues(editing, caseId, vehicleRegistration: "")
+                               .Where(field => !large.Contains(field.Name)),
+                           .. large.Select(name => (name, big))
+                       ])))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+            question = refused.Headers.Location!.OriginalString;
+        }
+        Assert.Contains("proposed=", question, StringComparison.Ordinal);
+        foreach (var _ in new[] { 1, 2 })
+        {
+            var asking = await GetHtmlAsync(client, question);
+            Assert.Contains("data-dialog-open-on-load", asking, StringComparison.Ordinal);
+            Assert.Contains(
+                "data-registration-new>" + Pegasus.Web.Presentation.OperatorLabels.CaseWorkspace.AbsentValue + "</span>",
+                asking, StringComparison.Ordinal);
+        }
     }
 
     /// <summary>
