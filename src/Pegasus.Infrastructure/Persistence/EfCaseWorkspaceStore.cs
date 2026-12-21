@@ -115,7 +115,7 @@ public sealed class EfCaseWorkspaceStore(
         // What was held, for the save's permanent record.
         var held = assessmentFields
             .Where(item => clears.Contains(item.FieldPath))
-            .ToDictionary(item => item.FieldPath, item => item.Value, StringComparer.Ordinal);
+            .ToDictionary(item => item.FieldPath, item => (string?)item.Value, StringComparer.Ordinal);
         context.CaseAssessmentFields.RemoveRange(assessmentFields.Where(item => clears.Contains(item.FieldPath)));
         assessmentFields.RemoveAll(item => clears.Contains(item.FieldPath));
         snapshot.Work.HistoryCheckPreviousTotalLoss = false;
