@@ -464,14 +464,15 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     /// <summary>
-    /// A confirmed registration change makes every value the page holds the
-    /// previous vehicle's: until the Case is read back every section is drawn
-    /// afresh whatever it holds unsent or has in flight, a read that failed is
-    /// forced the same way when it is tried again, and a valuation fetched for
-    /// the previous vehicle that answers later draws nothing.
+    /// A confirmed registration change makes the values the cleared sections
+    /// hold the previous vehicle's: until the Case is read back each of those
+    /// sections is drawn afresh whatever it holds unsent or has in flight (the
+    /// others keep what was typed), a read that failed is forced the same way
+    /// when it is tried again, and a valuation fetched for the previous vehicle
+    /// that answers later draws nothing.
     /// </summary>
     [Fact]
-    public void AConfirmedRegistrationChangeRedrawsEverySectionAndIgnoresAnOldValuationAnswer()
+    public void AConfirmedRegistrationChangeRedrawsTheClearedSectionsAndIgnoresAnOldValuationAnswer()
     {
         var script = WorkspaceScript().ReplaceLineEndings("\n");
 
@@ -479,6 +480,7 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("if (saveState.clears) { clearedUnread = true; }", script, StringComparison.Ordinal);
         Assert.Contains("if (pending.clears) { clearedUnread = true; }", script, StringComparison.Ordinal);
         Assert.Contains("saveState = { phase: phase };\n        clearedUnread = false;", script, StringComparison.Ordinal);
+        Assert.Contains("unresolvedHeld = null;\n        holdStaleSections(false);\n        clearCommitTimer();", script, StringComparison.Ordinal);
         // The generation is shared through the document element: the Get valuation
         // script is a separate function scope and cannot see a local variable.
         Assert.DoesNotContain("valuationEpoch", script, StringComparison.Ordinal);

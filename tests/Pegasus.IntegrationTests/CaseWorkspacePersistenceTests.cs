@@ -4376,7 +4376,7 @@ public sealed partial class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase 
         Assert.Null(changed.Data.Vehicle.Year.Current);
         Assert.Equal(61_000, changed.Data.Vehicle.Mileage.Current?.Value);
         var fields = await AssessmentFieldsAsync(harness);
-        Assert.Empty(fields.Keys.Where(CaseWorkspacePolicy.RegistrationChangeClears.Contains));
+        Assert.DoesNotContain(fields.Keys, CaseWorkspacePolicy.RegistrationChangeClears.Contains);
         Assert.Equal("good", fields[AssessmentVocabulary.VehicleCondition].Value);
         // The previous vehicle's cards and calculation are history, the
         // Engineer's Value record among them: none is listed.

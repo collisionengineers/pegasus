@@ -634,6 +634,7 @@
         saveState = { phase: phase };
         clearedUnread = false;
         unresolvedHeld = null;
+        holdStaleSections(false);
         clearCommitTimer();
         commitPending = false;
         catchUpWanted = false;
@@ -728,9 +729,9 @@
     var registrationAsked = false;
     var registrationAccepted = null;
     // A confirmed change is on its way to the server or landed and not yet read
-    // back: every section is drawn as the Case now stands, whatever it holds
-    // unsent or has in flight, because what it holds is the previous
-    // vehicle's. A valuation fetched for the previous vehicle that answers
+    // back: each section holding what the change clears is drawn as the Case
+    // now stands, whatever it holds unsent or has in flight, because what it
+    // holds is the previous vehicle's (the others keep what was typed). A valuation fetched for the previous vehicle that answers
     // later is ignored: the Get valuation script, another function scope,
     // reads the generation from the document element.
     var clearedUnread = false;
@@ -2776,7 +2777,7 @@
                 }
                 saveState.ack = html;
                 // The change is known to have landed: until the Case is read
-                // back every section holds the previous vehicle's values.
+                // back the sections it clears hold the previous vehicle's values.
                 if (saveState.clears) { clearedUnread = true; }
                 done = true;
                 return recoverSave(saveState, false);
