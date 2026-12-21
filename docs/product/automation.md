@@ -293,6 +293,13 @@ and other Case work.
   files grant; a Triage row carries its `triageState` and no Case stage
   (`state` is null), its `caseId` opens in `pegasus_triage_get`, and a Case
   state filter leaves Triage Cases out.
+  `pegasus_case_search` also takes the Cases page's and Search's filters:
+  `stage` (the page's stage choices, one name, not with `state`), `urgentOnly`,
+  `engineerId` and `unassigned`, `receivedDate`, `fromDate` and `toDate`
+  (yyyy-MM-dd), `origin`, and `sort` (Received, Reference, Registration,
+  Claimant or Principal, each ascending or descending). The stage choices
+  are one list in Core that the pages and the connector both read, and a
+  cursor continues only the filters and order it was returned for.
   `pegasus_unidentified_list` with state `Closed` lists the newest items closed
   with a reason, newest closed first, as the Closed filter does: at most 100,
   with no continuation, each with its `closedReason`.
