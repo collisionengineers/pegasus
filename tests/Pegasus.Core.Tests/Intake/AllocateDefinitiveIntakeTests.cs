@@ -787,10 +787,10 @@ public sealed class AllocateDefinitiveIntakeTests
     {
         public List<AddCaseNoteRequest> Requests { get; } = [];
 
-        public Task ExecuteAsync(AddCaseNoteRequest request, CancellationToken cancellationToken)
+        public Task<Guid> ExecuteAsync(AddCaseNoteRequest request, CancellationToken cancellationToken)
         {
             Requests.Add(request);
-            return Task.CompletedTask;
+            return Task.FromResult(Guid.NewGuid());
         }
     }
 

@@ -5,6 +5,7 @@ using ModelContextProtocol.Server;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Workflow;
 using Pegasus.Web.Presentation;
 
@@ -18,6 +19,7 @@ internal sealed record CaseUpdateDetailsToolResult(
 
 internal sealed record CaseNoteAddToolResult(
     Guid CaseId,
+    [property: Description("The note's history entry: the noteId pegasus_case_activity_action pin_note and unpin_note take.")] Guid NoteId,
     string OperationKey);
 
 internal sealed record AssessmentFieldVocabularyItem(
@@ -355,6 +357,7 @@ internal sealed class CaseEditMcpTools(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key adds the note once.")] string operationKey,
         [Description("The note text.")] string note,
+        [Description("Pin the note to the Case sidebar as it is added, as Pin to sidebar does. A member of staff only; the Automation Actor cannot pin.")] bool pin = false,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -364,8 +367,15 @@ internal sealed class CaseEditMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
-                await addCaseNote.ExecuteAsync(new(caseId, context.Actor, key, note), cancellationToken);
-                return new CaseNoteAddToolResult(caseId, key);
+                // A pin is an act Core asks the staff application's access right for, as an
+                // alert and an urgent mark are; the Automation Actor is refused before the write.
+                if (pin && !StaffAuthorization.IsAuthorized(context.Actor, StaffAccessRight.AccessStaffApplication))
+                {
+                    throw new McpException("A pin is a member of staff's: the Automation Actor takes none.");
+                }
+
+                var noteId = await addCaseNote.ExecuteAsync(new(caseId, context.Actor, key, note) { Pin = pin }, cancellationToken);
+                return new CaseNoteAddToolResult(caseId, noteId, key);
             },
             cancellationToken);
     }

@@ -1456,7 +1456,7 @@ public sealed class SettlePhotoCapturesTests
             DateTimeOffset occurredAtUtc,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task AddAsync(AddCaseNoteRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken)
+        public Task<Guid> AddAsync(AddCaseNoteRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken)
         {
             if (Written.TrueForAll(note => note.CaseId != request.CaseId || note.OperationKey != request.OperationKey))
             {
@@ -1464,7 +1464,7 @@ public sealed class SettlePhotoCapturesTests
                 events.Add("note");
             }
 
-            return Task.CompletedTask;
+            return Task.FromResult(Guid.NewGuid());
         }
     }
 

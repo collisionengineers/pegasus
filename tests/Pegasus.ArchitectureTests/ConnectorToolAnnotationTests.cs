@@ -26,8 +26,10 @@ public sealed partial class ConnectorToolAnnotationTests
     [
         "pegasus_ai_job_list",
         "pegasus_assessment_get",
+        "pegasus_case_activity_get",
         "pegasus_case_get",
         "pegasus_case_search",
+        "pegasus_case_task_list",
         "pegasus_directory_search",
         "pegasus_document_download",
         "pegasus_document_download_batch",

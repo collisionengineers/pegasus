@@ -23,7 +23,7 @@ namespace Pegasus.Infrastructure.Persistence;
 internal sealed class EfCaseNoteStore(IDbContextFactory<PegasusDbContext> contextFactory)
     : ICaseNoteStore
 {
-    public async Task AddAsync(
+    public async Task<Guid> AddAsync(
         AddCaseNoteRequest request,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken)
@@ -48,12 +48,12 @@ internal sealed class EfCaseNoteStore(IDbContextFactory<PegasusDbContext> contex
             .Where(
                 item => item.CaseId == request.CaseId
                     && item.OperationKey == request.OperationKey)
-            .Select(item => item.RequestHash)
+            .Select(item => new { item.Id, item.RequestHash })
             .SingleOrDefaultAsync(cancellationToken);
         if (replay is not null)
         {
-            EnsureExactReplay(replay, requestHash);
-            return;
+            EnsureExactReplay(replay.RequestHash, requestHash);
+            return replay.Id;
         }
 
         // A note records itself and changes nothing about the case, so the
@@ -97,14 +97,16 @@ internal sealed class EfCaseNoteStore(IDbContextFactory<PegasusDbContext> contex
                 .Where(
                     item => item.CaseId == request.CaseId
                         && item.OperationKey == request.OperationKey)
-                .Select(item => item.RequestHash)
+                .Select(item => new { item.Id, item.RequestHash })
                 .SingleOrDefaultAsync(cancellationToken);
             if (concurrentReplay is null)
             {
                 throw;
             }
-            EnsureExactReplay(concurrentReplay, requestHash);
+            EnsureExactReplay(concurrentReplay.RequestHash, requestHash);
+            return concurrentReplay.Id;
         }
+        return entry.Id;
     }
 
     public Task SetPinnedAsync(

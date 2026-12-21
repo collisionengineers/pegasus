@@ -2481,7 +2481,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         return workflow.State;
     }
 
-    private static async Task<Guid> SeedEngineerAsync(WebApplicationFactory<Program> factory, string userName)
+    internal static async Task<Guid> SeedEngineerAsync(WebApplicationFactory<Program> factory, string userName)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         await using var db = await scope.ServiceProvider

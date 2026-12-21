@@ -569,10 +569,14 @@ public sealed class AutomationConnectorAuthorizationTests
         string[] expected =
         [
             "pegasus_case_action",
+            "pegasus_case_activity_action",
+            "pegasus_case_activity_get",
             "pegasus_case_get",
             "pegasus_case_note_add",
             "pegasus_case_query",
             "pegasus_case_search",
+            "pegasus_case_task_action",
+            "pegasus_case_task_list",
             "pegasus_case_update_details",
             "pegasus_directory_search",
             "pegasus_document_action",
@@ -706,9 +710,13 @@ public sealed class AutomationConnectorAuthorizationTests
             var names = document.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
                 .Select(tool => tool.GetProperty("name").GetString())
                 .ToArray();
-            Assert.Equal(17, names.Length);
+            Assert.Equal(21, names.Length);
             Assert.Contains("pegasus_case_search", names);
             Assert.Contains("pegasus_work_centre_list", names);
+            Assert.Contains("pegasus_case_task_list", names);
+            Assert.Contains("pegasus_case_task_action", names);
+            Assert.Contains("pegasus_case_activity_get", names);
+            Assert.Contains("pegasus_case_activity_action", names);
             Assert.DoesNotContain("pegasus_mail_send", names);
             Assert.DoesNotContain("pegasus_report_send", names);
         }
