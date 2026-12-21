@@ -97,6 +97,8 @@ internal sealed record SendStatusToolResult(
 [McpServerToolType]
 internal sealed class SendPreparationMcpTools(
     IGetCaseHeader getCaseHeader,
+    ISearchCases searchCases,
+    CaseReportActs reportActs,
     ICaseReportGenerationStore reportGenerations,
     IReportRecipientSuggestionQueries dispatchFacts,
     ICaseReportSendHistoryQueries sendHistory,
@@ -172,12 +174,29 @@ internal sealed class SendPreparationMcpTools(
 
                 var header = await getCaseHeader.ExecuteAsync(new(caseId, actor), cancellationToken)
                     ?? throw new McpException("The case was not found.");
-                return verb switch
+                if (verb == "report")
                 {
-                    "report" => ToResult(verb, caseId, await ReportAsync(actor, header, work, generationId, cancellationToken)),
-                    "chaser" => ToResult(verb, caseId, await ChaserAsync(header, cancellationToken)),
-                    _ => ToResult(verb, caseId, await RetainedReplyAsync(actor, verb, messageId, cancellationToken)),
-                };
+                    // The send's own gate: the report can be sent in the Case's state.
+                    if (await reportActs.GetAccessAsync(actor, caseId, cancellationToken) == CaseReportActAccess.NotOpen)
+                    {
+                        throw new McpException("The case was not found or its report cannot be sent in its state.");
+                    }
+
+                    return ToResult(verb, caseId, await ReportAsync(actor, header, work, generationId, cancellationToken));
+                }
+
+                // Correspondence is filed against the instruction Case the caller names, as the mail send requires.
+                var matches = await searchCases.ExecuteAsync(
+                    new(actor, new CaseSearchFilters(CaseReference: header.Summary.Reference), PageSize: 2),
+                    cancellationToken);
+                if (!matches.Items.Any(item => item.CaseId == header.Summary.CaseId))
+                {
+                    throw new McpException("Correspondence is filed against an instruction Case; a Triage Case is answered with triage_reply.");
+                }
+
+                return verb == "chaser"
+                    ? ToResult(verb, caseId, await ChaserAsync(header, cancellationToken))
+                    : ToResult(verb, caseId, await RetainedReplyAsync(actor, verb, header, messageId, cancellationToken));
             },
             cancellationToken);
     }
@@ -289,7 +308,7 @@ internal sealed class SendPreparationMcpTools(
         var plan = ReportDispatchPolicy.Plan(facts, timeProvider.GetUtcNow());
         var options = await senders.OptionsAsync(caseId, cancellationToken);
         return new(
-            DefaultFirst(options.Default, options.Mailboxes),
+            DefaultFirst(options.Default?.Mailbox, options.Mailboxes),
             [.. plan.To.Select(recipient => new SendRecipientToolItem(recipient.Address, recipient.Source))],
             [.. plan.Cc.Select(recipient => new SendRecipientToolItem(recipient.Address, recipient.Source))],
             CaseReportDeliveryPolicy.DerivedSubject(options.ReplyTo, facts),
@@ -322,7 +341,7 @@ internal sealed class SendPreparationMcpTools(
     private async Task<Prepared> ChaserAsync(CaseHeader header, CancellationToken cancellationToken)
     {
         var options = await senders.OptionsAsync(header.Summary.CaseId, cancellationToken);
-        return new(DefaultFirst(options.Default, options.Mailboxes), [], [], options.ReplySubject, null, null, null, header.Workflow.Version);
+        return new(DefaultFirst(options.Default?.Mailbox, options.Mailboxes), [], [], options.ReplySubject, null, null, null, header.Workflow.Version);
     }
 
     /// <summary>The Triage Case's reply: answered from the e-mail the Triage was opened from, as its page starts it.</summary>
@@ -354,10 +373,17 @@ internal sealed class SendPreparationMcpTools(
             triage.Record.Version);
     }
 
-    /// <summary>The message page's Reply, Reply all or Forward of one retained message, as its composer starts.</summary>
+    /// <summary>
+    /// The message page's Reply, Reply all or Forward of one retained message, as
+    /// its composer starts. The mail is filed against the instruction Case the
+    /// caller names, at that Case's version, and the open query asked about is
+    /// that Case's; the default sender follows the message's own Case, as the
+    /// send's does.
+    /// </summary>
     private async Task<Prepared> RetainedReplyAsync(
         ActionActor actor,
         string verb,
+        CaseHeader header,
         Guid? messageId,
         CancellationToken cancellationToken)
     {
@@ -370,9 +396,7 @@ internal sealed class SendPreparationMcpTools(
         var subject = StaffMailReplySubject.For(detail.Summary.Subject, detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress);
 
         // The Case the mail is filed against, and its version as the send's expectedVersion takes it.
-        var filedVersion = detail.Summary.CaseId is { } filedCase
-            ? (await getCaseHeader.ExecuteAsync(new(filedCase, actor), cancellationToken))?.Workflow.Version ?? 0
-            : 0;
+        var filedVersion = header.Workflow.Version;
 
         // Forward leaves the holding mailbox and shows only while it can send.
         if (verb == "forward")
@@ -393,8 +417,7 @@ internal sealed class SendPreparationMcpTools(
         var (to, cc) = verb == "reply"
             ? StaffMailReplyRecipients.Reply(detail)
             : StaffMailReplyRecipients.ReplyAll(detail, defaultAddress);
-        var holdsOpenQuery = detail.Summary.CaseId is { } messageCase
-            && await CaseQueryRules.HoldsOpenQueryAsync(caseQueries, messageCase, detail.Summary.Id, cancellationToken);
+        var holdsOpenQuery = await CaseQueryRules.HoldsOpenQueryAsync(caseQueries, header.Summary.CaseId, detail.Summary.Id, cancellationToken);
         return new(
             from,
             [.. to.Select(recipient => new SendRecipientToolItem(recipient.Address, null))],

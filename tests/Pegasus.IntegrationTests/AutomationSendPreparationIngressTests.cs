@@ -100,69 +100,113 @@ public sealed class AutomationSendPreparationIngressTests
     }
 
     [Fact]
-    public async Task EachMailSendsDialogueStartsAsItsComposerDoes()
+    public async Task EachMailSendsDialogueStartsAsItsComposerDoesAgainstTheCaseTheCallerNames()
     {
         var mail = new RecordingStaffMailSend();
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var mcpFactory = WithMailSend(factory, mail);
-        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
-        var messageId = await AutomationSendIngressTests.SeedRetainedMessageAsync(mcpFactory, "mcp-send-prepare", Claims);
-        await AutomationSendIngressTests.OpenQueryOnMessageAsync(mcpFactory, caseId, messageId);
+        var caseA = await SeedAcceptedCaseAsync(mcpFactory);
+        var caseB = await SeedAcceptedCaseAsync(mcpFactory);
+        const long versionA = 7;
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await using var db = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<Pegasus.Infrastructure.Persistence.PegasusDbContext>>()
+                .CreateDbContextAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE CaseWorkflows SET Version = {versionA} WHERE CaseId = {caseA}");
+        }
+
         await SetDefaultSenderAsync(mcpFactory, Claims);
+
+        // A message no Case holds, and a message of Case B that holds an open query on B.
+        var unfiled = await AutomationSendIngressTests.SeedRetainedMessageAsync(mcpFactory, "mcp-send-prepare-unfiled", Claims);
+        var caseBMessage = await AutomationSendIngressTests.SeedRetainedMessageAsync(mcpFactory, "mcp-send-prepare-b", Other);
+        await AutomationSendIngressTests.OpenQueryOnMessageAsync(mcpFactory, caseB, caseBMessage);
+        var versionB = await GetWorkflowVersionAsync(mcpFactory, caseB);
+
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, CasesAndSend);
+        var rpc = 0;
 
-        // A chaser: the Case's senders, and no subject without an instruction e-mail to answer.
-        using (var prepared = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_send_prepare", new { mode = "chaser", caseId })))
+        // A chaser: the Case's senders and version, and no subject without an instruction e-mail to answer.
+        using (var prepared = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_send_prepare", new { mode = "chaser", caseId = caseA })))
         {
             var result = await ReadStructuredContentAsync(prepared);
             Assert.Equal("chaser", result.GetProperty("mode").GetString());
+            Assert.Equal(caseA, result.GetProperty("caseId").GetGuid());
+            Assert.Equal(versionA, result.GetProperty("caseVersion").GetInt64());
             Assert.Equal(Claims, result.GetProperty("fromMailboxes").EnumerateArray().First().GetProperty("address").GetString());
             Assert.Empty(result.GetProperty("to").EnumerateArray());
             Assert.Equal(JsonValueKind.Null, result.GetProperty("subject").ValueKind);
             Assert.Equal(JsonValueKind.Null, result.GetProperty("report").ValueKind);
         }
 
-        // Reply starts on the message's own address; the message holds an open query on the Case.
-        using (var prepared = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_send_prepare", new { mode = "reply", caseId, messageId })))
+        // A reply to a message no Case holds is filed against the Case the caller names, at that Case's version.
+        using (var prepared = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_send_prepare", new { mode = "reply", caseId = caseA, messageId = unfiled })))
         {
             var result = await ReadStructuredContentAsync(prepared);
             Assert.Equal("reply", result.GetProperty("mode").GetString());
-            Assert.Equal(messageId, result.GetProperty("messageId").GetGuid());
+            Assert.Equal(caseA, result.GetProperty("caseId").GetGuid());
+            Assert.Equal(versionA, result.GetProperty("caseVersion").GetInt64());
+            Assert.Equal(unfiled, result.GetProperty("messageId").GetGuid());
             Assert.Single(result.GetProperty("to").EnumerateArray());
             Assert.Empty(result.GetProperty("cc").EnumerateArray());
             Assert.Equal("Re: The labour rate", result.GetProperty("subject").GetString());
-            Assert.True(result.GetProperty("holdsOpenQuery").GetBoolean());
+            Assert.False(result.GetProperty("holdsOpenQuery").GetBoolean());
+
+            // No mailbox holds the message and it has no Case, so no default is named.
+            Assert.Equal(2, result.GetProperty("fromMailboxes").GetArrayLength());
+        }
+
+        // The open query asked about is the named Case's: Case A is asked, and the message's query is on B.
+        using (var prepared = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_send_prepare", new { mode = "reply", caseId = caseA, messageId = caseBMessage })))
+        {
+            var result = await ReadStructuredContentAsync(prepared);
+            Assert.Equal(versionA, result.GetProperty("caseVersion").GetInt64());
+            Assert.False(result.GetProperty("holdsOpenQuery").GetBoolean());
+
+            // The default sender follows the message's own Case.
             Assert.Equal(Claims, result.GetProperty("fromMailboxes").EnumerateArray().First().GetProperty("address").GetString());
         }
 
-        // Reply all keeps the message's own address; the original's To is the sending mailbox's, and leaves.
-        using (var prepared = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_send_prepare", new { mode = "reply_all", caseId, messageId })))
+        using (var prepared = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_send_prepare", new { mode = "reply", caseId = caseB, messageId = caseBMessage })))
         {
             var result = await ReadStructuredContentAsync(prepared);
+            Assert.Equal(versionB, result.GetProperty("caseVersion").GetInt64());
+            Assert.Equal(caseBMessage, result.GetProperty("messageId").GetGuid());
             Assert.Single(result.GetProperty("to").EnumerateArray());
-            Assert.Empty(result.GetProperty("cc").EnumerateArray());
             Assert.Equal("Re: The labour rate", result.GetProperty("subject").GetString());
             Assert.True(result.GetProperty("holdsOpenQuery").GetBoolean());
         }
 
-        // Forward leaves the holding mailbox and shows only while it can send: none here can.
-        using (var prepared = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_send_prepare", new { mode = "forward", caseId, messageId })))
+        // Reply all keeps the message's own address; the original's To is the sending mailbox's, and leaves.
+        using (var prepared = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_send_prepare", new { mode = "reply_all", caseId = caseB, messageId = caseBMessage })))
         {
             var result = await ReadStructuredContentAsync(prepared);
+            Assert.Single(result.GetProperty("to").EnumerateArray());
+            Assert.Empty(result.GetProperty("cc").EnumerateArray());
+            Assert.True(result.GetProperty("holdsOpenQuery").GetBoolean());
+        }
+
+        // Forward leaves the holding mailbox and shows only while it can send: none here can. The named Case gives the version.
+        using (var prepared = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_send_prepare", new { mode = "forward", caseId = caseA, messageId = caseBMessage })))
+        {
+            var result = await ReadStructuredContentAsync(prepared);
+            Assert.Equal(versionA, result.GetProperty("caseVersion").GetInt64());
             Assert.Empty(result.GetProperty("fromMailboxes").EnumerateArray());
             Assert.Equal(JsonValueKind.Null, result.GetProperty("subject").ValueKind);
-            Assert.Equal(messageId, result.GetProperty("messageId").GetGuid());
+            Assert.Equal(caseBMessage, result.GetProperty("messageId").GetGuid());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("holdsOpenQuery").ValueKind);
         }
 
         foreach (var (arguments, refusal) in new (object, string)[]
         {
-            (new { mode = "reply", caseId }, "reply needs messageId."),
-            (new { mode = "reply", caseId, messageId = Guid.NewGuid() }, "The retained message was not found."),
-            (new { mode = "chaser", caseId, messageId }, "chaser takes no messageId.")
+            (new { mode = "reply", caseId = caseA }, "reply needs messageId."),
+            (new { mode = "reply", caseId = caseA, messageId = Guid.NewGuid() }, "The retained message was not found."),
+            (new { mode = "chaser", caseId = caseA, messageId = caseBMessage }, "chaser takes no messageId.")
         })
         {
-            using var refused = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_send_prepare", arguments));
+            using var refused = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_send_prepare", arguments));
             Assert.Contains(refusal, await RefusalAsync(refused), StringComparison.Ordinal);
         }
 
