@@ -159,7 +159,8 @@ public sealed partial class AssessmentPersistenceIntegrationTests
     public async Task ACaseSaveChecksTheFetchedVehicleEvenWhenTheCardMonthChanges(bool rollover, bool changeRegistration)
     {
         await using var harness = await Harness.CreateAsync(shared);
-        var accepted = await harness.AcceptAsync("late-guide-same-save");
+        var fixtureKey = $"late-guide-same-save-{rollover}-{changeRegistration}";
+        var accepted = await harness.AcceptAsync(fixtureKey);
         var caseId = accepted.Identity.CaseId;
         var actor = harness.EngineerActor;
         var now = harness.Clock.GetUtcNow();
@@ -172,11 +173,11 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         Assert.NotNull(answerId);
         var card = new ValuationDetails(ValuationSource.Cap, new DateOnly(2031, 5, 6), new TimeOnly(11, 30),
             null, 17000m, 16000m, rollover ? month.AddMonths(1) : month, answerId.Value);
-        var lease = await harness.AcquireLeaseAsync(caseId, 0, actor, "late-guide-same-save-lease");
+        var lease = await harness.AcquireLeaseAsync(caseId, 0, actor, $"{fixtureKey}-lease");
 
         var save = new EfCaseWorkspaceStore(harness.Factory, harness.Clock);
         var request =
-            new SaveCaseWorkspaceRequest(caseId, lease.Version, actor, "late-guide-same-save-write", null, lease.Token)
+            new SaveCaseWorkspaceRequest(caseId, lease.Version, actor, $"{fixtureKey}-write", null, lease.Token)
             {
                 Vehicle = changeRegistration ? new("CD34EFG", null, null, null, new Dictionary<string, string?>(StringComparer.Ordinal)) : null,
                 Valuation = new([card], null)
