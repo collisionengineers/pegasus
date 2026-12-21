@@ -39,6 +39,7 @@ internal static class AutomationToolScopes
             "pegasus_photo_link_list",
             "pegasus_photo_link_get",
             "pegasus_photo_link_action",
+            "pegasus_standing_photo_link_list",
             "pegasus_edit_begin",
             "pegasus_edit_renew",
             "pegasus_edit_end"
@@ -137,7 +138,8 @@ internal static class AutomationToolScopes
         [
             "pegasus_report_send",
             "pegasus_mail_send",
-            "pegasus_photo_link_send"
+            "pegasus_photo_link_send",
+            "pegasus_photo_link_preview"
         ]),
         (AutomationMcp.GlassScope,
         [
