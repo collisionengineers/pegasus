@@ -14,10 +14,10 @@ internal static class AutomationToolText
 
     public const string OperationKey = "Caller idempotency key prefixed 'mcp:'.";
 
-    // What a lease does across a write, by who writes: docs/product/automation.md (Writes and
-    // leases) and docs/product/case-workspace.md (The Automation Actor, connectors and Pegasus
-    // Desktop). One sentence, shared by every description that speaks of it.
-    public const string LeaseAcrossWrites = "A write by the Automation Actor or through a connector keeps the lease (archive always ends it), so one token carries the whole piece of work until pegasus_edit_end or it lapses; a write from Pegasus Desktop ends the lease, so a token carries one write.";
+    // What a lease does across a write, the same for every caller: docs/product/automation.md
+    // (Writes and leases) and docs/product/case-workspace.md (The Automation Actor, connectors
+    // and Pegasus Desktop). One sentence, shared by every description that speaks of it.
+    public const string LeaseAcrossWrites = "A write under the lease keeps it (archive always ends it), so one token carries the whole piece of work until pegasus_edit_end or it lapses.";
 
     public const string EditLeaseToken = "Edit lease token from pegasus_edit_begin. " + LeaseAcrossWrites + " Omit it and the tool runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or else claims the Case for that one command and releases it.";
 

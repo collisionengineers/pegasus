@@ -361,13 +361,15 @@ there is none of is written as `null`, never left out.
   is refused before any lease is claimed.
 - `pegasus_edit_begin`, `pegasus_edit_renew` and `pegasus_edit_end` hold a
   Case, a Triage Case or a Vehicle images record for multi-step work. A
-  write by the Automation Actor or through a connector keeps the lease (archive always ends it), so one
-  token carries the whole piece of work; a write from Pegasus Desktop ends the
-  lease, so a token carries one write ([case-workspace](case-workspace.md)). A connector's lease is its person's: a
+  write under the lease keeps it (archive always ends it), so one
+  token carries the whole piece of work, whoever writes: the Automation Actor, or a
+  member of staff through a connector or signed in from Pegasus Desktop
+  ([case-workspace](case-workspace.md); operator, 21 December 2026: "make desktop follow the
+  connector lease rule"). A member of staff's lease is theirs: a
   begin resumes the lease they hold whatever `expectedVersion` it sends (a fresh
   claim at a version newer than the record's is refused), an end or a lapse ends their own window's
-  edit too, and that window, when it read the record before the connector's
-  last write, is refused as changed. Renew is a heartbeat with no version; a replayed begin
+  edit too, and that window, when it read the record before the last write
+  made under the lease, is refused as changed. Renew is a heartbeat with no version; a replayed begin
   returns the same token while the lease is live; an end on a released lease
   answers `released` false. Lease timing is
   [case-workspace](case-workspace.md)'s.

@@ -58,8 +58,8 @@ internal sealed class CaseWorkflowEntity : IApplicationManagedConcurrencyToken
     /// </summary>
     public long? EditLeaseConnectorVersion { get; set; }
 
-    /// <summary>The lease the current write proved is being used through the holder's connector. Not stored.</summary>
-    internal bool LeaseProvenViaConnector { get; set; }
+    /// <summary>The lease the current write proved is being used through the holder's connector or from Pegasus Desktop. Not stored.</summary>
+    internal bool LeaseProvenThroughAssistant { get; set; }
     // The one request to edit against the lease: who asked, which holder they
     // asked, and the answer; null answer while unanswered. Cleared by Done and by a claim that
     // changes the holder, never by the holder's own save, which ends and re-claims the lease.

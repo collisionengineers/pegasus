@@ -803,23 +803,19 @@ Inspection, or a standalone Audit Case's first Audit.
 - The Automation Actor never resumes: each session claims and is refused
   while a lease is live unless it asks. A write without a token claims for
   one command; a write under its lease keeps it until released or lapsed.
-- A connector's lease is its person's and follows the staff rules: a call
-  resumes the lease they hold, whatever version it sends, or claims a free
-  Case, is refused while someone
-  else holds it, and asking waits for the colleague with no Take over anyway
-  and no Automation takeover. A write through it keeps the lease, so one token
-  carries several, until it is ended or lapses, which ends the person's own window's
-  edit too. That window, when
-  it read the Case before the connector's last write, is refused as changed
-  and reloads. Stopping the automation client refuses the connector and leaves
-  its person's leases alone.
-- Staff signed in from Pegasus Desktop follow the staff rules: a call
-  resumes their own lease, whatever version it sends, or claims a free Case
-  for one command, is refused
-  while someone else holds it, and asking waits for the colleague with no
-  Take over anyway and no Automation takeover. A write ends their lease, so
-  a token carries one write; a refused command leaves a resumed lease as it
-  was. Stopping the automation client leaves their leases alone.
+- Staff through a connector or signed in from Pegasus Desktop (operator,
+  21 December 2026: "make desktop follow the connector lease rule"): the
+  lease is its person's and follows the staff rules. A call resumes the
+  lease they hold, whatever version it sends, or claims a free Case for one
+  command, is refused while someone else holds it, and asking waits for the
+  colleague with no Take over anyway and no Automation takeover. A write
+  through either keeps the lease, so one token carries several, until it is
+  ended or lapses, which ends the person's own window's edit too. That
+  window, when it read the Case before the last such write, is refused as
+  changed and reloads; a write from the person's own page still ends the
+  lease. A refused command leaves a resumed lease as it was. Stopping the
+  automation client refuses the connector and leaves its person's leases
+  alone; it leaves a Desktop sign-in's leases alone.
 
 ### System work
 

@@ -107,13 +107,12 @@ public sealed class DesktopConnectorIngressTests
     }
 
     /// <summary>
-    /// Every caller is offered the same tool list, so each description or input
-    /// that says what a lease does across writes says what a write from Pegasus
-    /// Desktop does to it: it ends the lease, so a token carries one write
-    /// (case-workspace, The Automation Actor, connectors and Pegasus Desktop).
+    /// Every caller is offered the same tool list and one lease rule (operator, 21 December 2026:
+    /// "make desktop follow the connector lease rule"), so a description or input that says what a
+    /// lease does across writes says it once, for every caller, and names no caller.
     /// </summary>
     [Fact]
-    public async Task EveryLeaseSentenceTheListOffersADesktopSignInNamesWhatADesktopWriteDoes()
+    public async Task EveryLeaseSentenceTheListOffersADesktopSignInSaysTheSameForEveryCaller()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var host = WithDesktopSignIn(factory);
@@ -147,21 +146,27 @@ public sealed class DesktopConnectorIngressTests
         var leaseSentences = texts
             .Where(item => item.Text.Contains("token carries", StringComparison.Ordinal)
                 || item.Text.Contains("keeps the lease", StringComparison.Ordinal)
+                || item.Text.Contains("keeps it (archive", StringComparison.Ordinal)
                 || item.Text.Contains("ends the lease", StringComparison.Ordinal))
             .ToArray();
         Assert.Contains(leaseSentences, item => item.Where == "pegasus_edit_begin");
         Assert.Contains(leaseSentences, item => item.Where.EndsWith(".editLeaseToken", StringComparison.Ordinal));
-        Assert.All(leaseSentences, item => Assert.True(
-            item.Text.Contains("Pegasus Desktop", StringComparison.Ordinal),
-            $"{item.Where} speaks of what a lease carries or ends and does not name Pegasus Desktop: {item.Text}"));
 
-        // A write that keeps the lease has one exception, archive, which ends it whoever archives
-        // (EfCaseWorkflowStore): no sentence promises retention without naming it.
+        // One sentence for every caller, with the one exception, archive, which ends the lease
+        // whoever archives (EfCaseWorkflowStore): no sentence promises retention without naming it,
+        // and none says what a write does for one caller only.
         Assert.All(
-            leaseSentences.Where(item => item.Text.Contains("through a connector keeps the lease", StringComparison.Ordinal)),
-            item => Assert.True(
-                item.Text.Contains("archive", StringComparison.Ordinal),
-                $"{item.Where} says a write keeps the lease and does not name archive, which ends it: {item.Text}"));
+            leaseSentences.Where(item => item.Where == "pegasus_edit_begin"
+                || item.Where.EndsWith(".editLeaseToken", StringComparison.Ordinal)),
+            item => Assert.Contains(
+                "A write under the lease keeps it (archive always ends it)", item.Text, StringComparison.Ordinal));
+        Assert.All(texts, item =>
+        {
+            Assert.DoesNotContain("from Pegasus Desktop ends", item.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("write from Pegasus Desktop", item.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("through a connector keeps", item.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("a token carries one write", item.Text, StringComparison.Ordinal);
+        });
         Assert.DoesNotContain(
             texts,
             item => item.Text.Contains("presented on every write", StringComparison.Ordinal)
@@ -373,12 +378,14 @@ public sealed class DesktopConnectorIngressTests
     }
 
     /// <summary>
-    /// Leases follow the staff rule: a call from Pegasus Desktop resumes the
-    /// lease the person already holds, as a second browser tab does, a
-    /// colleague is refused meanwhile, and the write ends the lease.
+    /// Leases follow the connector rule (operator, 21 December 2026: "make desktop follow the
+    /// connector lease rule"): a call from Pegasus Desktop resumes the lease the person already
+    /// holds, as a second browser tab does, a colleague is refused meanwhile, and its writes keep
+    /// the lease, so one token carries several until pegasus_edit_end. The person's own window,
+    /// which read the Case before those writes, is refused as changed.
     /// </summary>
     [Fact]
-    public async Task ADesktopCallResumesTheLeaseThePersonHoldsAndTheWriteEndsIt()
+    public async Task ADesktopCallResumesTheLeaseThePersonHoldsAndItsWritesKeepIt()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var host = WithDesktopSignIn(factory);
@@ -419,28 +426,63 @@ public sealed class DesktopConnectorIngressTests
             Assert.False((await ReadStructuredContentAsync(written)).GetProperty("isReplay").GetBoolean());
         }
 
-        // ...and ends it, as every staff change does: the token carries no second write,
-        using (var spent = await PostMcpAsync(desktop, token, ToolCallPayload(4, "pegasus_document_add", new
+        // ...and keeps it, as a connector's write does: the token carries a second write,
+        var second = "desktop lease fixture, second write"u8.ToArray();
+        using (var carried = await PostMcpAsync(desktop, token, ToolCallPayload(4, "pegasus_document_add", new
         {
             caseId,
             fileName = "second.txt",
             mediaType = "text/plain",
-            contentBase64 = Convert.ToBase64String(content),
+            contentBase64 = Convert.ToBase64String(second),
             semanticRole = "Other",
             expectedCaseVersion = await GetWorkflowVersionAsync(host, caseId),
             operationKey = "mcp:desktop-lease-own-2",
             editLeaseToken = browserToken
         })))
         {
-            Assert.Contains("no active edit authority is held", await ReadErrorTextAsync(spent), StringComparison.Ordinal);
+            Assert.False((await ReadStructuredContentAsync(carried)).GetProperty("isReplay").GetBoolean());
         }
 
-        // and the Case is free for the colleague.
-        using (var free = await PostMcpAsync(
+        // the colleague is still refused,
+        using (var stillHeld = await PostMcpAsync(
             desktop,
             colleagueToken,
             AddDocumentPayload(
                 5, caseId, await GetWorkflowVersionAsync(host, caseId), "mcp:desktop-lease-colleague-2", content)))
+        {
+            Assert.Contains("is currently being edited by desktop-holder. Try again once they finish.", await ReadErrorTextAsync(stillHeld), StringComparison.Ordinal);
+        }
+
+        // the person's own window, which read the Case before those writes, is refused as changed,
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            await Assert.ThrowsAsync<CaseVersionConflictException>(() =>
+                scope.ServiceProvider.GetRequiredService<IAddCaseDocument>().ExecuteAsync(
+                    new AddCaseDocumentCommand(
+                        caseId, "window.txt", "text/plain", "from the window"u8.ToArray(),
+                        DocumentSemanticRole.Other, DocumentSource.StaffUpload, "browser-window-stale",
+                        ActionActor.Staff(staffId, [StaffRole.User]), "browser-window-stale-1",
+                        resumed.CaseVersion, browserToken),
+                    CancellationToken.None));
+        }
+
+        // and pegasus_edit_end frees the Case for the colleague.
+        using (var ended = await PostMcpAsync(desktop, token, ToolCallPayload(6, "pegasus_edit_end", new
+        {
+            recordKind = "Case",
+            recordId = caseId,
+            editLeaseToken = browserToken,
+            operationKey = "mcp:desktop-lease-end"
+        })))
+        {
+            _ = await ReadStructuredContentAsync(ended);
+        }
+
+        using (var free = await PostMcpAsync(
+            desktop,
+            colleagueToken,
+            AddDocumentPayload(
+                7, caseId, await GetWorkflowVersionAsync(host, caseId), "mcp:desktop-lease-colleague-3", "colleague's own file"u8.ToArray())))
         {
             Assert.False((await ReadStructuredContentAsync(free)).GetProperty("isReplay").GetBoolean());
         }

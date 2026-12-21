@@ -1042,8 +1042,6 @@ public sealed class AutomationConnectorAuthorizationTests
         await DesktopSignInTestSupport.SignInAsync(browser, "connector-editor");
         var (connectorToken, _) = await ConnectorTokensAsync(
             browser, client, $"{AutomationMcp.CasesScope} {AutomationMcp.DocumentsScope}");
-        using var desktop = await DesktopSignInTestSupport.SignInFromDesktopAsync(browser, client);
-        var desktopToken = desktop.RootElement.GetProperty("access_token").GetString()!;
 
         string pageToken;
         await using (var scope = host.Services.CreateAsyncScope())
@@ -1077,11 +1075,17 @@ public sealed class AutomationConnectorAuthorizationTests
 
         var after = await GetWorkflowVersionAsync(host, caseId);
         Assert.True(after > begun.CaseVersion, "The connector's writes must move the Case version.");
-        using (var stale = await PostMcpAsync(client, desktopToken, ToolCallPayload(
-            3, "pegasus_document_add", AddDocument("person-stale", begun.CaseVersion))))
+        // The person's own window is a write from their page, which no assistant made.
+        await using (var scope = host.Services.CreateAsyncScope())
         {
-            Assert.Contains(
-                "the case changed since it was read", await ReadErrorTextAsync(stale), StringComparison.Ordinal);
+            await Assert.ThrowsAsync<CaseVersionConflictException>(() =>
+                scope.ServiceProvider.GetRequiredService<IAddCaseDocument>().ExecuteAsync(
+                    new AddCaseDocumentCommand(
+                        caseId, "person-stale.txt", "text/plain", "person-stale"u8.ToArray(),
+                        DocumentSemanticRole.Other, DocumentSource.StaffUpload, "browser-person-stale",
+                        ActionActor.Staff(staffId, [StaffRole.User]), "browser-person-stale-1",
+                        begun.CaseVersion, begun.LeaseToken),
+                    CancellationToken.None));
         }
         Assert.Equal(after, await GetWorkflowVersionAsync(host, caseId));
 

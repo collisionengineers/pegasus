@@ -547,7 +547,7 @@ public sealed class EfEditScopeStore(
         var scope = await FindForUpdateAsync(context, scopeKind, recordId, cancellationToken);
         Require(scope, scopeKind, recordId, actor, leaseToken, now);
         EditScopeAuthority.RequireVersion(scopeKind, recordId, scope!.ExpectedVersion, expectedVersion);
-        scope.ProvenViaConnector = actor.ViaConnector;
+        scope.ProvenThroughAssistant = actor.ThroughAssistant;
     }
 
     /// <summary>
@@ -568,7 +568,7 @@ public sealed class EfEditScopeStore(
         }
 
         if (CaseEditAuthority.WriteEndsLease(
-                ParseHolderKind(scope.HolderKind), keepsLease: false, scope.ProvenViaConnector))
+                ParseHolderKind(scope.HolderKind), keepsLease: false, scope.ProvenThroughAssistant))
         {
             context.Remove(scope);
             return;

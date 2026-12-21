@@ -171,7 +171,7 @@ public static class AutomationMcp
     private const string ExplicitLease =
         "pegasus_edit_begin, pegasus_edit_renew and pegasus_edit_end hold a record for multi-step work; "
         + "pegasus_edit_begin with takeOver asks the member of staff editing a Case to hand it over. "
-        + "A write from Pegasus Desktop ends the lease, so a token carries one write; archive ends it whoever archives.";
+        + "A write under the lease keeps it, so a token carries the whole piece of work; archive ends it whoever archives.";
     private const string NativeContent =
         "A download returns the file as content: an image as an image, a PDF as its page text, "
         + "a small text file as text, and anything else as metadata and an authenticated URL for "

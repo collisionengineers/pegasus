@@ -26,8 +26,8 @@ internal sealed class EditScopeEntity
     public long Generation { get; set; }
     public DateTimeOffset ExpiresAtUtc { get; set; }
 
-    /// <summary>The scope the current write proved is being used through the holder's connector. Not stored.</summary>
-    internal bool ProvenViaConnector { get; set; }
+    /// <summary>The scope the current write proved is being used through the holder's connector or from Pegasus Desktop. Not stored.</summary>
+    internal bool ProvenThroughAssistant { get; set; }
 
     // The one request to edit against the scope, as a Case lease holds its own
     // (CaseWorkflowEntity): who asked, the holder they asked, and the answer, null
