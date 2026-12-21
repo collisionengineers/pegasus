@@ -1211,11 +1211,12 @@ item its Vehicle images record owns the preparation, whether the item is
 resolved or reopened since. A retry of a key that was answered before that
 move is still answered.
 
-A repeat of a key already recorded is answered with the preparation as it
+A repeat of a key already recorded, by the same caller for the same
+photograph and the same change, is answered with the preparation as it
 stands, not with the answer first given, and nothing is written again: a crop
 retried after a clear reads the cleared preparation, a tag retried after it
 was taken off reads none, and a crop retried with another preparationVersion
-is still that repeat. `crop` records a clockwise rotation and a crop rectangle as
+is still that repeat, the version being no part of the change. `crop` records a clockwise rotation and a crop rectangle as
 fractions of the rotated image, either alone; `clear_crop` removes both, each
 under the photograph's preparation version; `tag` and `untag` put a tag on or
 take it off. A stale version is refused, a merged or closed record or a
