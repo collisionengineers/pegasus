@@ -36,7 +36,7 @@ internal sealed record CaseTaskListToolResult(
     [property: Description("Whether the Tasks section offers its actions now. False for a Held, closed or archived Case and while a colleague is editing it.")] bool CanChange,
     [property: Description("The open task set to take over the Next action that is the Case's step in the computed step's place: the oldest when several are. Null on a Held Case, whose step stays the hold, on a closed or archived Case, and when no open task is set to take over.")] Guid? NextActionTaskId,
     IReadOnlyList<CaseTaskToolItem> Tasks,
-    [property: Description("The enabled staff an open task can be assigned to, as the Assign choice lists them. Read while an open task is offered Assign or a task names an assignee; otherwise empty. The staff of pegasus_vocabulary_get are the same people.")] IReadOnlyList<CaseEngineerChoice> AssigneeChoices,
+    [property: Description("The enabled staff an open or Scheduled task can be assigned to, as the Assign choice lists them. Read while a task is offered Assign or a task names an assignee; otherwise empty. The staff of pegasus_vocabulary_get are the same people.")] IReadOnlyList<CaseEngineerChoice> AssigneeChoices,
     [property: Description("The stages an add with when stage can wait for.")] IReadOnlyList<CaseTaskStageChoice> Stages,
     string TraceIdentifier);
 
@@ -84,7 +84,7 @@ internal sealed class CaseTaskMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists a Case's tasks as the Case's Tasks dialog does: open ones first, with each task's identifier, version, state, assignee and the acts it offers, the Case version to quote, the enabled staff an open task can be assigned to and the stages a task can wait for. A Scheduled task waits for its stage and opens when the Case reaches it, and one scheduled for a stage the Case is already at or past opens at once. takesOverNextAction is a task's own choice; nextActionTaskId is the open task set to take over that is the Case's step in the computed step's place, the oldest when several are, and null on a Held Case, whose step stays the hold, and on a closed or archived Case. canChange is false, and no task offers an act, for a Held, closed or archived Case and while a colleague is editing it. Pass a task's taskId and version to pegasus_case_task_action.")]
+    [Description("Lists a Case's tasks as the Case's Tasks dialog does: open ones first, with each task's identifier, version, state, assignee and the acts it offers, the Case version to quote, the enabled staff an open or Scheduled task can be assigned to and the stages a task can wait for. A Scheduled task waits for its stage and opens when the Case reaches it, and one scheduled for a stage the Case is already at or past opens at once. takesOverNextAction is a task's own choice; nextActionTaskId is the open task set to take over that is the Case's step in the computed step's place, the oldest when several are, and null on a Held Case, whose step stays the hold, and on a closed or archived Case. canChange is false, and no task offers an act, for a Held, closed or archived Case and while a colleague is editing it. Pass a task's taskId and version to pegasus_case_task_action.")]
     public async Task<CaseTaskListToolResult> ListAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         CancellationToken cancellationToken = default)

@@ -1234,23 +1234,23 @@ public sealed class GetCaseTasksSection(
 
         var listed = await tasks.ListAsync(query.CaseId, cancellationToken);
         var assigneeIds = new HashSet<Guid>();
-        var anyOpen = false;
+        var anyAssignable = false;
         foreach (var task in listed)
         {
             if (task.AssigneeId is { } assigneeId)
             {
                 assigneeIds.Add(assigneeId);
             }
-            anyOpen |= task.State == CaseTaskState.Open;
+            anyAssignable |= task.State is CaseTaskState.Open or CaseTaskState.Scheduled;
         }
 
-        // The enabled staff are an open task's Assign choices and the only
+        // The enabled staff are an open or Scheduled task's Assign choices and the only
         // names an assignee reads as, so a task held by an account no longer
         // enabled reads Unassigned and has no option of its own (operator,
         // 22 October 2026). They are read once, and only when an Assign form
-        // can render (a task is open and the actions are offered) or a task
+        // can render (an open or Scheduled task and actions are offered) or a task
         // names an assignee.
-        var assignOffered = anyOpen && CaseTaskActions.MayChange(frame.Workflow, query.ColleagueIsEditing);
+        var assignOffered = anyAssignable && CaseTaskActions.MayChange(frame.Workflow, query.ColleagueIsEditing);
         IReadOnlyList<CaseEngineerChoice> enabled = assignOffered || assigneeIds.Count > 0
             ? await enabledStaff.GetAsync(query.Actor, cancellationToken)
             : [];

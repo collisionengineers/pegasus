@@ -265,9 +265,9 @@ and other Case work.
 - `pegasus_case_task_list` reads a Case's tasks as the Tasks dialog draws them
   (open first, then Scheduled), with each task's id, version, state, assignee,
   When and the acts it offers, the Case version, the stages a task can wait for
-  and the enabled staff an open task can be assigned to (`assigneeChoices`,
-  which the dialog reads while an open task is offered Assign or a task names
-  an assignee: a list of Scheduled tasks, none assigned, carries none;
+  and the enabled staff an open or Scheduled task can be assigned to (`assigneeChoices`,
+  which the dialog reads while a task is offered Assign or a task names
+  an assignee;
   `pegasus_vocabulary_get` staff lists the same people). `takesOverNextAction`
   is a task's own choice; `nextActionTaskId` is the open task set to take over
   that is the Case's step in the computed step's place, the oldest when

@@ -391,7 +391,7 @@ public sealed class AutomationCaseTaskIngressTests
     }
 
     [Fact]
-    public async Task AScheduledTaskAloneIsListedWithoutAssigneeChoicesUntilItNamesAnAssignee()
+    public async Task AScheduledTaskAloneOffersAssigneeChoicesBeforeItNamesAnAssignee()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var mcpFactory = WithAutomationMcp(factory);
@@ -415,12 +415,15 @@ public sealed class AutomationCaseTaskIngressTests
             version++;
         }
 
-        // Core reads the staff list while an open task is offered Assign or a task names an assignee.
+        // A Scheduled task offers Assign even before it names an assignee.
         using (var listed = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_case_task_list", new { caseId })))
         {
             var list = await ReadStructuredContentAsync(listed);
-            Assert.Equal(scheduled, Assert.Single(list.GetProperty("tasks").EnumerateArray()).GetProperty("taskId").GetGuid());
-            Assert.Empty(list.GetProperty("assigneeChoices").EnumerateArray());
+            var task = Assert.Single(list.GetProperty("tasks").EnumerateArray());
+            Assert.Equal(scheduled, task.GetProperty("taskId").GetGuid());
+            Assert.True(task.GetProperty("canAssign").GetBoolean());
+            Assert.Contains(list.GetProperty("assigneeChoices").EnumerateArray(),
+                choice => choice.GetProperty("staffId").GetGuid() == engineerId);
         }
 
         using (var assigned = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_case_task_action", new
