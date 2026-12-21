@@ -1496,6 +1496,13 @@ table tfoot th {
 .src-tag--ai{color:var(--navy);border-color:var(--navy);background:var(--navy-bg)}
 .src-tag--lookup{color:var(--blue);border-color:var(--blue);background:var(--blue-bg)}
 .src-tag--warn{color:var(--amber);border-color:var(--amber);background:var(--amber-bg)}
+/* The lookup dialog: the pick column and a matching row's quiet value. */
+.lookup-pick td:first-child{width:34px;text-align:center}
+.lookup-pick input[type=checkbox]{width:15px;height:15px;accent-color:var(--red)}
+.lookup-pick .same{color:var(--muted)}
+.lookup-pick .match{color:var(--green);font-size:12px;font-weight:600;display:inline-flex;gap:5px;align-items:center}
+.lookup-pick .match .icon{width:14px;height:14px}
+.lookup-pick td.is-new{font-weight:650}
 
 /* A tooltip shape carries a disabled control's condition. */
 .gated { position: relative; display: inline-flex; }

@@ -57,13 +57,23 @@ suggestion).
   registration has never been looked up. This is the recovery path for a
   lost creation-time request and the trigger for a corrected registration:
   each Case and registration pair is looked up once automatically.
-- When staff (or the Automation Actor) press **Look up DVLA & MOT** while
-  editing the Case. This needs casework rights and the Case's edit lease.
+- When staff press **Look up DVLA & MOT** while editing the Case. This needs
+  casework rights and the Case's edit lease. The press asks DVLA and DVSA at
+  once, for the registration typed in the box, records the answer and opens
+  [the lookup dialog](#the-lookup-dialog). It changes nothing on the Case. A
+  provider that does not answer is recorded as a failed lookup and is not
+  retried. Once the press is recorded the sweep skips that Case and
+  registration; while it is still in flight the sweep runs as it would.
+- When the Automation Actor asks for a lookup, which is queued and answered as
+  an automatic one.
 - A retryable failure or throttling is retried up to five attempts in all,
   at growing intervals (30 seconds up to 2 hours, or longer when the
   provider asks), then recorded as failed.
 
-**What an answer fills.**
+**What an answer fills.** This is what an automatic answer does: the one at
+Case creation, the Worker sweep's and the Automation Actor's. The answer to
+the button fills nothing; a person takes what they tick
+([the lookup dialog](#the-lookup-dialog)).
 
 - Make and Model fill where empty and also replace an extracted value read from
   the instruction; a value a person recorded or cleared, a value filled from a
@@ -96,14 +106,99 @@ suggestion).
   Not ready Case waits for, moves the Case on as any completion does
   ([cases](cases.md)).
 
-**Registration changes.** An answer changes the Case only when it is for the
-registration the Case's current work names. An answer for a registration
-staff have since changed is kept as an observation and fills nothing. A save
-that changes the registration removes Engine, Fuel, Colour, Tax expiry and
-MOT expiry and clears any Experian-recorded previous total loss pre-selection in
-the same transaction and marks a generated report stale; they return from the
-new registration's automatic lookup or from Look up DVLA & MOT, and
-pre-selection returns from a fresh Experian check.
+### The lookup dialog
+
+Every press of **Look up DVLA & MOT** opens a dialog titled "DVLA and DVSA
+lookup" with the registration, even when nothing differs and when the lookup
+failed or found no vehicle. The line under the title says what the lookup did,
+as on the Case. The press records its answer, its request and its action
+history, and the automatic lookup then treats that registration as asked, so it
+does not fill what the person left unticked.
+
+- **What is looked up.** The registration typed in the box. The press waits for
+  the box's own save, which asks first when the registration changed
+  ([Registration changes](#registration-changes)); when that is cancelled the
+  press does not run. The dialog never changes the registration.
+- **Rows.** Make, Model, Year, Vehicle type, Engine, Fuel, Colour, Tax expiry,
+  MOT expiry and Mileage: the Case's value with its source tag under **On the
+  Case** and DVLA and DVSA's value under **DVLA and DVSA**. A row that differs
+  has a tick box. A row the lookup gave no value for has no tick box and shows "—", or for
+  Mileage the reason ("No MOT history", "No recent MOT" or "MOT readings
+  disagree"). The lookup's MOT figure is an estimate and says so unless it is an
+  exact reading.
+- **What matches.** A row reads **Matches** and has no tick box when the Case
+  holds the value a tick would write: the same text, letter case included,
+  after surrounding spaces are trimmed; the mileage by number and unit, so the
+  same figure in kilometres is a difference. A Case filled by an ordinary lookup
+  and untouched since therefore reads as matching on every row. When nothing is
+  pickable and every value DVLA and DVSA gave equals the Case's, the dialog says
+  "Every value is an exact DVLA and DVSA match." A row they gave no value for
+  does not stop it.
+- **Select all and Use selected.** **Select all** ticks every row that differs.
+  **Use selected** writes only the ticked rows and nothing else, in one save of
+  the edit session, which keeps its lease. With nothing ticked it changes
+  nothing. **Cancel** closes the dialog: the answer stays recorded and the Case is
+  untouched. When nothing is pickable, and when the lookup failed or found no
+  vehicle, the foot is Cancel alone.
+- **What a tick writes.** A picked Make, Model or Year replaces what the Case
+  held, a typed value included, and is the person's value under Lookup
+  provenance; the history names them. A picked Vehicle type is the person's
+  value. Engine, Fuel, Colour, Tax expiry and MOT expiry stay the lookup's own
+  record. A picked Mileage records the MOT figure as a candidate and picks it, so
+  the Mileage source names the source picked and the report's sentence follows
+  it. The button offers no figure to the mileage ladder itself: nothing is
+  offered until the row is ticked. A generated report goes stale only when the
+  tick changed something it prints.
+- It is the dialog of the answer just recorded: a registration the Case no
+  longer holds, or another Case's answer, is refused.
+
+### Registration changes
+
+An answer changes the Case only when it is for the registration the Case's
+current work names. An answer for a registration staff have since changed is
+kept as an observation and fills nothing.
+
+**The question.** Changing the registration of a Case that has one, or emptying
+it, asks "Change the registration?" first: "Changing the registration will clear
+the vehicle details, valuations and Experian check. Do you want to proceed?",
+with **Change registration** and **Cancel**. Entering a Case's first
+registration is not a change and asks nothing. Cancel puts the saved
+registration back in the box and sends nothing. The Automation Actor says it
+accepts the clearing with `clearVehicleData` ([automation](automation.md)).
+
+**What a confirmed change clears,** in the save's own transaction, whoever
+recorded it (typed values included):
+
+- Make, Model and Year; Vehicle type, VIN, Body, Transmission, Engine, Fuel,
+  Colour, Tax expiry and MOT expiry.
+- The Valuation section: every guide card (Glass's, Brego, Super CAP, CAP and
+  Cazana) is blanked, its row staying; the chosen card; Retail, Trade and the
+  Engineer's Value; the previous-total-loss percentage, additions and condition
+  deduction; the PAV commentary. Market research and Engineer's Value cards are
+  not blanked, since a research card always carries its value. Every card and
+  saved calculation stays as the previous vehicle's history and no reader takes them
+  as the new vehicle's: not the cards, the connector's valuation list, the
+  report's guide sources nor Glass's use. A card recorded afterwards is a new
+  one, and AI research asked for the previous vehicle is not current whenever it
+  arrives. Each work keeps its own boundary; an Audit starts from the
+  Inspection's as it stood when the Audit was created.
+- The Experian check: the Vehicle history text and the previous-total-loss
+  pre-selection. A fresh check brings it back, and Experian's pre-selection
+  after a change is as on a new Case.
+- What the cleared fields held stays in the save's permanent before-and-after
+  record; the History line does not repeat it.
+
+Kept: the pre-incident condition, the outcome, the salvage category and a
+salvage value a person recorded (a Principal's matrix figure follows the
+matrix's rule: it goes with no band holding and returns when the new
+Engineer's Value lands in one). Mileage follows [A corrected
+registration](#what-fills-the-case-mileage). The Glass's repair estimate, lookup
+observations and paid answers are not touched. The Engine to MOT expiry facts
+return from the new registration's automatic lookup or from the dialog.
+
+**History.** One line: "Registration changed from {old} to {new}; vehicle
+details, valuations and Experian check cleared." with — for an emptied one, and below it the ordinary line for whatever else the same save
+changed. A generated report is marked stale.
 
 **Every answer is kept.** Each lookup records an observation with its
 providers and versions, retrieval time, effective time, response identity,
@@ -203,7 +298,8 @@ whatever left the field blank: conflicting readings, an earlier correction of
 the draft, or a reading that is not a number (“Yes: typed into a blank is
 staff's”).
 
-**A corrected registration.**
+**A corrected registration.** (A confirmed [registration
+change](#registration-changes) starts it.)
 
 - After a staff clear, every candidate already on the work stays set aside;
   only figures that arrive afterwards can fill, the new registration's lookup
@@ -467,8 +563,8 @@ edit it afterwards. When Experian records at least one current write-off of
 any category, Pegasus also records that the latest check found a previous total
 loss so Valuation opens with Previous total loss pre-selected at −20 % while
 no valuation has been saved yet (applied only when staff or Automation save a
-valuation; a saved valuation is never changed behind staff's back, and changing
-the accepted registration clears that pre-selection).
+valuation; a saved valuation is never changed behind staff's back, and a confirmed change of
+the registration clears that pre-selection).
 
 - Nothing to report: "We confirm having checked this vehicle on the Experian
   database and there is no record of any adverse history."
@@ -870,8 +966,9 @@ record of the ask or filed report) and nothing is carried into a Case, so
 asking again asks again, and a paid source (Cazana, CAP) charges again.
 
 - **Look up.** Look up DVLA & MOT runs those two services only. The Web holds
-  their settings for this page and asks them in the request; a Case's lookup
-  stays with the Worker. It shows make, model, year, vehicle type, engine,
+  their settings for this page and asks them in the request; a Case's creation
+  and sweep lookups stay with the Worker, while its button asks in the request
+  as well and records what it asked. It shows make, model, year, vehicle type, engine,
   fuel, colour, tax expiry, MOT expiry and the MOT mileage estimate. Spaces
   and punctuation in the registration are ignored. The lookup line, "No MOT
   history", "No recent MOT" and "MOT readings disagree" read as on a Case. The

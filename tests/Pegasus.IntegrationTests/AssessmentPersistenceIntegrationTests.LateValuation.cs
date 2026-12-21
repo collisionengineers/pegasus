@@ -83,7 +83,8 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             await new EfCaseWorkspaceStore(harness.Factory, harness.Clock).SaveAsync(
                 new SaveCaseWorkspaceRequest(caseId, lease.Version, harness.EngineerActor, $"late-reg-save-{source}", null, lease.Token)
                 {
-                    Vehicle = new("CD34EFG", null, null, null, new Dictionary<string, string?>(StringComparer.Ordinal))
+                    Vehicle = new("CD34EFG", null, null, null, new Dictionary<string, string?>(StringComparer.Ordinal)),
+                    ClearVehicleData = true
                 }, CancellationToken.None);
         }
         provider.Release.SetResult(true);
@@ -180,16 +181,18 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             new SaveCaseWorkspaceRequest(caseId, lease.Version, actor, $"{fixtureKey}-write", null, lease.Token)
             {
                 Vehicle = changeRegistration ? new("CD34EFG", null, null, null, new Dictionary<string, string?>(StringComparer.Ordinal)) : null,
+                ClearVehicleData = changeRegistration,
                 Valuation = new([card], null)
             };
-        if (changeRegistration)
-            await Assert.ThrowsAsync<StaleVehicleAnswerException>(() => save.SaveAsync(request, CancellationToken.None));
-        else
-            await save.SaveAsync(request, CancellationToken.None);
+        // A confirmed change drops the card posted with it, which belongs to the
+        // previous vehicle: the save is not refused, and no card is recorded.
+        await save.SaveAsync(request, CancellationToken.None);
 
         var data = await new EfCaseDataStore(harness.Factory).GetAsync(caseId, CaseWorkSelector.Current, CancellationToken.None);
         var registration = (data!.Vehicle.Registration.Confirmed ?? data.Vehicle.Registration.Fact)?.Value;
-        Assert.Equal("AB12CDE", string.Concat(registration!.Where(character => !char.IsWhiteSpace(character))).ToUpperInvariant());
+        Assert.Equal(
+            changeRegistration ? "CD34EFG" : "AB12CDE",
+            string.Concat(registration!.Where(character => !char.IsWhiteSpace(character))).ToUpperInvariant());
         await using var read = await harness.Factory.CreateDbContextAsync();
         var cards = await read.CaseValuations.Where(item => item.WorkId == caseId).ToArrayAsync();
         if (changeRegistration)

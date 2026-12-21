@@ -7,19 +7,19 @@ using Pegasus.Core.Workflow;
 namespace Pegasus.Web.Pages.Cases;
 
 /// <summary>
-/// The Case workspace's vehicle actions: one DVLA/DVSA lookup, whose answers
-/// fill the Case's own empty fields, and Run Experian check, whose answer
-/// replaces the Vehicle history text. Each redirects back to the
-/// Vehicle section.
-/// The lookup is an immediate post inside the edit session (v25 decision F):
-/// the store consumes the lease the request carried, so after success this
-/// page claims a fresh one on the new version and the session carries on.
+/// The Case workspace's vehicle actions: one DVLA/DVSA lookup, asked at once
+/// and answered in a dialog; Use selected, which writes the ticked values of
+/// that answer; and Run Experian check, whose answer replaces the Vehicle
+/// history text. Each redirects back to the Vehicle section.
+/// The lookup is an immediate post inside the edit session (v25 decision F)
+/// and changes nothing on the Case, so the session's lease stands.
 /// </summary>
 [Authorize(
     Roles = StaffRoleNames.Administrator + "," + StaffRoleNames.Engineer + "," + StaffRoleNames.User)]
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
 public sealed class VehicleModel(
-    IRequestVehicleLookup requestVehicleLookup,
+    PressVehicleLookup pressVehicleLookup,
+    ApplyVehicleLookupPicks applyVehicleLookupPicks,
     RunVehicleHistoryCheck runVehicleHistoryCheck,
     ICaseWorkflowQueries workflows,
     CaseEditLeases leases,
@@ -35,23 +35,75 @@ public sealed class VehicleModel(
         string operationKey,
         string editLeaseToken,
         string registration,
-        CancellationToken cancellationToken) =>
-        ExecuteCaseCommandAsync(
+        CancellationToken cancellationToken)
+    {
+        Guid? observationId = null;
+        return ExecuteCommandAsync(
             id,
             editLeaseToken,
-            "request_vehicle_lookup",
-            actor => requestVehicleLookup.ExecuteAsync(
-                new(
-                    id,
-                    expectedVersion,
-                    registration,
-                    actor,
-                    operationKey,
-                    editLeaseToken),
-                cancellationToken),
-            "The vehicle lookup was queued. Refresh later for current, stale, partial, no-result, unavailable, or failed evidence.",
-            caseId => RedirectToPage("/Cases/Details", new { id = caseId, section = "vehicle", view = ReturnView }),
+            "press_vehicle_lookup",
+            async actor =>
+            {
+                var observation = await pressVehicleLookup.ExecuteAsync(
+                    new(id, expectedVersion, registration, actor, operationKey, editLeaseToken),
+                    cancellationToken);
+                observationId = observation.Id;
+                // Nothing on the Case changed: the session keeps its lease.
+                ContinueSession(editLeaseToken);
+                return null;
+            },
+            _ => CaseCommandRefused,
+            caseId => observationId is null
+                ? RedirectToVehicle(caseId)
+                // The dialog is the answer: no notice says it again.
+                : RedirectToPage("/Cases/Details", new
+                {
+                    id = caseId,
+                    section = "vehicle",
+                    view = ReturnView,
+                    dialog = DetailsModel.VehicleLookupDialogKey,
+                    observation = observationId
+                }),
             keepEditing: true);
+    }
+
+    /// <summary>
+    /// Use selected: the ticked values of one recorded answer go onto the
+    /// Case. With nothing ticked nothing changes.
+    /// </summary>
+    public Task<IActionResult> OnPostUseVehicleLookupAsync(
+        Guid id,
+        long expectedVersion,
+        string operationKey,
+        string editLeaseToken,
+        Guid observationId,
+        VehicleLookupPick[] picks,
+        CancellationToken cancellationToken) =>
+        ExecuteCommandAsync(
+            id,
+            editLeaseToken,
+            "use_vehicle_lookup",
+            async actor =>
+            {
+                var applied = await applyVehicleLookupPicks.ExecuteAsync(
+                    new(id, expectedVersion, observationId, picks, actor, operationKey, editLeaseToken),
+                    cancellationToken);
+                if (applied.SessionLease is { } lease)
+                {
+                    ContinueSession(lease.Token);
+                }
+                else if (applied.Version == expectedVersion)
+                {
+                    ContinueSession(editLeaseToken);
+                }
+                return null;
+            },
+            _ => CaseCommandRefused,
+            RedirectToVehicle,
+            keepEditing: true);
+
+    private RedirectToPageResult RedirectToVehicle(Guid caseId) =>
+        RedirectToPage("/Cases/Details", new { id = caseId, section = "vehicle", view = ReturnView });
 
     /// <summary>
     /// Run Experian check, pressed while the Vehicle history text is editable.
@@ -82,5 +134,5 @@ public sealed class VehicleModel(
                 : exception is StaleVehicleAnswerException
                     ? Pegasus.Web.Presentation.CaseWorkspaceLabels.GlassSession.CaseChanged
                 : CaseCommandRefused,
-            caseId => RedirectToPage("/Cases/Details", new { id = caseId, section = "vehicle", view = ReturnView }));
+            RedirectToVehicle);
 }

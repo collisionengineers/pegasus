@@ -72,6 +72,7 @@ public sealed partial class ConnectorActorTableTests
         ("Pegasus.Infrastructure/Persistence/EfRecentCaseQueries.cs", 1, "How a Case arrived, from what was recorded."),
         ("Pegasus.Infrastructure/Persistence/EfSystemActionQueries.cs", 1, "System Actions are the system's and the Automation Actor's; a member of staff's are not listed."),
         ("Pegasus.Infrastructure/Persistence/EfUnidentifiedStore.cs", 2, "A system recorder's resolutions, and a recorded actor read back."),
+        ("Pegasus.Infrastructure/Persistence/EfVehicleLookupPressStore.cs", 1, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/EfVehicleLookupWorkStore.cs", 1, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/EfWhatsAppPartyFillStore.cs", 1, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/GlassVinFillWriter.cs", 3, "Names a system fill's recorder."),

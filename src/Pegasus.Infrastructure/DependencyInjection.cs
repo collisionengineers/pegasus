@@ -493,6 +493,8 @@ public static class DependencyInjection
         services.AddScoped<ReconcileAutomaticVehicleLookups>();
         services.AddScoped<ReconcilePrincipalSubmissions>();
         services.AddScoped<IRequestVehicleLookup, RequestVehicleLookup>();
+        services.AddScoped<IVehicleLookupPressStore, EfVehicleLookupPressStore>();
+        services.AddScoped<ApplyVehicleLookupPicks>();
         services.AddScoped<IVehicleLookupWorkStore, EfVehicleLookupWorkStore>();
         services.AddScoped<EfOperationsStore>();
         services.AddScoped<IRequestOperationsProjectionStore>(
