@@ -676,6 +676,20 @@ public sealed class CaseReportGenerationTests
     }
 
     [Fact]
+    public void AnInstructionFilledReportDateIsTheDateTheReportUses()
+    {
+        var input = ReadyInput();
+        var recorded = new AssessmentFieldValue(AssessmentVocabulary.ReportDate, "2026-12-04",
+            ActorKind.Automation, InstructionReportDate.RecorderId, DateTimeOffset.UnixEpoch);
+        var readiness = CaseReportReadiness.Evaluate(input with
+        {
+            Assessment = input.Assessment with { Fields = [.. input.Assessment.Fields, recorded] }
+        });
+        Assert.Equal(new DateOnly(2026, 12, 4),
+            CaseReportReadiness.ResolveReportDate(readiness.RecordedReportDate, new DateOnly(2026, 12, 20)));
+    }
+
+    [Fact]
     public async Task NotReadyRefusesBeforeAnyRenderOrCustodyCall()
     {
         var store = new FakeStore
@@ -1209,6 +1223,16 @@ public sealed class CaseReportGenerationTests
         Assert.Empty(store.Sequence);
     }
 
+    [Fact]
+    public async Task ACompanionCannotCarryAFeeNoteOperationKey()
+    {
+        var store = new FakeStore();
+        var request = Request() with { Kind = CaseReportArtifactKind.FeeNote, FeeNoteOperationKey = "other-fee" };
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            Use(store, new RecordingRenderer(), new RecordingCustody()).ExecuteAsync(request, default));
+        Assert.Empty(store.Freezes);
+    }
+
     /// <summary>
     /// The report and its fee note of one press are filed inside the one
     /// custody batch the press opens, so the Case folder is proved once for
@@ -1228,6 +1252,8 @@ public sealed class CaseReportGenerationTests
         using var resource = DocumentReadTelemetry.Start("web.case.resource");
         var documents = await Acts(generator: generate).GenerateReportAsync(
             Request(), new CaseReportCompanionKeys("fee-note-1", null, null, null), default);
+
+        Assert.Equal("fee-note-1", store.Freezes[0].FeeNoteOperationKey);
 
         Assert.Equal(
             [CaseReportArtifactKind.AssessmentReport, CaseReportArtifactKind.FeeNote],

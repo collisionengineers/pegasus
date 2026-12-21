@@ -3,6 +3,8 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.ThirdPartyReports;
+using Pegasus.Core.Tests.Intake.ThirdPartyReports;
 
 namespace Pegasus.Core.Tests.Documents;
 
@@ -34,6 +36,35 @@ public sealed class RecogniseFiledOriginalReportTests
         Assert.Equal(ActorKind.SystemWorker, command.Actor.Kind);
         Assert.Equal(OriginalReportRecognitionOperationKey.For(harness.Receipt.Id), command.OperationKey);
         Assert.Equal(harness.Reader.Readings[report.Id], reading);
+    }
+
+    [Fact]
+    public async Task TheVmgEngineerReportIsRecordedAndTheAuthorityNoteIsNot()
+    {
+        var report = Pdf("engineer.pdf");
+        var estimate = Pdf("estimate.pdf");
+        var authority = Pdf("authority.pdf");
+        var invoice = Pdf("invoice.pdf");
+        var feeInvoice = Pdf("fee-invoice.pdf");
+        var photos = Pdf("photos.pdf");
+        var harness = new Harness(Receipt(Email(), report, estimate, authority, invoice, feeInvoice, photos));
+        foreach (var (asset, text) in new[]
+        {
+            (report, VmgPack.EngineerReport), (estimate, VmgPack.Estimate), (authority, VmgPack.Authority),
+            (invoice, VmgPack.Invoice), (feeInvoice, VmgPack.FeeInvoice), (photos, VmgPack.PhotoReport)
+        })
+        {
+            var input = new IntakeSourceReadResult(IntakeSourceReadStatus.Readable,
+                [new(IntakeEvidenceSource.PdfContent, asset.FileName, text)], [], [], RequiresOcr: false);
+            if (ThirdPartyReportProfiles.IsRecognisedReport(ThirdPartySourcePage.Read(input)))
+            {
+                harness.Reader.Recognise(asset);
+            }
+        }
+        var result = await harness.Sut.ExecuteAsync(CaseId, harness.Receipt);
+        Assert.Equal(OriginalReportRecognitionResult.Recorded, result);
+        Assert.Equal(harness.Store.Filed[report.Id].DocumentOccurrenceId, Assert.Single(harness.Store.Recorded).Command.DocumentOccurrenceId);
+        Assert.Equal(6, harness.Reader.Read.Count);
     }
 
     [Fact]

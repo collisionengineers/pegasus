@@ -52,6 +52,9 @@ internal static class FrozenReportSnapshot
     /// <summary>The index on the generation's Id that carries its frozen outcome.</summary>
     public const string OutcomeIndex = "IX_CaseReportGenerations_Id_FrozenOutcome";
 
+    public static string ColumnSql(string path) =>
+        "CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'" + path + "') END";
+
     public static decimal? Number(string? value) =>
         decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : null;
 
