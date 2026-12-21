@@ -396,6 +396,7 @@ internal static class AudatexEstimatePdfParser
 
         // The Calculation block's totals and its Additional Costs list.
         private VisualRow? calculationLabel;
+        private VisualRow? calculationSplitAmount;
         private bool inAdditionalCosts;
         private bool sawAdditionalCostsHeading;
         private readonly List<(string Label, decimal Amount)> additionalCosts = [];
@@ -723,6 +724,27 @@ internal static class AudatexEstimatePdfParser
         /// </summary>
         private void CaptureCalculation(VisualRow row)
         {
+            if (calculationSplitAmount is { } split)
+            {
+                calculationSplitAmount = null;
+                var amount = split.Words[^1];
+                if (row.Page == split.Page
+                    && split.Y - row.Y is >= 8d and <= 15d
+                    && row.Words.Count == 1
+                    && Math.Abs(row.Words[0].X - amount.X) <= 1d
+                    && row.Words[0].Text.Length == 1
+                    && row.Words[0].Text[0] is >= '0' and <= '9')
+                {
+                    var whole = amount with { Text = amount.Text + row.Words[0].Text };
+                    ReadCalculationRow(split with
+                    {
+                        Words = [.. split.Words.Take(split.Words.Count - 1), whole],
+                        JoinedText = split.JoinedText + row.Words[0].Text,
+                    }, joinedBelow: true);
+                    return;
+                }
+                ReadCalculationRow(split, joinedBelow: true);
+            }
             if (calculationLabel is { } label)
             {
                 calculationLabel = null;
@@ -732,13 +754,21 @@ internal static class AudatexEstimatePdfParser
                     && ParseAmount(row.Words[0].Text) is not null)
                 {
                     var amount = row.Words[0];
-                    ReadCalculationRow(
-                        label with
-                        {
-                            Words = [.. label.Words, amount],
-                            JoinedText = $"{label.JoinedText} {amount.Text}",
-                        },
-                        joinedBelow: true);
+                    var joined = label with
+                    {
+                        Y = row.Y,
+                        Words = [.. label.Words, amount],
+                        JoinedText = $"{label.JoinedText} {amount.Text}",
+                    };
+                    // Some reports wrap the final pence digit to the next
+                    // line in the same money column. Hold only this precise
+                    // shape; the printed totals still have to reconcile.
+                    if (inAdditionalCosts && amount.Text.StartsWith('£')
+                        && amount.Text.Length >= 4 && amount.Text[^2] == '.'
+                        && amount.Text[^1] is >= '0' and <= '9')
+                        calculationSplitAmount = joined;
+                    else
+                        ReadCalculationRow(joined, joinedBelow: true);
                     return;
                 }
                 ReadCalculationRow(label);
@@ -757,6 +787,11 @@ internal static class AudatexEstimatePdfParser
         /// </summary>
         private void FlushCalculationLabel()
         {
+            if (calculationSplitAmount is { } split)
+            {
+                calculationSplitAmount = null;
+                ReadCalculationRow(split, joinedBelow: true);
+            }
             if (calculationLabel is { } label)
             {
                 calculationLabel = null;
