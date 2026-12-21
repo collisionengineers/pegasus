@@ -79,6 +79,7 @@ public sealed class VehicleLookupGapFillTests
                 new SaveCaseWorkspaceRequest(caseId, version, Staff, "photo-correction", null, lease.Token)
                 {
                     MileageUnchangedSinceOpen = true,
+                    ClearVehicleData = true,
                     Vehicle = new(CorrectedRegistration, null, null, new(50000, CaseOdometerUnit.Miles, null), null)
                 }, default);
         }
@@ -1203,6 +1204,7 @@ public sealed class VehicleLookupGapFillTests
             await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
                 new SaveCaseWorkspaceRequest(caseId, version, Staff, "staff-plate-correction", null, lease.Token)
                 {
+                    ClearVehicleData = true,
                     Vehicle = new(CorrectedRegistration, "RENAULT", "CAPTUR",
                         new CaseWorkspaceOdometer(figure, unit, null), null, "2016")
                 }, default);
@@ -1245,6 +1247,7 @@ public sealed class VehicleLookupGapFillTests
             await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
                 new SaveCaseWorkspaceRequest(caseId, version, Staff, "legacy-correction", null, lease.Token)
                 {
+                    ClearVehicleData = true,
                     Vehicle = new(CorrectedRegistration, null, null, new(68_000, CaseOdometerUnit.Miles, null), null)
                 }, default);
         }
@@ -1334,6 +1337,7 @@ public sealed class VehicleLookupGapFillTests
             await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
                 new SaveCaseWorkspaceRequest(caseId, currentVersion, Staff, "blank-plate", null, lease.Token)
                 {
+                    ClearVehicleData = true,
                     Vehicle = new(null, "RENAULT", "CAPTUR", new(80_000, CaseOdometerUnit.Miles, null), null, "2016")
                 }, default);
         }
@@ -1374,6 +1378,7 @@ public sealed class VehicleLookupGapFillTests
             await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
                 new SaveCaseWorkspaceRequest(caseId, version, Staff, key, null, lease.Token)
                 {
+                    ClearVehicleData = true,
                     Vehicle = new(registration, null, null, mileage, null)
                 }, default);
         }
@@ -1954,6 +1959,7 @@ public sealed class VehicleLookupGapFillTests
                 {
                     // The looked-up mileage and year as the page shows them: an
                     // emptied box would record a clear.
+                    ClearVehicleData = true,
                     Vehicle = new(
                         CorrectedRegistration,
                         "RENAULT",
@@ -1973,9 +1979,9 @@ public sealed class VehicleLookupGapFillTests
             $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName IN ('vehicle_mileage', 'vehicle_mileage_unit')"));
         Assert.Equal(1, await database.ScalarAsync<int>(
             $"SELECT COUNT(*) FROM WorkMileageDecisions WHERE Decision = 'Withdrawn' AND CandidateId IN (SELECT Id FROM WorkMileageCandidates WHERE WorkId = '{caseId:D}')"));
-        // The Vehicle type is staff-editable working data, not the lookup's own.
-        Assert.Equal("car", await database.ScalarAsync<string>(
-            $"SELECT Value FROM CaseAssessmentFields WHERE WorkId = '{caseId:D}' AND FieldPath = '{AssessmentVocabulary.VehicleType}'"));
+        // A confirmed registration change clears the Vehicle type too.
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseAssessmentFields WHERE WorkId = '{caseId:D}' AND FieldPath = '{AssessmentVocabulary.VehicleType}'"));
         Assert.Equal("Stale", await database.ScalarAsync<string>(
             $"SELECT State FROM CaseReportGenerations WHERE Id = '{currentId:D}'"));
         Assert.Equal(1, await StaleRowCountAsync(database, caseId));

@@ -78,6 +78,25 @@ public sealed class CaseWorkspaceTests
             CaseWorkspaceChangeSummary.Describe(before, before, beforeFields, beforeFields, false, 0, "  Checked with the repairer "));
     }
 
+    [Theory]
+    [InlineData("AB12CDE", "ab12 cde", false)]
+    [InlineData(null, "AB12CDE", false)]
+    [InlineData("  ", "AB12CDE", false)]
+    [InlineData("AB12CDE", "BB22BBB", true)]
+    [InlineData("AB12CDE", null, true)]
+    public void ARegistrationChangeIsADifferentOrEmptiedRegistration(string? held, string? saved, bool changes) =>
+        Assert.Equal(changes, CaseWorkspacePolicy.ChangesRegistration(held, saved));
+
+    [Fact]
+    public void ARegistrationChangeHasItsOwnHistoryLine()
+    {
+        var line = CaseWorkspaceChangeSummary.RegistrationChanged("AB12CDE", null, null);
+
+        Assert.Equal("Registration changed from AB12CDE to —; vehicle details, valuations and Experian check cleared.", line);
+        Assert.True(CaseWorkspaceChangeSummary.IsRegistrationChange(line));
+        Assert.False(CaseWorkspaceChangeSummary.IsRegistrationChange("Vehicle registration"));
+    }
+
     [Fact]
     public void ASaveSessionsLineListsEveryFieldTheSessionChangedOnce()
     {

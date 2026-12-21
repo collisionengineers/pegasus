@@ -96,6 +96,40 @@ public sealed class EfCaseWorkspaceStore(
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    /// <summary>
+    /// Clears the previous vehicle's assessment facts, guide cards and Experian
+    /// pre-selection. A card is blanked, not deleted: its row and source remain.
+    /// An Engineer's Value row and an applied calculation stay as history.
+    /// </summary>
+    private static async Task ClearPreviousVehicleAsync(
+        PegasusDbContext context,
+        CaseDataSnapshotEntity snapshot,
+        List<CaseAssessmentFieldEntity> assessmentFields,
+        ActionActor actor,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var clears = CaseWorkspacePolicy.RegistrationChangeClears;
+        context.CaseAssessmentFields.RemoveRange(assessmentFields.Where(item => clears.Contains(item.FieldPath)));
+        assessmentFields.RemoveAll(item => clears.Contains(item.FieldPath));
+        snapshot.Work.HistoryCheckPreviousTotalLoss = false;
+
+        var engineersValue = ValuationSource.EngineersValue.ToString();
+        var cards = await context.CaseValuations
+            .Where(item => item.WorkId == snapshot.WorkId && item.Source != engineersValue)
+            .ToListAsync(cancellationToken);
+        foreach (var card in cards)
+        {
+            card.GuideMonth = null;
+            card.Mileage = null;
+            card.RetailValue = null;
+            card.TradeValue = null;
+            card.PricedAtFetchId = null;
+            card.LastEditedBy = actor.SubjectId;
+            card.LastEditedAtUtc = now;
+        }
+    }
+
     public Task<SaveCaseWorkspaceResult> SaveAsync(
         SaveCaseWorkspaceRequest request,
         CancellationToken cancellationToken,
@@ -247,6 +281,19 @@ public sealed class EfCaseWorkspaceStore(
         {
             data = data with { VehicleMileage = beforeData.VehicleMileage, VehicleMileageUnit = beforeData.VehicleMileageUnit };
         }
+        // A registration change clears what described the previous vehicle, and
+        // only when the save says the person accepted that. Nothing the same
+        // save posts puts a cleared value back.
+        var registrationChanged = CaseWorkspacePolicy.ChangesRegistration(
+            beforeData.VehicleRegistration, data.VehicleRegistration);
+        if (registrationChanged)
+        {
+            if (!request.ClearVehicleData)
+            {
+                throw new RegistrationChangeNotConfirmedException();
+            }
+            data = data with { VehicleMake = null, VehicleModel = null, VehicleYear = null };
+        }
         // A pick takes the figure and unit from the picked row, never from the
         // posted box, unless the box was typed to another figure (Custom).
         if (mileagePick is not null)
@@ -290,6 +337,10 @@ public sealed class EfCaseWorkspaceStore(
         {
             CaseDataFieldWriter.ApplyEditableData(context, snapshot, data, request.Actor, now,
                 staffMileageEdited && mileagePick is null, mileagePick);
+            if (registrationChanged)
+            {
+                CaseDataFieldWriter.RemovePreviousVehicleIdentity(context, snapshot);
+            }
             if (staffMileageEdited)
             {
                 await WorkMileageLedger.RecordStaffActionAsync(context, snapshot, request.Actor, request.OperationKey, now,
@@ -324,6 +375,15 @@ public sealed class EfCaseWorkspaceStore(
         var assessmentFields = await context.CaseAssessmentFields
             .Where(item => item.WorkId == workId)
             .ToListAsync(cancellationToken);
+        var requestedFields = CaseWorkspacePolicy.AssessmentFields(request);
+        if (registrationChanged)
+        {
+            await ClearPreviousVehicleAsync(
+                context, snapshot, assessmentFields, request.Actor, now, cancellationToken);
+            requestedFields = requestedFields
+                .Where(item => !CaseWorkspacePolicy.RegistrationChangeClears.Contains(item.Key))
+                .ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
+        }
         var beforeAssessment = assessmentFields.ToDictionary(
             item => item.FieldPath, item => (string?)item.Value, StringComparer.Ordinal);
         await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, registrationBefore, now, cancellationToken);
@@ -331,7 +391,6 @@ public sealed class EfCaseWorkspaceStore(
         var removedLookupFacts = await CaseDataFieldWriter.RemoveLookupFactsOnRegistrationChangeAsync(
             context, snapshot, registrationBefore, cancellationToken);
         assessmentFields.RemoveAll(item => removedLookupFacts.Contains(item));
-        var requestedFields = CaseWorkspacePolicy.AssessmentFields(request);
         if (request.ExpectedVersion < workflow.Version && workId == currentWorkId)
         {
             // System work moved the version under this lease: a lookup that
@@ -347,7 +406,10 @@ public sealed class EfCaseWorkspaceStore(
                     item => item.FieldPath, item => (string?)item.Value, StringComparer.Ordinal));
         }
         CaseValuationEntity? postedGuide = null;
-        if (request.Valuation is { Adoption: { } chosen } chosenValuation)
+        // Guide cards and a calculation posted with a registration change are
+        // the previous vehicle's: neither is recorded.
+        var postedValuation = registrationChanged ? null : request.Valuation;
+        if (postedValuation is { Adoption: { } chosen } chosenValuation)
         {
             // The report's Retail and Trade follow the guide card the
             // calculation is chosen against (operator, 8 October 2026).
@@ -439,7 +501,7 @@ public sealed class EfCaseWorkspaceStore(
         // workflow event and history line. The Engineer's Value box is an
         // ordinary field, and Retail and Trade follow the basis card; both
         // were written above with the rest.
-        var guideEntries = request.Valuation is { } valuationSection
+        var guideEntries = postedValuation is { } valuationSection
             ? await EfValuationStore.RecordGuideEntriesAsync(
                 context,
                 workflow,
@@ -450,7 +512,7 @@ public sealed class EfCaseWorkspaceStore(
                 now,
                 cancellationToken)
             : null;
-        var adoptionOutcome = request.Valuation?.Adoption is { } adoption
+        var adoptionOutcome = postedValuation?.Adoption is { } adoption
             ? await EfValuationStore.AdoptAsync(
                 context,
                 workflow,
@@ -602,7 +664,8 @@ public sealed class EfCaseWorkspaceStore(
         // One note per save session, read
         // before the version moves. Only a session save can carry one on; any
         // other save (an Automation write) keeps its own line and reads nothing.
-        var session = request.ContinuesSession
+        // A registration change keeps a History line of its own.
+        var session = request.ContinuesSession && !registrationChanged
             ? await ContinuedSessionAsync(
                 context,
                 request.CaseId,
@@ -648,7 +711,10 @@ public sealed class EfCaseWorkspaceStore(
             workflow,
             request.Actor,
             request.OperationKey,
-            CaseWorkspaceChangeSummary.Summarise(changed, request.Reason),
+            registrationChanged
+                ? CaseWorkspaceChangeSummary.RegistrationChanged(
+                    beforeData.VehicleRegistration!, data.VehicleRegistration, request.Reason)
+                : CaseWorkspaceChangeSummary.Summarise(changed, request.Reason),
             EventType,
             requestHash,
             session?.OpenedAtVersion ?? beforeVersion,
@@ -978,6 +1044,7 @@ public sealed class EfCaseWorkspaceStore(
             && only.ActorSubjectId == actor.SubjectId
             && only.Claims == 0
             && only.Releases == 0
+            && !CaseWorkspaceChangeSummary.IsRegistrationChange(only.Reason ?? string.Empty)
                 ? new SaveSession(only.Reason ?? string.Empty, only.BeforeVersion)
                 : null;
     }
@@ -1118,6 +1185,11 @@ public sealed class EfCaseWorkspaceStore(
         if (request.MileageUnchangedSinceOpen)
         {
             material += "|mileageUnchangedSinceOpen";
+        }
+
+        if (request.ClearVehicleData)
+        {
+            material += "|clearVehicleData";
         }
 
         if (request.MileageSourceId is { } sourceId)

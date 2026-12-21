@@ -1013,6 +1013,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         await new EfCaseWorkspaceStore(harness.Factory, harness.Clock).SaveAsync(
             new SaveCaseWorkspaceRequest(caseId, regLease.Version, harness.EngineerActor, "experian-ptl-reg", null, regLease.Token)
             {
+                ClearVehicleData = true,
                 Vehicle = new(
                     "CD34EFG",
                     null,

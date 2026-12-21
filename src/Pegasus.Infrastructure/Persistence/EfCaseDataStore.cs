@@ -516,6 +516,26 @@ internal static class CaseDataFieldWriter
                 .Select(item => (item.ValueKind, item.Value)));
 
     /// <summary>
+    /// Removes every make, model and year row when the registration changes, so
+    /// each reads empty and a lookup of the new registration may fill it.
+    /// </summary>
+    public static void RemovePreviousVehicleIdentity(
+        PegasusDbContext context,
+        CaseDataSnapshotEntity snapshot)
+    {
+        var rows = snapshot.Fields
+            .Where(item => item.FieldName is CaseDataFieldNames.VehicleMake
+                or CaseDataFieldNames.VehicleModel
+                or CaseDataFieldNames.VehicleYear)
+            .ToArray();
+        foreach (var row in rows)
+        {
+            context.CaseDataFields.Remove(row);
+            snapshot.Fields.Remove(row);
+        }
+    }
+
+    /// <summary>
     /// The facts only the vehicle lookup records
     /// (<see cref="Pegasus.Core.Assessment.AssessmentVocabulary.LookupDerivedPaths"/>)
     /// describe the vehicle it looked up. A save that changed the work's

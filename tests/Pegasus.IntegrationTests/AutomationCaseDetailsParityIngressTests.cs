@@ -91,6 +91,32 @@ public sealed class AutomationCaseDetailsParityIngressTests
         Assert.Contains("The value is invalid.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ChangingTheRegistrationThroughTheConnectorNeedsClearVehicleData()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var lease = await BeginEditAsync(client, token, caseId, await GetWorkflowVersionAsync(mcpFactory, caseId), rpcId: 60);
+
+        using var refused = await PostMcpAsync(client, token, ToolCallPayload(61, "pegasus_case_update_details",
+            new { caseId, expectedVersion = lease.CaseVersion, editLeaseToken = lease.LeaseToken,
+                operationKey = "mcp:plate-unconfirmed", vehicleRegistration = "BB22 BBB" }));
+        Assert.Contains("send clearVehicleData true", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+
+        using var accepted = await PostMcpAsync(client, token, ToolCallPayload(62, "pegasus_case_update_details",
+            new { caseId, expectedVersion = lease.CaseVersion, editLeaseToken = lease.LeaseToken,
+                operationKey = "mcp:plate-confirmed", vehicleRegistration = "BB22 BBB", clearVehicleData = true }));
+        _ = await ReadStructuredContentAsync(accepted);
+        using var read = await PostMcpAsync(client, token, ToolCallPayload(63, "pegasus_case_get", new { caseId }));
+        var details = (await ReadStructuredContentAsync(read)).GetProperty("details");
+        Assert.Equal("BB22BBB", details.GetProperty("vehicleRegistration").GetString());
+        Assert.Equal(JsonValueKind.Null, details.GetProperty("vehicleMake").ValueKind);
+        Assert.Equal(JsonValueKind.Null, details.GetProperty("vehicleModel").ValueKind);
+    }
+
     /// <summary>
     /// work-centre.md: "A Case without a value for the sorted column comes last
     /// either way." Draining Case search one Case at a time through the real
@@ -123,7 +149,8 @@ public sealed class AutomationCaseDetailsParityIngressTests
             var lease = await BeginEditAsync(client, token, caseId, await GetWorkflowVersionAsync(mcpFactory, caseId), rpc++);
             using var response = await PostMcpAsync(client, token, ToolCallPayload(rpc++, "pegasus_case_update_details",
                 new { caseId, expectedVersion = lease.CaseVersion, editLeaseToken = lease.LeaseToken,
-                    operationKey = "mcp:drain-" + caseId, vehicleRegistration = registration, claimantName = claimant }));
+                    operationKey = "mcp:drain-" + caseId, vehicleRegistration = registration, claimantName = claimant,
+                    clearVehicleData = true }));
             _ = await ReadStructuredContentAsync(response);
             return caseId;
         }

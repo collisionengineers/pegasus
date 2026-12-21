@@ -219,6 +219,7 @@ public sealed class CaseMatchIntegrationTests
                 "Registration corrected from the client's V5C",
                 lease.Token)
             {
+                ClearVehicleData = true,
                 Vehicle = new("XY65 ZZZ", null, null, null, null)
             },
             CancellationToken.None);
@@ -256,6 +257,7 @@ public sealed class CaseMatchIntegrationTests
                 "Registration recorded against the wrong vehicle",
                 lease.Token)
             {
+                ClearVehicleData = true,
                 Vehicle = new(null, null, null, null, null)
             },
             CancellationToken.None);
