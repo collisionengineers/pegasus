@@ -2088,7 +2088,7 @@ public sealed partial class VehicleLookupGapFillTests
             CancellationToken.None);
 
         await scope.ServiceProvider.GetRequiredService<IFillGlassVin>().FillAsync(
-            Staff, caseId, CaseWorkSelector.Current, GlassVin, CancellationToken.None);
+            Staff, caseId, CaseWorkSelector.Current, GlassVin, FixtureRegistration, CancellationToken.None);
         Assert.Equal(1L, await database.ScalarAsync<long>(
             $"SELECT Version FROM CaseWorkflows WHERE CaseId = '{caseId:D}'"));
         Assert.Equal(GlassVinFillWriter.EventType, await database.ScalarAsync<string>(
@@ -2152,7 +2152,7 @@ public sealed partial class VehicleLookupGapFillTests
         await using var scope = database.CreateAsyncScope();
 
         await scope.ServiceProvider.GetRequiredService<IFillGlassVin>().FillAsync(
-            Staff, caseId, CaseWorkSelector.Current, GlassVin, CancellationToken.None);
+            Staff, caseId, CaseWorkSelector.Current, GlassVin, FixtureRegistration, CancellationToken.None);
 
         Assert.Equal("TESTPRE0A1B2C3D45", await database.ScalarAsync<string>(
             $"SELECT Value FROM CaseAssessmentFields WHERE WorkId = '{caseId:D}' AND FieldPath = '{AssessmentVocabulary.VehicleVin}'"));

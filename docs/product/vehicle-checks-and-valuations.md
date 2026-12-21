@@ -606,6 +606,9 @@ the registration clears that pre-selection).
   other Experian message, including a refusal of another block, does not
   change the answer.
 
+An Experian answer changes the Case only when it is for the registration the
+work names at the write.
+
 **Automatic Experian check.** While its Automatic switch on Integrations is
 on ([administration](administration.md)), each new Case gets one request at
 creation, beside the automatic lookup. It is Run Experian check run by the
@@ -718,6 +721,9 @@ either work) are not asked again, as before.
 - A month after the current one counts as the current month's ask, and every
   CAP ask is the current month's; a card of such a month is tied to that ask.
   The month the provider is asked for is as it always was.
+- A guide answer changes the Case only when it is for the registration the
+  work names at the write. An answer for a registration since changed stays in
+  the ledger and its report is filed as usual; it fills no VIN or guide card.
 - Only an answer with figures uses the ask. A source that cannot answer, or
   cannot value the vehicle, may be asked again.
 - Two presses at once ask once: a work's source and month holds one claim at a

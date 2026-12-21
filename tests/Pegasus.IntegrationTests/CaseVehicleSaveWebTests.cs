@@ -1095,7 +1095,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
                 // Only this read's own commands see it: the answer's other reads
                 // run beside it in flows of their own.
                 VersionCheckMove.BeforeVersionCheck.Value =
-                    () => fillVin.FillAsync(actor, caseId, work, FilledVin, CancellationToken.None);
+                    () => fillVin.FillAsync(actor, caseId, work, FilledVin, "AB12CDE", CancellationToken.None);
             }
             return await ((ICaseReportSnapshotSource)inner).GetAsync(caseId, actor, work, reuse, cancellationToken);
         }

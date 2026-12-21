@@ -841,6 +841,11 @@ public sealed class EfValuationStore(
         {
             var replaced = await FindReplacedAsync(context, workId, details, cancellationToken);
             var before = replaced is null ? null : Map(replaced);
+            if (details.PricedAtFetchId is { } answerId
+                && !await ValuationRegistrationGuard.KnownAnswerMatchesAsync(context, workflow.CaseId, workId, answerId, cancellationToken))
+            {
+                throw new Pegasus.Core.Vehicle.StaleVehicleAnswerException(workflow.CaseId);
+            }
             var pricedBy = await FetchedByAsync(context, workflow.CaseId, details, cancellationToken);
             if (before is not null && ValuationPolicy.IsUnchanged(details, before.Details))
             {

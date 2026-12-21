@@ -486,6 +486,8 @@ internal sealed class EfAutomaticRequestStore(
             .ToListAsync(cancellationToken);
         if (workflow is null
             || worksOfTheCase.All(work => work.Id != workId)
+            || (details.PricedAtFetchId is { } answerId
+                && !await ValuationRegistrationGuard.AnswerMatchesAsync(context, caseId, workId, answerId, cancellationToken))
             || !AutomaticRequestPolicy.IsNeeded(
                 await SourceTargetAsync(context, workflow, details.Source, cancellationToken, workId)))
         {

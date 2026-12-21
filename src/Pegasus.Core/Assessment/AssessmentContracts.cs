@@ -624,6 +624,9 @@ public sealed record SaveAssessmentRequest(
     /// whether the latest Experian check found any write-off on this work.
     /// </summary>
     public bool? HistoryCheckPreviousTotalLoss { get; init; }
+
+    /// <summary>The registration an external history check answered for, checked at the write.</summary>
+    public string? HistoryCheckRegistration { get; init; }
 }
 
 public interface ICaseAssessmentStore
