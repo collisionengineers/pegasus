@@ -242,23 +242,38 @@ public static partial class OperatorLabels
         /// The one line under the vehicle facts: when the latest lookup ran
         /// and what it returned, or that none has.
         /// </summary>
-        public static string Outcome(VehicleLookupObservation? observation)
-        {
-            if (observation is null)
-            {
-                return NotYetLookedUp;
-            }
+        public static string Outcome(VehicleLookupObservation? observation) =>
+            observation is null
+                ? NotYetLookedUp
+                : Line(
+                    observation.Outcome,
+                    observation.Registration,
+                    observation.Provenance.RetrievedAtUtc,
+                    observation.Failure);
 
-            var at = OfficeTime(observation.Provenance.RetrievedAtUtc);
-            return observation.Outcome switch
+        /// <summary>The same line for an answer just given, with no Case to hold it.</summary>
+        public static string Outcome(VehicleLookupResult result)
+        {
+            ArgumentNullException.ThrowIfNull(result);
+            return Line(result.Outcome, result.Registration, result.RetrievedAtUtc, result.Failure);
+        }
+
+        private static string Line(
+            VehicleLookupOutcome outcome,
+            string registration,
+            DateTimeOffset retrievedAtUtc,
+            VehicleLookupFailure? failure)
+        {
+            var at = OfficeTime(retrievedAtUtc);
+            return outcome switch
             {
                 VehicleLookupOutcome.Current
                     or VehicleLookupOutcome.Stale
                     or VehicleLookupOutcome.Partial =>
-                    $"Looked up {at} · {Evidence(observation.Outcome)}",
+                    $"Looked up {at} · {Evidence(outcome)}",
                 VehicleLookupOutcome.NotFound =>
-                    $"Not found for {observation.Registration} ({at})",
-                _ => $"Failed: {FailureReason(observation.Failure?.Code)} ({at})"
+                    $"Not found for {registration} ({at})",
+                _ => $"Failed: {FailureReason(failure?.Code)} ({at})"
             };
         }
 

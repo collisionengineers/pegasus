@@ -1551,12 +1551,25 @@ public static class DependencyInjection
         DvlaDvsaProductionOptions vehicleOptions)
     {
         ArgumentNullException.ThrowIfNull(services);
+        services.AddSingleton(VehicleLookupAvailability.ProductionLive);
+        return services.AddLiveVehicleLookupAdapter(vehicleOptions);
+    }
+
+    /// <summary>
+    /// The live DVLA/DVSA adapter without the availability of Case lookups. The
+    /// Web composes this for the Tools page, which asks in the request; a
+    /// Case's lookup is still a work item the Worker answers.
+    /// </summary>
+    public static IServiceCollection AddLiveVehicleLookupAdapter(
+        this IServiceCollection services,
+        DvlaDvsaProductionOptions vehicleOptions)
+    {
+        ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(vehicleOptions);
 
         services.AddSingleton(vehicleOptions);
         services.AddHttpClient(nameof(DvlaDvsaProductionAdapter), client =>
             client.Timeout = TimeSpan.FromSeconds(100));
-        services.AddSingleton(VehicleLookupAvailability.ProductionLive);
         services.AddSingleton<IVehicleLookupAdapter>(provider => new DvlaDvsaProductionAdapter(
             provider.GetRequiredService<DvlaDvsaProductionOptions>(),
             provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(DvlaDvsaProductionAdapter)),

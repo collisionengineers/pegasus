@@ -27,7 +27,18 @@ public static partial class OperatorLabels
         public const string Cases = "Cases";
         public const string PhotoCapture = "Photo capture";
         public const string Search = "Search";
+        public const string Tools = "Tools";
         public const string Administration = "Administration";
+    }
+
+    /// <summary>
+    /// The Tools page's own words; its other words are the Case's. "Tools" and
+    /// the empty-registration message await the operator's approval.
+    /// </summary>
+    public static class Tools
+    {
+        public const string PercentageCalculator = "Percentage calculator";
+        public const string EnterRegistration = "Enter a registration.";
     }
 
     /// <summary>The administration areas (§1.12) — one list.</summary>

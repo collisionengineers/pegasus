@@ -1,0 +1,156 @@
+@page
+@model Pegasus.Web.Pages.Tools.IndexModel
+@using System.Globalization
+@using Pegasus.Core.Reports
+@using Pegasus.Core.Vehicle
+@using VehicleLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Vehicle
+@using ValuationLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Valuation
+@using FrameLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Frame
+@{
+    ViewData["Title"] = OperatorLabels.Nav.Tools;
+
+    var answer = Model.Answer;
+    var vehicle = answer?.Result.Vehicle;
+    var lookupLine = answer is null
+        ? OperatorLabels.VehicleLookup.NotYetLookedUp
+        : VehicleLabels.LookupLine(answer.Result);
+    // The calculator's basis: the chosen row's retail. An answer chooses its
+    // own row; the script moves the choice and works the percentage out.
+    var chosen = Model.Valuation?.Quote is null ? null : Model.Valuation;
+
+    string? Date(DateOnly? value) => value?.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+
+    string? MileageText()
+    {
+        if (Model.EstimatedMiles is { } miles)
+        {
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"{VehicleLabels.MileageSourceEstimated} · {miles:N0} {VehicleLabels.MileageUnitWord(VehicleMileageUnit.Miles)}");
+        }
+
+        if (answer is null)
+        {
+            return null;
+        }
+
+        if (VehicleMileagePolicy.HasNoMotHistory(answer))
+        {
+            return VehicleLabels.NoMotHistory;
+        }
+
+        if (VehicleMileagePolicy.HasNoRecentMot(answer))
+        {
+            return VehicleLabels.NoRecentMot;
+        }
+
+        return VehicleMileagePolicy.MotReadingsDisagree(answer) is { } range
+            ? VehicleLabels.MotReadingsDisagree(range)
+            : null;
+    }
+
+    void Cell(string label, string? text, string? extra = null)
+    {
+        var blank = string.IsNullOrWhiteSpace(text);
+        <div class="fc ro @extra">
+            <span class="lbl">@label</span>
+            <div class="@(blank ? "fv empty" : "fv")">@(blank ? OperatorLabels.CaseWorkspace.AbsentValue : text)</div>
+        </div>
+    }
+}
+@section Styles {
+    <link rel="stylesheet" href="~/css/tools.css" asp-append-version="true" />
+}
+@section Scripts {
+    <script src="~/js/tools.js" asp-append-version="true"></script>
+}
+
+<div class="tools-page">
+    <partial name="Shared/_PageHeader" />
+
+    <form method="get" class="panel" data-tools-lookup>
+        <div class="panel-body tools-lookup">
+            <div class="field">
+                <label for="tools-registration">@VehicleLabels.Registration</label>
+                <input id="tools-registration" type="text" name="registration" maxlength="20" autocomplete="off" value="@Model.Typed"
+                       aria-invalid="@(Model.NotARegistration ? "true" : null)"
+                       aria-describedby="@(Model.NotARegistration ? "tools-registration-error" : null)" />
+                @if (Model.NotARegistration)
+                {
+                    <span class="field-error" id="tools-registration-error">@OperatorLabels.Tools.EnterRegistration</span>
+                }
+            </div>
+            <button type="submit" class="btn btn--dark" data-busy-label="@OperatorLabels.Busy.LookingUp">
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-search")" /></svg>
+                <span>@VehicleLabels.LookupDvlaMot</span>
+            </button>
+        </div>
+    </form>
+
+    <div class="tools-grid section-gap">
+        <div class="tools-col">
+            <section class="panel" aria-labelledby="tools-vehicle-title">
+                <div class="panel-head">
+                    <h2 id="tools-vehicle-title">@OperatorLabels.CaseWorkspace.VehicleFactsPanel</h2>
+                    <span class="meta @(answer is null ? "quiet" : null)" data-tools-lookup-line>@lookupLine</span>
+                </div>
+                @if (Model.HasVehicle)
+                {
+                    <div class="panel-body">
+                        <div class="fg g4">
+                            @{
+                                Cell(VehicleLabels.Registration, answer!.Result.Registration, "mono");
+                                Cell(VehicleLabels.Make, vehicle?.Make);
+                                Cell(VehicleLabels.Model, vehicle?.Model);
+                                Cell(VehicleLabels.Year, vehicle?.ManufactureYear?.ToString(CultureInfo.InvariantCulture));
+                                Cell(VehicleLabels.VehicleType, VehicleTypePolicy.Classify(vehicle) is { } type ? AssessmentReportPresentation.AssessmentCode(type) : null);
+                                Cell(VehicleLabels.EngineCc, vehicle?.EngineCapacityCc is { } capacity ? capacity.ToString(CultureInfo.InvariantCulture) + " cc" : null);
+                                Cell(VehicleLabels.Fuel, vehicle?.FuelType);
+                                Cell(VehicleLabels.Colour, vehicle?.Colour);
+                                Cell(VehicleLabels.TaxExpiry, Date(vehicle?.TaxDueDate));
+                                Cell(VehicleLabels.MotExpiry, Date(VehicleMotExpiryPolicy.Latest(answer.Result.MotTests)));
+                                Cell(VehicleLabels.Mileage, MileageText(), "span2");
+                            }
+                        </div>
+                    </div>
+                }
+            </section>
+            @if (Model.HasVehicle)
+            {
+                <partial name="_ToolsValuations" model="Model" />
+            }
+        </div>
+
+        @if (Model.HasVehicle)
+        {
+            <div class="tools-col">
+                <partial name="_ToolsHistory" model="Model" />
+
+                <section class="panel" aria-labelledby="tools-calculator-title" data-tools-calculator
+                         data-absent="@OperatorLabels.CaseWorkspace.AbsentValue"
+                         data-no-basis="@CaseWorkspaceLabels.Settlement.SetInValuation">
+                    <div class="panel-head">
+                        <h2 id="tools-calculator-title">@OperatorLabels.Tools.PercentageCalculator</h2>
+                    </div>
+                    <div class="panel-body">
+                        <div class="fg g3">
+                            <div class="fc ro">
+                                <span class="lbl">@ValuationLabels.Basis</span>
+                                <div class="fv mono @(chosen is null ? "empty" : null)" data-tools-basis-value>@(chosen?.Quote is { } basis ? "£" + basis.RetailValue.ToString("N2", CultureInfo.InvariantCulture) : OperatorLabels.CaseWorkspace.AbsentValue)</div>
+                                <span class="muted" data-tools-basis-name>@(chosen is null ? CaseWorkspaceLabels.Settlement.SetInValuation : string.Format(CultureInfo.InvariantCulture, ValuationLabels.FromRetail, ValuationLabels.SourceLabel(chosen.Source)))</span>
+                            </div>
+                            <div class="fc">
+                                <label for="tools-repair-cost">@FrameLabels.RepairCostIncVat</label>
+                                <input id="tools-repair-cost" type="text" class="fi mono" inputmode="decimal" autocomplete="off" data-tools-repair-cost />
+                            </div>
+                            <div class="fc ro">
+                                <span class="lbl">@FrameLabels.RepairCostOfValue</span>
+                                <div class="fv mono empty" data-tools-share>@OperatorLabels.CaseWorkspace.AbsentValue</div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        }
+    </div>
+</div>

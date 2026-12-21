@@ -56,6 +56,10 @@
             <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-folder-open")" /></svg>
             <span><strong>@OperatorLabels.Nav.Search</strong></span>
         </button>
+        <button type="button" class="command-result" role="option" aria-selected="false" data-route="/Tools">
+            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-wrench")" /></svg>
+            <span><strong>@OperatorLabels.Nav.Tools</strong></span>
+        </button>
         @if (isAdministrator)
         {
             <button type="button" class="command-result" role="option" aria-selected="false" data-route="/Administration">

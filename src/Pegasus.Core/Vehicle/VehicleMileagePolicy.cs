@@ -25,15 +25,16 @@ public static class VehicleMileagePolicy
     /// empty history or as its "no MOT" not-found beside the DVLA record.
     /// </summary>
     public static bool HasNoMotHistory(VehicleLookupObservation? observation, string? registration) =>
-        observation is
-        {
-            Outcome: VehicleLookupOutcome.Current or VehicleLookupOutcome.Stale or VehicleLookupOutcome.Partial,
-            MotTests.Count: 0,
-            Mileage: null
-        }
-        && (observation.Failure is null || observation.Failure.Code == VehicleLookupFailure.DvsaNotFound
-            || observation.Failure.Code.StartsWith("dvla_", StringComparison.Ordinal))
+        observation is not null
+        && NoMotHistory(observation.Outcome, observation.MotTests.Count, observation.Mileage, observation.Failure)
         && IsFor(observation, registration);
+
+    /// <summary>The same, for an answer just given, with no Case to hold it.</summary>
+    public static bool HasNoMotHistory(VehicleLookupProcessedOutcome answer)
+    {
+        ArgumentNullException.ThrowIfNull(answer);
+        return NoMotHistory(answer.Result.Outcome, answer.Result.MotTests.Count, answer.Mileage, answer.Result.Failure);
+    }
 
     /// <summary>
     /// The lookup answered for the Case's current registration and made no
@@ -43,12 +44,16 @@ public static class VehicleMileagePolicy
     /// the history gives no estimate is not this.
     /// </summary>
     public static bool HasNoRecentMot(VehicleLookupObservation? observation, string? registration) =>
-        observation is
-        {
-            Outcome: VehicleLookupOutcome.Current or VehicleLookupOutcome.Stale or VehicleLookupOutcome.Partial,
-            EstimateNoFillReason: CollisionEngineers.MotMileage.MotMileageNoFillReason.ReadingOlderThanLimit
-        }
+        observation is not null
+        && NoRecentMot(observation.Outcome, observation.EstimateNoFillReason)
         && IsFor(observation, registration);
+
+    /// <summary>The same, for an answer just given, with no Case to hold it.</summary>
+    public static bool HasNoRecentMot(VehicleLookupProcessedOutcome answer)
+    {
+        ArgumentNullException.ThrowIfNull(answer);
+        return NoRecentMot(answer.Result.Outcome, MotMileagePackage.NoFillReason(answer.Estimate));
+    }
 
     /// <summary>
     /// The lookup answered for the Case's current registration and its MOT
@@ -58,17 +63,47 @@ public static class VehicleMileagePolicy
     /// estimate is not this, and neither is a range stored with no reason.
     /// </summary>
     public static VehicleMileageDisagreement? MotReadingsDisagree(VehicleLookupObservation? observation, string? registration) =>
-        observation is
+        observation is not null && IsFor(observation, registration)
+            ? Disagreement(observation.Outcome, observation.Estimate)
+            : null;
+
+    /// <summary>The same, for an answer just given, with no Case to hold it.</summary>
+    public static VehicleMileageDisagreement? MotReadingsDisagree(VehicleLookupProcessedOutcome answer)
+    {
+        ArgumentNullException.ThrowIfNull(answer);
+        return Disagreement(answer.Result.Outcome, answer.Estimate);
+    }
+
+    private static bool Answered(VehicleLookupOutcome outcome) =>
+        outcome is VehicleLookupOutcome.Current or VehicleLookupOutcome.Stale or VehicleLookupOutcome.Partial;
+
+    private static bool NoMotHistory(
+        VehicleLookupOutcome outcome,
+        int motTests,
+        VehicleMileageCalculation? mileage,
+        VehicleLookupFailure? failure) =>
+        Answered(outcome)
+        && motTests == 0
+        && mileage is null
+        && (failure is null || failure.Code == VehicleLookupFailure.DvsaNotFound
+            || failure.Code.StartsWith("dvla_", StringComparison.Ordinal));
+
+    private static bool NoRecentMot(
+        VehicleLookupOutcome outcome,
+        CollisionEngineers.MotMileage.MotMileageNoFillReason? reason) =>
+        Answered(outcome)
+        && reason == CollisionEngineers.MotMileage.MotMileageNoFillReason.ReadingOlderThanLimit;
+
+    private static VehicleMileageDisagreement? Disagreement(
+        VehicleLookupOutcome outcome,
+        CollisionEngineers.MotMileage.MotMileageEstimate? estimate) =>
+        Answered(outcome)
+        && estimate is
         {
-            Outcome: VehicleLookupOutcome.Current or VehicleLookupOutcome.Stale or VehicleLookupOutcome.Partial,
-            Estimate:
-            {
-                Kind: CollisionEngineers.MotMileage.MotMileageEstimateKind.QualifiedRange,
-                RangeReason: CollisionEngineers.MotMileage.MotMileageRangeReason.LatestRise
-                    or CollisionEngineers.MotMileage.MotMileageRangeReason.UnconfirmedDrop
-            } estimate
+            Kind: CollisionEngineers.MotMileage.MotMileageEstimateKind.QualifiedRange,
+            RangeReason: CollisionEngineers.MotMileage.MotMileageRangeReason.LatestRise
+                or CollisionEngineers.MotMileage.MotMileageRangeReason.UnconfirmedDrop
         }
-        && IsFor(observation, registration)
             ? new VehicleMileageDisagreement(estimate.Low, estimate.High)
             : null;
 

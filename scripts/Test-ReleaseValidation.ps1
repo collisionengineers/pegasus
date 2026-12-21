@@ -1703,7 +1703,7 @@ try {
     Assert-True ($result.Output.Contains('Key Vault references (live pegasus-prod-web-252ow37gij): 5 resolved.')) $case 'did not print exact Web resolved count.' $result.Diagnostic
     Assert-True ($result.Output.Contains('Key Vault references (live pegasus-prod-worker-252ow37gij): 2 resolved.')) $case 'did not print exact Worker resolved count.' $result.Diagnostic
     Assert-True ($result.Output.Contains('Key Vault references (live pegasus-prod-classifier-252ow37gij): 0 resolved.')) $case 'did not print exact Classifier 0 count.' $result.Diagnostic
-    Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-web-252ow37gij / pegasus-prod-web-id-252ow37gij): 8 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Web template secret grants.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-web-252ow37gij / pegasus-prod-web-id-252ow37gij): 12 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Web template secret grants.' $result.Diagnostic
     Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-worker-252ow37gij / pegasus-prod-worker-id-252ow37gij): 7 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Worker template secret grants.' $result.Diagnostic
     Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-classifier-252ow37gij / pegasus-prod-classifier-id-252ow37gij): 2 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Classifier template secret grants.' $result.Diagnostic
 
@@ -1843,7 +1843,7 @@ try {
         -Estate (New-Estate -NewSha $proposalSha) -MigrationHead $identity -WhatsAppReaders 'cealex_may25,ce_lisa_oct2025'
     $case = 'Preflight with PEGASUS_WHATSAPP_READERS set checks both reader secrets and grants'
     Assert-True ($result.ExitCode -eq 0) $case 'should pass when both secrets and grants exist.' $result.Diagnostic
-    Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-web-252ow37gij / pegasus-prod-web-id-252ow37gij): 10 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check both WhatsApp reader secret grants alongside the 8 existing Web secrets.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-web-252ow37gij / pegasus-prod-web-id-252ow37gij): 14 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check both WhatsApp reader secret grants alongside the 12 existing Web secrets.' $result.Diagnostic
     Assert-NoCall -Result $result -Case $case -Patterns $writes
 
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') `

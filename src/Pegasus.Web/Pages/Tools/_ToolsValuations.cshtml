@@ -1,0 +1,108 @@
+@*
+    Valuation on the Tools page: one row per guide, each with its own Get
+    valuation, asked at the Mileage box's figure. A row with a retail can be
+    chosen, as a Case's valuation card is, and the percentage calculator works
+    from the chosen row. An answer that is not a figure reads in the row, in
+    the card's words.
+*@
+@model Pegasus.Web.Pages.Tools.IndexModel
+@using System.Globalization
+@using Pegasus.Core.Assessment
+@using Pegasus.Core.Vehicle
+@using VehicleLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Vehicle
+@using ValuationLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Valuation
+@{
+    const string NoFigure = "—";
+    string Money(decimal value) => "£" + value.ToString("N2", CultureInfo.InvariantCulture);
+}
+<section class="panel" aria-labelledby="tools-valuation-title">
+    <div class="panel-head">
+        <h2 id="tools-valuation-title">@ValuationLabels.SectionTitle</h2>
+    </div>
+    <div class="panel-body">
+        <form method="post" asp-page-handler="Value" data-tools-valuation-form>
+            @* Enter in a box presses the form's first submit control. This one is
+               disabled, so Enter never asks a guide, which is charged. *@
+            <input type="submit" disabled hidden />
+            <input type="hidden" name="registration" value="@Model.Answer!.Result.Registration" />
+            <div class="tools-mileage">
+                <div class="field">
+                    <label for="tools-mileage">@VehicleLabels.Mileage</label>
+                    <input id="tools-mileage" type="number" class="mono" name="mileage" min="0" step="1" inputmode="numeric" required
+                           value="@Model.Miles?.ToString(CultureInfo.InvariantCulture)" />
+                </div>
+                @if (Model.EstimatedMiles is { } estimated)
+                {
+                    <span class="tools-said">@string.Create(CultureInfo.InvariantCulture, $"{VehicleLabels.MileageSourceEstimated} · {estimated:N0} {VehicleLabels.MileageUnitWord(VehicleMileageUnit.Miles)}")</span>
+                }
+            </div>
+            <div class="table-wrap">
+                <table class="table tools-valuations" aria-labelledby="tools-valuation-title">
+                    <thead>
+                        <tr>
+                            <th scope="col">@OperatorLabels.CaseWorkspace.Source</th>
+                            <th scope="col">@ValuationLabels.GuideMonth</th>
+                            <th scope="col" class="tools-num">@ValuationLabels.Retail</th>
+                            <th scope="col" class="tools-num">@ValuationLabels.Trade</th>
+                            <th scope="col"><span class="sr-only">@ValuationLabels.GetValuation</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var source in VehicleTools.GuideSources)
+                        {
+                            var name = ValuationLabels.SourceLabel(source);
+                            var connected = Model.IsConnected(source);
+                            var answered = Model.Valuation is { } latest && latest.Source == source ? latest : null;
+                            var quote = answered?.Quote;
+                            var notValued = answered?.Reason is { } reason ? ValuationLabels.NotValued(source, reason) : null;
+                            var unavailable = !connected || answered?.Outcome == VehicleToolsValuationOutcome.Unavailable;
+                            var says = unavailable || notValued is not null;
+                            var month = Model.GuideMonth(source).ToString("yyyy-MM", CultureInfo.InvariantCulture);
+
+                            <tr data-tools-source="@source" class="@(quote is null ? null : "selected")"
+                                data-retail="@quote?.RetailValue.ToString("0.00", CultureInfo.InvariantCulture)"
+                                data-basis-name="@string.Format(CultureInfo.InvariantCulture, ValuationLabels.FromRetail, name)">
+                                <th scope="row">
+                                    <label class="sr-only" data-tools-pick hidden="@(quote is null ? "hidden" : null)">
+                                        <input type="radio" name="basis" value="@source" checked="@(quote is null ? null : "checked")" data-tools-basis />
+                                        @ValuationLabels.Basis
+                                    </label>
+                                    @name
+                                    <span class="tools-chosen-word" data-tools-chosen hidden="@(quote is null ? "hidden" : null)">@ValuationLabels.Selected</span>
+                                </th>
+                                <td data-tools-figure hidden="@(says ? "hidden" : null)">
+                                    @if (ValuationSources.IsValuedTodayOnly(source))
+                                    {
+                                        <input type="month" name="guideMonth-@source" value="@month" readonly title="@ValuationLabels.TodayOnlyMonth(source)" aria-label="@name @ValuationLabels.GuideMonth" />
+                                    }
+                                    else
+                                    {
+                                        <input type="month" name="guideMonth-@source" value="@month" aria-label="@name @ValuationLabels.GuideMonth" />
+                                    }
+                                </td>
+                                <td class="tools-num" data-tools-figure data-tools-retail hidden="@(says ? "hidden" : null)">@(quote is null ? NoFigure : Money(quote.RetailValue))</td>
+                                <td class="tools-num" data-tools-figure data-tools-trade hidden="@(says ? "hidden" : null)">@(quote is null ? NoFigure : Money(quote.TradeValue))</td>
+                                <td colspan="3" class="tools-said" data-tools-said hidden="@(says ? null : "hidden")">
+                                    <span data-tools-unavailable hidden="@(notValued is null ? null : "hidden")">@ValuationLabels.UnavailableLead(source)<button type="button" class="link-button" data-dialog-open="problem-dialog">@ValuationLabels.ReportAProblem</button>.</span>
+                                    <span data-tools-not-valued hidden="@(notValued is null ? "hidden" : null)">@notValued</span>
+                                </td>
+                                <td class="row-actions">
+                                    <div class="cluster">
+                                        @if (connected)
+                                        {
+                                            <button type="submit" class="btn btn--small" name="source" value="@source" data-tools-value data-busy-solo
+                                                    data-busy-label="@OperatorLabels.Busy.LookingUp" data-busy-done="@OperatorLabels.Busy.Done.Valued">
+                                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-pound-sterling")" /></svg>
+                                                <span>@ValuationLabels.GetValuation</span>
+                                            </button>
+                                        }
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </form>
+    </div>
+</section>

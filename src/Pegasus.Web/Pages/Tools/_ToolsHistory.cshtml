@@ -1,0 +1,47 @@
+@*
+    Vehicle history on the Tools page: Run Experian check where Experian is
+    connected, and the wording the check composes, as a Case's history reads.
+    The script fills the text or unhides a notice; without it the page is
+    drawn again with the answer.
+*@
+@model Pegasus.Web.Pages.Tools.IndexModel
+@using Pegasus.Core.Vehicle
+@using VehicleLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Vehicle
+@{
+    var history = Model.History;
+    var text = history?.Text;
+}
+<section class="panel" aria-labelledby="tools-history-title" data-tools-history>
+    <div class="panel-head">
+        <h2 id="tools-history-title">@VehicleLabels.History</h2>
+        <div class="panel-actions">
+            @if (Model.IsHistoryConnected)
+            {
+                <form method="post" asp-page-handler="History" data-tools-history-form>
+                    <input type="hidden" name="registration" value="@Model.Answer!.Result.Registration" />
+                    <button type="submit" class="btn btn--small" data-busy-label="@OperatorLabels.Busy.LookingUp">
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-search")" /></svg>
+                        <span>@VehicleLabels.RunExperianCheck</span>
+                    </button>
+                </form>
+            }
+            else
+            {
+                <span class="meta">@OperatorLabels.CaseWorkspace.ExperianSeamCondition</span>
+            }
+        </div>
+    </div>
+    <div class="panel-body stack">
+        <div class="notice notice--info" role="status" data-tools-history-nodata hidden="@(history?.Outcome == VehicleToolsHistoryOutcome.NoVehicleData ? null : "hidden")">
+            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-info")" /></svg>
+            <span>@VehicleLabels.ExperianNoVehicleData</span>
+        </div>
+        <div class="notice notice--warning" role="status" data-tools-history-unavailable hidden="@(history?.Outcome == VehicleToolsHistoryOutcome.Unavailable ? null : "hidden")">
+            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+            <span>@VehicleLabels.ExperianCheckUnavailable</span>
+        </div>
+        <div class="fc ro">
+            <div class="fv multi @(text is null ? "empty" : null)" data-tools-history-text>@(text ?? OperatorLabels.CaseWorkspace.AbsentValue)</div>
+        </div>
+    </div>
+</section>

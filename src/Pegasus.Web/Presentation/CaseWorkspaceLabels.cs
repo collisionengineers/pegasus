@@ -864,13 +864,17 @@ public static class CaseWorkspaceLabels
         /// The head's one lookup line: the shared outcome wording, with a
         /// failure read as "Lookup failed · {reason} (at)" rather than "Failed:".
         /// </summary>
-        public static string LookupLine(Pegasus.Core.Vehicle.VehicleLookupObservation? observation)
-        {
-            var line = OperatorLabels.VehicleLookup.Outcome(observation);
-            return line.StartsWith("Failed: ", StringComparison.Ordinal)
+        public static string LookupLine(Pegasus.Core.Vehicle.VehicleLookupObservation? observation) =>
+            AsLookupLine(OperatorLabels.VehicleLookup.Outcome(observation));
+
+        /// <summary>The same line for an answer just given, with no Case to hold it.</summary>
+        public static string LookupLine(Pegasus.Core.Vehicle.VehicleLookupResult result) =>
+            AsLookupLine(OperatorLabels.VehicleLookup.Outcome(result));
+
+        private static string AsLookupLine(string line) =>
+            line.StartsWith("Failed: ", StringComparison.Ordinal)
                 ? LookupFailedPrefix + line["Failed: ".Length..]
                 : line;
-        }
 
         /// <summary>The pre-incident condition code as the operator reads it.</summary>
         public static string ConditionLabel(string code) => code switch

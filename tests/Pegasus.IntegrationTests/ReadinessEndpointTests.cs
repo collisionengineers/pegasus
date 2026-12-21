@@ -367,6 +367,16 @@ internal sealed class ConfiguredWebApplicationFactory(
             // the database's.
             ["Experian:BaseUri"] = "https://sandbox-uk-api.experian.com/ukci/automotive",
             ["Experian:TokenUri"] = "https://sandbox-uk-api.experian.com/oauth2/v1/token",
+            // The Production Web parses the DVLA/DVSA settings at start. Inert
+            // test values; no call is made by composing them.
+            ["Dvla:BaseUri"] = "https://driver-vehicle-licensing.api.gov.uk/vehicle-enquiry/v1/",
+            ["Dvla:ApiKey"] = "inert-test-key",
+            ["Dvsa:BaseUri"] = "https://history.mot.api.gov.uk/v1/trade/vehicles/registration/",
+            ["Dvsa:TokenUri"] = "https://login.microsoftonline.com/test/oauth2/v2.0/token",
+            ["Dvsa:ClientId"] = "inert-test-client",
+            ["Dvsa:ClientSecret"] = "inert-test-secret",
+            ["Dvsa:ApiKey"] = "inert-test-key",
+            ["Dvsa:Scope"] = "https://tapi.dvsa.gov.uk/.default",
             ["GitHub:ProblemReports:Token"] = "inert-test-token",
             ["GitHub:ProblemReports:Repository"] = "example/private-problem-reports",
             // The startup warm-up reads in the background; a test host skips

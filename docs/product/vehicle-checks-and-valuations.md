@@ -855,6 +855,36 @@ connects none, so every card shows the unavailable notice and the Vehicle
 history panel says Experian is not connected. Each login is read from the
 database on every call ([administration](administration.md)).
 
+## Tools page
+
+`/Tools` asks about a registration without opening a Case. Every staff role
+uses it. Nothing it asks is recorded (no Case, work item, valuation card,
+record of the ask or filed report), so asking again asks again, and a charged
+source charges again.
+
+- **Look up.** Look up DVLA & MOT asks both services in the request and shows
+  make, model, year, vehicle type, engine, fuel, colour, tax expiry, MOT
+  expiry and the MOT mileage estimate. Spaces and punctuation in the
+  registration are ignored. The lookup line, "No MOT history", "No recent MOT"
+  and "MOT readings disagree" read as on a Case. The rest of the page is
+  offered only when a service describes the vehicle. A lookup is the only act
+  a page load performs.
+- **Vehicle history.** Run Experian check shows the wording a Case would
+  record.
+- **Valuation.** Glass's, Brego, Cazana and CAP each have their own Get
+  valuation. It asks at the Mileage box's figure (whole miles, filled from the
+  MOT estimate when there is one) for the row's guide month, the current
+  London month unless changed; CAP is valued only as of today. Glass's saves
+  the vehicle to its stock list as it does for a Case. Super CAP is not
+  connected and is not listed.
+- **Percentage calculator.** An answer with a retail figure chooses its row as
+  the basis, as a Case card is chosen, and staff may choose any row with a
+  retail figure. The typed Repair cost inc VAT reads as Repair cost of value,
+  a whole percent of the chosen retail.
+
+The sources a host connects are those in
+[where sources are connected](#where-sources-are-connected).
+
 ## Number plate reading (VRM recognition)
 
 Pegasus reads registrations from ordinary vehicle photographs inside its own
