@@ -273,7 +273,8 @@ public sealed class AutomationIntakeRecordIngressTests
 
         using var connector = CreateConnector(mcpFactory);
         var connectorToken = await ConnectorTokenAsync(mcpFactory, connector, AutomationMcp.IntakeScope);
-        using (var response = await PostMcpAsync(client, connectorToken, ToolCallPayload(1, "pegasus_intake_record_note_add", new
+        // A connector's token is presented as the connector presents it.
+        using (var response = await PostMcpAsync(connector, connectorToken, ToolCallPayload(1, "pegasus_intake_record_note_add", new
         {
             recordKind = "ImageIntake",
             recordId = imageIntakeId,
