@@ -1425,25 +1425,40 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         // its own bar on top of it, because an ambiguous body must not prove a
         // route. The shape and the bar are different rules.
         //
-        // Every block must still name exactly one valid address. Keep all
-        // outside senders so Core can decide whether exactly one has a route.
+        // The first block proves the original sender. A later name-only block
+        // is history; address-shaped values still have to be unambiguous.
         var blocks = StaffForwardBodyCleaner.ForwardedHeaderPattern.Matches(body);
-        var blockSenders = blocks
-            .Select(match => StaffForwardBodyCleaner.HeaderAddresses(match.Groups["from"].Value))
-            .ToArray();
-        if (blockSenders.Length == 0
-            || blockSenders.Any(addresses => addresses.Count != 1 || !TryGetMailboxDomain(addresses[0], out _)))
+        if (blocks.Count == 0)
         {
             return false;
         }
 
+        var blockSenders = new List<string>();
+        var skippedName = false;
+        for (var index = 0; index < blocks.Count; index++)
+        {
+            var from = blocks[index].Groups["from"].Value;
+            if (string.IsNullOrWhiteSpace(from)) return false;
+            if (!from.Contains('@'))
+            {
+                if (index == 0) return false;
+                skippedName = true;
+                continue;
+            }
+            var addresses = StaffForwardBodyCleaner.HeaderAddresses(from);
+            if (addresses.Count != 1 || !TryGetMailboxDomain(addresses[0], out _))
+            {
+                return false;
+            }
+            blockSenders.Add(addresses[0]);
+        }
+
         var distinctSenders = blockSenders
-            .Select(addresses => addresses[0])
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        if (distinctSenders.Count(address => TryGetMailboxDomain(address, out var domain)
-                && !string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase)) > 1
-            && StaffForwardBodyCleaner.HasUnreadForwardedHeader(body, blocks))
+        var multipleOutside = distinctSenders.Count(address => TryGetMailboxDomain(address, out var domain)
+            && !string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase)) > 1;
+        if ((skippedName || multipleOutside) && StaffForwardBodyCleaner.HasUnreadForwardedHeader(body, blocks))
         {
             return false;
         }
