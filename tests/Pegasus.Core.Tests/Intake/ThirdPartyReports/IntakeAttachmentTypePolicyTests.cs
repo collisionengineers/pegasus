@@ -145,6 +145,28 @@ public sealed class IntakeAttachmentTypePolicyTests
     public void AnAudaglassReportIsFiledAsBefore(string shape, DocumentSemanticRole? filed) =>
         Assert.Equal(filed, IntakeAttachmentTypePolicy.FilingType(ThirdPartyReportExtractionTests.AudaglassShape(shape)));
 
+    [Theory]
+    [InlineData("engineer", null)]
+    [InlineData("estimate", null)]
+    [InlineData("authority", null)]
+    [InlineData("invoice", null)]
+    [InlineData("fee-invoice", null)]
+    [InlineData("photos", DocumentSemanticRole.Other)]
+    public void VmgPackFilesAsBefore(string kind, DocumentSemanticRole? expected)
+    {
+        var text = kind switch
+        {
+            "engineer" => VmgPack.EngineerReport,
+            "estimate" => VmgPack.Estimate,
+            "authority" => VmgPack.Authority,
+            "invoice" => VmgPack.Invoice,
+            "fee-invoice" => VmgPack.FeeInvoice,
+            "photos" => VmgPack.PhotoReport,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+        Assert.Equal(expected, IntakeAttachmentTypePolicy.FilingType(text));
+    }
+
     [Fact]
     public void TheSamePhotographListWithoutTheAudaglassReportIsOther() =>
         Assert.Equal(

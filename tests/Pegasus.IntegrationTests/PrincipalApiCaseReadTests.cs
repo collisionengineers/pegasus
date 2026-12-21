@@ -42,6 +42,45 @@ public sealed class PrincipalApiCaseReadTests
         factory.WithWebHostBuilder(builder => builder.UseSetting("Features:PrincipalApi", "true"));
 
     [Fact]
+    public async Task ValidRepairableReportReadsFiguresWithoutOpeningSnapshotJson()
+    {
+        var commands = new SqlStatementCounter();
+        using var factory = new IntakeWebApplicationFactory("Development", true, useIntegrationTestAuthentication: true, commandInterceptor: commands);
+        using var api = WithPrincipalApi(factory);
+        using var client = AnonymousClient(api);
+        var secret = await IssueQdosCredentialAsync(api);
+        var (principalId, lineageId) = await QdosPrincipalAsync(api.Services);
+        var caseId = await SeedCaseAsync(api.Services, principalId, lineageId, 1, "QDOS26991-p", CaseTypeCodes.Inspection, BaseTime);
+        var generationId = await SeedGenerationAsync(api.Services, caseId, caseId, BaseTime.AddHours(1),
+            RepairableSnapshotJson(caseId, "QDOS26991-p", 100m, 50m, 25m, 200m, 25m, 400m, 80m, 480m));
+        await SeedObservedSendAsync(api.Services, generationId, BaseTime.AddHours(2), BaseTime.AddHours(2));
+        commands.Reset();
+
+        using var response = await SendAsync(client, HttpMethod.Get, CasesPath, secret);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var item = Assert.Single((await ReadJsonAsync(response)).GetProperty("items").EnumerateArray());
+        Assert.Single(item.GetProperty("reports").EnumerateArray());
+        Assert.Equal(1, commands.CountContaining("[CaseReportGenerations]", "[FrozenIsJson]"));
+        Assert.Equal(0, commands.CountMentioning("[SnapshotJson]"));
+    }
+
+    [Fact]
+    public async Task MalformedFrozenSnapshotStillFaultsTheCaseRead()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var api = WithPrincipalApi(factory);
+        var (principalId, lineageId) = await QdosPrincipalAsync(api.Services);
+        var caseId = await SeedCaseAsync(api.Services, principalId, lineageId, 1, "QDOS26992-p", CaseTypeCodes.Inspection, BaseTime);
+        var generationId = await SeedGenerationAsync(api.Services, caseId, caseId, BaseTime.AddHours(1), "{broken");
+        await SeedObservedSendAsync(api.Services, generationId, BaseTime.AddHours(2), BaseTime.AddHours(2));
+        await using var scope = api.Services.CreateAsyncScope();
+        var contexts = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var store = new EfPrincipalCaseReadStore(contexts);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.ListAsync(principalId, null, null, 10, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task SurfaceOffAuthenticationMethodsTrailingSlashAndIdentical404Responses()
     {
         // Feature off: both Case routes answer 404 problem documents even for
@@ -471,14 +510,14 @@ public sealed class PrincipalApiCaseReadTests
         var secondAuditGen = await SeedGenerationAsync(
             api.Services, pairedAuditCaseId, secondAuditWorkId, BaseTime.AddHours(2),
             TotalLossSnapshotJson(pairedAuditCaseId, "ap.QDOS26206-p", 200m, 100m, 50m, 150m, 0m, 500m, 100m, 600m, 8000.00m, "S", 800.00m));
-        await SeedObservedSendAsync(api.Services, firstAuditGen, providerSentAtUtc: BaseTime.AddHours(2), observedSentAtUtc: BaseTime.AddHours(2));
-        await SeedObservedSendAsync(api.Services, secondAuditGen, providerSentAtUtc: BaseTime.AddHours(3), observedSentAtUtc: BaseTime.AddHours(3));
+        await SeedObservedSendAsync(api.Services, firstAuditGen, providerSentAtUtc: BaseTime.AddHours(3), observedSentAtUtc: BaseTime.AddHours(3), secondGenerationId: secondAuditGen);
 
         using (var pairedAuditResponse = await SendAsync(client, HttpMethod.Get, $"{CasesPath}/ap.QDOS26206-p", qdosSecret))
         {
             Assert.Equal(HttpStatusCode.OK, pairedAuditResponse.StatusCode);
             var item = await ReadJsonAsync(pairedAuditResponse);
             Assert.Equal("a.QDOS26206-p", item.GetProperty("caseReference").GetString());
+            Assert.Equal(BaseTime.AddHours(3), item.GetProperty("lastActivityAtUtc").GetDateTimeOffset());
             var reports = item.GetProperty("reports");
             Assert.Equal(2, reports.GetArrayLength());
             Assert.Equal("audit", reports[0].GetProperty("kind").GetString());
@@ -1002,7 +1041,8 @@ public sealed class PrincipalApiCaseReadTests
         Guid generationId,
         DateTimeOffset providerSentAtUtc,
         DateTimeOffset observedSentAtUtc,
-        Guid? operationId = null)
+        Guid? operationId = null,
+        Guid? secondGenerationId = null)
     {
         await using var scope = services.CreateAsyncScope();
         var contextFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
@@ -1020,6 +1060,8 @@ public sealed class PrincipalApiCaseReadTests
             Purpose = StaffMailPurpose.CaseReport,
             ContextId = generationId,
             ContextVersion = 1,
+            SecondContextId = secondGenerationId,
+            SecondContextVersion = secondGenerationId.HasValue ? 1 : null,
             ComposeMode = StaffMailComposeMode.New,
             RecipientsJson = "[]",
             Subject = "report",

@@ -7,8 +7,8 @@ namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
 /// Pegasus's WhatsApp tables. A batch is applied in one save, so it lands
-/// whole or not at all; two requests racing to create the same chat or
-/// message settle by applying the batch again over the winner's rows.
+/// whole or not at all. Reader batches apply one at a time; retries also
+/// handle concurrent changes by other writers.
 /// </summary>
 internal sealed class EfWhatsAppStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
@@ -16,6 +16,7 @@ internal sealed class EfWhatsAppStore(
     WhatsAppMediaRequestCursor? mediaRequestCursor = null) : IWhatsAppStore
 {
     private const string ConfirmedLinkState = "Confirmed";
+    internal const string IngestLockResource = "whatsapp-ingest";
     internal const string UndecidedDisposition = "Undecided";
     private const int RequestedMediaPerAnswer = 100;
     private const int RequestedLinkedMediaPerAnswer = RequestedMediaPerAnswer / 2;
@@ -40,8 +41,12 @@ internal sealed class EfWhatsAppStore(
             await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
             try
             {
+                await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+                await context.Database.AcquireExclusiveAppLockAsync(transaction, IngestLockResource,
+                    "Could not acquire the WhatsApp ingest lock", cancellationToken);
                 var result = await ApplyAsync(context, readerId, batch, ownNumbers, nowUtc, cancellationToken);
                 await context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
                 return result;
             }
             catch (DbUpdateException exception)
@@ -49,8 +54,7 @@ internal sealed class EfWhatsAppStore(
                     && (exception is DbUpdateConcurrencyException
                         || exception.GetBaseException() is SqlException { Number: 2601 or 2627 }))
             {
-                // A request racing this one created or changed the same row first;
-                // apply again over it.
+                // Another writer changed a shared row; apply again over it.
             }
         }
     }

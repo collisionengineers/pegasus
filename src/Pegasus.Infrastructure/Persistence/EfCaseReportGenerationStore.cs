@@ -57,6 +57,15 @@ public sealed class EfCaseReportGenerationStore(
         StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Reason);
         var operationKey = ValidateOperationKey(request.OperationKey);
+        if (request.FeeNoteOperationKey is not null && request.Kind != CaseReportArtifactKind.AssessmentReport)
+        {
+            throw new ArgumentException("Only a report can carry a fee note operation key.", nameof(request));
+        }
+        var feeNoteKey = request.FeeNoteOperationKey is null ? null : ValidateOperationKey(request.FeeNoteOperationKey);
+        if (feeNoteKey is not null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.FeeNoteReason);
+        }
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
 
@@ -147,14 +156,23 @@ public sealed class EfCaseReportGenerationStore(
             catch { lockTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
         }
 
+        var feeNoteKeyExists = false;
         using (var replayTiming = DocumentReadTelemetry.StartReportPhase("report.freeze.replay"))
         {
             try
             {
-                if (await ResolveReplayAsync().ConfigureAwait(false) is { } concurrentReplay)
+                var existingKeys = await context.Set<GeneratedCaseArtifactEntity>()
+                    .Where(item => item.OperationKey == operationKey || (feeNoteKey != null && item.OperationKey == feeNoteKey))
+                    .Select(item => new { Artifact = item, IsReportKey = item.OperationKey == operationKey })
+                    .ToListAsync(cancellationToken).ConfigureAwait(false);
+                if (existingKeys.FirstOrDefault(item => item.IsReportKey)?.Artifact is { } replay)
                 {
-                    return concurrentReplay;
+                    var replayed = await ReadReplayAsync(context, request, replay, cancellationToken).ConfigureAwait(false);
+                    return new(replay.State == nameof(CaseReportArtifactStatus.Confirmed)
+                        ? CaseReportFreezeOutcome.AlreadyConfirmed : CaseReportFreezeOutcome.Frozen,
+                        replayed, replay.Id, []);
                 }
+                feeNoteKeyExists = existingKeys.Count != 0 || string.Equals(operationKey, feeNoteKey, StringComparison.OrdinalIgnoreCase);
             }
             catch { replayTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
         }
@@ -319,6 +337,7 @@ public sealed class EfCaseReportGenerationStore(
                     && item.State != nameof(CaseReportGenerationState.Stale),
                 cancellationToken)
             .ConfigureAwait(false);
+        var newGeneration = generation is null;
         if (generation is null)
         {
             generation = new CaseReportGenerationEntity
@@ -399,6 +418,33 @@ public sealed class EfCaseReportGenerationStore(
                 snapshot.RendererVersion,
                 snapshot.ReportDate,
             })));
+
+        if (newGeneration && feeNoteKey is not null && !feeNoteKeyExists)
+        {
+            var feeNote = new GeneratedCaseArtifactEntity
+            {
+                Id = Guid.NewGuid(),
+                GenerationId = generation.Id,
+                Kind = nameof(CaseReportArtifactKind.FeeNote),
+                State = nameof(CaseReportArtifactStatus.Pending),
+                OperationKey = feeNoteKey,
+            };
+            context.Set<GeneratedCaseArtifactEntity>().Add(feeNote);
+            context.ActionHistory.Add(DocumentActionHistory.Succeeded(
+                "case", request.CaseId.ToString("D"), FrozenEventKind, request.Actor, now,
+                feeNoteKey, request.FeeNoteReason!,
+                afterJson: DocumentActionHistory.Serialize(new
+                {
+                    GenerationId = generation.Id,
+                    ArtifactId = feeNote.Id,
+                    Kind = nameof(CaseReportArtifactKind.FeeNote),
+                    SnapshotHash = snapshotHash,
+                    CaseVersion = workflow.Version,
+                    snapshot.TemplateVersion,
+                    snapshot.RendererVersion,
+                    snapshot.ReportDate,
+                })));
+        }
 
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -624,6 +670,7 @@ public sealed class EfCaseReportGenerationStore(
         CancellationToken cancellationToken)
     {
         var caseKey = request.CaseId.ToString("D");
+        await LockGenerationAsync(context, request.GenerationId, cancellationToken).ConfigureAwait(false);
         var generation = await RequireGenerationAsync(
             context, request.CaseId, request.GenerationId, cancellationToken).ConfigureAwait(false);
         // The workflow lock covers the whole set. The selected row is the
@@ -1480,6 +1527,34 @@ public sealed class EfCaseReportGenerationStore(
                     .SetProperty(item => item.State, nameof(CaseReportGenerationState.Stale)),
                 cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Takes the generation's row <c>XLOCK, HOLDLOCK</c> for the rest of the
+    /// caller's transaction, before the confirmation reads it. A signatory
+    /// change stales generations in the account change's own transaction (a
+    /// Serializable one, which keeps a shared lock on every generation it reads)
+    /// and holds no Case lock (<see cref="MarkChangedSignatoriesStaleAsync"/>), so
+    /// this row is where the two meet: the change either committed first, and
+    /// the confirmation reads the generation Stale and writes no ready event,
+    /// or it waits for the confirmation to commit and then stales it. The lock
+    /// is exclusive, not an update lock, so a change that already holds its
+    /// shared lock on the row is not left waiting to convert it against the
+    /// confirmation's: the confirmation waits for it instead, and neither
+    /// is a deadlock victim.
+    /// </summary>
+    private static async Task LockGenerationAsync(
+        PegasusDbContext context, Guid generationId, CancellationToken cancellationToken)
+    {
+        if (!context.Database.IsSqlServer())
+        {
+            return;
+        }
+
+        await context.Database.ExecuteSqlAsync($"""
+            DECLARE @locked uniqueidentifier;
+            SELECT @locked = [Id] FROM [CaseReportGenerations] WITH (XLOCK, HOLDLOCK) WHERE [Id] = {generationId};
+            """, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<CaseReportGenerationEntity> RequireGenerationAsync(

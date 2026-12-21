@@ -228,7 +228,11 @@ public sealed class CaseReportActs(
         ExceptionDispatchInfo? stopped = null;
         try
         {
-            var generation = await StartAsync(report, started, cancellationToken).ConfigureAwait(false);
+            var reportWithFeeNote = report with
+            {
+                FeeNoteOperationKey = string.IsNullOrWhiteSpace(keys.FeeNote) ? null : keys.FeeNote,
+            };
+            var generation = await StartAsync(reportWithFeeNote, started, cancellationToken).ConfigureAwait(false);
             if (GenerateCaseReport.CarriesItsReport(generation))
             {
                 var frozen = new CaseReportGenerationResult(CaseReportGenerationOutcome.Pending, generation, []);
