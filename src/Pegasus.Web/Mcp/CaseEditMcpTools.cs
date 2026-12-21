@@ -161,6 +161,7 @@ internal sealed class CaseEditMcpTools(
                     AutomationMcpErrors.RequireId(pickedSource, "mileage source identifier");
                 }
                 var clearsMileage = clearMileage is true;
+                var picksMileage = mileageSourceId is not null && vehicleMileage is null && !clearsMileage;
                 if (clearsMileage && vehicleMileage is not null)
                 {
                     throw new McpException("Name a vehicleMileage or clearMileage, not both.");
@@ -294,8 +295,11 @@ internal sealed class CaseEditMcpTools(
                             || vehicleMileage is not null || clearsMileage || mileageSourceId is not null)
                         {
                             await LoadAssessmentAsync();
-                            var mileage = clearsMileage ? null : vehicleMileage ?? Accepted(data.Vehicle.Mileage);
-                            var unitText = Text(vehicleMileageUnit, Accepted(data.Vehicle.MileageUnit));
+                            // A pick posts no figure or unit: both come from the
+                            // picked line, and a repeat of the call after the pick
+                            // has landed stays the same request.
+                            var mileage = clearsMileage || picksMileage ? null : vehicleMileage ?? Accepted(data.Vehicle.Mileage);
+                            var unitText = picksMileage ? null : Text(vehicleMileageUnit, Accepted(data.Vehicle.MileageUnit));
                             CaseOdometerUnit? unit = null;
                             if (!string.IsNullOrWhiteSpace(unitText))
                             {
@@ -341,7 +345,8 @@ internal sealed class CaseEditMcpTools(
                                 Inspection = inspection,
                                 Vehicle = vehicle,
                                 MileageTyped = vehicleMileage is not null || clearsMileage,
-                                MileageUnchangedSinceOpen = vehicleMileage is null && !clearsMileage && vehicleMileageUnit is null,
+                                MileageUnchangedSinceOpen = picksMileage
+                                    || (vehicleMileage is null && !clearsMileage && vehicleMileageUnit is null),
                                 MileageSourceId = mileageSourceId,
                                 Report = report,
                             },

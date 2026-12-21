@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
@@ -230,6 +231,67 @@ public sealed class AutomationCaseDetailsParityIngressTests
             new { caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
                 operationKey = "mcp:f1-source-empty", mileageSourceId = Guid.Empty }));
         Assert.Contains("A non-empty mileage source identifier is required.", await ReadErrorTextAsync(emptySource), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Picking a listed figure that is not the Case's own, then repeating the
+    /// identical call after a lost answer, is answered again and writes
+    /// nothing; the same key with another line is refused.
+    /// </summary>
+    [Fact]
+    public async Task APickedMileageSentAgainIsTheSameRequest()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var lease = await BeginEditAsync(client, token, caseId, await GetWorkflowVersionAsync(mcpFactory, caseId), rpcId: 60);
+        var rpc = 61;
+
+        async Task<JsonElement> CallAsync(string tool, object arguments)
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpc++, tool, arguments));
+            return (await ReadStructuredContentAsync(response)).Clone();
+        }
+
+        var typed = await CallAsync("pegasus_case_update_details", new
+        {
+            caseId, expectedVersion = lease.CaseVersion, editLeaseToken = lease.LeaseToken,
+            operationKey = "mcp:pick-typed", vehicleMileage = 12000L
+        });
+        var version = typed.GetProperty("caseVersion").GetInt64();
+        var registration = (await CallAsync("pegasus_case_get", new { caseId }))
+            .GetProperty("details").GetProperty("vehicleRegistration").GetString()!;
+        var sourceId = Guid.NewGuid();
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            CaseWorkspacePersistenceTests.AddHeldMileage(context, caseId, sourceId, MileageCandidateSource.ExactMot,
+                Guid.NewGuid().ToString("D"), "mot-test", CaseDataCodes.VehicleLookup, "dvsa", 45000,
+                DateTimeOffset.UtcNow, registration.Replace(" ", string.Empty, StringComparison.Ordinal).ToUpperInvariant());
+            await context.SaveChangesAsync();
+        }
+
+        var pick = new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
+            operationKey = "mcp:pick-listed", mileageSourceId = sourceId
+        };
+        var first = await CallAsync("pegasus_case_update_details", pick);
+        var details = (await CallAsync("pegasus_case_get", new { caseId })).GetProperty("details");
+        Assert.Equal(45000, details.GetProperty("vehicleMileage").GetInt64());
+        var again = await CallAsync("pegasus_case_update_details", pick);
+        Assert.Equal(first.GetProperty("caseVersion").GetInt64(), again.GetProperty("caseVersion").GetInt64());
+
+        using var changed = await PostMcpAsync(client, token, ToolCallPayload(rpc, "pegasus_case_update_details", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
+            operationKey = "mcp:pick-listed", mileageSourceId = Guid.NewGuid()
+        }));
+        _ = await ReadErrorTextAsync(changed);
     }
 
     [Fact]
