@@ -20,7 +20,8 @@ public sealed record GenerateCaseReportRequest(
     ActionActor Actor, Guid CaseId, long ExpectedCaseVersion, string LeaseToken,
     string OperationKey, CaseReportArtifactKind Kind, string Reason,
     Guid? TargetGenerationId = null,
-    CaseWorkSelector Work = CaseWorkSelector.Current);
+    CaseWorkSelector Work = CaseWorkSelector.Current,
+    string? FeeNoteOperationKey = null);
 public interface IGenerateCaseReport
 {
     Task<CaseReportGenerationResult> ExecuteAsync(
@@ -432,7 +433,9 @@ public sealed record FreezeCaseReportGenerationRequest(
     string TemplateVersion,
     string RendererVersion,
     Guid? TargetGenerationId = null,
-    CaseWorkSelector Work = CaseWorkSelector.Current);
+    CaseWorkSelector Work = CaseWorkSelector.Current,
+    string? FeeNoteOperationKey = null,
+    string? FeeNoteReason = null);
 
 public sealed record ConfirmCaseReportArtifactRequest(
     ActionActor Actor,
@@ -1123,6 +1126,10 @@ public sealed class GenerateCaseReport(
         Action<CaseReportGenerationRecord>? drawn,
         CancellationToken cancellationToken)
     {
+        if (request.FeeNoteOperationKey is not null && request.Kind != CaseReportArtifactKind.AssessmentReport)
+        {
+            throw new ArgumentException("Only a report can carry a fee note operation key.", nameof(request));
+        }
         CaseReportFreezeResult frozen;
         using (var freezeTiming = DocumentReadTelemetry.StartReportPhase("report.freeze"))
         {
@@ -1140,7 +1147,9 @@ public sealed class GenerateCaseReport(
                         AssessmentReportContract.TemplateVersion,
                         renderer.EngineVersion,
                         request.TargetGenerationId,
-                        request.Work),
+                        request.Work,
+                        request.FeeNoteOperationKey,
+                        request.FeeNoteOperationKey is null ? null : CaseReportActs.ReasonFor(CaseReportArtifactKind.FeeNote)),
                     cancellationToken).ConfigureAwait(false);
             }
             catch { freezeTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
