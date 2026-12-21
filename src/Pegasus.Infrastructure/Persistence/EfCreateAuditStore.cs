@@ -6,6 +6,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -78,6 +79,7 @@ public sealed class EfCreateAuditStore(
                 committed.Identity,
                 committed.AuditWorkId
                     ?? throw new InvalidDataException($"Case '{request.CaseId}' has no Audit work."),
+                replay.ResultJson,
                 cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return replayed;
@@ -134,6 +136,31 @@ public sealed class EfCreateAuditStore(
 
         var primary = works.SingleOrDefault(item => item.Kind == CaseWorkKinds.Primary)
             ?? throw new InvalidDataException($"Case '{request.CaseId}' has no primary work.");
+        var currentIds = await context.Set<CaseReportGenerationEntity>().AsNoTracking()
+            .Where(item => item.WorkId == primary.Id && item.SupersededById == null
+                && item.State != nameof(CaseReportGenerationState.Stale))
+            .Select(item => item.Id).ToArrayAsync(cancellationToken);
+        var affected = new List<CaseReportGenerationRecord>();
+        var omissions = CourtPartsOmissions.FromStorage(caseEntity.Principal.CourtPartsOmissions);
+        foreach (var generationId in currentIds)
+        {
+            var generation = await EfCaseReportGenerationStore.LoadRecordAsync(
+                context, request.CaseId, generationId, cancellationToken);
+            if (generation is not null && CourtPartsPolicy.ChangesReport(
+                omissions.For(generation.Snapshot.Report.Outcome), generation.Snapshot.Report))
+                affected.Add(generation);
+        }
+        var sent = affected.Count != 0 && await EfCaseReportSendHistoryQueries.AnySendAsync(
+            context, request.CaseId, primary.Id, cancellationToken);
+        var deliverable = sent ? null : affected.FirstOrDefault(CaseReportDeliveryPolicy.IsDeliverable);
+        if (request.ConfirmsReplacement && request.ConfirmedReplacement != deliverable?.Id)
+            throw new CaseVersionConflictException(request.CaseId, request.ExpectedVersion, workflow.Version);
+        var intent = sent || affected.Count == 0 ? AuditPrimaryReportIntent.None
+            : deliverable is not null && request.RendersReplacement ? AuditPrimaryReportIntent.Replace
+            : AuditPrimaryReportIntent.Stale;
+        if (intent != AuditPrimaryReportIntent.None)
+            await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, request.CaseId, primary.Id,
+                CaseReportStaleReasons.ReportContentChanged, now, cancellationToken);
         var beforeVersion = workflow.Version;
         var beforeJson = JsonSerializer.Serialize(new
         {
@@ -210,7 +237,11 @@ public sealed class EfCreateAuditStore(
         context.ExternalWorkItems.Add(custodyWork);
 
         var actorName = await ActorNameAsync(context, request.Actor, cancellationToken);
-        CaseMutationGuard.Complete(workflow);
+        string? issuedToken = null;
+        if (intent == AuditPrimaryReportIntent.Replace && request.ContinuesSession)
+            issuedToken = CaseMutationGuard.CompleteSessionWrite(workflow, true, now)?.Token;
+        else
+            CaseMutationGuard.Complete(workflow, keepsLease: intent == AuditPrimaryReportIntent.Replace);
         CaseMutationHistory.Add(
             context,
             workflow,
@@ -229,16 +260,19 @@ public sealed class EfCreateAuditStore(
                 AuditReference = auditReference,
                 PrimaryReportApprovalId = primary.ReportApprovalId,
                 PrimaryReportSentEvidenceId = primary.ReportSentEvidenceId,
+                PrimaryReportIntent = intent.ToString(),
                 workflow.AssignedEngineerId,
                 workflow.SignOffEngineerId
             }),
             "create-audit-v1",
-            now);
+            now,
+            resultJson: JsonSerializer.Serialize(new { PrimaryReportIntent = intent.ToString() }));
 
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(
-            new(identity with { AuditReference = auditReference }, auditWork.Id, auditReference, IsReplay: false),
+            new CreateAuditResult(identity with { AuditReference = auditReference }, auditWork.Id, auditReference, IsReplay: false)
+                { Intent = intent, IssuedSessionToken = issuedToken },
             custodyWork.Id);
     }
 
@@ -247,6 +281,7 @@ public sealed class EfCreateAuditStore(
         Guid caseId,
         CaseIdentity identity,
         Guid auditWorkId,
+        string? resultJson,
         CancellationToken cancellationToken)
     {
         var auditReference = identity.AuditReference
@@ -256,8 +291,40 @@ public sealed class EfCreateAuditStore(
             .Where(item => item.OperationKey == operationKey)
             .Select(item => item.Id)
             .SingleAsync(cancellationToken);
+        var intent = AuditPrimaryReportIntent.None;
+        if (resultJson is not null)
+        {
+            using var result = JsonDocument.Parse(resultJson);
+            if (result.RootElement.TryGetProperty("PrimaryReportIntent", out var stored))
+                intent = Enum.Parse<AuditPrimaryReportIntent>(stored.GetString()!);
+        }
+        var documents = new List<AuditReplacementDocument>();
+        if (intent == AuditPrimaryReportIntent.Replace)
+        {
+            foreach (var kind in Enum.GetValues<CaseReportArtifactKind>())
+            {
+                var key = AuditReplacementKeys.For(auditWorkId, kind);
+                var artifact = await context.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
+                    .SingleOrDefaultAsync(item => item.OperationKey == key, cancellationToken);
+                if (artifact is null) continue;
+                var generation = await EfCaseReportGenerationStore.LoadRecordAsync(context, caseId, artifact.GenerationId, cancellationToken)
+                    ?? throw new InvalidDataException("The report generation is unavailable.");
+                var record = generation.Artifacts.Single(item => item.Id == artifact.Id);
+                documents.Add(new(kind, null, generation.Id, [], record.Filing, record.FailureCode,
+                    CaseReportDeliveryPolicy.IsDeliverable(record)));
+            }
+        }
+        var report = documents.SingleOrDefault(item => item.Kind == CaseReportArtifactKind.AssessmentReport);
+        var observation = report?.IsRecorded == true ? AuditPrimaryReportObservation.Made : report?.Filing switch
+        {
+            CaseReportArtifactFiling.Stored => AuditPrimaryReportObservation.Made,
+            CaseReportArtifactFiling.StorageFailed => AuditPrimaryReportObservation.Failed,
+            null => AuditPrimaryReportObservation.NotMade,
+            _ => AuditPrimaryReportObservation.Pending
+        };
         return new(
-            new(identity with { AuditReference = auditReference }, auditWorkId, auditReference, IsReplay: true),
+            new CreateAuditResult(identity with { AuditReference = auditReference }, auditWorkId, auditReference, IsReplay: true)
+                { Intent = intent, Observed = observation, ReplacementDocuments = documents },
             custodyWorkId);
     }
 
@@ -595,8 +662,13 @@ public sealed class EfCreateAuditStore(
     private static string CustodyOperationKey(Guid caseId) =>
         string.Create(CultureInfo.InvariantCulture, $"audit-reference-custody:{caseId:N}");
 
-    private static string Fingerprint(CreateAuditRequest request, string auditReference) =>
-        CaseOperationReplay.Hash(string.Create(
-            CultureInfo.InvariantCulture,
-            $"create_audit|{request.CaseId:D}|{request.ExpectedVersion}|{request.Actor.Kind}|{request.Actor.SubjectId}|{auditReference}"));
+    private static string Fingerprint(CreateAuditRequest request, string auditReference)
+    {
+        var material = string.Create(CultureInfo.InvariantCulture,
+            $"create_audit|{request.CaseId:D}|{request.ExpectedVersion}|{request.Actor.Kind}|{request.Actor.SubjectId}|{auditReference}");
+        if (request.ContinuesSession || request.RendersReplacement || request.ConfirmsReplacement || request.ConfirmedReplacement is not null)
+            material += string.Create(CultureInfo.InvariantCulture,
+                $"|{request.ContinuesSession}|{request.RendersReplacement}|{request.ConfirmsReplacement}|{request.ConfirmedReplacement:D}");
+        return CaseOperationReplay.Hash(material);
+    }
 }

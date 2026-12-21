@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -9,6 +10,7 @@ using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
@@ -28,6 +30,414 @@ public sealed class CreateAuditPersistenceTests
     private const string AuditReference = "a.QDOS31007";
     private static readonly int[] CopiedSpecificationVersions = [1, 2, 4];
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+
+    [Fact]
+    public async Task EarlyOfferReadsTheOutcomeAndLivePrincipalAddressee()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var queries = harness.Services.GetRequiredService<ICaseQueryStore>();
+        Assert.False((await queries.GetSectionFrameAsync(harness.CaseId, default))!.PrimaryCourtPartsChange);
+        await harness.AddAssessmentFieldsAsync((AssessmentVocabulary.Outcome, "total_loss"));
+        await using (var context = await harness.ContextAsync())
+        {
+            var workflow = await context.CaseWorkflows.Include(item => item.Case).ThenInclude(item => item.Principal)
+                .SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.Case.Principal.CourtPartsOmissions = (int)ReportCourtParts.FaoTheCourt;
+            workflow.Case.Principal.ReportAddresseeMode = nameof(PrincipalReportAddresseeMode.TypedLines);
+            workflow.Case.Principal.ReportAddresseeLines = "FAO The Court";
+            await context.SaveChangesAsync();
+        }
+        Assert.True((await queries.GetSectionFrameAsync(harness.CaseId, default))!.PrimaryCourtPartsChange);
+        await using (var context = await harness.ContextAsync())
+        {
+            var workflow = await context.CaseWorkflows.Include(item => item.Case).ThenInclude(item => item.Principal)
+                .SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.Case.Principal.ReportAddresseeLines = "Principal";
+            await context.SaveChangesAsync();
+        }
+        Assert.False((await queries.GetSectionFrameAsync(harness.CaseId, default))!.PrimaryCourtPartsChange);
+    }
+
+    [Theory]
+    [InlineData(null, AuditPrimaryReportIntent.Stale)]
+    [InlineData(StaffMailState.Sending, AuditPrimaryReportIntent.None)]
+    [InlineData(StaffMailState.Submitted, AuditPrimaryReportIntent.None)]
+    [InlineData(StaffMailState.Sent, AuditPrimaryReportIntent.None)]
+    [InlineData(StaffMailState.Unknown, AuditPrimaryReportIntent.None)]
+    public async Task CreatingAuditStalesOnlyAnUnsentChangedPrimary(StaffMailState? sendState, AuditPrimaryReportIntent expected)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var generationId = await SeedCourtReportAsync(harness, deliverable: false);
+        if (sendState is { } state)
+        {
+            var journal = new EfStaffMailSendStore(harness.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+            var command = new StaffMailSendCommand(harness.Actor, Guid.NewGuid(), 1, StaffMailPurpose.CaseReport,
+                generationId, 1, StaffMailComposeMode.New, null, [], [], "Subject", "Body", [], "court-send");
+            var send = await journal.PrepareAsync(command, new string('A', 64), DateTimeOffset.UtcNow, default);
+            await using var context = await harness.ContextAsync();
+            var entity = await context.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == send.Id);
+            entity.State = state;
+            await context.SaveChangesAsync();
+        }
+        var request = await harness.RequestAsync("court-audit");
+        var result = await harness.CreateAudit.ExecuteAsync(request, default);
+        Assert.Equal(expected, result.Intent);
+        await using var read = await harness.ContextAsync();
+        var generation = await read.Set<CaseReportGenerationEntity>().AsNoTracking().SingleAsync(item => item.Id == generationId);
+        Assert.Equal(expected == AuditPrimaryReportIntent.Stale ? nameof(CaseReportGenerationState.Stale)
+            : nameof(CaseReportGenerationState.Pending), generation.State);
+        var replay = await harness.CreateAudit.ExecuteAsync(request, default);
+        Assert.True(replay.IsReplay);
+        Assert.Equal(expected, replay.Intent);
+    }
+
+    [Fact]
+    public async Task TheDialogMustConfirmTheDeliverableGenerationItWouldReplace()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var generationId = await SeedCourtReportAsync(harness, deliverable: true);
+        var request = (await harness.RequestAsync("court-confirm")) with
+        {
+            RendersReplacement = true, ConfirmsReplacement = true, ConfirmedReplacement = null
+        };
+        await Assert.ThrowsAsync<CaseVersionConflictException>(() => harness.CreateAudit.ExecuteAsync(request, default));
+        await using var read = await harness.ContextAsync();
+        Assert.False(await read.CaseWorks.AnyAsync(item => item.CaseId == harness.CaseId && item.Kind == CaseWorkKinds.Audit));
+        Assert.Equal(nameof(CaseReportGenerationState.Confirmed),
+            (await read.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
+    }
+
+    [Fact]
+    public async Task ADialogCannotConfirmAReplacementWhenThereIsNoGeneration()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var request = (await harness.RequestAsync("court-confirm-gone")) with
+        {
+            RendersReplacement = true, ConfirmsReplacement = true, ConfirmedReplacement = Guid.NewGuid()
+        };
+        await Assert.ThrowsAsync<CaseVersionConflictException>(() => harness.CreateAudit.ExecuteAsync(request, default));
+        await using var read = await harness.ContextAsync();
+        Assert.False(await read.CaseWorks.AnyAsync(item => item.CaseId == harness.CaseId && item.Kind == CaseWorkKinds.Audit));
+    }
+
+    [Fact]
+    public async Task TheReplacementDecisionUsesTheFrozenAddresseeRatherThanTheLiveOne()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var generationId = await SeedCourtReportAsync(harness, deliverable: false);
+        await using (var context = await harness.ContextAsync())
+        {
+            var workflow = await context.CaseWorkflows.Include(item => item.Case).ThenInclude(item => item.Principal)
+                .SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.Case.Principal.CourtPartsOmissions = (int)ReportCourtParts.FaoTheCourt;
+            workflow.Case.Principal.ReportAddresseeReportFao = false;
+            workflow.Case.Principal.ReportAddresseeFeeFao = false;
+            await context.SaveChangesAsync();
+        }
+        var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-frozen-addressee"), default);
+        Assert.Equal(AuditPrimaryReportIntent.Stale, result.Intent);
+        await using var read = await harness.ContextAsync();
+        Assert.Equal(nameof(CaseReportGenerationState.Stale),
+            (await read.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
+    }
+
+    [Fact]
+    public async Task ACallerWithoutReplacementPermissionStalesADeliverableReportWithoutPressing()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var generationId = await SeedCourtReportAsync(harness, deliverable: true);
+        var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-no-documents"), default);
+        Assert.Equal(AuditPrimaryReportIntent.Stale, result.Intent);
+        Assert.Equal(AuditPrimaryReportObservation.NotMade, result.Observed);
+        Assert.Empty(result.ReplacementDocuments);
+        await using var read = await harness.ContextAsync();
+        Assert.Equal(nameof(CaseReportGenerationState.Stale),
+            (await read.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
+    }
+
+    [Fact]
+    public async Task AnEmptyGridLeavesTheUnsentReportUntouched()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var generationId = await SeedCourtReportAsync(harness, deliverable: true);
+        await using (var context = await harness.ContextAsync())
+        {
+            var workflow = await context.CaseWorkflows.Include(item => item.Case).ThenInclude(item => item.Principal)
+                .SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.Case.Principal.CourtPartsOmissions = 0;
+            await context.SaveChangesAsync();
+        }
+        var request = (await harness.RequestAsync("court-empty-grid")) with { RendersReplacement = true };
+        var result = await harness.CreateAudit.ExecuteAsync(request, default);
+        Assert.Equal(AuditPrimaryReportIntent.None, result.Intent);
+        Assert.Empty(result.ReplacementDocuments);
+        await using var read = await harness.ContextAsync();
+        Assert.Equal(nameof(CaseReportGenerationState.Confirmed),
+            (await read.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
+    }
+
+    [Theory]
+    [InlineData("absent", AuditPrimaryReportObservation.NotMade)]
+    [InlineData("undrawn", AuditPrimaryReportObservation.Pending)]
+    [InlineData("unconfirmed", AuditPrimaryReportObservation.Pending)]
+    [InlineData("storing", AuditPrimaryReportObservation.Made)]
+    [InlineData("stored-stale", AuditPrimaryReportObservation.Made)]
+    [InlineData("failed", AuditPrimaryReportObservation.Failed)]
+    public async Task AReplayReportsWhatTheKeyedReplacementActuallyRecorded(string filing, AuditPrimaryReportObservation expected)
+    {
+        await using var harness = await Harness.CreateAsync();
+        await SeedCourtReportAsync(harness, deliverable: true);
+        var request = (await harness.RequestAsync($"court-replay-{filing}")) with { RendersReplacement = true };
+        var store = harness.Services.GetRequiredService<ICreateAuditStore>();
+        var first = await store.CreateAsync(request, default);
+        Assert.Equal(AuditPrimaryReportIntent.Replace, first.Result.Intent);
+        if (filing != "absent")
+        {
+            var generationId = Guid.NewGuid();
+            var hasVersion = filing is "storing" or "stored-stale";
+            Guid? versionId = null;
+            await using var context = await harness.ContextAsync();
+            context.Set<CaseReportGenerationEntity>().Add(new()
+            {
+                Id = generationId, CaseId = harness.CaseId, WorkId = harness.CaseId, CaseVersion = request.ExpectedVersion + 1,
+                SnapshotHash = new string('c', 64), SnapshotJson = ReportGenerationSnapshotFixture.Json(harness.CaseId, "court-replacement"),
+                TemplateVersion = "test", RendererVersion = "test",
+                State = filing == "stored-stale" ? nameof(CaseReportGenerationState.Stale) : nameof(CaseReportGenerationState.Pending),
+                GeneratedAtUtc = DateTimeOffset.UtcNow, Version = 1
+            });
+            if (hasVersion)
+            {
+                var documentId = Guid.NewGuid();
+                versionId = Guid.NewGuid();
+                context.Set<CaseDocumentEntity>().Add(new() { Id = documentId, CaseId = harness.CaseId,
+                    Ordinal = 100, SourceOccurrenceIdentity = $"replacement:{documentId:N}" });
+                context.Set<DocumentVersionEntity>().Add(new() { Id = versionId.Value, DocumentId = documentId,
+                    Version = 1, FileName = "replacement.pdf", MediaType = "application/pdf", ContentLength = 10,
+                    Sha256 = new string('d', 64), CustodyStatus = DocumentCustodyStatus.Confirmed,
+                    CreatedAtUtc = DateTimeOffset.UtcNow, CreatedBy = "test", IsCurrent = true });
+            }
+            var status = filing switch
+            {
+                "unconfirmed" => CaseReportArtifactStatus.Unknown,
+                "stored-stale" => CaseReportArtifactStatus.Confirmed,
+                "failed" => CaseReportArtifactStatus.Failed,
+                _ => CaseReportArtifactStatus.Pending
+            };
+            context.Set<GeneratedCaseArtifactEntity>().Add(new()
+            {
+                Id = Guid.NewGuid(), GenerationId = generationId, VersionId = versionId,
+                Kind = nameof(CaseReportArtifactKind.AssessmentReport), State = status.ToString(),
+                Sha256 = status == CaseReportArtifactStatus.Confirmed ? new string('d', 64) : null,
+                FailureCode = status == CaseReportArtifactStatus.Failed ? "fixture_failed" : null,
+                OperationKey = AuditReplacementKeys.For(first.Result.AuditWorkId, CaseReportArtifactKind.AssessmentReport)
+            });
+            await context.SaveChangesAsync();
+        }
+        var replay = await store.CreateAsync(request, default);
+        Assert.True(replay.Result.IsReplay);
+        Assert.Equal(AuditPrimaryReportIntent.Replace, replay.Result.Intent);
+        Assert.Equal(expected, replay.Result.Observed);
+        Assert.Null(replay.Result.IssuedSessionToken);
+        if (filing == "failed") Assert.Equal("fixture_failed", Assert.Single(replay.Result.ReplacementDocuments).FailureCode);
+    }
+
+    [Fact]
+    public async Task AConfirmedReplacementRotatesThePageSessionTokenBeforeThePress()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var generationId = await SeedCourtReportAsync(harness, deliverable: true);
+        var request = (await harness.RequestAsync("court-confirm-accepted")) with
+        {
+            RendersReplacement = true, ContinuesSession = true, ConfirmsReplacement = true,
+            ConfirmedReplacement = generationId
+        };
+        var outcome = await harness.Services.GetRequiredService<ICreateAuditStore>().CreateAsync(request, default);
+        Assert.Equal(AuditPrimaryReportIntent.Replace, outcome.Result.Intent);
+        var token = Assert.IsType<string>(outcome.Result.IssuedSessionToken);
+        Assert.NotEqual(request.EditLeaseToken, token);
+        await using var read = await harness.ContextAsync();
+        var workflow = await read.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+        Assert.Equal(CaseOperationReplay.Hash(token), workflow.EditLeaseTokenHash);
+        Assert.Equal(nameof(CaseReportGenerationState.Stale),
+            (await read.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LinkedEvidenceOrAnActiveMarkKeepsTheExistingReport(bool evidence)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var generationId = await SeedCourtReportAsync(harness, deliverable: false);
+        await using (var context = await harness.ContextAsync())
+        {
+            if (evidence)
+            {
+                var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+                workflow.ReportSentEvidenceId = harness.EvidenceId;
+            }
+            else
+            {
+                context.CaseDeclaredReportSends.Add(new()
+                {
+                    Id = Guid.NewGuid(), WorkId = harness.CaseId, GenerationId = generationId,
+                    Channel = nameof(ReportSendChannel.Email), MarkedAtUtc = DateTimeOffset.UtcNow,
+                    MarkedByKind = nameof(ActorKind.Staff), MarkedBySubjectId = harness.Actor.SubjectId,
+                    CreditedEngineerId = harness.EngineerId
+                });
+            }
+            await context.SaveChangesAsync();
+        }
+        var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-evidence"), default);
+        Assert.Equal(AuditPrimaryReportIntent.None, result.Intent);
+        await using var read = await harness.ContextAsync();
+        Assert.Equal(nameof(CaseReportGenerationState.Pending),
+            (await read.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task SendingAndCreatingTheAuditRespectTheSameWorkflowBoundary(bool sendingFirst, bool scheduled)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var generationId = await SeedCourtReportAsync(harness, deliverable: true);
+        var journal = new EfStaffMailSendStore(harness.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+        var command = new StaffMailSendCommand(harness.Actor, Guid.NewGuid(), 1, StaffMailPurpose.CaseReport,
+            generationId, 1, StaffMailComposeMode.New, null, [new("recipient@example.test", null)], [],
+            "Subject", "Body", [], "court-race-send");
+        var send = await journal.PrepareAsync(command, new string('a', 64), DateTimeOffset.UtcNow, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, default);
+        ScheduledMailFence? fence = null;
+        if (scheduled)
+        {
+            var scheduleId = Guid.NewGuid();
+            await using var context = await harness.ContextAsync();
+            context.Set<ScheduledMailEntity>().Add(new()
+            {
+                Id = scheduleId, CaseId = harness.CaseId, ActorSubjectId = harness.Actor.SubjectId,
+                MailboxId = command.ApprovedMailboxId, OperationKey = command.OperationKey, Payload = "{}",
+                DueUtc = DateTimeOffset.UtcNow, Version = 2, State = ScheduledMailState.Dispatching
+            });
+            await context.SaveChangesAsync();
+            fence = new(scheduleId, 2);
+        }
+        async Task<StaffMailOperation> StartSend() => await journal.TransitionAsync(harness.Actor.SubjectId,
+            send.Id, send.Version, StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null, default, fence);
+        if (sendingFirst) send = await StartSend();
+        var audit = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-race-audit"), default);
+        Assert.Equal(sendingFirst ? AuditPrimaryReportIntent.None : AuditPrimaryReportIntent.Stale, audit.Intent);
+        if (!sendingFirst) await Assert.ThrowsAsync<ReportSendNotReadyException>(StartSend);
+        await using var context = await harness.ContextAsync();
+        var generation = await context.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId);
+        Assert.Equal(sendingFirst ? nameof(CaseReportGenerationState.Confirmed) : nameof(CaseReportGenerationState.Stale), generation.State);
+    }
+
+    [Fact]
+    public async Task APrimaryCarriedAsTheSecondReportCountsAsHavingLeft()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var primaryId = await SeedCourtReportAsync(harness, deliverable: false);
+        var auditWorkId = Guid.NewGuid();
+        var auditGenerationId = Guid.NewGuid();
+        await using (var context = await harness.ContextAsync())
+        {
+            context.CaseWorks.Add(new() { Id = auditWorkId, CaseId = harness.CaseId,
+                Kind = CaseWorkKinds.Audit, CreatedAtUtc = DateTimeOffset.UtcNow });
+            context.Set<CaseReportGenerationEntity>().Add(new()
+            {
+                Id = auditGenerationId, CaseId = harness.CaseId, WorkId = auditWorkId, CaseVersion = 5,
+                SnapshotHash = new string('c', 64), SnapshotJson = ReportGenerationSnapshotFixture.Json(harness.CaseId, "audit-report"),
+                TemplateVersion = "test", RendererVersion = "test", State = nameof(CaseReportGenerationState.Pending),
+                GeneratedAtUtc = DateTimeOffset.UtcNow, Version = 1
+            });
+            await context.SaveChangesAsync();
+        }
+        var journal = new EfStaffMailSendStore(harness.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+        var command = new StaffMailSendCommand(harness.Actor, Guid.NewGuid(), 1, StaffMailPurpose.CaseReport,
+            auditGenerationId, 1, StaffMailComposeMode.New, null, [], [], "Subject", "Body", [], "court-second",
+            SecondReport: new(primaryId, 1));
+        var operation = await journal.PrepareAsync(command, new string('a', 64), DateTimeOffset.UtcNow, default);
+        await using var read = await harness.ContextAsync();
+        var send = await read.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == operation.Id);
+        send.State = StaffMailState.Submitted;
+        await read.SaveChangesAsync();
+        Assert.True(await EfCaseReportSendHistoryQueries.AnySendAsync(read, harness.CaseId, harness.CaseId, default));
+    }
+
+    [Fact]
+    public async Task AReportSendWaitsForTheWorkflowLockAndRechecksAfterIt()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var generationId = await SeedCourtReportAsync(harness, deliverable: true);
+        var factory = harness.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var journal = new EfStaffMailSendStore(factory);
+        var command = new StaffMailSendCommand(harness.Actor, Guid.NewGuid(), 1, StaffMailPurpose.CaseReport,
+            generationId, 1, StaffMailComposeMode.New, null, [new("recipient@example.test", null)], [],
+            "Subject", "Body", [], "court-lock-send");
+        var send = await journal.PrepareAsync(command, new string('a', 64), DateTimeOffset.UtcNow, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, default);
+        await using var context = await harness.ContextAsync();
+        await using var transaction = await context.Database.BeginReadCommittedAsync(default);
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, harness.CaseId, default);
+        var sending = journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null, default);
+        Assert.NotSame(sending, await Task.WhenAny(sending, Task.Delay(500)));
+        await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, harness.CaseId, harness.CaseId,
+            CaseReportStaleReasons.ReportContentChanged, DateTimeOffset.UtcNow, default);
+        await context.SaveChangesAsync();
+        await transaction.CommitAsync();
+        await Assert.ThrowsAsync<ReportSendNotReadyException>(() => sending);
+    }
+
+    private static async Task<Guid> SeedCourtReportAsync(Harness harness, bool deliverable)
+    {
+        await using var context = await harness.ContextAsync();
+        var workflow = await context.CaseWorkflows.Include(item => item.Case).ThenInclude(item => item.Principal)
+            .SingleAsync(item => item.CaseId == harness.CaseId);
+        workflow.ReportSentEvidenceId = null;
+        workflow.State = nameof(CaseLifecycleState.ReportPreparation);
+        workflow.Case.Principal.CourtPartsOmissions = 7;
+        var generationId = Guid.NewGuid();
+        var json = JsonNode.Parse(ReportGenerationSnapshotFixture.Json(harness.CaseId, "court-fixture"))!.AsObject();
+        json["report"]!["outcome"] = 0;
+        context.Set<CaseReportGenerationEntity>().Add(new()
+        {
+            Id = generationId, CaseId = harness.CaseId, WorkId = harness.CaseId, CaseVersion = workflow.Version,
+            SnapshotHash = new string('a', 64), SnapshotJson = json.ToJsonString(), TemplateVersion = "test",
+            RendererVersion = "test", State = deliverable ? nameof(CaseReportGenerationState.Confirmed) : nameof(CaseReportGenerationState.Pending),
+            GeneratedAtUtc = DateTimeOffset.UtcNow, Version = 1
+        });
+        Guid? versionId = null;
+        if (deliverable)
+        {
+            var documentId = Guid.NewGuid();
+            versionId = Guid.NewGuid();
+            context.Set<CaseDocumentEntity>().Add(new() { Id = documentId, CaseId = harness.CaseId,
+                Ordinal = 99, SourceOccurrenceIdentity = $"court:{documentId:N}" });
+            context.Set<DocumentVersionEntity>().Add(new() { Id = versionId.Value, DocumentId = documentId,
+                Version = 1, FileName = "report.pdf", MediaType = "application/pdf", ContentLength = 10,
+                Sha256 = new string('b', 64), CustodyStatus = DocumentCustodyStatus.Confirmed,
+                CreatedAtUtc = DateTimeOffset.UtcNow, CreatedBy = "test", IsCurrent = true });
+        }
+        context.Set<GeneratedCaseArtifactEntity>().Add(new()
+        {
+            Id = Guid.NewGuid(), GenerationId = generationId, VersionId = versionId,
+            Kind = nameof(CaseReportArtifactKind.AssessmentReport),
+            State = deliverable ? nameof(CaseReportArtifactStatus.Confirmed) : nameof(CaseReportArtifactStatus.Pending),
+            Sha256 = deliverable ? new string('b', 64) : null, OperationKey = $"court:{generationId:N}"
+        });
+        await context.SaveChangesAsync();
+        return generationId;
+    }
 
     /// <summary>The seeded Inspection's frozen calculation: the guide retail less a condition deduction.</summary>
     private static readonly ValuationCalculation SeededCalculation = new(
@@ -1785,6 +2195,12 @@ public sealed class CreateAuditPersistenceTests
         }
     }
 
+    private sealed class RefusingReportGenerator : IGenerateCaseReport
+    {
+        public Task<CaseReportGenerationResult> ExecuteAsync(GenerateCaseReportRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(new CaseReportGenerationResult(CaseReportGenerationOutcome.NotReady, null, []));
+    }
+
     /// <summary>The Case folder already exists; the Audit's a. folder is made inside it, or the adapter fails.</summary>
     private sealed class AuditFolderCustody(bool fails = false) : ICaseCustody
     {
@@ -1838,7 +2254,8 @@ public sealed class CreateAuditPersistenceTests
             Leases = services.GetRequiredService<ILeaseCaseForEdit>();
             CreateAudit = new Pegasus.Core.Lifecycle.CreateAudit(
                 services.GetRequiredService<ICreateAuditStore>(),
-                Publisher);
+                Publisher,
+                services.GetRequiredService<CaseReportActs>());
         }
 
         public Guid CaseId { get; }
@@ -2106,7 +2523,13 @@ public sealed class CreateAuditPersistenceTests
                 ? Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"))
                 : null;
             var database = await LocalDbTestDatabase.CreateAsync(
-                localArtifactRootFactory: artifactRoot is null ? null : _ => artifactRoot);
+                localArtifactRootFactory: artifactRoot is null ? null : _ => artifactRoot,
+                configureServices: services =>
+                {
+                    services.AddScoped<IGenerateCaseReport, RefusingReportGenerator>();
+                    services.AddScoped<CaseReportActs>();
+                    services.AddScoped<ICreateAudit, Pegasus.Core.Lifecycle.CreateAudit>();
+                });
             try
             {
                 var seed = await SeedAsync(database);

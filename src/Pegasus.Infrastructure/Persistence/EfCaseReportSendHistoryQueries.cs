@@ -29,6 +29,37 @@ internal sealed class EfCaseReportSendHistoryQueries(
         IReadOnlyList<StaffMailRecipient> To,
         IReadOnlyList<StaffMailRecipient> Cc);
 
+    /// <summary>Whether any version of the work's report has been sent or may have left.</summary>
+    internal static async Task<bool> AnySendAsync(
+        PegasusDbContext context, Guid caseId, Guid workId, CancellationToken cancellationToken)
+    {
+        if (await context.CaseDeclaredReportSends.AsNoTracking()
+            .AnyAsync(item => item.WorkId == workId && item.UndoneAtUtc == null, cancellationToken))
+            return true;
+        if (await context.CaseWorks.AsNoTracking().AnyAsync(item => item.Id == workId
+            && item.ReportSentEvidenceId != null, cancellationToken)
+            || await context.CaseWorkflows.AsNoTracking().AnyAsync(item => item.CaseId == caseId
+                && item.ReportSentEvidenceId != null
+                && (context.CaseWorks.Any(work => work.Id == workId && work.Kind == CaseWorkKinds.Audit)
+                    || !context.CaseWorks.Any(work => work.CaseId == caseId && work.Kind == CaseWorkKinds.Audit)),
+                cancellationToken))
+            return true;
+        return await (from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+            join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                on send.ContextId equals generation.Id
+            where generation.WorkId == workId && send.Purpose == StaffMailPurpose.CaseReport
+                && (send.State == StaffMailState.Sending || send.State == StaffMailState.Submitted
+                    || send.State == StaffMailState.Sent || send.State == StaffMailState.Unknown)
+            select send.Id).Concat(
+            from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+            join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                on send.SecondContextId equals (Guid?)generation.Id
+            where generation.WorkId == workId && send.Purpose == StaffMailPurpose.CaseReport
+                && (send.State == StaffMailState.Sending || send.State == StaffMailState.Submitted
+                    || send.State == StaffMailState.Sent || send.State == StaffMailState.Unknown)
+            select send.Id).AnyAsync(cancellationToken);
+    }
+
     public async Task<CaseReportSendHistory> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -37,6 +68,7 @@ internal sealed class EfCaseReportSendHistoryQueries(
         // way round (decision X).
         var workId = await CaseWorkScope.ResolveIdAsync(context, caseId, work, cancellationToken)
             .ConfigureAwait(false);
+        var anySend = await AnySendAsync(context, caseId, workId, cancellationToken).ConfigureAwait(false);
         var declaration = await (
                 from item in context.CaseDeclaredReportSends.AsNoTracking()
                 join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
@@ -84,7 +116,7 @@ internal sealed class EfCaseReportSendHistoryQueries(
         }).ToListAsync(cancellationToken).ConfigureAwait(false);
         if (states.Count == 0 && declaration is null)
         {
-            return CaseReportSendHistory.None;
+            return CaseReportSendHistory.None with { AnySend = anySend };
         }
 
         var marked = declaration is null ? 0 : 1;
@@ -96,7 +128,8 @@ internal sealed class EfCaseReportSendHistoryQueries(
             var snapshot = declaration is null
                 ? null
                 : JsonSerializer.Deserialize<CaseReportGenerationSnapshot>(declaration.SnapshotJson, SnapshotJsonOptions);
-            return new(sentCount, snapshot?.ReportDate, acceptedCount, declaration?.MarkedAtUtc);
+            return new CaseReportSendHistory(sentCount, snapshot?.ReportDate, acceptedCount, declaration?.MarkedAtUtc)
+                { AnySend = anySend };
         }
 
         var sent = accepted.Where(row => row.State == StaffMailState.Sent);
@@ -116,13 +149,14 @@ internal sealed class EfCaseReportSendHistoryQueries(
         var declarationSnapshot = markedLater
             ? JsonSerializer.Deserialize<CaseReportGenerationSnapshot>(declaration!.SnapshotJson, SnapshotJsonOptions)
             : null;
-        return new(
+        return new CaseReportSendHistory(
             sentCount,
             markedLater ? declarationSnapshot?.ReportDate : latest?.ReportDate,
             acceptedCount,
             markedLater ? declaration!.MarkedAtUtc : newest.SentAtUtc,
             markedLater ? null : [.. (recipients?.To ?? []).Select(recipient => recipient.Address)],
-            markedLater ? null : [.. (recipients?.Cc ?? []).Select(recipient => recipient.Address)]);
+            markedLater ? null : [.. (recipients?.Cc ?? []).Select(recipient => recipient.Address)])
+            { AnySend = anySend };
     }
 
     /// <summary>

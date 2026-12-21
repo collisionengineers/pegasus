@@ -28,6 +28,55 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class AutomationCaseLifecycleIngressTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateAuditUsesTheDocumentsGrantForItsReplacementPress(bool documents)
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var automationFactory = WithAutomationMcp(factory);
+        using var host = automationFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<IGenerateCaseReport>();
+            services.AddSingleton<IGenerateCaseReport, RefusingAuditReportGenerator>();
+        }));
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, documents ? "automation.cases automation.documents" : "automation.cases");
+        var caseId = await SeedAcceptedCaseAsync(host, caseType: CaseType.InspectionAndAudit);
+        var engineerId = await SeedEngineerAsync(host, "audit-grant");
+        await SeedConfirmedAssessmentReportAsync(host, caseId);
+        await using (var scope = host.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var workflow = await db.CaseWorkflows.Include(item => item.Case).ThenInclude(item => item.Principal)
+                .SingleAsync(item => item.CaseId == caseId);
+            workflow.State = nameof(CaseLifecycleState.ReportPreparation);
+            workflow.AssignedEngineerId = engineerId;
+            workflow.Case.Principal.CourtPartsOmissions = 56; // All three Repairable parts.
+            await db.SaveChangesAsync();
+        }
+        var generator = (RefusingAuditReportGenerator)host.Services.GetRequiredService<IGenerateCaseReport>();
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(710, "pegasus_case_action", new
+        {
+            caseId, expectedVersion = await GetWorkflowVersionAsync(host, caseId),
+            operationKey = "mcp:court-grant", action = "create_audit"
+        }));
+        var result = await ReadStructuredContentAsync(response);
+        Assert.Equal(documents ? "replace" : "stale", result.GetProperty("primaryReport").GetString());
+        Assert.Equal(documents ? 1 : 0, generator.Calls);
+        Assert.Equal("not made", result.GetProperty("primaryReportResult").GetString());
+        Assert.False(result.TryGetProperty("issuedSessionToken", out _));
+    }
+
+    private sealed class RefusingAuditReportGenerator : IGenerateCaseReport
+    {
+        public int Calls { get; private set; }
+        public Task<CaseReportGenerationResult> ExecuteAsync(GenerateCaseReportRequest request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(new CaseReportGenerationResult(CaseReportGenerationOutcome.NotReady, null, []));
+        }
+    }
     [Fact]
     public async Task HoldAndReleaseThroughCaseActionAreAttributedToTheAutomationActor()
     {

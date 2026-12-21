@@ -88,6 +88,8 @@ public static class CaseWorkspaceLabels
         public const string ReviewOn = "Review on";
         public const string CorrectPrincipal = "Correct principal";
         public const string CreateAudit = "Create audit";
+        // Draft pending the operator's approval.
+        public const string CreateAuditReplacesReport = "This replaces the unsent first report.";
         public const string MarkReportSent = "Mark report sent";
         public const string ExportCase = "Export case";
         public const string LogQuery = "Log query";

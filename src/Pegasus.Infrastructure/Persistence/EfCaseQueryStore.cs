@@ -626,6 +626,7 @@ public sealed class EfCaseQueryStore(
             context,
             CreateSectionFrame(
                 summary, workflow, await CaseWorkScope.LoadSetAsync(context, caseId, cancellationToken)),
+            workflow.Case.Principal,
             cancellationToken);
         return frame with { ScheduledEmailCount = summaryRow.ScheduledEmailCount };
     }
@@ -636,7 +637,7 @@ public sealed class EfCaseQueryStore(
     /// Audit Case needs for <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>.
     /// </summary>
     private static async Task<CaseSectionFrame> WithAuditFactsAsync(
-        PegasusDbContext context, CaseSectionFrame frame, CancellationToken cancellationToken)
+        PegasusDbContext context, CaseSectionFrame frame, PrincipalEntity principal, CancellationToken cancellationToken)
     {
         if (frame.Works is not { HasAudit: false } works)
         {
@@ -651,24 +652,33 @@ public sealed class EfCaseQueryStore(
             };
         }
 
-        if (string.Equals(frame.Summary.Principal, "PCH", StringComparison.OrdinalIgnoreCase)
-            && frame.Summary.CaseType == CaseType.Audit
-            && frame.Workflow.AuditWorkflow == AuditWorkflowKind.OriginalEngineerReport)
-        {
-            var outcomes = await context.CaseAssessmentFields.AsNoTracking()
+        var outcomes = await context.CaseAssessmentFields.AsNoTracking()
                 .Where(field => field.WorkId == works.Primary.Id
                     && (field.FieldPath == AssessmentVocabulary.OriginalReportOutcome
                         || field.FieldPath == AssessmentVocabulary.Outcome))
                 .Select(field => new { field.FieldPath, field.Value })
                 .ToListAsync(cancellationToken);
-            frame = frame with
-            {
-                PrimaryOriginalReportOutcome = outcomes
-                    .SingleOrDefault(item => item.FieldPath == AssessmentVocabulary.OriginalReportOutcome)?.Value,
-                PrimaryAssessmentOutcome = outcomes
-                    .SingleOrDefault(item => item.FieldPath == AssessmentVocabulary.Outcome)?.Value
-            };
+        var outcome = outcomes.SingleOrDefault(item => item.FieldPath == AssessmentVocabulary.Outcome)?.Value;
+        var changesReport = false;
+        if (outcome is "total_loss" or "repairable" or "cash_in_lieu" or "contract_repair")
+        {
+            var parts = CourtPartsOmissions.FromStorage(principal.CourtPartsOmissions)
+                .For(AssessmentReportOutcomes.Parse(outcome));
+            var addressee = EfOrganizationAdministration.ReadReportAddressee(principal)
+                .ForCase(principal.ReferenceScheme == PrincipalReferenceSchemes.Registration);
+            var courtLine = addressee.Mode == PrincipalReportAddresseeMode.TypedLines
+                ? (addressee.TypedLines ?? string.Empty).Split('\n').Any(CourtPartsPolicy.IsCourtLine)
+                : addressee.ReportFaoTheCourt || addressee.FeeNoteFaoTheCourt;
+            changesReport = CourtPartsPolicy.ChangesReport(parts, courtLine);
         }
+        frame = frame with
+        {
+            PrimaryOriginalReportOutcome = outcomes
+                .SingleOrDefault(item => item.FieldPath == AssessmentVocabulary.OriginalReportOutcome)?.Value,
+            PrimaryAssessmentOutcome = outcome,
+            PrimaryCourtPartsChange = changesReport,
+            PrimaryCourtPartsOmissions = CourtPartsOmissions.FromStorage(principal.CourtPartsOmissions)
+        };
 
         return frame;
     }
@@ -750,6 +760,7 @@ public sealed class EfCaseQueryStore(
             context,
             CreateSectionFrame(
                 summary, workflow, await CaseWorkScope.LoadSetAsync(context, caseId, cancellationToken)),
+            workflow.Case.Principal,
             cancellationToken);
         frame = frame with { ScheduledEmailCount = summaryRow.ScheduledEmailCount };
         // The Next action's cancellation row reads the linked mail's current

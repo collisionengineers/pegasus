@@ -3,6 +3,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.Tests.Lifecycle;
@@ -177,7 +178,7 @@ public sealed class CreateAuditTests
     {
         var store = new RecordingStore();
         var publisher = new RecordingPublisher();
-        var sut = new CreateAudit(store, publisher);
+        var sut = new CreateAudit(store, publisher, ReportActs());
 
         var result = await sut.ExecuteAsync(Request() with { OperationKey = "  create-audit-1  " }, default);
 
@@ -194,7 +195,7 @@ public sealed class CreateAuditTests
     {
         var store = new RecordingStore { Replay = true };
         var publisher = new RecordingPublisher();
-        var sut = new CreateAudit(store, publisher);
+        var sut = new CreateAudit(store, publisher, ReportActs());
 
         var result = await sut.ExecuteAsync(Request(), default);
 
@@ -204,10 +205,56 @@ public sealed class CreateAuditTests
     }
 
     [Fact]
+    public async Task AReplacementPressUsesStableWorkKeysAndTheIssuedLease()
+    {
+        var store = new RecordingStore { Intent = AuditPrimaryReportIntent.Replace, IssuedToken = "next-token" };
+        var publisher = new RecordingPublisher();
+        var generator = new RecordingReportGenerator();
+        var acts = new CaseReportActs(new NoAssessmentAccess(), new NoDispatchFacts(), TimeProvider.System, generator);
+        var result = await new CreateAudit(store, publisher, acts).ExecuteAsync(Request(), default);
+
+        var report = Assert.Single(generator.Requests);
+        Assert.Single(publisher.Published);
+        Assert.Equal(CaseWorkSelector.Primary, report.Work);
+        Assert.Equal(5, report.ExpectedCaseVersion);
+        Assert.Equal("next-token", report.LeaseToken);
+        Assert.Equal(AuditReplacementKeys.For(result.AuditWorkId, CaseReportArtifactKind.AssessmentReport), report.OperationKey);
+        Assert.True(Guid.TryParseExact(report.OperationKey, "N", out _));
+        Assert.NotEqual(report.OperationKey, AuditReplacementKeys.For(result.AuditWorkId, CaseReportArtifactKind.FeeNote));
+        Assert.Equal(AuditPrimaryReportObservation.NotMade, result.Observed);
+        Assert.Equal(CaseReportGenerationOutcome.NotReady, Assert.Single(result.ReplacementDocuments).Outcome);
+    }
+
+    [Fact]
+    public async Task AReplacementReplayDoesNotPressAgain()
+    {
+        var store = new RecordingStore { Replay = true, Intent = AuditPrimaryReportIntent.Replace };
+        var generator = new RecordingReportGenerator();
+        var acts = new CaseReportActs(new NoAssessmentAccess(), new NoDispatchFacts(), TimeProvider.System, generator);
+        var result = await new CreateAudit(store, new RecordingPublisher(), acts).ExecuteAsync(Request(), default);
+        Assert.True(result.IsReplay);
+        Assert.Empty(generator.Requests);
+    }
+
+    [Fact]
+    public async Task AFailedReportPressStillReturnsTheCreatedAudit()
+    {
+        var store = new RecordingStore { Intent = AuditPrimaryReportIntent.Replace };
+        var generator = new RecordingReportGenerator { Failure = new IOException("fixture failure") };
+        var publisher = new RecordingPublisher();
+        var acts = new CaseReportActs(new NoAssessmentAccess(), new NoDispatchFacts(), TimeProvider.System, generator);
+        var result = await new CreateAudit(store, publisher, acts).ExecuteAsync(Request(), default);
+        Assert.Equal(AuditPrimaryReportIntent.Replace, result.Intent);
+        Assert.Equal(AuditPrimaryReportObservation.Failed, result.Observed);
+        Assert.Equal(nameof(IOException), Assert.Single(result.ReplacementDocuments).FailureCode);
+        Assert.Single(publisher.Published);
+    }
+
+    [Fact]
     public async Task OnlyAnActorAllowedCaseworkMayCreateAnAudit()
     {
         var store = new RecordingStore();
-        var sut = new CreateAudit(store, new RecordingPublisher());
+        var sut = new CreateAudit(store, new RecordingPublisher(), ReportActs());
 
         await Assert.ThrowsAsync<StaffAuthorizationException>(() => sut.ExecuteAsync(
             Request() with { Actor = ActionActor.SystemWorker("worker") },
@@ -218,7 +265,7 @@ public sealed class CreateAuditTests
     [Fact]
     public async Task AnOperationKeyAndAnEditLeaseAreRequired()
     {
-        var sut = new CreateAudit(new RecordingStore(), new RecordingPublisher());
+        var sut = new CreateAudit(new RecordingStore(), new RecordingPublisher(), ReportActs());
 
         await Assert.ThrowsAsync<ArgumentException>(() => sut.ExecuteAsync(Request() with { OperationKey = " " }, default));
         await Assert.ThrowsAsync<ArgumentException>(() => sut.ExecuteAsync(Request() with { EditLeaseToken = "" }, default));
@@ -467,6 +514,39 @@ public sealed class CreateAuditTests
 
     private static CreateAuditRequest Request() => new(CaseId, 4, Staff, "create-audit-1", "lease-token");
 
+    private static CaseReportActs ReportActs() => new(new NoAssessmentAccess(), new NoDispatchFacts(),
+        TimeProvider.System, new NoReportGenerator());
+
+    private sealed class NoAssessmentAccess : IGetAssessmentAccess
+    {
+        public Task<AssessmentAccessState?> ExecuteAsync(GetAssessmentAccessQuery query, CancellationToken cancellationToken = default) =>
+            Task.FromResult<AssessmentAccessState?>(null);
+    }
+
+    private sealed class NoDispatchFacts : IReportRecipientSuggestionQueries
+    {
+        public Task<ReportDispatchFacts?> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
+            Task.FromResult<ReportDispatchFacts?>(null);
+    }
+
+    private sealed class NoReportGenerator : IGenerateCaseReport
+    {
+        public Task<CaseReportGenerationResult> ExecuteAsync(GenerateCaseReportRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(new CaseReportGenerationResult(CaseReportGenerationOutcome.NotFound, null, []));
+    }
+
+    private sealed class RecordingReportGenerator : IGenerateCaseReport
+    {
+        public List<GenerateCaseReportRequest> Requests { get; } = [];
+        public Exception? Failure { get; init; }
+        public Task<CaseReportGenerationResult> ExecuteAsync(GenerateCaseReportRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            if (Failure is not null) throw Failure;
+            return Task.FromResult(new CaseReportGenerationResult(CaseReportGenerationOutcome.NotReady, null, []));
+        }
+    }
+
     private static CaseWorkSet PrimaryOnly() => new(new CaseWork(CaseId, CaseId, CaseWorkKind.Primary, Now), null);
 
     private static CaseWorkSet WithAudit() => new(
@@ -522,6 +602,8 @@ public sealed class CreateAuditTests
         public List<CreateAuditRequest> Requests { get; } = [];
 
         public bool Replay { get; init; }
+        public AuditPrimaryReportIntent Intent { get; init; }
+        public string? IssuedToken { get; init; }
 
         public Task<CreateAuditOutcome> CreateAsync(CreateAuditRequest request, CancellationToken cancellationToken)
         {
@@ -531,7 +613,7 @@ public sealed class CreateAuditTests
                     new CaseIdentity(CaseId, "QDOS", 2026, 214, "QDOS26214") with { AuditReference = "a.QDOS26214" },
                     Guid.NewGuid(),
                     "a.QDOS26214",
-                    Replay),
+                    Replay) { Intent = Intent, IssuedSessionToken = IssuedToken },
                 CustodyWorkId));
         }
     }

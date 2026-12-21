@@ -2,7 +2,10 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Pegasus.Core.Lifecycle;
 
@@ -25,13 +28,44 @@ public sealed record CreateAuditRequest(
     long ExpectedVersion,
     ActionActor Actor,
     string OperationKey,
-    string EditLeaseToken);
+    string EditLeaseToken,
+    bool ContinuesSession = false,
+    bool RendersReplacement = false,
+    bool ConfirmsReplacement = false,
+    Guid? ConfirmedReplacement = null);
+
+public enum AuditPrimaryReportIntent { None, Stale, Replace }
+public enum AuditPrimaryReportObservation { NotMade, Made, Pending, Failed }
+
+public sealed record AuditReplacementDocument(
+    CaseReportArtifactKind Kind,
+    CaseReportGenerationOutcome? Outcome,
+    Guid? GenerationId,
+    IReadOnlyList<AssessmentReadinessItem> Reasons,
+    CaseReportArtifactFiling? Filing = null,
+    string? FailureCode = null,
+    bool IsRecorded = false,
+    string? FailureMessage = null,
+    bool PressFailed = false);
+
+/// <summary>Stable retry keys accepted by the existing report page.</summary>
+public static class AuditReplacementKeys
+{
+    public static string For(Guid auditWorkId, CaseReportArtifactKind kind) =>
+        new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"create-audit-first/{auditWorkId:N}/{kind}"))[..16]).ToString("N");
+}
 
 public sealed record CreateAuditResult(
     CaseIdentity Case,
     Guid AuditWorkId,
     string AuditReference,
-    bool IsReplay);
+    bool IsReplay)
+{
+    public AuditPrimaryReportIntent Intent { get; init; }
+    public AuditPrimaryReportObservation Observed { get; init; } = AuditPrimaryReportObservation.NotMade;
+    public string? IssuedSessionToken { get; init; }
+    public IReadOnlyList<AuditReplacementDocument> ReplacementDocuments { get; init; } = [];
+}
 
 /// <summary>
 /// What the store committed: the result and the custody work item that
@@ -366,11 +400,13 @@ public interface ICreateAudit
 
 public sealed class CreateAudit(
     ICreateAuditStore store,
-    ICommittedExternalWorkPublisher committedExternalWorkPublisher) : ICreateAudit
+    ICommittedExternalWorkPublisher committedExternalWorkPublisher,
+    CaseReportActs reportActs) : ICreateAudit
 {
     private readonly ICreateAuditStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly ICommittedExternalWorkPublisher _committedExternalWorkPublisher = committedExternalWorkPublisher
         ?? throw new ArgumentNullException(nameof(committedExternalWorkPublisher));
+    private readonly CaseReportActs _reportActs = reportActs ?? throw new ArgumentNullException(nameof(reportActs));
 
     public async Task<CreateAuditResult> ExecuteAsync(
         CreateAuditRequest request,
@@ -405,6 +441,53 @@ public sealed class CreateAudit(
             await _committedExternalWorkPublisher.PublishAsync(outcome.CustodyWorkId, cancellationToken);
         }
 
-        return outcome.Result;
+        if (outcome.Result.IsReplay || outcome.Result.Intent != AuditPrimaryReportIntent.Replace)
+            return outcome.Result;
+
+        var workId = outcome.Result.AuditWorkId;
+        var token = outcome.Result.IssuedSessionToken ?? editLeaseToken;
+        var report = CaseReportActs.RequestFor(request.Actor, request.CaseId, checked(request.ExpectedVersion + 1),
+            token, AuditReplacementKeys.For(workId, CaseReportArtifactKind.AssessmentReport),
+            CaseReportArtifactKind.AssessmentReport, null, CaseWorkSelector.Primary);
+        var keys = new CaseReportCompanionKeys(
+            AuditReplacementKeys.For(workId, CaseReportArtifactKind.FeeNote),
+            AuditReplacementKeys.For(workId, CaseReportArtifactKind.PrincipalInvoice),
+            AuditReplacementKeys.For(workId, CaseReportArtifactKind.ImagePack),
+            AuditReplacementKeys.For(workId, CaseReportArtifactKind.RepairSpecification));
+        try
+        {
+            var press = await _reportActs.GenerateReportAsync(report, keys, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            var documents = press.Select(document =>
+            {
+                var artifact = document.Result?.Generation?.Artifacts.SingleOrDefault(item => item.Kind == document.Request.Kind);
+                return new AuditReplacementDocument(document.Request.Kind, document.Result?.Outcome,
+                    document.Result?.Generation?.Id, document.Result?.Reasons ?? [], artifact?.Filing,
+                    document.Failure?.GetType().Name ?? artifact?.FailureCode,
+                    artifact is not null && CaseReportDeliveryPolicy.IsDeliverable(artifact),
+                    document.Failure is ReportRenderRejectedException rejected ? rejected.Message : null,
+                    document.Failure is not null);
+            }).ToArray();
+            var made = documents.FirstOrDefault(item => item.Kind == CaseReportArtifactKind.AssessmentReport);
+            var observed = made is null ? AuditPrimaryReportObservation.NotMade
+                : made.IsRecorded ? AuditPrimaryReportObservation.Made
+                : made.PressFailed || made.Filing == CaseReportArtifactFiling.StorageFailed
+                    || made.Outcome == CaseReportGenerationOutcome.Failed
+                    ? AuditPrimaryReportObservation.Failed
+                : made.Outcome is CaseReportGenerationOutcome.NotReady or CaseReportGenerationOutcome.NotFound
+                    ? AuditPrimaryReportObservation.NotMade : AuditPrimaryReportObservation.Pending;
+            return outcome.Result with { Observed = observed, ReplacementDocuments = documents };
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return outcome.Result with
+            {
+                Observed = AuditPrimaryReportObservation.Failed,
+                ReplacementDocuments = [new(CaseReportArtifactKind.AssessmentReport, null, null, [],
+                    FailureCode: exception.GetType().Name,
+                    FailureMessage: exception is ReportRenderRejectedException rejected ? rejected.Message : null,
+                    PressFailed: true)]
+            };
+        }
     }
 }

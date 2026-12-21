@@ -22,7 +22,14 @@ internal sealed record CaseActionToolResult(
     [property: Description("create_audit: that Audit report's reference: a.{Case/PO} on an Inspection + Audit Case; on a standalone Audit Case the Case/PO with ap. in place of its a.")] string? AuditReference,
     Guid? VehicleLookupWorkItemId,
     [property: Description("vehicle_history_check: recorded (the Vehicle history text now holds Experian's wording) or not_found (Experian holds no vehicle for the registration; nothing was written).")] string? VehicleHistoryCheck,
+    string? PrimaryReport,
+    string? PrimaryReportResult,
+    IReadOnlyList<AuditReplacementToolDocument>? PrimaryReportDocuments,
     string OperationKey);
+
+internal sealed record AuditReplacementToolDocument(
+    string Kind, string? Outcome, Guid? GenerationId,
+    IReadOnlyList<ReportReadinessToolItem> Reasons, string? Filing, string? Failure);
 
 /// <summary>
 /// Automation Actor Case lifecycle: the Actions-menu acts a
@@ -216,7 +223,8 @@ internal sealed class CaseLifecycleMcpTools(
                                 try
                                 {
                                     audit = await createAudit.ExecuteAsync(
-                                        new(caseId, expectedVersion, actor, key, token),
+                                        new(caseId, expectedVersion, actor, key, token,
+                                            RendersReplacement: context.Scopes.Contains(AutomationMcp.DocumentsScope, StringComparer.Ordinal)),
                                         cancellationToken);
                                 }
                                 catch (AuditCreationException refusal)
@@ -228,6 +236,19 @@ internal sealed class CaseLifecycleMcpTools(
                                 {
                                     AuditWorkId = audit.AuditWorkId,
                                     AuditReference = audit.AuditReference,
+                                    PrimaryReport = audit.Intent.ToString().ToLowerInvariant(),
+                                    PrimaryReportResult = audit.Observed switch
+                                    {
+                                        AuditPrimaryReportObservation.Made => "made",
+                                        AuditPrimaryReportObservation.Pending => "pending",
+                                        AuditPrimaryReportObservation.Failed => "failed",
+                                        _ => "not made"
+                                    },
+                                    PrimaryReportDocuments = audit.ReplacementDocuments.Select(document => new AuditReplacementToolDocument(
+                                        document.Kind.ToString(), document.Outcome?.ToString(), document.GenerationId,
+                                        document.Reasons.Select(reason => new ReportReadinessToolItem(reason.Requirement,
+                                            reason.Source, reason.WhyOutstanding, reason.HowToResolve)).ToArray(),
+                                        document.Filing?.ToString(), document.FailureMessage ?? document.FailureCode)).ToArray()
                                 };
                             case "vehicle_lookup":
                                 var lookup = await requestVehicleLookup.ExecuteAsync(
@@ -278,6 +299,9 @@ internal sealed class CaseLifecycleMcpTools(
                     created.AuditReference,
                     created.VehicleLookupWorkItemId,
                     created.VehicleHistoryCheck,
+                    created.PrimaryReport,
+                    created.PrimaryReportResult,
+                    created.PrimaryReportDocuments,
                     key);
             },
             cancellationToken);
@@ -300,8 +324,11 @@ internal sealed class CaseLifecycleMcpTools(
         Guid? AuditWorkId,
         string? AuditReference,
         Guid? VehicleLookupWorkItemId,
-        string? VehicleHistoryCheck)
+        string? VehicleHistoryCheck,
+        string? PrimaryReport,
+        string? PrimaryReportResult,
+        IReadOnlyList<AuditReplacementToolDocument>? PrimaryReportDocuments)
     {
-        public static readonly Created None = new(null, null, null, null, null, null);
+        public static readonly Created None = new(null, null, null, null, null, null, null, null, null);
     }
 }

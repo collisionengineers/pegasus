@@ -135,7 +135,10 @@ report's own, a Held Case included; otherwise the first that applies:
    it while a colleague edits).
 7. Generate report until the report is stored or storing. It reads
    Generate initial report while the report the Case would make next is an
-   [initial report](reports-and-sending.md#the-initial-report).
+   [initial report](reports-and-sending.md#the-initial-report). On an eligible
+   Case without Audit work, Create audit sits beside Generate when the
+   Principal's grid would change the primary report; a colleague's lease
+   greys the control.
 8. Stored or storing, not sent: on an Inspection + Audit Case with no Audit,
    or an unpaired PCH standalone Audit Case on the Original engineer report
    workflow whose primary original report or Collision Engineers' outcome is

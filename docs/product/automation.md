@@ -431,7 +431,11 @@ and other Case work.
 - `create_audit` in `pegasus_case_action` is the staff Create audit under
   Core's one rule ([cases](cases.md#create-audit)); the result's
   `auditReference` is the new report's reference and the Case/PO is
-  unchanged.
+  unchanged. With Cases alone it stales an unsent primary report that the
+  Audit changes. With Documents too it also renders a replacement when the
+  old report was deliverable. The result carries the intent and the observed
+  report outcome. An explicit-lease retry reads the committed result; a
+  tokenless retry follows the one-command lease's released-claim rule.
 - The estimate, assessment, valuation and report tools (including report
   wording), `pegasus_case_get`, `pegasus_case_update_details` and
   `pegasus_image_prepare` take `work`. The default, `current`, selects the

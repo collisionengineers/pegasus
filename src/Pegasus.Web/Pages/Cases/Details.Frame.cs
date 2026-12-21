@@ -155,6 +155,14 @@ public sealed partial class DetailsModel
     /// <summary>The listed Create audit is live: its dialog renders and its button opens it.</summary>
     public bool CanCreateAudit => OffersCreateAudit && CreateAuditCondition is null;
 
+    public Guid? CreateAuditReplacementGenerationId =>
+        CanCreateAudit && !ReportSendHistory.AnySend
+        && CurrentReportGeneration is { } report
+        && CaseReportDeliveryPolicy.IsDeliverable(report)
+        && Case?.Frame.PrimaryCourtPartsOmissions is { } grid
+        && CourtPartsPolicy.ChangesReport(grid.For(report.Snapshot.Report.Outcome), report.Snapshot.Report)
+            ? report.Id : null;
+
     /// <summary>
     /// Assign Engineer is live: a Review or With Engineer Case (#1213) whose
     /// data the viewer may act on, with an eligible Engineer to choose. Its
@@ -446,7 +454,8 @@ public sealed partial class DetailsModel
             details.AuditLimit,
             nextReportIsInitial: NextReportIsInitial,
             takeoverTask: details.TakeoverTask,
-            takesAuditStep: AuditPolicy.TakesAuditStep(details.Frame));
+            takesAuditStep: AuditPolicy.TakesAuditStep(details.Frame),
+            primaryCourtPartsChange: details.Frame.PrimaryCourtPartsChange);
         return next is { Blocker: not null } && AssessmentIsReadOnly
             ? new(CaseWorkspaceLabels.Report.NotReady, "report")
             : next;
@@ -469,6 +478,7 @@ public sealed partial class DetailsModel
         long expectedVersion,
         string operationKey,
         string? editLeaseToken,
+        Guid? confirmedReplacement,
         CancellationToken cancellationToken) =>
         ExecuteCaseCommandUnderLeaseAsync(
             id,
@@ -477,14 +487,46 @@ public sealed partial class DetailsModel
             "create_audit",
             async (actor, lease) =>
             {
-                await createAudit.ExecuteAsync(
-                    new(id, expectedVersion, actor, RequireOperationKey(operationKey), lease),
+                var result = await createAudit.ExecuteAsync(
+                    new(id, expectedVersion, actor, RequireOperationKey(operationKey), lease,
+                        ContinuesSession: !string.IsNullOrWhiteSpace(editLeaseToken), RendersReplacement: true,
+                        ConfirmsReplacement: true, ConfirmedReplacement: confirmedReplacement),
                     cancellationToken);
+                if (result.IssuedSessionToken is { } issued) ContinueSession(issued);
+                else if (result.IsReplay && !string.IsNullOrWhiteSpace(editLeaseToken)
+                    && await leases.ResumeAsync(new(id, actor), cancellationToken) is { } retained)
+                    ContinueSession(retained.Token);
+                foreach (var document in result.ReplacementDocuments.Reverse())
+                    PresentAuditReplacement(document);
                 return null;
             },
             exception => exception is AuditCreationException refusal
                 ? refusal.Message
                 : CaseCommandRefused);
+
+    private void PresentAuditReplacement(AuditReplacementDocument document)
+    {
+        if (document.IsRecorded) return;
+        if (document.Outcome == CaseReportGenerationOutcome.NotReady)
+        {
+            TempData["CaseError"] = string.Join(" ", CaseWorkspaceLabels.ReportDelivery.GenerationNotReady + ":",
+                string.Join("; ", document.Reasons.Select(reason => $"{reason.Requirement}: {reason.WhyOutstanding}")));
+        }
+        else if (!document.PressFailed && (document.Outcome == CaseReportGenerationOutcome.Pending
+            || document.Filing is CaseReportArtifactFiling.NotProduced or CaseReportArtifactFiling.BeingStored or CaseReportArtifactFiling.Unconfirmed))
+            TempData["CaseWarning"] = CaseWorkspaceLabels.ReportDelivery.GenerationPending;
+        else if (document.FailureCode is { } failure)
+        {
+            TempData["CaseError"] = document.FailureMessage ?? (failure switch
+            {
+                nameof(TimeoutException) or nameof(OperationCanceledException) => CaseWorkspaceLabels.ReportDelivery.TookTooLong(document.Kind),
+                nameof(HttpRequestException) or nameof(IOException) => CaseWorkspaceLabels.ReportDelivery.NotStoredInBox(document.Kind),
+                _ => NotGenerated(document.Kind)
+            });
+        }
+        else
+            TempData["CaseError"] = NotGenerated(document.Kind);
+    }
 
     /// <summary>
     /// Every lease-carrying store mutation consumes the lease. An immediate

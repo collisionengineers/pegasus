@@ -305,9 +305,10 @@ internal sealed class EfStaffMailSendStore(
         string? failureCode, CancellationToken cancellationToken, ScheduledMailFence? schedule = null)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-        await using var transaction = schedule is null ? null : await db.Database.BeginReadCommittedAsync(cancellationToken);
-        if (transaction is not null)
-            await AcquireTransactionLockAsync(db, transaction, "staff-mail-prepare", cancellationToken);
+        await using var transaction = schedule is null && state != StaffMailState.Sending
+            ? null : await db.Database.BeginReadCommittedAsync(cancellationToken);
+        if (schedule is not null)
+            await AcquireTransactionLockAsync(db, transaction!, "staff-mail-prepare", cancellationToken);
         var entity = await db.Set<StaffMailSendOperationEntity>().SingleOrDefaultAsync(
             value => value.Id == operationId && value.ActorSubjectId == actorSubjectId,
             cancellationToken) ?? throw new KeyNotFoundException("The staff mail operation was not found.");
@@ -322,6 +323,17 @@ internal sealed class EfStaffMailSendStore(
             throw new InvalidOperationException("The staff mail operation changed concurrently.");
         }
         StaffMailStatePolicy.RequireTransition(entity.State, state);
+        if (state == StaffMailState.Sending && entity.Purpose == StaffMailPurpose.CaseReport)
+        {
+            var caseId = await db.Set<CaseReportGenerationEntity>().AsNoTracking()
+                .Where(item => item.Id == entity.ContextId).Select(item => (Guid?)item.CaseId)
+                .SingleOrDefaultAsync(cancellationToken)
+                ?? throw new ReportSendNotReadyException($"Case report generation '{entity.ContextId}' is unavailable.");
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, caseId, cancellationToken);
+            await RequireCurrentReportAsync(db, caseId, entity.ContextId, cancellationToken);
+            if (entity.SecondContextId is { } second)
+                await RequireCurrentReportAsync(db, caseId, second, cancellationToken);
+        }
         var before = Map(entity);
         entity.State = state;
         entity.AttemptStage = stage;
@@ -361,6 +373,14 @@ internal sealed class EfStaffMailSendStore(
                 "The staff mail operation changed concurrently.", exception);
         }
         return Map(entity);
+    }
+
+    private static async Task RequireCurrentReportAsync(
+        PegasusDbContext db, Guid caseId, Guid generationId, CancellationToken cancellationToken)
+    {
+        var generation = await EfCaseReportGenerationStore.LoadRecordAsync(db, caseId, generationId, cancellationToken);
+        if (generation is null || !CaseReportDeliveryPolicy.IsDeliverable(generation))
+            throw new ReportSendNotReadyException($"Case report generation '{generationId}' is unavailable.");
     }
 
     public async Task<StaffMailOperation> SetReconciliationContinuationAsync(

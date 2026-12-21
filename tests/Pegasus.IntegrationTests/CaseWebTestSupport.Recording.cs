@@ -495,6 +495,8 @@ internal static partial class CaseWebTestSupport
         public string? PrimaryOriginalReportOutcome { get; init; }
 
         public string? PrimaryAssessmentOutcome { get; init; }
+        public bool PrimaryCourtPartsChange { get; init; }
+        public CourtPartsOmissions? PrimaryCourtPartsOmissions { get; init; }
 
         /// <summary>The retained standalone Audit evidence, when intake supplied one.</summary>
         public Guid? StandaloneAuditEvidenceId { get; init; }

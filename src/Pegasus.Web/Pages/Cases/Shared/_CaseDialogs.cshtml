@@ -575,7 +575,9 @@
                 <input type="hidden" name="expectedVersion" value="@workflow.Version" />
                 <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.Cases.CaseMutationPageModel.NewOperationKey()" />
                 @if (leased) { <input type="hidden" name="editLeaseToken" value="@Model.LeaseToken" /> }
+                <input type="hidden" name="confirmedReplacement" value="@Model.CreateAuditReplacementGenerationId" />
                 <div class="dialog-body stack">
+                    @if (Model.CreateAuditReplacementGenerationId is not null) { <p>@Frame.CreateAuditReplacesReport</p> }
                     <dl class="audit-facts">
                         <dt>@Frame.AuditDialogCase</dt><dd class="mono">@workflow.Identity.Reference</dd>
                         <dt>@Frame.AuditReference</dt><dd class="mono" data-audit-reference>@Model.ProposedAuditReference</dd>

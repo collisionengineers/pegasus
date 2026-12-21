@@ -709,6 +709,11 @@ rejection e-mail.
 
 ## Send operations
 
+The transition into Sending takes the Case workflow lock and rechecks each
+carried report generation is current and deliverable. Create audit takes the
+same lock: it either sees the send in progress and leaves the first report
+alone, or stales the report first and the send is refused before transport.
+
 Each send is one durable operation keyed by sender, mailbox and operation
 key with a server payload hash; a reused key with another payload fails.
 Progress survives a restart without a second send.
