@@ -23,7 +23,7 @@ internal sealed record StandingPhotoLinkToolItem(
     [property: Description("Whether the link starts photo links now: it is neither paused nor retired, and its contact is active.")] bool StartsCaptures,
     [property: Description("Whether an Administrator paused the link.")] bool Paused,
     [property: Description("Whether the contact it belongs to is active.")] bool ContactActive,
-    [property: Description("Guided or Quick: the mode of the capture a contact's staff start with Send customer a link, carried by their customer's own phone.")] string ForwardedMode,
+    [property: Description("Guided or Quick: the mode of the capture a contact's staff start with Send customer a link, carried by their own phone.")] string ForwardedMode,
     [property: Description("Whether the vehicle photos of a capture it starts are taken with the live camera only.")] bool LiveCameraOnly,
     [property: Description("How many days a photo link it starts lasts.")] int LinkLifetimeDays,
     [property: Description("Whether a photo link it starts sends full-size originals in the background.")] bool OriginalsInBackground,
