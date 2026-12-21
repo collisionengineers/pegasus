@@ -803,7 +803,20 @@ internal sealed class PhotoCaptureMcpTools(
     /// The Photo capture pages answer 404 while <c>Features:PhotoCapture</c>
     /// is off; the tools refuse, before anything is read.
     /// </summary>
-    private PhotoLinkMail RequireComposed()
+    private PhotoLinkMail RequireComposed() =>
+        Composed(options, configuration, staffMailSend, getCaseHeader, senders, renderTemplate);
+
+    /// <summary>
+    /// Refuses while <c>Features:PhotoCapture</c> is off, then the one photo
+    /// link mail the tools compose with. The photo link tools share it.
+    /// </summary>
+    internal static PhotoLinkMail Composed(
+        IOptions<PhotoCaptureOptions>? options,
+        IConfiguration configuration,
+        IStaffMailSend staffMailSend,
+        IGetCaseHeader getCaseHeader,
+        ResolveCaseMailSender senders,
+        RenderEmailTemplate renderTemplate)
     {
         if (options is null || !Pegasus.Web.Presentation.ShellRail.PhotoCaptureEnabled(configuration))
         {
@@ -939,7 +952,7 @@ internal sealed class PhotoCaptureMcpTools(
         where T : struct, Enum =>
         AutomationMcpErrors.ParseName<T>(value, $"{name} must be one of: {string.Join(", ", Enum.GetNames<T>())}.");
 
-    private static string Resource(Guid? id, string fallback) =>
+    internal static string Resource(Guid? id, string fallback) =>
         id is { } value && value != Guid.Empty ? value.ToString("D") : fallback;
 
     /// <summary>A new link's details, as Send a photo link's form posts them.</summary>

@@ -566,6 +566,7 @@ public sealed partial class LogsModel(
             or "pegasus_image_preparation_get"
             or "pegasus_image_prepare"
             or "pegasus_report_send"
+            or "pegasus_photo_link_preview"
             // A mail send is recorded against the Case it is filed under (the
             // Triage Case for a Triage reply).
             or "pegasus_mail_send"
