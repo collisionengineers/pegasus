@@ -82,8 +82,9 @@ internal sealed class EstimatePreviewMcpTools(
         [Description("document: byte budget for inline content; 0 selects 100 KiB, at most 10 MiB.")] int maxInlineBytes = 0,
         [Description("For a PDF only, the first page to return (1-based); omit to start at page 1.")] int? fromPage = null,
         [Description(AutomationCaseWork.WorkDescription)] string? work = null,
-        CancellationToken cancellationToken = default) =>
-        auditor.CallAsync("pegasus_estimate_preview", AutomationMcpAuditor.Resource(caseId), async context =>
+        CancellationToken cancellationToken = default)
+    {
+        return auditor.CallAsync("pegasus_estimate_preview", AutomationMcpAuditor.Resource(caseId), async context =>
         {
             AutomationMcpErrors.RequireId(caseId, "case identifier");
             if ((action is "scale" or "document") && toVersion is not null)
@@ -156,6 +157,7 @@ internal sealed class EstimatePreviewMcpTools(
             }
             throw new McpException("The action must be scale, compare or document.");
         }, cancellationToken);
+    }
 
     private async Task<RepairSpecificationVersion> ResolveAsync(
         Guid caseId, CaseWorkSelector work, EstimatePreviewSelector selector, CancellationToken cancellationToken)
