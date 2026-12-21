@@ -436,8 +436,7 @@ public sealed partial class DetailsModel
                 BlockerSectionKey,
                 CurrentReportGeneration,
                 Works?.Primary.ReportSentEvidence,
-                // A partial answer reads no send history; the work's active
-                // mark is a send all the same.
+                // The work's active mark is a send all the same.
                 ReportSendHistory.Accepted || Works?.Primary.DeclaredReportSent is not null);
         }
         var details = Case!;

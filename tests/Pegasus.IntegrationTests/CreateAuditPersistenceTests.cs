@@ -1545,7 +1545,7 @@ public sealed class CreateAuditPersistenceTests
         var inspectionAndAuditFrame = await queries.GetSectionFrameAsync(harness.CaseId, default);
         Assert.NotNull(inspectionAndAuditFrame);
         Assert.Null(inspectionAndAuditFrame.PrimaryOriginalReportOutcome);
-        Assert.Equal("repairable", inspectionAndAuditFrame.PrimaryAssessmentOutcome);
+        Assert.Null(inspectionAndAuditFrame.PrimaryAssessmentOutcome);
         Assert.False(inspectionAndAuditFrame.PrimaryCourtPartsChange);
         Assert.False(AuditPolicy.TakesAuditStep(inspectionAndAuditFrame));
 
@@ -1561,7 +1561,7 @@ public sealed class CreateAuditPersistenceTests
         Assert.NotNull(nonPch);
         Assert.NotNull(nonPchPage);
         Assert.Null(nonPch.PrimaryOriginalReportOutcome);
-        Assert.Equal("repairable", nonPch.PrimaryAssessmentOutcome);
+        Assert.Null(nonPch.PrimaryAssessmentOutcome);
         Assert.True(nonPch.PrimaryCourtPartsChange);
         Assert.True(nonPchPage.Frame.PrimaryCourtPartsChange);
         await using (var context = await harness.ContextAsync())

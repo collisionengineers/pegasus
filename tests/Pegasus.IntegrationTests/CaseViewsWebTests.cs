@@ -1741,28 +1741,46 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation, SummaryCaseType = CaseType.InspectionAndAudit,
-            AssignedEngineerId = Guid.NewGuid(), PrimaryCourtPartsOmissions = grid
+            AssignedEngineerId = Guid.NewGuid(), PrimaryCourtPartsOmissions = grid, AcceptWorkspaceSaves = true
         };
         store.Works = new(new CaseWork(store.CaseId, store.CaseId, CaseWorkKind.Primary, InspectionSentAtUtc), null);
         var reports = new ReportsPerWork(store.CaseId)
         {
             Audit = ReportsPerWork.Generation(store.CaseId, Reference, CaseWorkKind.Primary)
         };
-        using var host = new ReadingHost(store, services =>
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
         {
+            Substitute<ISaveCaseWorkspace>(services, store);
             Substitute<ICaseReportGenerationStore>(services, reports);
             Substitute<ICaseReportSendHistoryQueries>(services, new SendsPerWork { AnySent = anySend });
             Substitute<ICaseReportSnapshotSource>(services,
                 new AssessmentReportDraftWebTests.FakeProjectionSource(AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
-        });
-        var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
-        if (anySend)
-            Assert.DoesNotContain(Frame.CreateAuditReplacesReport, html, StringComparison.Ordinal);
-        else
+        }, keepDatabase: true);
+        void AssertDialog(string html)
         {
-            Assert.Contains(Frame.CreateAuditReplacesReport, html, StringComparison.Ordinal);
-            Assert.Contains($"name=\"confirmedReplacement\" value=\"{reports.Audit!.Id:D}\"", html, StringComparison.Ordinal);
+            var confirmed = $"name=\"confirmedReplacement\" value=\"{reports.Audit!.Id:D}\"";
+            if (anySend)
+            {
+                Assert.DoesNotContain(Frame.CreateAuditReplacesReport, html, StringComparison.Ordinal);
+                Assert.DoesNotContain(confirmed, html, StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.Contains(Frame.CreateAuditReplacesReport, html, StringComparison.Ordinal);
+                Assert.Contains(confirmed, html, StringComparison.Ordinal);
+            }
         }
+        AssertDialog(await workspace.GetWorkspaceAsync());
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{store.CaseId:D}?handler=Save")
+        {
+            Content = workspace.MutationForm(Guid.NewGuid().ToString("N"), "Claim corrected",
+                ("claimantName", "Updated claimant"), ("section", "claim"))
+        };
+        request.Headers.Add("X-Requested-With", "fetch");
+        request.Headers.Accept.ParseAdd("text/html");
+        using var response = await workspace.Client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        AssertDialog(await response.Content.ReadAsStringAsync());
     }
 
     [Fact]

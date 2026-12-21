@@ -283,6 +283,11 @@ public sealed partial class DetailsModel
             AvailableClosureOutcomes = DescribeClosureOutcomes(Case.Workflow, actor);
         }
 
+        // The dialogs are redrawn in place. A candidate replacement must
+        // use the same sent boundary as a full page before naming the report.
+        if (CreateAuditReplacementGenerationId is not null)
+            ReportSendHistory = await reportSendHistory.GetAsync(id, work, cancellationToken);
+
         return true;
     }
 }

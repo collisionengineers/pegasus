@@ -684,7 +684,7 @@ public sealed class EfCaseQueryStore(
             PrimaryOriginalReportOutcome = needsAuditStep
                 ? outcomes.SingleOrDefault(item => item.FieldPath == AssessmentVocabulary.OriginalReportOutcome)?.Value
                 : null,
-            PrimaryAssessmentOutcome = outcome,
+            PrimaryAssessmentOutcome = needsAuditStep ? outcome : null,
             PrimaryCourtPartsChange = changesReport,
             PrimaryCourtPartsOmissions = CourtPartsOmissions.FromStorage(principal.CourtPartsOmissions)
         };
