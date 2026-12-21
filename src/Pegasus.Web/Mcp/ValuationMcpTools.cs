@@ -24,13 +24,19 @@ internal sealed record ValuationListToolResult(
     Guid CaseId,
     IReadOnlyList<ValuationToolItem> Valuations,
     string CorrelationId,
-    [property: Description("Suggested prior total loss deduction (0.20) when the latest Experian check found a write-off and no valuation has been saved yet, else null.")] decimal? SuggestedPriorTotalLossPercentage = null);
+    [property: Description("Suggested prior total loss deduction (0.20) when the latest Experian check found a write-off and no valuation has been saved yet, else null.")] decimal? SuggestedPriorTotalLossPercentage = null,
+    IReadOnlyList<AppliedValuation>? AppliedValuations = null,
+    IReadOnlyList<ValuationPreset>? Presets = null,
+    bool? ClaimantVatRegistered = null);
 
 internal sealed record ValuationSaveToolResult(
     Guid CaseId,
     long CaseVersion,
     IReadOnlyList<ValuationToolItem> Valuations,
-    string OperationKey);
+    string OperationKey,
+    IReadOnlyList<AppliedValuation>? AppliedValuations = null,
+    IReadOnlyList<ValuationPreset>? Presets = null,
+    bool? ClaimantVatRegistered = null);
 
 internal sealed record ValuationGetToolResult(
     Guid CaseId,
@@ -75,6 +81,8 @@ internal sealed class ValuationMcpTools(
     ISaveCaseWorkspace saveCaseWorkspace,
     IListCaseValuations listValuations,
     IListAppliedValuations listAppliedValuations,
+    IListValuationPresets listValuationPresets,
+    IGetCaseValuationSection getValuationSection,
     IFetchGuideValuation fetchGuideValuation,
     TimeProvider timeProvider,
     AutomationMcpAuditor auditor,
@@ -105,8 +113,12 @@ internal sealed class ValuationMcpTools(
                 var valuations = await listValuations.ExecuteAsync(caseId, selector, cancellationToken);
                 var suggestedPtl = await listAppliedValuations.SuggestedPriorTotalLossAsync(
                     caseId, selector, cancellationToken);
+                var applied = await listAppliedValuations.ExecuteAsync(caseId, selector, cancellationToken);
+                var presets = await listValuationPresets.ExecuteAsync(context.Actor, cancellationToken);
+                var section = await getValuationSection.ExecuteAsync(new(caseId, context.Actor, Work: selector), cancellationToken);
                 return new ValuationListToolResult(
-                    caseId, valuations.Select(Map).ToArray(), context.TraceIdentifier, suggestedPtl);
+                    caseId, valuations.Select(Map).ToArray(), context.TraceIdentifier, suggestedPtl,
+                    applied, presets, VatRegistered(section));
             },
             cancellationToken);
     }
@@ -159,21 +171,7 @@ internal sealed class ValuationMcpTools(
                                 cardSource, ParseGuideMonth(card.GuideMonth), DateOnly.FromDateTime(recordedAt)));
                     })
                     .ToArray();
-                var selection = adoption is null
-                    ? null
-                    : new ValuationCalculationSelection(
-                        adoption.GuideValuationId ?? Guid.Empty,
-                        adoption.CommercialVat,
-                        adoption.PriorTotalLossPercentage,
-                        (adoption.Additions ?? [])
-                            .Select(addition => new ValuationAdditionSelection(
-                                addition.PresetId, addition.PresetVersion, addition.Label, addition.Amount))
-                            .Where(addition => addition.Counts)
-                            .ToArray(),
-                        adoption.ConditionDeduction)
-                    {
-                        GuideSource = adoption.GuideSource is { } source ? ParseSource(source) : null,
-                    };
+                var selection = adoption is null ? null : SelectionOf(adoption);
                 if (cards.Length == 0 && selection is null)
                 {
                     throw new McpException("Name at least one guide card or a calculation to record.");
@@ -193,11 +191,14 @@ internal sealed class ValuationMcpTools(
                         cancellationToken),
                     cancellationToken);
                 var valuations = await listValuations.ExecuteAsync(caseId, selector, cancellationToken);
+                var applied = await listAppliedValuations.ExecuteAsync(caseId, selector, cancellationToken);
+                var presets = await listValuationPresets.ExecuteAsync(context.Actor, cancellationToken);
+                var section = await getValuationSection.ExecuteAsync(new(caseId, context.Actor, Work: selector), cancellationToken);
                 return new ValuationSaveToolResult(
                     caseId,
                     saved.Version,
                     valuations.Select(Map).ToArray(),
-                    key);
+                    key, applied, presets, VatRegistered(section));
             },
             cancellationToken);
     }
@@ -311,6 +312,18 @@ internal sealed class ValuationMcpTools(
 
     private sealed record FetchedValuation(
         string Outcome, string? Message, GuideValuationQuote? Quote, long? CaseVersion);
+
+    internal static ValuationCalculationSelection SelectionOf(ValuationAdoptionToolInput adoption) =>
+        new(adoption.GuideValuationId ?? Guid.Empty, adoption.CommercialVat, adoption.PriorTotalLossPercentage,
+            [.. (adoption.Additions ?? [])
+                .Select(addition => new ValuationAdditionSelection(addition.PresetId, addition.PresetVersion, addition.Label, addition.Amount))
+                .Where(addition => addition.Counts)], adoption.ConditionDeduction)
+        {
+            GuideSource = adoption.GuideSource is { } source ? ParseSource(source) : null,
+        };
+
+    private static bool? VatRegistered(CaseValuationSection? section) =>
+        section is null ? null : (section.Data.Instruction.VatStatus.Confirmed ?? section.Data.Instruction.VatStatus.Fact)?.Value == true;
 
     private static ValuationSource ParseSource(string value) =>
         AutomationMcpErrors.ParseName<ValuationSource>(

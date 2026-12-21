@@ -1184,3 +1184,13 @@ Quoted exactly:
   and "A garage audit cannot have an audit created from it." On a standalone
   Audit Case, saving an original report field on the second Audit is refused
   with "Original report fields can be saved only on the first audit."
+
+## Valuation preview
+
+`pegasus_valuation_list` returns recorded guide cards, applied calculations,
+valuation presets and the claimant's recorded VAT position. `pegasus_valuation_save`
+returns the same applied calculations, presets and VAT position after its save.
+`pegasus_valuation_preview` uses the valuation calculation with the supplied
+selection and optional unsaved retail or claimant VAT values; it records no
+valuation. The preview and Save use the same calculation
+([findings-and-settlement](findings-and-settlement.md#the-calculation)).

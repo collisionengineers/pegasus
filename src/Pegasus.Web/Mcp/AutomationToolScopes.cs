@@ -151,6 +151,10 @@ internal static class AutomationToolScopes
             "pegasus_whatsapp_unlink_case",
             "pegasus_whatsapp_mark_no_case",
             "pegasus_classifier_run_record"
+        ]),
+        (AutomationMcp.AssessmentScope,
+        [
+            "pegasus_valuation_preview"
         ])
     ];
 

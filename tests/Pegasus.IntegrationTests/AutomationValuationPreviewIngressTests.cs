@@ -1,0 +1,233 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Assessment;
+using Pegasus.Infrastructure.Persistence;
+using Pegasus.Core.Identity;
+using Pegasus.Web.Mcp;
+using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
+using static Pegasus.IntegrationTests.DesktopSignInTestSupport;
+
+namespace Pegasus.IntegrationTests;
+
+[Trait("Category", "SqlServer")]
+public sealed class AutomationValuationPreviewIngressTests
+{
+    [Fact]
+    public async Task ACardFetchedFromAGuideCanBePreviewedAndAdoptedByItsRecordedId()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcp = WithAutomationMcp(factory).WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddSingleton<IGuideValuationProvider>(new FixedGlassesProvider())));
+        var caseId = await SeedAcceptedCaseAsync(mcp);
+        using var client = mcp.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var (version, lease) = await BeginEditAsync(client, token, caseId, 0, 1);
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_case_update_details", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:preview-fetch-details",
+            reason = "Vehicle details", vehicleRegistration = "AB12CDE", vehicleMileage = 52_000,
+            vehicleMileageUnit = "miles", incidentDate = "2026-02-17"
+        })))
+            version = (await ReadStructuredContentAsync(response)).GetProperty("caseVersion").GetInt64();
+        Guid cardId;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_valuation_get", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:preview-fetch",
+            source = "Glasses", reason = "Fetch valuation"
+        })))
+        {
+            var fetched = await ReadStructuredContentAsync(response);
+            Assert.Equal("Recorded", fetched.GetProperty("outcome").GetString());
+            version = fetched.GetProperty("caseVersion").GetInt64();
+            cardId = Assert.Single(fetched.GetProperty("valuations").EnumerateArray(),
+                card => card.GetProperty("source").GetString() == "Glasses").GetProperty("valuationId").GetGuid();
+        }
+        var selection = new
+        {
+            guideValuationId = cardId, guideSource = (string?)null, commercialVat = false,
+            priorTotalLossPercentage = (decimal?)null, conditionDeduction = 0m, additions = Array.Empty<object>()
+        };
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_valuation_preview", new { caseId, selection })))
+            Assert.Equal(12_500m, (await ReadStructuredContentAsync(response)).GetProperty("preview").GetProperty("calculation").GetProperty("proposal").GetDecimal());
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_valuation_save", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:preview-fetch-adopt", adoption = selection
+        })))
+        {
+            var applied = Assert.Single((await ReadStructuredContentAsync(response)).GetProperty("appliedValuations").EnumerateArray());
+            Assert.Equal(cardId, applied.GetProperty("guideValuationId").GetGuid());
+            Assert.Equal(12_500m, applied.GetProperty("calculation").GetProperty("proposal").GetDecimal());
+        }
+    }
+
+    private sealed class FixedGlassesProvider : IGuideValuationProvider
+    {
+        public ValuationSource Source => ValuationSource.Glasses;
+
+        public Task<GuideValuationQuote> GetAsync(GuideValuationRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(new GuideValuationQuote(12_500m, 10_250m, request.GuideMonth, request.Mileage));
+    }
+
+    [Theory]
+    [InlineData(StaffRole.Engineer)]
+    [InlineData(StaffRole.User)]
+    public async Task StaffConnectorAndDesktopCanPreviewTheSameUnsavedValue(StaffRole role)
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithDesktopSignIn(factory);
+        var caseId = await SeedAcceptedCaseAsync(host);
+        using var connector = CreateConnector(host);
+        var name = $"valuation-preview-{role}";
+        await CreateStaffAsync(host, name, role);
+        using var browser = CreateBrowser(host);
+        await SignInAsync(browser, name);
+        var (connectorToken, _) = await ConnectorTokensAsync(browser, connector, AutomationMcp.AssessmentScope);
+        using var desktop = await SignInFromDesktopAsync(browser, connector);
+        var desktopToken = desktop.RootElement.GetProperty("access_token").GetString()!;
+        var args = new
+        {
+            caseId, guideRetailValue = 10_000m,
+            selection = new
+            {
+                guideValuationId = (Guid?)null, guideSource = "Brego", commercialVat = false,
+                priorTotalLossPercentage = (decimal?)null, conditionDeduction = 0m, additions = Array.Empty<object>()
+            }
+        };
+        foreach (var token in new[] { connectorToken, desktopToken })
+        {
+            using var response = await PostMcpAsync(connector, token, ToolCallPayload(1, "pegasus_valuation_preview", args));
+            Assert.Equal(10_000m, (await ReadStructuredContentAsync(response)).GetProperty("preview")
+                .GetProperty("calculation").GetProperty("proposal").GetDecimal());
+        }
+        Assert.Equal(0, await GetWorkflowVersionAsync(host, caseId));
+    }
+
+    [Fact]
+    public async Task PreviewUsesUnsavedInputsAndMatchesTheCalculationSaved()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcp = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcp);
+        using var client = mcp.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        JsonElement preset;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_valuation_list", new { caseId })))
+        {
+            var content = await ReadStructuredContentAsync(response);
+            preset = content.GetProperty("presets").EnumerateArray().First(row => row.GetProperty("active").GetBoolean()).Clone();
+            Assert.Empty(content.GetProperty("appliedValuations").EnumerateArray());
+            Assert.False(content.GetProperty("claimantVatRegistered").GetBoolean());
+        }
+        var addition = new
+        {
+            presetId = preset.GetProperty("id").GetGuid(),
+            presetVersion = preset.GetProperty("version").GetInt64(),
+            label = preset.GetProperty("label").GetString(),
+            amount = preset.GetProperty("suggestedAmount").GetDecimal() + 25m
+        };
+        var selection = new
+        {
+            guideValuationId = (Guid?)null,
+            guideSource = "Brego",
+            commercialVat = true,
+            priorTotalLossPercentage = 0.20m,
+            additions = new[] { addition },
+            conditionDeduction = 75m
+        };
+        decimal proposal;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_valuation_preview", new
+        {
+            caseId, selection, guideRetailValue = 10_000m, claimantVatRegistered = false
+        })))
+        {
+            var calculation = (await ReadStructuredContentAsync(response)).GetProperty("preview").GetProperty("calculation");
+            proposal = calculation.GetProperty("proposal").GetDecimal();
+            Assert.Equal(addition.amount, Assert.Single(calculation.GetProperty("additions").EnumerateArray()).GetProperty("amount").GetDecimal());
+        }
+        Assert.Equal(0, await GetWorkflowVersionAsync(mcp, caseId));
+        var (version, lease) = await BeginEditAsync(client, token, caseId, 0, 3);
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(31, "pegasus_valuation_preview", new
+        {
+            caseId, selection, guideRetailValue = 10_000m, claimantVatRegistered = false
+        })))
+            Assert.Equal(proposal, (await ReadStructuredContentAsync(response)).GetProperty("preview").GetProperty("calculation").GetProperty("proposal").GetDecimal());
+        var month = DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        Guid basisId;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_valuation_save", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:preview-save",
+            guideCards = new[] { new { source = "Brego", retailValue = 10_000m, tradeValue = 8_000m, guideMonth = month } },
+            adoption = selection
+        })))
+        {
+            var content = await ReadStructuredContentAsync(response);
+            var applied = Assert.Single(content.GetProperty("appliedValuations").EnumerateArray());
+            Assert.Equal(proposal, applied.GetProperty("calculation").GetProperty("proposal").GetDecimal());
+            basisId = applied.GetProperty("guideValuationId").GetGuid();
+            Assert.Contains(content.GetProperty("valuations").EnumerateArray(), card => card.GetProperty("valuationId").GetGuid() == basisId);
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_valuation_preview", new
+        {
+            caseId,
+            selection = new
+            {
+                guideValuationId = basisId, guideSource = (string?)null, commercialVat = true,
+                priorTotalLossPercentage = 0.20m, additions = new[] { addition }, conditionDeduction = 75m
+            }
+        })))
+            Assert.Equal(proposal, (await ReadStructuredContentAsync(response)).GetProperty("preview").GetProperty("calculation").GetProperty("proposal").GetDecimal());
+    }
+
+    [Fact]
+    public async Task StalePresetIsRefusedAndAssessmentScopeControlsListingAndCalls()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcp = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcp);
+        using var client = mcp.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        JsonElement preset;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_valuation_list", new { caseId })))
+            preset = (await ReadStructuredContentAsync(response)).GetProperty("presets").EnumerateArray().First(row => row.GetProperty("active").GetBoolean()).Clone();
+        var id = preset.GetProperty("id").GetGuid();
+        var version = preset.GetProperty("version").GetInt64();
+        await using (var scope = mcp.Services.CreateAsyncScope())
+        await using (var context = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            await context.Set<ValuationPresetEntity>().Where(row => row.Id == id)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.Version, version + 1));
+        }
+        var args = new
+        {
+            caseId, guideRetailValue = 10_000m,
+            selection = new
+            {
+                guideValuationId = (Guid?)null, guideSource = "Brego", commercialVat = false,
+                priorTotalLossPercentage = (decimal?)null, conditionDeduction = 0m,
+                additions = new[] { new { presetId = id, presetVersion = version, label = "", amount = 100m } }
+            }
+        };
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_valuation_preview", args)))
+        using (var json = await ReadJsonRpcAsync(response))
+            Assert.Contains(Pegasus.Web.Presentation.CaseWorkspaceLabels.Valuation.PresetChanged,
+                json.RootElement.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, await GetWorkflowVersionAsync(mcp, caseId));
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(21, "pegasus_valuation_preview", new
+        {
+            caseId, work = "wrong", guideRetailValue = 10_000m,
+            selection = new { guideValuationId = (Guid?)null, guideSource = "Brego", commercialVat = false,
+                priorTotalLossPercentage = (decimal?)null, conditionDeduction = 0m, additions = Array.Empty<object>() }
+        })))
+        using (var json = await ReadJsonRpcAsync(response))
+            Assert.Contains("The work must be current", json.RootElement.ToString(), StringComparison.Ordinal);
+        var restricted = await RequestTokenAsync(client, "automation.cases");
+        using (var response = await PostMcpAsync(client, restricted, ToolsListPayload(3)))
+            Assert.DoesNotContain("pegasus_valuation_preview", await ToolNamesAsync(response));
+        using (var response = await PostMcpAsync(client, restricted, ToolCallPayload(4, "pegasus_valuation_preview", args)))
+        using (var json = await ReadJsonRpcAsync(response))
+            Assert.Contains("error", json.RootElement.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+}

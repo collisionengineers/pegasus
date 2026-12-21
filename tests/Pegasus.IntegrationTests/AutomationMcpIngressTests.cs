@@ -113,6 +113,7 @@ public sealed class AutomationMcpIngressTests
         "pegasus_upload_part",
         "pegasus_valuation_get",
         "pegasus_valuation_list",
+        "pegasus_valuation_preview",
         "pegasus_valuation_save",
         "pegasus_vocabulary_get",
         "pegasus_whatsapp_chat_get",
@@ -248,7 +249,7 @@ public sealed class AutomationMcpIngressTests
             "pegasus_estimate_act", "pegasus_estimate_get", "pegasus_estimate_import", "pegasus_estimate_list",
             "pegasus_estimate_save", "pegasus_image_prepare", "pegasus_report_action", "pegasus_report_list",
             "pegasus_report_send", "pegasus_report_wording_get", "pegasus_report_wording_save",
-            "pegasus_valuation_get", "pegasus_valuation_list", "pegasus_valuation_save"
+            "pegasus_valuation_get", "pegasus_valuation_list", "pegasus_valuation_save", "pegasus_valuation_preview"
         ];
         foreach (var tool in toolsDocument.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray())
         {
