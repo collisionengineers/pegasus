@@ -222,6 +222,7 @@ public static class AutomationMcpExtensions
             .WithTools<PhotoCaptureMcpTools>(ToolJson)
             .WithTools<PhotoLinkPreviewMcpTools>(ToolJson)
             .WithTools<SendMcpTools>(ToolJson)
+            .WithTools<SendPreparationMcpTools>(ToolJson)
             .WithTools<GlassMcpTools>(ToolJson)
             .WithTools<WhatsAppMcpTools>(ToolJson)
             .WithTools<ValuationPreviewMcpTools>(ToolJson);

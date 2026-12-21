@@ -278,4 +278,13 @@ public static class StaffMailReplySubject
             ? value
             : $"Re: {value}".TrimEnd();
     }
+
+    /// <summary>A forward's subject: the original's with one "Fwd:", kept as it is when it already has one.</summary>
+    public static string Forward(string? subject)
+    {
+        var value = subject?.Trim() ?? string.Empty;
+        return value.StartsWith("Fwd:", StringComparison.OrdinalIgnoreCase)
+            ? value
+            : $"Fwd: {value}".TrimEnd();
+    }
 }

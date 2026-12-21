@@ -631,6 +631,39 @@ Pegasus can schedule mail for the Worker to dispatch in their name. EVA submissi
   the reason being "it was cancelled", "it was already completed" or "it
   changed while the reply was being sent". The staff composer shows the
   same line.
+- `pegasus_send_prepare` reads what a send's dialogue starts with and sends
+  nothing: for a report the Principal's plan for the work's generation (To,
+  Cc, the removed and excluded addresses, the required and missing companions,
+  the filed estimates, the offered Case files and which are ticked, the
+  warnings, holds, Stop and after-send tasks), the generation's documents and
+  whether they can be sent, the senders and the derived subject; the covering
+  message is the caller's own. For a chaser, reply, reply all, forward or
+  Triage reply it reads the mailboxes the send may leave from with the
+  default first, the recipients the composer starts on, the subject and the
+  Case's files that may be attached, and for a reply whether the message holds
+  an open query on the Case named. A chaser starts as Send chaser prefills it
+  ([cases](cases.md)): the Case's recorded addresses, the instruction
+  e-mail's subject or else the registration and claimant, and the chaser's
+  template; a forward's subject is the message's with Fwd:; Forward's mailbox
+  is the one holding the message, alone. The mail is filed against the
+  instruction Case the caller names, at that Case's version, as the mail send
+  files it. It says whether the send takes To and Cc from the caller: a
+  chaser and a forward need To, a reply and a reply all take neither. A
+  retained message's subject and recipients are carried only for a caller
+  holding the Mail scope. When a report's plan uses an instruction message,
+  its To, Cc, removed and excluded addresses are withheld without that scope;
+  the instruction's subject is withheld for a report or chaser. A Triage reply also says which reply the Triage
+  offers and whether its composer is offered now, not while a send by the same
+  sender is in flight or once the outcome reply has been sent. When Reply with
+  finding is offered it includes the Triage outcome reply template filled with
+  the current finding.
+- `pegasus_send_status` reads a send operation by its identifier: its state
+  as the staff send log shows it and what it means
+  ([reports-and-sending](reports-and-sending.md), Send operations), the stage
+  it reached, its failure code and reason, and whether the same send may be
+  made again at once (a Failed stop proved to be before the send; never an
+  Unknown one). An operation is answered to the sender who made it, as the
+  store reads it; to any other caller it is not found.
 
 ### Photo links
 
@@ -1410,6 +1443,9 @@ Quoted exactly:
 - "Give caseId for a new link, or captureId for a link sent from a Case.",
   "channel must be email, text or both." and "customerName and days apply to
   send; resend shows the link's own."
+- "The mode must be one of: report, chaser, reply, reply_all, forward,
+  triage_reply.", "work and generationId apply to report." and "The send
+  operation was not found."
 - "An original report can be recorded only for an Audit of an original
   engineer report.", "Authorise garage is not offered on this Case.",
   "Undo garage authorisation is not offered on this Case."; history reasons

@@ -2342,8 +2342,7 @@ public sealed class MessageModel(
             StaffMailComposeMode.Reply or StaffMailComposeMode.ReplyAll
                 when value.StartsWith("Re:", StringComparison.OrdinalIgnoreCase) => value,
             StaffMailComposeMode.Reply or StaffMailComposeMode.ReplyAll => $"Re: {value}".TrimEnd(),
-            StaffMailComposeMode.Forward when value.StartsWith("Fwd:", StringComparison.OrdinalIgnoreCase) => value,
-            StaffMailComposeMode.Forward => $"Fwd: {value}".TrimEnd(),
+            StaffMailComposeMode.Forward => StaffMailReplySubject.Forward(summary.Subject),
             _ => value
         };
     }
