@@ -23,14 +23,18 @@ public sealed record RequestOperationProjection(
     int? AttemptCount,
     string? FailureCode,
     string? FailureReason,
-    bool CanRetry,
-    // A failed vehicle lookup whose Case has had a later lookup complete.
-    bool SupersededByLaterLookup = false);
+    bool CanRetry);
 
 public sealed record RequestOperationsProjection(
     ImmutableArray<RequestOperationProjection> Items,
     bool LimitReached);
 
+/// <summary>
+/// The Cases' failed external work and paused filings, newest first. A failed
+/// vehicle lookup that a later completed lookup on the same Case has answered
+/// is not outstanding work (operator, 21 December 2026): it is not returned,
+/// and takes no place within <c>maximumItems</c>.
+/// </summary>
 public interface IRequestOperationsProjectionStore
 {
     Task<RequestOperationsProjection> GetAsync(

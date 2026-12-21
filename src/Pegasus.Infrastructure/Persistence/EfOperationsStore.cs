@@ -33,6 +33,13 @@ internal sealed class EfOperationsStore(
                     && (item.State == "failed"
                         || (item.Kind == ExternalWorkKinds.CaseFolderHold && item.State != "completed"))
                     && item.Kind != ExternalWorkKinds.DashboardPhoto
+                    // Left out before the limit, so an answered lookup never
+                    // crowds out work still outstanding.
+                    && !(item.Kind == ExternalWorkKinds.VehicleLookup
+                        && context.ExternalWorkItems.Any(later => later.CaseId == item.CaseId
+                            && later.Kind == ExternalWorkKinds.VehicleLookup
+                            && later.State == "completed"
+                            && later.CompletedAtUtc > item.DueAtUtc))
                     && (item.Kind == ExternalWorkKinds.CaseFolderHold
                         || (item.LeaseToken == null && item.LeaseExpiresAtUtc == null)
                         || (item.LeaseToken != null && item.LeaseExpiresAtUtc <= nowUtc))
@@ -50,12 +57,7 @@ internal sealed class EfOperationsStore(
                     item.LeaseToken != null,
                     item.CompletedAtUtc,
                     item.FailureCode,
-                    item.FailureReason,
-                    item.Kind == ExternalWorkKinds.VehicleLookup
-                        && context.ExternalWorkItems.Any(later => later.CaseId == item.CaseId
-                            && later.Kind == ExternalWorkKinds.VehicleLookup
-                            && later.State == "completed"
-                            && later.CompletedAtUtc > item.DueAtUtc)))
+                    item.FailureReason))
             .Take(sourceLimit)
             .ToListAsync(cancellationToken);
 
@@ -109,8 +111,7 @@ internal sealed class EfOperationsStore(
             item.AttemptCount,
             item.FailureCode,
             item.FailureReason,
-            CanRetry: state == RequestOperationState.Failed && !activelyLeased,
-            SupersededByLaterLookup: state == RequestOperationState.Failed && item.SupersededByLaterLookup);
+            CanRetry: state == RequestOperationState.Failed && !activelyLeased);
     }
 
     private sealed record ExternalWorkRow(
@@ -126,6 +127,5 @@ internal sealed class EfOperationsStore(
         bool HasWorkLease,
         DateTimeOffset? CompletedAtUtc,
         string? FailureCode,
-        string? FailureReason,
-        bool SupersededByLaterLookup);
+        string? FailureReason);
 }

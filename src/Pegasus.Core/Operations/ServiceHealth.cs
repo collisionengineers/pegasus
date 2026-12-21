@@ -221,15 +221,12 @@ public static class ServiceHealthPolicy
     /// <summary>
     /// The Custody/external-work rows from the Operations projection: one row
     /// per retryable failure naming its Case, or a single row for the queue
-    /// when nothing has failed. A failed vehicle lookup that a later lookup on
-    /// its Case has completed is no longer a failure here (operator,
-    /// 21 December 2026).
+    /// when nothing has failed.
     /// </summary>
     public static IReadOnlyList<ServiceHealthRow> ExternalWorkRows(
         IReadOnlyList<RequestOperationProjection> operations)
     {
         ArgumentNullException.ThrowIfNull(operations);
-        operations = operations.Where(item => !item.SupersededByLaterLookup).ToList();
         var holds = operations.Where(item => item.ExternalKind == ExternalWorkKinds.CaseFolderHold
                 && item.State == RequestOperationState.Pending)
             .Select(item => new ServiceHealthRow(ServiceHealthArea.Custody, ExternalWorkKinds.CaseFolderHold,
