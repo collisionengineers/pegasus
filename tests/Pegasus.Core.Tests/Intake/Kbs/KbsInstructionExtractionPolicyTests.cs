@@ -83,6 +83,23 @@ public sealed class KbsInstructionExtractionPolicyTests
     }
 
     [Fact]
+    public void TheNameOnACoverPageDoesNotHideTheLetterBehindIt()
+    {
+        var result = Extract(Pages(
+            ("letter.pdf", 1, "KNIGHTSBRIDGE SOLICITORS"),
+            ("letter.pdf", 2,
+                "Our Ref: AA.900003\nDear Sirs,\nOur Client : Mr Test Person\nRegistration : AB12CDE\n"
+                + "Yours faithfully\nKNIGHTSBRIDGE SOLICITORS")));
+
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+        Assert.Equal("AA.900003", draft.ClaimNumber);
+        Assert.Equal("Mr Test Person", draft.ClaimantName);
+        Assert.Equal("AB12CDE", draft.VehicleRegistration);
+        Assert.Equal(2, Assert.Single(Field(result, "Vehicle registration").Candidates).Locator?.Page);
+        Assert.Equal(2, Assert.Single(Field(result, "Claim reference").Candidates).Locator?.Page);
+    }
+
+    [Fact]
     public void AnotherDocumentsSignOffDoesNotCloseALetter()
     {
         var result = Extract(Pages(

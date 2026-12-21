@@ -69,8 +69,12 @@ public InstructionExtractionResult Extract(IntakeSourceReadResult readResult, In
     {
         var texts = pages.Select(page => page.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n')).ToArray();
         var text = string.Join('\n', texts);
-        var dear = DearRegex().Match(text); var signature = SignatureRegex().Match(text);
-        if (!dear.Success || !signature.Success || signature.Index <= dear.Index) yield break;
+        var dear = DearRegex().Match(text);
+        if (!dear.Success) yield break;
+        // The name can also head the letter or a cover page; only its closing
+        // line after the salutation bounds the body.
+        var signature = SignatureRegex().Match(text, dear.Index + dear.Length);
+        if (!signature.Success) yield break;
         var header = text[..dear.Index]; var body = text[dear.Index..signature.Index];
         // A value's source stays the page it is printed on.
         IntakeContentFragment PageAt(int index)
