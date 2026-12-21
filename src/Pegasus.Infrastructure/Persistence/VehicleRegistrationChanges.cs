@@ -7,16 +7,17 @@ namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
 /// A registration change clears what described the previous vehicle and keeps
-/// what was valued for it as history. Its mark is one action-history row on the
-/// work. A valuation or applied calculation made at or before the work's latest
-/// mark is the previous vehicle's: no reader takes it as current. An Engineer's
-/// Value row is a record, shown only while the box holds its figure, so it is
-/// not filtered.
+/// what was valued for it as history. Its mark is one of the Case's
+/// action-history rows, whose event says which work changed. A valuation or
+/// applied calculation made at or before the work's latest mark is the previous
+/// vehicle's: no reader takes it as current. An Engineer's Value row is a
+/// record, shown only while the box holds its figure, so it is not filtered.
 /// </summary>
 internal static class VehicleRegistrationChanges
 {
-    private const string AggregateType = "case_work";
-    private const string EventKind = "vehicle_registration_changed";
+    private const string AggregateType = "case";
+    private const string PrimaryEvent = "vehicle_registration_changed";
+    private const string AuditEvent = "audit_vehicle_registration_changed";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     /// <summary>
@@ -25,6 +26,7 @@ internal static class VehicleRegistrationChanges
     /// </summary>
     public static void Record(
         PegasusDbContext context,
+        Guid caseId,
         Guid workId,
         ActionActor actor,
         string operationKey,
@@ -35,8 +37,8 @@ internal static class VehicleRegistrationChanges
         {
             Id = Guid.NewGuid(),
             AggregateType = AggregateType,
-            AggregateId = workId.ToString("D"),
-            EventKind = EventKind,
+            AggregateId = caseId.ToString("D"),
+            EventKind = workId == caseId ? PrimaryEvent : AuditEvent,
             ActorKind = actor.Kind.ToString(),
             ActorSubjectId = actor.SubjectId,
             ActorRolesJson = EfVehicleWorkflowStore.RolesJson(actor),
@@ -64,16 +66,16 @@ internal static class VehicleRegistrationChanges
         return valuations.Where(item =>
             item.Source == engineersValue
             || (item.Source != research
-                && !changes.Any(change => change.AggregateId == item.WorkId.ToString()
+                && !changes.Any(change => change.WorkId == item.WorkId
                     && change.OccurredAtUtc >= (item.LastEditedAtUtc ?? item.RecordedAtUtc)))
             || (item.Source == research
                 && (context.AiJobs.Any(job => job.MarketResearchValuationId == item.Id
-                        && !changes.Any(change => change.AggregateId == item.WorkId.ToString()
+                        && !changes.Any(change => change.WorkId == item.WorkId
                             && change.OccurredAtUtc >= job.CreatedAtUtc))
                     // A submission from Pegasus Desktop was asked for when the
                     // job it answered was, and with no job, when it arrived.
                     || context.MarketResearchSubmissions.Any(submission => submission.ValuationId == item.Id
-                        && !changes.Any(change => change.AggregateId == item.WorkId.ToString()
+                        && !changes.Any(change => change.WorkId == item.WorkId
                             && change.OccurredAtUtc >= (context.AiJobs
                                 .Where(job => job.JobId == submission.ClosedAiJobId)
                                 .Select(job => (DateTimeOffset?)job.CreatedAtUtc)
@@ -82,7 +84,7 @@ internal static class VehicleRegistrationChanges
                     // copy, counts from when it was written.
                     || (!context.AiJobs.Any(job => job.MarketResearchValuationId == item.Id)
                         && !context.MarketResearchSubmissions.Any(submission => submission.ValuationId == item.Id)
-                        && !changes.Any(change => change.AggregateId == item.WorkId.ToString()
+                        && !changes.Any(change => change.WorkId == item.WorkId
                             && change.OccurredAtUtc >= (item.LastEditedAtUtc ?? item.RecordedAtUtc))))));
     }
 
@@ -93,10 +95,21 @@ internal static class VehicleRegistrationChanges
     {
         var changes = Marks(context);
         return snapshots.Where(item => !changes.Any(change =>
-            change.AggregateId == item.WorkId.ToString() && change.OccurredAtUtc >= item.AcceptedAtUtc));
+            change.WorkId == item.WorkId && change.OccurredAtUtc >= item.AcceptedAtUtc));
     }
 
-    private static IQueryable<ActionHistoryEntity> Marks(PegasusDbContext context) =>
-        context.ActionHistory.Where(change =>
-            change.AggregateType == AggregateType && change.EventKind == EventKind);
+    // The index on aggregate type, id and time serves this: one seek per work.
+    private static IQueryable<Mark> Marks(PegasusDbContext context) =>
+        from work in context.CaseWorks
+        from change in context.ActionHistory
+        where change.AggregateType == AggregateType
+            && change.AggregateId == work.CaseId.ToString()
+            && change.EventKind == (work.Id == work.CaseId ? PrimaryEvent : AuditEvent)
+        select new Mark { WorkId = work.Id, OccurredAtUtc = change.OccurredAtUtc };
+
+    private sealed class Mark
+    {
+        public Guid WorkId { get; init; }
+        public DateTimeOffset OccurredAtUtc { get; init; }
+    }
 }

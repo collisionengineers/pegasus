@@ -422,7 +422,7 @@ public sealed class EfCaseWorkspaceStore(
             await ClearPreviousVehicleAsync(
                 context, snapshot, assessmentFields, request.Actor, now, cancellationToken);
             VehicleRegistrationChanges.Record(
-                context, workId, request.Actor, request.OperationKey,
+                context, request.CaseId, workId, request.Actor, request.OperationKey,
                 beforeData.VehicleRegistration!, data.VehicleRegistration, now);
             requestedFields = requestedFields
                 .Where(item => !CaseWorkspacePolicy.RegistrationChangeClears.Contains(item.Key))

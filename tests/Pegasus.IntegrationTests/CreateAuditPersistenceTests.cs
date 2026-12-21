@@ -659,6 +659,7 @@ public sealed class CreateAuditPersistenceTests
             VehicleRegistrationChanges.Record(
                 context,
                 harness.CaseId,
+                harness.CaseId,
                 ActionActor.Staff(harness.EngineerId, [StaffRole.Engineer]),
                 "plate-change",
                 "AB12CDE",
@@ -679,6 +680,34 @@ public sealed class CreateAuditPersistenceTests
         Assert.True(await after.CaseValuations.AnyAsync(item => item.WorkId == harness.CaseId));
         Assert.True(await after.Set<AppliedValuationSnapshotEntity>()
             .AnyAsync(item => item.WorkId == harness.CaseId));
+    }
+
+    /// <summary>Each work has its own vehicle: a correction on the Audit leaves the Inspection's alone.</summary>
+    [Fact]
+    public async Task ARegistrationChangeOnTheAuditLeavesTheInspectionsValuations()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var result = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-then-plate-change"), default);
+        await using (var context = await harness.ContextAsync())
+        {
+            VehicleRegistrationChanges.Record(
+                context,
+                harness.CaseId,
+                result.AuditWorkId,
+                ActionActor.Staff(harness.EngineerId, [StaffRole.Engineer]),
+                "audit-plate-change",
+                "AB12CDE",
+                "BB22BBB",
+                new DateTimeOffset(2100, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            await context.SaveChangesAsync();
+        }
+
+        await using var after = await harness.ContextAsync();
+        var current = await VehicleRegistrationChanges.CurrentValuations(after, after.CaseValuations).ToListAsync();
+        var engineersValue = ValuationSource.EngineersValue.ToString();
+        Assert.DoesNotContain(current, item => item.WorkId == result.AuditWorkId && item.Source != engineersValue);
+        Assert.Contains(current, item => item.WorkId == harness.CaseId && item.Source != engineersValue);
     }
 
     [Fact]

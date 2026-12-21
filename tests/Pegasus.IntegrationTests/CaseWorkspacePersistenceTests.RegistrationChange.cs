@@ -75,7 +75,8 @@ public sealed partial class CaseWorkspacePersistenceTests
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
             VehicleRegistrationChanges.Record(
-                context, harness.CaseId, harness.StaffActor, "research-change", "AB12CDE", "BB22BBB", changedAt);
+                context, harness.CaseId, harness.CaseId, harness.StaffActor,
+                "research-change", "AB12CDE", "BB22BBB", changedAt);
             Guid Research(Guid? requestedJob, DateTimeOffset submittedAt)
             {
                 var id = Guid.NewGuid();
