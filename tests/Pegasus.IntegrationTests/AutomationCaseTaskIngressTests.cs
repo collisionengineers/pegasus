@@ -386,7 +386,7 @@ public sealed class AutomationCaseTaskIngressTests
             Assert.False(list.GetProperty("canChange").GetBoolean());
             var task = Assert.Single(list.GetProperty("tasks").EnumerateArray());
             Assert.Equal(engineerId, task.GetProperty("assigneeId").GetGuid());
-            Assert.Equal("task-held-engineer", task.GetProperty("assigneeName").GetString());
+            Assert.Equal($"task-held-engineer-{engineerId:N}", task.GetProperty("assigneeName").GetString());
             Assert.Empty(list.GetProperty("assigneeChoices").EnumerateArray());
         }
 
