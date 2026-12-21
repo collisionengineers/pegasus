@@ -834,12 +834,12 @@ public sealed class EfValuationStore(
         {
             var replaced = await FindReplacedAsync(context, workId, details, cancellationToken);
             var before = replaced is null ? null : Map(replaced);
-            var pricedBy = await FetchedByAsync(context, workflow.CaseId, details, cancellationToken);
-            if (pricedBy is { } answerId
-                && !await ValuationRegistrationGuard.AnswerMatchesAsync(context, workflow.CaseId, workId, answerId, cancellationToken))
+            if (details.PricedAtFetchId is { } answerId
+                && !await ValuationRegistrationGuard.KnownAnswerMatchesAsync(context, workflow.CaseId, workId, answerId, cancellationToken))
             {
                 throw new Pegasus.Core.Vehicle.StaleVehicleAnswerException(workflow.CaseId);
             }
+            var pricedBy = await FetchedByAsync(context, workflow.CaseId, details, cancellationToken);
             if (before is not null && ValuationPolicy.IsUnchanged(details, before.Details))
             {
                 // Nothing new is recorded, but the card's own figures were

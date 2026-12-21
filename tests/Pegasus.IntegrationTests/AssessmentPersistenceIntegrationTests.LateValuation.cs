@@ -152,8 +152,11 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             item.WorkId == caseId && item.FieldPath == AssessmentVocabulary.HistoryCheck));
     }
 
-    [Fact]
-    public async Task ACaseSaveCannotChangeRegistrationAndSaveTheOldVehiclesFetchedCardTogether()
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task ACaseSaveChecksTheFetchedVehicleEvenWhenTheCardMonthChanges(bool rollover, bool changeRegistration)
     {
         await using var harness = await Harness.CreateAsync(shared);
         var accepted = await harness.AcceptAsync("late-guide-same-save");
@@ -162,27 +165,36 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         var now = harness.Clock.GetUtcNow();
         var ledger = new EfGuideValuationFetchLedger(harness.Factory);
         var month = new DateOnly(2031, 5, 1);
-        var key = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, month, "AB12CDE", 42000, "miles");
+        var key = new GuideValuationFetchKey(caseId, ValuationSource.Cap, month, "AB12CDE", 42000, "miles");
         var claim = await ledger.TryClaimAsync(key, actor, now, now.AddMinutes(10), CancellationToken.None);
         Assert.NotNull(claim);
         var answerId = await ledger.MarkAnsweredAsync(key, claim, actor, 17000m, 16000m, month, now, CancellationToken.None);
         Assert.NotNull(answerId);
-        var card = new ValuationDetails(ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 30),
-            null, 17000m, 16000m, month, answerId.Value);
+        var card = new ValuationDetails(ValuationSource.Cap, new DateOnly(2031, 5, 6), new TimeOnly(11, 30),
+            null, 17000m, 16000m, rollover ? month.AddMonths(1) : month, answerId.Value);
         var lease = await harness.AcquireLeaseAsync(caseId, 0, actor, "late-guide-same-save-lease");
 
-        await Assert.ThrowsAsync<StaleVehicleAnswerException>(() => new EfCaseWorkspaceStore(harness.Factory, harness.Clock).SaveAsync(
+        var save = new EfCaseWorkspaceStore(harness.Factory, harness.Clock);
+        var request =
             new SaveCaseWorkspaceRequest(caseId, lease.Version, actor, "late-guide-same-save-write", null, lease.Token)
             {
-                Vehicle = new("CD34EFG", null, null, null, new Dictionary<string, string?>(StringComparer.Ordinal)),
+                Vehicle = changeRegistration ? new("CD34EFG", null, null, null, new Dictionary<string, string?>(StringComparer.Ordinal)) : null,
                 Valuation = new([card], null)
-            }, CancellationToken.None));
+            };
+        if (changeRegistration)
+            await Assert.ThrowsAsync<StaleVehicleAnswerException>(() => save.SaveAsync(request, CancellationToken.None));
+        else
+            await save.SaveAsync(request, CancellationToken.None);
 
         var data = await new EfCaseDataStore(harness.Factory).GetAsync(caseId, CaseWorkSelector.Current, CancellationToken.None);
         var registration = (data!.Vehicle.Registration.Confirmed ?? data.Vehicle.Registration.Fact)?.Value;
         Assert.Equal("AB12CDE", string.Concat(registration!.Where(character => !char.IsWhiteSpace(character))).ToUpperInvariant());
         await using var read = await harness.Factory.CreateDbContextAsync();
-        Assert.Empty(await read.CaseValuations.Where(item => item.WorkId == caseId).ToArrayAsync());
+        var cards = await read.CaseValuations.Where(item => item.WorkId == caseId).ToArrayAsync();
+        if (changeRegistration)
+            Assert.Empty(cards);
+        else
+            Assert.Null(Assert.Single(cards).PricedAtFetchId);
     }
 
     private sealed class PausedGuide(ValuationSource source) : IGuideValuationProvider
