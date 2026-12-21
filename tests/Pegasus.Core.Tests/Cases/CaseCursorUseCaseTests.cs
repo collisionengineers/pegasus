@@ -85,6 +85,37 @@ public sealed class CaseCursorUseCaseTests
     }
 
     [Fact]
+    public async Task ACursorMintedForOneUrgencyAssigneeOrOpenQueryFilterIsRefusedForAnother()
+    {
+        var search = new SearchCasesByCursor(new FakeCaseQueryStore(), new FakeCursorProtector());
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var plain = new CaseSearchFilters();
+        var pairs = new (CaseSearchFilters Minted, CaseSearchFilters Presented)[]
+        {
+            (plain, new CaseSearchFilters(UrgentOnly: true)),
+            (new CaseSearchFilters(UrgentOnly: true), plain),
+            (plain, new CaseSearchFilters(Unassigned: true)),
+            (new CaseSearchFilters(Unassigned: true), plain),
+            (plain, new CaseSearchFilters(HasOpenQuery: true)),
+            (plain, new CaseSearchFilters(HasOpenQuery: false)),
+            (new CaseSearchFilters(HasOpenQuery: true), new CaseSearchFilters(HasOpenQuery: false)),
+            (new CaseSearchFilters(HasOpenQuery: false), plain)
+        };
+
+        foreach (var (minted, presented) in pairs)
+        {
+            var firstPage = await search.ExecuteAsync(new(actor, minted, Limit: 1), CancellationToken.None);
+            Assert.NotNull(firstPage.NextCursor);
+
+            await Assert.ThrowsAsync<CursorRejectedException>(() => search.ExecuteAsync(
+                new(actor, presented, Cursor: firstPage.NextCursor, Limit: 1), CancellationToken.None));
+            // The same filters continue.
+            _ = await search.ExecuteAsync(
+                new(actor, minted, Cursor: firstPage.NextCursor, Limit: 1), CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public async Task ACursorMintedForOneOrderIsRefusedForAnother()
     {
         var search = new SearchCasesByCursor(new FakeCaseQueryStore(), new FakeCursorProtector());

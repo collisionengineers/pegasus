@@ -228,23 +228,23 @@ public static partial class OperatorLabels
 
     /// <summary>
     /// The stages a Case can be filtered by, in workflow order: one per stage
-    /// word. Report sent is a Case with no open query; Query is any open Case
-    /// with one; Closed is every closed disposition.
+    /// word. The choices (and which states and open-query mark each finds) are
+    /// <see cref="CaseStageFilters"/>, which the Automation connector reads
+    /// too; this adds each choice's label.
     /// </summary>
     public static IReadOnlyList<CaseStageOption> CaseStageOptions { get; } =
-    [
-        new(nameof(CaseLifecycleState.NotReady), CaseStage(CaseLifecycleState.NotReady), [CaseLifecycleState.NotReady]),
-        new(nameof(CaseLifecycleState.Review), CaseStage(CaseLifecycleState.Review), [CaseLifecycleState.Review]),
-        new(nameof(CaseLifecycleState.ReportPreparation), CaseStage(CaseLifecycleState.ReportPreparation), [CaseLifecycleState.ReportPreparation]),
-        new(nameof(CaseLifecycleState.ReportSent), CaseStage(CaseLifecycleState.ReportSent), [CaseLifecycleState.ReportSent], HasOpenQuery: false),
-        new(
-            QueryStage,
-            QueryStage,
-            Enum.GetValues<CaseLifecycleState>().Where(state => !CaseLifecycleRules.IsTerminal(state)).ToArray(),
-            HasOpenQuery: true),
-        new(nameof(CaseLifecycleState.Held), CaseStage(CaseLifecycleState.Held), [CaseLifecycleState.Held]),
-        new(ClosedStage, ClosedStage, Enum.GetValues<CaseLifecycleState>().Where(CaseLifecycleRules.IsTerminal).ToArray())
-    ];
+        CaseStageFilters.Options
+            .Select(option => new CaseStageOption(
+                option.Key,
+                option.Key switch
+                {
+                    CaseStageFilters.QueryKey => QueryStage,
+                    CaseStageFilters.ClosedKey => ClosedStage,
+                    _ => CaseStage(option.States[0])
+                },
+                option.States,
+                option.HasOpenQuery))
+            .ToArray();
 
     /// <summary>The stage option a filter value names, or null for none or an unknown key.</summary>
     public static CaseStageOption? FindCaseStageOption(string? key) =>
