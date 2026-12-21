@@ -624,6 +624,7 @@ public sealed class EfCaseReportGenerationStore(
         CancellationToken cancellationToken)
     {
         var caseKey = request.CaseId.ToString("D");
+        await LockGenerationAsync(context, request.GenerationId, cancellationToken).ConfigureAwait(false);
         var generation = await RequireGenerationAsync(
             context, request.CaseId, request.GenerationId, cancellationToken).ConfigureAwait(false);
         // The workflow lock covers the whole set. The selected row is the
@@ -1480,6 +1481,34 @@ public sealed class EfCaseReportGenerationStore(
                     .SetProperty(item => item.State, nameof(CaseReportGenerationState.Stale)),
                 cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Takes the generation's row <c>XLOCK, HOLDLOCK</c> for the rest of the
+    /// caller's transaction, before the confirmation reads it. A signatory
+    /// change stales generations in the account change's own transaction (a
+    /// Serializable one, which keeps a shared lock on every generation it reads)
+    /// and holds no Case lock (<see cref="MarkChangedSignatoriesStaleAsync"/>), so
+    /// this row is where the two meet: the change either committed first, and
+    /// the confirmation reads the generation Stale and writes no ready event,
+    /// or it waits for the confirmation to commit and then stales it. The lock
+    /// is exclusive, not an update lock, so a change that already holds its
+    /// shared lock on the row is not left waiting to convert it against the
+    /// confirmation's: the confirmation waits for it instead, and neither
+    /// is a deadlock victim.
+    /// </summary>
+    private static async Task LockGenerationAsync(
+        PegasusDbContext context, Guid generationId, CancellationToken cancellationToken)
+    {
+        if (!context.Database.IsSqlServer())
+        {
+            return;
+        }
+
+        await context.Database.ExecuteSqlAsync($"""
+            DECLARE @locked uniqueidentifier;
+            SELECT @locked = [Id] FROM [CaseReportGenerations] WITH (XLOCK, HOLDLOCK) WHERE [Id] = {generationId};
+            """, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<CaseReportGenerationEntity> RequireGenerationAsync(
