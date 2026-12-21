@@ -705,6 +705,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 Decision = item.MailClassificationDecision,
                 Route = item.MailRouteDecision!.Disposition,
                 EffectiveSenderAddress = item.MailRouteDecision!.EffectiveSenderAddress,
+                HasRouteDecision = item.MailRouteDecision != null,
                 RoutePrincipalCode = item.MailRouteDecision!.PrincipalCode,
                 DraftRegistration = item.InstructionDraft == null
                     ? null
@@ -770,7 +771,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                         : null,
                     receipt.RoutePrincipalCode,
                     receipt.DraftRegistration,
-                    receipt.ImageIntake)]))[0];
+                    receipt.ImageIntake,
+                    receipt.HasRouteDecision)]))[0];
 
         // A staff forward is de-cluttered on read so existing (write-once) rows
         // are corrected too: the effective sender differs from the transport
@@ -1778,7 +1780,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                         intake.Id,
                         intake.ImageIntakeReference,
                         intake.LifecycleState))
-                    .FirstOrDefault()))
+                    .FirstOrDefault(),
+                item.MailRouteDecision != null))
             .ToListAsync(cancellationToken);
         var receiptsByToken = receipts.ToDictionary(
             item => item.ExternalReceiptToken,
@@ -1944,8 +1947,12 @@ internal sealed class EfRetainedMailboxMessageStore(
                 // by intake processing, a later hop. Until it exists the same
                 // unwrap is applied to what retention already holds, so a
                 // staff forward is never rendered as the forwarding desk.
-                var effectiveSenderAddress = receipt?.EffectiveSenderAddress
-                    ?? PrincipalMailRoutePolicy.ProvisionalEffectiveSender(
+                // A stored route decision is the whole answer, including "no one
+                // original sender proved" (an ambiguous forward): only a message
+                // with no decision yet is unwrapped provisionally.
+                var effectiveSenderAddress = receipt is { HasRouteDecision: true }
+                    ? receipt.EffectiveSenderAddress
+                    : PrincipalMailRoutePolicy.ProvisionalEffectiveSender(
                         row.SenderAddress,
                         fullForwardBodies.GetValueOrDefault(row.Id, row.BodyHead));
                 var isStaffForward = effectiveSenderAddress is { } effectiveSender
@@ -2353,7 +2360,7 @@ internal sealed class EfRetainedMailboxMessageStore(
             .Where(row => row.BodyHead is { Length: >= ExcerptLength } head
                 && PrincipalMailRoutePolicy.IsStaffTransportSender(row.SenderAddress)
                 && !(receiptsByToken.TryGetValue(row.ExternalReceiptToken, out var receipt)
-                    && receipt.EffectiveSenderAddress is not null)
+                    && receipt.HasRouteDecision)
                 && PrincipalMailRoutePolicy.ProvisionalEffectiveSender(row.SenderAddress, head) is null)
             .Select(row => row.Id)
             .ToArray();
@@ -2375,7 +2382,8 @@ internal sealed class EfRetainedMailboxMessageStore(
         string? BodyHead,
         string? RoutePrincipalCode = null,
         string? DraftRegistration = null,
-        ImageIntakeRow? ImageIntake = null);
+        ImageIntakeRow? ImageIntake = null,
+        bool HasRouteDecision = false);
 
     /// <summary>
     /// The one list-row projection, shared by the page and cursor lists so the
