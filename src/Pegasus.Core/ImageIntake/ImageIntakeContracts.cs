@@ -497,9 +497,9 @@ public interface IImageIntakeQueries
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// One keyset page of the records an exact Image Intake Reference or a normalized registration
-    /// finds, in every state, newest first (registered instant, then id, descending), strictly
-    /// after <paramref name="after"/>, with the associated Case where there is one. Exactly one of
+    /// One keyset page of the records an exact Image Intake Reference, a normalized registration or
+    /// either of the two finds, each once, in every state, newest first (registered instant, then id, descending), strictly
+    /// after <paramref name="after"/>, with the associated Case where there is one. At least one of
     /// the two filters is given. The store reads at most <paramref name="limit"/> + 1 rows and
     /// projects only the page. Default: unsupported.
     /// </summary>

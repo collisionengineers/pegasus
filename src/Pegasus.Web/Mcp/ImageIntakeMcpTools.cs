@@ -155,10 +155,10 @@ internal sealed class ImageIntakeMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists the Image Intake records (staff label Vehicle images) awaiting instruction with no Case, newest first, as the Cases page lists them. Each item carries its id, Image Intake Reference, registration and state; pass the id as imageIntakeId to pegasus_image_intake_get. With reference or registration it instead finds records in every state (Awaiting instruction, Merged, Staff-closed), as the Cases page's Search does, each with the Case it is associated with now (associatedCaseId and associatedCaseReference; a t. reference is a Triage Case, opened with pegasus_triage_get and that caseId, any other Case with pegasus_case_get under the Cases grant) and its closure reason.")]
+    [Description("Lists the Image Intake records (staff label Vehicle images) awaiting instruction with no Case, newest first, as the Cases page lists them. Each item carries its id, Image Intake Reference, registration and state; pass the id as imageIntakeId to pegasus_image_intake_get. With reference, registration or both it instead finds records in every state (Awaiting instruction, Merged, Staff-closed), as the Cases page's Search does (with both, the records either one finds, each once, newest first), each with the Case it is associated with now (associatedCaseId and associatedCaseReference; a t. reference is a Triage Case, opened with pegasus_triage_get and that caseId, any other Case with pegasus_case_get under the Cases grant) and its closure reason.")]
     public async Task<ImageIntakeListToolResult> ListAsync(
-        [Description("Find the record under this exact Image Intake Reference, in any state. Give this or registration, not both. The result pages with a cursor tied to this lookup.")] string? reference = null,
-        [Description("Find the records under this vehicle registration (spaces and case are ignored), newest first, in any state. Give this or reference, not both. The result pages with a cursor tied to this lookup.")] string? registration = null,
+        [Description("Find the record under this exact Image Intake Reference, in any state. With registration as well, the records either one finds are listed. The result pages with a cursor tied to this lookup.")] string? reference = null,
+        [Description("Find the records under this vehicle registration (spaces and case are ignored), newest first, in any state. With reference as well, the records either one finds are listed. The result pages with a cursor tied to this lookup.")] string? registration = null,
         [Description(AutomationToolText.Cursor)] string? cursor = null,
         [Description(AutomationToolText.PageSize)] int? limit = null,
         CancellationToken cancellationToken = default)
@@ -170,12 +170,7 @@ internal sealed class ImageIntakeMcpTools(
             {
                 if (!string.IsNullOrWhiteSpace(reference) || !string.IsNullOrWhiteSpace(registration))
                 {
-                    if (!string.IsNullOrWhiteSpace(reference) && !string.IsNullOrWhiteSpace(registration))
-                    {
-                        throw new McpException("Give reference or registration, not both.");
-                    }
-
-                    if (string.IsNullOrWhiteSpace(reference)
+                    if (!string.IsNullOrWhiteSpace(registration)
                         && ImageIntakeLifecycleRules.NormalizeRegistrationInput(registration).Length == 0)
                     {
                         throw new McpException("registration must hold letters or digits.");

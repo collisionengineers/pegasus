@@ -4,8 +4,9 @@ using Pegasus.Core.Intake;
 namespace Pegasus.Core.ImageIntake;
 
 /// <summary>
-/// The Image Intake records an exact Image Intake Reference or a registration finds, in every
-/// state, newest first, one cursor page at a time: the lookup the Cases page's Search makes
+/// The Image Intake records an exact Image Intake Reference, a registration or both find (with
+/// both, the records either one finds, each once), in every state, newest first, one cursor page
+/// at a time: the lookup the Cases page's Search makes
 /// (<c>Search/Index.cshtml.cs</c>), which lists Awaiting instruction, Merged and Staff-closed
 /// records with their associated Case. The cursor is bound to this actor and this lookup, and a
 /// page resumes strictly after its last record on (registered instant, id) descending, so a
@@ -27,7 +28,7 @@ public sealed class FindImageIntakesByCursor(
         protector ?? throw new ArgumentNullException(nameof(protector));
 
     /// <summary>
-    /// Exactly one of <paramref name="imageIntakeReference"/> and <paramref name="registration"/>
+    /// At least one of <paramref name="imageIntakeReference"/> and <paramref name="registration"/>
     /// is given. The reference is read as the record's page reads it (trimmed, upper case); the
     /// registration is normalized as staff-typed input is, spaces and case ignored.
     /// </summary>
@@ -44,9 +45,9 @@ public sealed class FindImageIntakesByCursor(
         var effectiveLimit = CursorPaging.NormalizeLimit(limit);
         var hasReference = !string.IsNullOrWhiteSpace(imageIntakeReference);
         var hasRegistration = !string.IsNullOrWhiteSpace(registration);
-        if (hasReference == hasRegistration)
+        if (!hasReference && !hasRegistration)
         {
-            throw new ArgumentException("Give an Image Intake Reference or a registration, not both and not neither.");
+            throw new ArgumentException("Give an Image Intake Reference, a registration or both.");
         }
 
         var normalizedReference = hasReference ? imageIntakeReference!.Trim().ToUpperInvariant() : null;

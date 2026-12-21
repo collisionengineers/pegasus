@@ -5,7 +5,7 @@ using Pegasus.Core.Intake;
 namespace Pegasus.Core.Tests.ImageIntake;
 
 /// <summary>
-/// The Vehicle images lookup by exact reference or registration: normalized, every state, one
+/// The Vehicle images lookup by exact reference, registration or both: normalized, every state, one
 /// keyset page at a time, with a cursor bound to the actor and the lookup.
 /// </summary>
 public sealed class FindImageIntakesByCursorTests
@@ -69,13 +69,25 @@ public sealed class FindImageIntakesByCursorTests
     }
 
     [Fact]
-    public async Task BothNeitherAnUnusableRegistrationAndANonCaseworkActorAreRefusedBeforeAnyRead()
+    public async Task ReferenceAndRegistrationTogetherAreOneLookupWithItsOwnCursor()
+    {
+        var queries = new Intakes(Summaries(3));
+        var find = new FindImageIntakesByCursor(queries, new RecordingCursorProtector());
+
+        var both = await find.ExecuteAsync(Client, " ab12cde-01 ", " ab12 cde ", null, 1, CancellationToken.None);
+
+        Assert.Equal(("AB12CDE-01", "AB12CDE", null, 1), Assert.Single(queries.Finds));
+        Assert.NotNull(both.NextCursor);
+        await Assert.ThrowsAsync<CursorRejectedException>(() =>
+            find.ExecuteAsync(Client, null, "AB12CDE", both.NextCursor, 1, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task NeitherAnUnusableRegistrationAndANonCaseworkActorAreRefusedBeforeAnyRead()
     {
         var queries = new Intakes(Summaries(1));
         var find = new FindImageIntakesByCursor(queries, new RecordingCursorProtector());
 
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            find.ExecuteAsync(Client, "AB12CDE-01", "AB12CDE", null, 1, CancellationToken.None));
         await Assert.ThrowsAsync<ArgumentException>(() =>
             find.ExecuteAsync(Client, null, null, null, 1, CancellationToken.None));
         await Assert.ThrowsAsync<ArgumentException>(() =>

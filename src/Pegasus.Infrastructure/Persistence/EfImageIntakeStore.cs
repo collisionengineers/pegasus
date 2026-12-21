@@ -1770,16 +1770,15 @@ public sealed partial class EfImageIntakeStore(
         var registration = string.IsNullOrWhiteSpace(normalizedVehicleRegistration)
             ? null
             : normalizedVehicleRegistration.Trim().ToUpperInvariant();
-        if ((reference is null) == (registration is null))
+        if (reference is null && registration is null)
         {
-            throw new ArgumentException("Give an Image Intake Reference or a registration, not both and not neither.");
+            throw new ArgumentException("Give an Image Intake Reference, a registration or both.");
         }
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var query = context.ImageIntakes.AsNoTracking()
-            .Where(item => reference != null
-                ? item.ImageIntakeReference == reference
-                : item.NormalizedVehicleRegistration == registration);
+            .Where(item => (reference != null && item.ImageIntakeReference == reference)
+                || (registration != null && item.NormalizedVehicleRegistration == registration));
         if (after is { } position)
         {
             // The composite keyset predicate for the newest-first order, written out as

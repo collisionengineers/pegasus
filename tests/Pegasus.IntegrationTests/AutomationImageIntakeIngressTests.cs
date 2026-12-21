@@ -637,10 +637,22 @@ public sealed class AutomationImageIntakeIngressTests
         {
             Assert.Empty((await ReadStructuredContentAsync(response)).GetProperty("items").EnumerateArray());
         }
-        using (var response = await PostMcpAsync(client, token,
-            ToolCallPayload(34, "pegasus_image_intake_list", new { reference = "ef56ghi-01", registration = "ef56 ghi" })))
+        // Both together list what either one finds, each record once.
+        var closedReference = found[closedId].GetProperty("reference").GetString();
+        foreach (var (rpcId, registration, expected) in new[]
         {
-            Assert.Contains("not both", await ReadErrorTextAsync(response), StringComparison.Ordinal);
+            (34, "ef56 ghi", new[] { awaitingId, closedId, mergedId }),
+            (39, "zz99 zzz", new[] { closedId }),
+        })
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_image_intake_list", new
+            {
+                reference = closedReference, registration
+            }));
+            Assert.Equal(
+                expected.Order(),
+                (await ReadStructuredContentAsync(response)).GetProperty("items").EnumerateArray()
+                    .Select(item => item.GetProperty("id").GetGuid()).Order());
         }
 
         // A cursor belongs to its lookup: another registration, a reference, or the plain queue refuse it.

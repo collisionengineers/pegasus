@@ -297,9 +297,9 @@ and other Case work.
   with a reason, newest closed first, as the Closed filter does: at most 100,
   with no continuation, each with its `closedReason`.
   `pegasus_image_intake_list` stays the awaiting-instruction queue; with an
-  exact Image Intake Reference or a registration it finds the matching records
-  in every state (Awaiting instruction, Merged, Staff-closed) as Search lists
-  them, each with the Case it is associated with now and its closure reason,
+  exact Image Intake Reference, a registration or both it finds the matching
+  records (with both, those either one finds, each once) in every state
+  (Awaiting instruction, Merged, Staff-closed) as Search lists them, each with the Case it is associated with now and its closure reason,
   newest first, paged on a cursor. A t. reference on that Case marks a Triage
   Case, which opens in `pegasus_triage_get` with that `caseId`; any other Case
   opens in `pegasus_case_get`, which needs the Cases grant. A cursor belongs to the
