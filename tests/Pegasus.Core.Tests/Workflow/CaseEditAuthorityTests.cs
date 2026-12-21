@@ -110,7 +110,7 @@ public sealed class CaseEditAuthorityTests
     /// </summary>
     [Fact]
     public void AStaffWriteEndsItsLease() =>
-        Assert.True(CaseEditAuthority.WriteEndsLease(ActorKind.Staff, keepsLease: false, viaConnector: false));
+        Assert.True(CaseEditAuthority.WriteEndsLease(ActorKind.Staff, keepsLease: false, throughAssistant: false));
 
     /// <summary>
     /// Only a member of staff's own session save carries the session on, and only while the Case
@@ -140,8 +140,8 @@ public sealed class CaseEditAuthorityTests
     [Fact]
     public void AnAutomationWriteKeepsItsLease()
     {
-        Assert.False(CaseEditAuthority.WriteEndsLease(ActorKind.Automation, keepsLease: false, viaConnector: false));
-        Assert.False(CaseEditAuthority.WriteEndsLease(ActorKind.Automation, keepsLease: true, viaConnector: false));
+        Assert.False(CaseEditAuthority.WriteEndsLease(ActorKind.Automation, keepsLease: false, throughAssistant: false));
+        Assert.False(CaseEditAuthority.WriteEndsLease(ActorKind.Automation, keepsLease: true, throughAssistant: false));
     }
 
     /// <summary>
@@ -151,8 +151,51 @@ public sealed class CaseEditAuthorityTests
     [Fact]
     public void AConnectorsWriteKeepsItsPersonsLease()
     {
-        Assert.False(CaseEditAuthority.WriteEndsLease(ActorKind.Staff, keepsLease: false, viaConnector: true));
-        Assert.False(CaseEditAuthority.WriteEndsLease(ActorKind.Staff, keepsLease: true, viaConnector: true));
+        Assert.False(CaseEditAuthority.WriteEndsLease(ActorKind.Staff, keepsLease: false, throughAssistant: true));
+        Assert.False(CaseEditAuthority.WriteEndsLease(ActorKind.Staff, keepsLease: true, throughAssistant: true));
+    }
+
+    /// <summary>
+    /// A member of staff signed in from Pegasus Desktop acts through an assistant as their connector
+    /// does (operator, 21 December 2026: "make desktop follow the connector lease rule"), and their
+    /// own page does not: only the first two keep the lease across writes, without either being
+    /// marked as a connector's.
+    /// </summary>
+    [Fact]
+    public void ADesktopSignInActsThroughAnAssistantWithoutBeingMarkedAsAConnector()
+    {
+        var staffId = Guid.Parse(Holder);
+        var desktop = ActionActor.StaffFromDesktop(staffId, [StaffRole.User]);
+        var connector = ActionActor.StaffViaConnector(staffId, [StaffRole.User], "grant:one");
+
+        Assert.True(desktop.ThroughAssistant);
+        Assert.True(desktop.FromDesktop);
+        Assert.False(desktop.ViaConnector);
+        Assert.Null(desktop.ConnectorGrant);
+        Assert.Equal(HolderActor.SubjectId, desktop.SubjectId);
+        Assert.Equal(HolderActor.Kind, desktop.Kind);
+        Assert.True(connector.ThroughAssistant);
+        Assert.True(connector.ViaConnector);
+        Assert.False(connector.FromDesktop);
+        Assert.False(HolderActor.ThroughAssistant);
+        Assert.False(HolderActor.FromDesktop);
+    }
+
+    /// <summary>
+    /// A write from the holder's own window that read the Case before an assistant's last write is
+    /// refused as changed; the assistant's own next write, Desktop's included, is not.
+    /// </summary>
+    [Fact]
+    public void AnAssistantsWriteVersionIsNotRefusedAndTheHoldersOwnWindowIsRefusedOnceItsOlder()
+    {
+        var desktop = ActionActor.StaffFromDesktop(Guid.Parse(Holder), [StaffRole.User]);
+        var connector = ActionActor.StaffViaConnector(Guid.Parse(Holder), [StaffRole.User], "grant:one");
+
+        CaseEditAuthority.RequireWriteVersion(CaseId, caseVersion: 9, expectedVersion: 7, desktop, connectorVersion: 8);
+        CaseEditAuthority.RequireWriteVersion(CaseId, caseVersion: 9, expectedVersion: 7, connector, connectorVersion: 8);
+        CaseEditAuthority.RequireWriteVersion(CaseId, caseVersion: 9, expectedVersion: 8, HolderActor, connectorVersion: 8);
+        Assert.Throws<CaseVersionConflictException>(() =>
+            CaseEditAuthority.RequireWriteVersion(CaseId, caseVersion: 9, expectedVersion: 7, HolderActor, connectorVersion: 8));
     }
 
     /// <summary>
@@ -161,7 +204,7 @@ public sealed class CaseEditAuthorityTests
     /// </summary>
     [Fact]
     public void AWriteThatKeepsTheLeaseLeavesAStaffLeaseStanding() =>
-        Assert.False(CaseEditAuthority.WriteEndsLease(ActorKind.Staff, keepsLease: true, viaConnector: false));
+        Assert.False(CaseEditAuthority.WriteEndsLease(ActorKind.Staff, keepsLease: true, throughAssistant: false));
 
     /// <summary>
     /// A lease lasts five minutes, and a record edit scope lasts as long as a Case lease.

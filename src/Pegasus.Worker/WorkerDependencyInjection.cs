@@ -182,7 +182,7 @@ public static class WorkerDependencyInjection
                 // Parsed eagerly, as Production does: a missing DVLA/DVSA key
                 // fails the Worker at start naming the key, not the first lookup.
                 services.AddLiveVehicleLookup(
-                    DvlaDvsaProductionOptions.Create(ReadVehicleValues(configuration)));
+                    DvlaDvsaProductionOptions.Create(key => configuration[key]));
             }
             else
             {
@@ -289,21 +289,8 @@ public static class WorkerDependencyInjection
         IConfiguration configuration)
     {
         var graph = GraphApprovedMailboxOptions.Create(configuration["Graph:BaseUri"]);
-        return new(graph, DvlaDvsaProductionOptions.Create(ReadVehicleValues(configuration)));
+        return new(graph, DvlaDvsaProductionOptions.Create(key => configuration[key]));
     }
-
-    private static Dictionary<string, string?> ReadVehicleValues(IConfiguration configuration) =>
-        new(StringComparer.Ordinal)
-        {
-            ["Dvla:BaseUri"] = configuration["Dvla:BaseUri"],
-            ["Dvla:ApiKey"] = configuration["Dvla:ApiKey"],
-            ["Dvsa:BaseUri"] = configuration["Dvsa:BaseUri"],
-            ["Dvsa:TokenUri"] = configuration["Dvsa:TokenUri"],
-            ["Dvsa:ClientId"] = configuration["Dvsa:ClientId"],
-            ["Dvsa:ClientSecret"] = configuration["Dvsa:ClientSecret"],
-            ["Dvsa:ApiKey"] = configuration["Dvsa:ApiKey"],
-            ["Dvsa:Scope"] = configuration["Dvsa:Scope"]
-        };
 
     private static BoxCustodyOptions CreateBoxCustodyOptions(
         IConfiguration configuration,

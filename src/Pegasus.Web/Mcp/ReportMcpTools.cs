@@ -33,6 +33,7 @@ internal sealed record ReportGenerationToolItem(
     bool IsStale,
     DateTimeOffset GeneratedAtUtc,
     long CaseVersion,
+    long GenerationVersion,
     Guid? SupersededById,
     IReadOnlyList<ReportArtifactToolItem> Artifacts,
     [property: Description("Whether the generation is a Garage authorisation and invoice Audit's initial report: made once the garage is authorised and before the repairer's invoice, with no ULA Invoice.")]
@@ -80,7 +81,9 @@ internal sealed record ReportListToolResult(
     IReadOnlyList<ReportSendingMailboxToolItem> SendingMailboxes,
     IReadOnlyList<MatchingReportSentEvidenceToolItem> MatchingReportSentEvidence,
     DeclaredReportSendToolItem? DeclaredSend,
-    string CorrelationId);
+    string CorrelationId,
+    bool? ReadyToGenerate,
+    IReadOnlyList<ReportReadinessToolItem>? NotReadyReasons);
 
 internal sealed record ReportReadinessToolItem(
     string Requirement,
@@ -121,6 +124,7 @@ internal sealed record ReportActionToolResult(
 [McpServerToolType]
 internal sealed class ReportMcpTools(
     ICaseReportGenerationStore reportGenerations,
+    ICaseReportSnapshotSource reportSnapshotSource,
     IGenerateCaseReport generateReport,
     IRecordCaseReportApproval recordApproval,
     ILinkReportEvidence linkEvidence,
@@ -150,7 +154,7 @@ internal sealed class ReportMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists a Case's report generations for one work, as the Case page reads them: each generation's identifier, state (Pending, Confirmed or Stale), whether it is the work's current one, when it was generated and at which case version, whether it is a Garage authorisation and invoice Audit's initial report (initial), and its artifacts (AssessmentReport, FeeNote, PrincipalInvoice, RepairSpecification, ImagePack) with filing state, file name, SHA-256 and whether the recorded report approval names it. Also returns the work's recorded report approval, its linked report-Sent evidence, its active report-sent mark (channel and time), retained Sent evidence available to link, sending mailboxes and all matching detected e-mails for the current confirmed report generation.")]
+    [Description("Lists a Case's report generations for one work, as the Case page reads them: each generation's identifier, state (Pending, Confirmed or Stale), whether it is the work's current one, when it was generated and at which case version, whether it is a Garage authorisation and invoice Audit's initial report (initial), and its artifacts (AssessmentReport, FeeNote, PrincipalInvoice, RepairSpecification, ImagePack) with filing state, file name, SHA-256 and whether the recorded report approval names it. Also returns the work's recorded report approval, its linked report-Sent evidence, its active report-sent mark (channel and time), retained Sent evidence available to link, sending mailboxes and all matching detected e-mails for the current report generation, which are returned only when that generation is not an initial report and its report is stored or storing. It returns readyToGenerate and notReadyReasons for the selected work, and generationVersion for each generation. Open its documents with pegasus_report_artifact_download.")]
     public async Task<ReportListToolResult> ListAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationCaseWork.WorkDescription)] string? work = null,
@@ -165,6 +169,10 @@ internal sealed class ReportMcpTools(
                 var (selector, workName) = await AutomationCaseWork.ReadWorkAsync(getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 var header = await getCaseHeader.ExecuteAsync(new(caseId, context.Actor), cancellationToken)
                     ?? throw new McpException("The case was not found.");
+                var inputs = await reportSnapshotSource.GetAsync(caseId, context.Actor, selector, null, cancellationToken);
+                var readiness = inputs is null || await reportActs.GetAccessAsync(context.Actor, caseId, cancellationToken) == CaseReportActAccess.NotOpen
+                    ? null
+                    : CaseReportReadiness.Evaluate(inputs.Readiness);
                 var (approval, sent) = WorkEvidence(header, selector);
                 var generations = await reportGenerations.ListAsync(context.Actor, caseId, selector, cancellationToken);
                 var current = generations.FirstOrDefault(generation => generation.SupersededById is null);
@@ -233,7 +241,10 @@ internal sealed class ReportMcpTools(
                             declared.MarkedAtUtc,
                             declared.MailboxAddress)
                         : null,
-                    context.TraceIdentifier);
+                    context.TraceIdentifier,
+                    readiness?.IsReady,
+                    readiness?.Reasons.Select(reason => new ReportReadinessToolItem(
+                        reason.Requirement, reason.Source, reason.WhyOutstanding, reason.HowToResolve)).ToArray());
             },
             cancellationToken);
     }
@@ -246,7 +257,7 @@ internal sealed class ReportMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Takes one report act a member of staff takes on the Case page: generate_report (freezes the Case's accepted facts and renders the immutable report, filed to the Case; with it the separate fee note is made from the same generation, then the Principal's own invoice (the ULA Invoice), made after the report for a Principal whose setting asks for it, on a Repairable or Contract repair outcome, then the images document and the Repair Spec when the Principal's rules require them at send; a Garage authorisation and invoice Audit's initial report, made once the garage is authorised and before the repairer's invoice, makes no ULA Invoice), generate_repair_spec or generate_image_pack (a companion document of a confirmed generation, generationId defaulting to the work's current one), record_approval (records approval of one stored generated artifact, artifactId from pegasus_report_list; while the Case is With Engineer, or on the primary report of a Case that has its Audit; this is not a send), mark_report_sent (Mark the selected report sent by e-mail or WhatsApp. For e-mail, choose the sending mailbox. A matching detected e-mail links to the report. If several match, choose one by time sent. If none match, record the mark. Use the unlink action to remove a mark with a reason.), link_sent_evidence (links retained report-Sent evidence, evidenceId from pegasus_report_list; the current work's report moves the Case to Post report) or unlink_sent_evidence (reason; the currently linked evidence unless evidenceId names it, or declarationId names the active mark). Nothing here sends a report; pegasus_report_send does. A generation that is not ready answers outcome NotReady with the reasons and records nothing. Needs the expected case version. A generation keeps the lease; approval and the evidence acts end it.")]
+    [Description("Takes one report act a member of staff takes on the Case page: generate_report (freezes the Case's accepted facts and renders the immutable report, filed to the Case; with it the separate fee note is made from the same generation, then the Principal's own invoice (the ULA Invoice), made after the report for a Principal whose setting asks for it, on a Repairable or Contract repair outcome, then the images document and the Repair Spec when the Principal's rules require them at send; a Garage authorisation and invoice Audit's initial report, made once the garage is authorised and before the repairer's invoice, makes no ULA Invoice), generate_repair_spec or generate_image_pack (a companion document of a confirmed generation, generationId defaulting to the work's current one), record_approval (records approval of one stored generated artifact, artifactId from pegasus_report_list; while the Case is With Engineer, or on the primary report of a Case that has its Audit; this is not a send), mark_report_sent (Mark the selected report sent by e-mail or WhatsApp. For e-mail, choose the sending mailbox. A matching detected e-mail links to the report. If several match, choose one by time sent. If none match, record the mark. Use the unlink action to remove a mark with a reason.), link_sent_evidence (links retained report-Sent evidence, evidenceId from pegasus_report_list; the current work's report moves the Case to Report sent) or unlink_sent_evidence (reason; the currently linked evidence unless evidenceId names it, or declarationId names the active mark). Nothing here sends a report; pegasus_report_send does. A generation that is not ready answers outcome NotReady with the reasons and records nothing. Needs the expected case version. A generation keeps the lease it runs under (one claimed for it alone is released afterwards); approval and the evidence acts are writes, which keep the lease they run under.")]
     public async Task<ReportActionToolResult> ActAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
@@ -652,6 +663,7 @@ internal sealed class ReportMcpTools(
         generation.State == CaseReportGenerationState.Stale || generation.SupersededById is not null,
         generation.GeneratedAtUtc,
         generation.CaseVersion,
+        generation.Version,
         generation.SupersededById,
         generation.Artifacts.Select(artifact => MapArtifact(artifact, approval?.ArtifactSha256)).ToArray(),
         generation.IsInitial);

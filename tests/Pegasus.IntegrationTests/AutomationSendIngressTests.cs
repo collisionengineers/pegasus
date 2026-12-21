@@ -1001,7 +1001,7 @@ public sealed class AutomationSendIngressTests
     /// one for mail: the query names the receipt the message was retained
     /// under, here the Case's origin receipt.
     /// </summary>
-    private static async Task OpenQueryOnMessageAsync(
+    internal static async Task OpenQueryOnMessageAsync(
         WebApplicationFactory<Program> factory, Guid caseId, Guid messageId)
     {
         await using var scope = factory.Services.CreateAsyncScope();
@@ -1152,7 +1152,7 @@ public sealed class AutomationSendIngressTests
     }
 
     /// <summary>One retained inbox message, written as the poller's retention path writes it.</summary>
-    private static async Task<Guid> SeedRetainedMessageAsync(
+    internal static async Task<Guid> SeedRetainedMessageAsync(
         WebApplicationFactory<Program> factory,
         string graphId,
         string address)

@@ -90,6 +90,10 @@
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-search")" /></svg>
                     <span>@OperatorLabels.Nav.Search</span>
                 </a>
+                <a class="nav-link" asp-page="/Tools/Index" aria-current="@CurrentWhen("/Tools")">
+                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-wrench")" /></svg>
+                    <span>@OperatorLabels.Nav.Tools</span>
+                </a>
                 @if (isAdministrator)
                 {
                     <div class="nav-label">@OperatorLabels.Nav.Manage</div>

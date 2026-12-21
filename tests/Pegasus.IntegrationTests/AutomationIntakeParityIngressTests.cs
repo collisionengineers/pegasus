@@ -9,6 +9,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.Triage;
+using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
 
@@ -170,6 +171,19 @@ public sealed class AutomationIntakeParityIngressTests
                 .GetProperty("properties").TryGetProperty("editLeaseToken", out _));
             Assert.False(string.IsNullOrWhiteSpace(tools["pegasus_triage_cancel"].GetProperty("description").GetString()));
         }
+        using (var linkResponse = await PostMcpAsync(client, token, ToolsListPayload(11)))
+        {
+            using var linkDocument = await ReadJsonRpcAsync(linkResponse);
+            var linkDescription = linkDocument.RootElement
+                .GetProperty("result").GetProperty("tools").EnumerateArray()
+                .Single(tool => tool.GetProperty("name").GetString() == "pegasus_triage_case_link")
+                .GetProperty("description").GetString()!;
+            // What a link does is in the description: the closure, the copied files, the finding fill and the unlink.
+            Assert.Contains("Linking closes an open Triage", linkDescription, StringComparison.Ordinal);
+            Assert.Contains("copies the Triage Case's current photographs, documents and correspondence", linkDescription, StringComparison.Ordinal);
+            Assert.Contains("fills the Case's empty roadworthiness and repair outcome cells once", linkDescription, StringComparison.Ordinal);
+            Assert.Contains("An unlink undoes nothing", linkDescription, StringComparison.Ordinal);
+        }
         using var listResponse = await PostMcpAsync(client, token,
             ToolCallPayload(10, "pegasus_triage_list", new { limit = 10 }));
         var list = await ReadStructuredContentAsync(listResponse);
@@ -180,6 +194,62 @@ public sealed class AutomationIntakeParityIngressTests
         var item = Assert.Single(list.GetProperty("items").EnumerateArray());
         var triageId = item.GetProperty("caseId").GetGuid();
         var version = item.GetProperty("version").GetInt64();
+
+        // activeOnly is the Triage tab's three states: this Triage Case is still being worked.
+        using (var active = await PostMcpAsync(client, token,
+            ToolCallPayload(17, "pegasus_triage_list", new { activeOnly = true })))
+        {
+            Assert.Contains(
+                (await ReadStructuredContentAsync(active)).GetProperty("items").EnumerateArray(),
+                row => row.GetProperty("caseId").GetGuid() == triageId);
+        }
+        using (var both = await PostMcpAsync(client, token,
+            ToolCallPayload(18, "pegasus_triage_list", new { activeOnly = true, state = "Open" })))
+        {
+            Assert.Contains("not both", await ReadErrorTextAsync(both), StringComparison.Ordinal);
+        }
+
+        // The exact t. reference finds the one Triage Case; another reference finds none.
+        var triageReference = item.GetProperty("reference").GetString()!;
+        using (var found = await PostMcpAsync(client, token,
+            ToolCallPayload(12, "pegasus_triage_list", new { reference = triageReference + " " })))
+        {
+            Assert.Equal(
+                triageId,
+                Assert.Single((await ReadStructuredContentAsync(found)).GetProperty("items").EnumerateArray())
+                    .GetProperty("caseId").GetGuid());
+        }
+        using (var none = await PostMcpAsync(client, token,
+            ToolCallPayload(13, "pegasus_triage_list", new { reference = "t.NOSUCH00000" })))
+        {
+            Assert.Empty((await ReadStructuredContentAsync(none)).GetProperty("items").EnumerateArray());
+        }
+
+        // Case search lists Triage Cases only when asked and only under the Received files grant.
+        using (var plain = await PostMcpAsync(client, token,
+            ToolCallPayload(14, "pegasus_case_search", new { caseReference = triageReference })))
+        {
+            Assert.DoesNotContain(
+                (await ReadStructuredContentAsync(plain)).GetProperty("items").EnumerateArray(),
+                row => row.GetProperty("caseId").GetGuid() == triageId);
+        }
+        using (var included = await PostMcpAsync(client, token,
+            ToolCallPayload(15, "pegasus_case_search", new { caseReference = triageReference, includeTriage = true })))
+        {
+            var row = Assert.Single(
+                (await ReadStructuredContentAsync(included)).GetProperty("items").EnumerateArray(),
+                candidate => candidate.GetProperty("caseId").GetGuid() == triageId);
+            Assert.True(row.GetProperty("isTriage").GetBoolean());
+            // A Triage Case has no Case stage; Core's unused default must not read as NotReady.
+            Assert.True(!row.TryGetProperty("state", out var stage) || stage.ValueKind == JsonValueKind.Null);
+            Assert.False(string.IsNullOrWhiteSpace(row.GetProperty("triageState").GetString()));
+        }
+        var casesOnlyToken = await RequestTokenAsync(client, "automation.cases");
+        using (var refused = await PostMcpAsync(client, casesOnlyToken,
+            ToolCallPayload(16, "pegasus_case_search", new { caseReference = triageReference, includeTriage = true })))
+        {
+            Assert.Contains("Received files grant", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
 
         using (var sourceResponse = await PostMcpAsync(client, token,
             ToolCallPayload(11, "pegasus_triage_source_download", new { caseId = triageId })))
@@ -271,6 +341,32 @@ public sealed class AutomationIntakeParityIngressTests
         { caseId = triageId, expectedVersion = cancelVersion, reason = "No longer requires Triage.", operationKey = "mcp:triage-cancel-test" });
         Assert.Equal(version, Version(cancelledReplay));
         Assert.Equal("Cancelled", State(cancelledReplay));
+
+        // A Cancelled Triage Case has left the Triage tab (activeOnly) and is still found by state,
+        // unfiltered, and by Case search, which then reads its real Triage state and no Case stage.
+        using (var activeAfter = await PostMcpAsync(client, token,
+            ToolCallPayload(120, "pegasus_triage_list", new { activeOnly = true })))
+        {
+            Assert.DoesNotContain(
+                (await ReadStructuredContentAsync(activeAfter)).GetProperty("items").EnumerateArray(),
+                row => row.GetProperty("caseId").GetGuid() == triageId);
+        }
+        using (var allAfter = await PostMcpAsync(client, token,
+            ToolCallPayload(121, "pegasus_triage_list", new { })))
+        {
+            Assert.Contains(
+                (await ReadStructuredContentAsync(allAfter)).GetProperty("items").EnumerateArray(),
+                row => row.GetProperty("caseId").GetGuid() == triageId);
+        }
+        using (var searched = await PostMcpAsync(client, token,
+            ToolCallPayload(122, "pegasus_case_search", new { caseReference = triageReference, includeTriage = true })))
+        {
+            var row = Assert.Single(
+                (await ReadStructuredContentAsync(searched)).GetProperty("items").EnumerateArray(),
+                candidate => candidate.GetProperty("caseId").GetGuid() == triageId);
+            Assert.Equal("Cancelled", row.GetProperty("triageState").GetString());
+            Assert.True(!row.TryGetProperty("state", out var stage) || stage.ValueKind == JsonValueKind.Null);
+        }
 
         // From here no lease token is presented: each write holds the Triage
         // for its one command.
@@ -549,6 +645,8 @@ public sealed class AutomationIntakeParityIngressTests
             expectedTriageVersion = version,
             expectedCaseVersion = await GetWorkflowVersionAsync(mcpFactory, instructionCaseId),
             reason = "Same vehicle as the instruction.",
+            // A blank Case token means none was given: the tool holds the Case lease for this command.
+            caseEditLeaseToken = "  ",
             operationKey = "mcp:triage-case-link-first"
         });
         Assert.Equal(alreadyLinked ? null : instructionCaseId, LinkedCase(detail));
@@ -588,6 +686,98 @@ public sealed class AutomationIntakeParityIngressTests
         {
             _ = await ReadErrorTextAsync(stale);
         }
+    }
+
+    /// <summary>
+    /// A request that is wrong in itself is refused with its own sentence before
+    /// any edit scope is claimed: a colleague holding the Triage must not hide it
+    /// behind a conflict.
+    /// </summary>
+    [Fact]
+    public async Task ATriageRequestThatIsWrongInItselfIsRefusedBeforeAnyScopeIsClaimed()
+    {
+        using var factory = new IntakeWebApplicationFactory("Development", true);
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var client = mcpFactory.CreateClient();
+        var email = IntakeTestEvidence.CreateEmail(
+            "triage-request.eml",
+            "Triage Only Request\r\nClaimant Name: Triage Claimant\r\nClaim Number: TRIAGE-BEFORE-CLAIM\r\nVehicle Registration: AB12 CDE");
+        _ = await MailboxIntakeTestData.SubmitAndProcessAsync(mcpFactory.Services, email);
+
+        var token = await RequestTokenAsync(client, AllScopes);
+        Guid triageId;
+        long version;
+        using (var listed = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_triage_list", new { limit = 10 })))
+        {
+            var item = Assert.Single((await ReadStructuredContentAsync(listed)).GetProperty("items").EnumerateArray());
+            triageId = item.GetProperty("caseId").GetGuid();
+            version = item.GetProperty("version").GetInt64();
+        }
+
+        var colleagueId = await CreateStaffAccountAsync(mcpFactory.Services, "triage.colleague");
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            _ = await scope.ServiceProvider.GetRequiredService<IEditScopeLeases>().ClaimAsync(
+                new(EditScopeKind.Triage, triageId, version, ActionActor.Staff(colleagueId, [StaffRole.Engineer]), "colleague-triage-scope"),
+                CancellationToken.None);
+        }
+
+        async Task<string> RefusalAsync(int rpcId, string tool, object arguments)
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, tool, arguments));
+            return await ReadErrorTextAsync(response);
+        }
+
+        // A correct write meets the colleague's scope: that is the refusal the others must not become.
+        var conflict = await RefusalAsync(2, "pegasus_triage_assign", new
+        {
+            caseId = triageId, expectedVersion = version, action = "Assign", assigneeId = colleagueId,
+            operationKey = "mcp:triage-before-claim-control"
+        });
+        Assert.Contains("is currently being edited by another actor.", conflict, StringComparison.Ordinal);
+        Assert.Contains(triageId.ToString("D"), conflict, StringComparison.Ordinal);
+
+        Assert.Contains("Unassign takes no assigneeId.", await RefusalAsync(3, "pegasus_triage_assign", new
+        {
+            caseId = triageId, expectedVersion = version, action = "Unassign", assigneeId = colleagueId,
+            operationKey = "mcp:triage-before-claim-unassign"
+        }), StringComparison.Ordinal);
+        Assert.Contains("Assign needs assigneeId.", await RefusalAsync(4, "pegasus_triage_assign", new
+        {
+            caseId = triageId, expectedVersion = version, action = "Assign",
+            operationKey = "mcp:triage-before-claim-assign"
+        }), StringComparison.Ordinal);
+        Assert.Contains("The assignee is not an enabled member of staff.", await RefusalAsync(5, "pegasus_triage_assign", new
+        {
+            caseId = triageId, expectedVersion = version, action = "Assign", assigneeId = Guid.NewGuid(),
+            operationKey = "mcp:triage-before-claim-stranger"
+        }), StringComparison.Ordinal);
+        Assert.Contains("A reason is required.", await RefusalAsync(6, "pegasus_triage_case_link", new
+        {
+            caseId = triageId, instructionCaseId = Guid.NewGuid(), action = "Link", expectedTriageVersion = version,
+            expectedCaseVersion = 0, reason = " ", operationKey = "mcp:triage-before-claim-link"
+        }), StringComparison.Ordinal);
+        Assert.Contains("A non-empty instruction Case identifier is required.", await RefusalAsync(9, "pegasus_triage_case_link", new
+        {
+            caseId = triageId, instructionCaseId = Guid.Empty, action = "Link", expectedTriageVersion = version,
+            expectedCaseVersion = 0, reason = "Same vehicle.", operationKey = "mcp:triage-before-claim-empty-case"
+        }), StringComparison.Ordinal);
+        Assert.Contains("A finding to supersede is required.", await RefusalAsync(10, "pegasus_triage_record_finding", new
+        {
+            caseId = triageId, expectedVersion = version, reason = "Vehicle inspected.",
+            roadworthiness = "Roadworthy", supersedesFindingId = Guid.Empty,
+            operationKey = "mcp:triage-before-claim-empty-supersede"
+        }), StringComparison.Ordinal);
+        Assert.Contains("pollOutcomeId", await RefusalAsync(7, "pegasus_triage_response_evidence", new
+        {
+            caseId = triageId, expectedVersion = version, action = "Link", sentEvidenceId = Guid.NewGuid(),
+            reason = "Response received.", operationKey = "mcp:triage-before-claim-evidence"
+        }), StringComparison.Ordinal);
+        Assert.Contains("At least one triage finding is required.", await RefusalAsync(8, "pegasus_triage_record_finding", new
+        {
+            caseId = triageId, expectedVersion = version, reason = "Vehicle inspected.",
+            operationKey = "mcp:triage-before-claim-finding"
+        }), StringComparison.Ordinal);
     }
 
     private static async Task<JsonElement> MutateAsync(

@@ -30,11 +30,16 @@ internal static class AutomationToolScopes
             "pegasus_directory_search",
             "pegasus_case_action",
             "pegasus_case_query",
+            "pegasus_case_task_list",
+            "pegasus_case_task_action",
+            "pegasus_case_activity_get",
+            "pegasus_case_activity_action",
             "pegasus_work_centre_dismiss",
             "pegasus_work_centre_list",
             "pegasus_photo_link_list",
             "pegasus_photo_link_get",
             "pegasus_photo_link_action",
+            "pegasus_standing_photo_link_list",
             "pegasus_edit_begin",
             "pegasus_edit_renew",
             "pegasus_edit_end"
@@ -71,7 +76,12 @@ internal static class AutomationToolScopes
             "pegasus_triage_note_add",
             "pegasus_edit_begin",
             "pegasus_edit_renew",
-            "pegasus_edit_end"
+            "pegasus_edit_end",
+            "pegasus_intake_record_get",
+            "pegasus_intake_record_note_add",
+            "pegasus_pre_case_image_get",
+            "pegasus_pre_case_image_action",
+            "pegasus_received_file_download"
         ]),
         (AutomationMcp.DocumentsScope,
         [
@@ -128,7 +138,10 @@ internal static class AutomationToolScopes
         [
             "pegasus_report_send",
             "pegasus_mail_send",
-            "pegasus_photo_link_send"
+            "pegasus_photo_link_send",
+            "pegasus_photo_link_preview",
+            "pegasus_send_prepare",
+            "pegasus_send_status"
         ]),
         (AutomationMcp.GlassScope,
         [
@@ -136,6 +149,14 @@ internal static class AutomationToolScopes
             "pegasus_glass_session_act",
             "pegasus_glass_catalogue_search",
             "pegasus_glass_position_act"
+        ]),
+        (AutomationMcp.DocumentsScope,
+        [
+            "pegasus_report_artifact_download"
+        ]),
+        (AutomationMcp.AssessmentScope,
+        [
+            "pegasus_estimate_preview"
         ]),
         (AutomationMcp.WhatsAppScope,
         [
@@ -151,6 +172,10 @@ internal static class AutomationToolScopes
             "pegasus_whatsapp_unlink_case",
             "pegasus_whatsapp_mark_no_case",
             "pegasus_classifier_run_record"
+        ]),
+        (AutomationMcp.AssessmentScope,
+        [
+            "pegasus_valuation_preview"
         ])
     ];
 

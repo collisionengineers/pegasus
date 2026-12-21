@@ -666,9 +666,16 @@ public static class UnidentifiedValidation
 
     public static void RequireDetail(string value) => RequireText(value, MaximumDetailLength, nameof(value));
 
+    /// <summary>
+    /// Whether the item is open, the state in which its record offers Add
+    /// note and photograph preparation (<see cref="RequireOpen"/> refuses the
+    /// others).
+    /// </summary>
+    public static bool IsOpen(UnidentifiedState state) => state == UnidentifiedState.Open;
+
     public static void RequireOpen(UnidentifiedState state)
     {
-        if (state != UnidentifiedState.Open)
+        if (!IsOpen(state))
         {
             throw new UnidentifiedVersionConflictException();
         }

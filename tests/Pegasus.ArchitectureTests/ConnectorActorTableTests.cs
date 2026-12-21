@@ -51,7 +51,7 @@ public sealed partial class ConnectorActorTableTests
         ("Pegasus.Core/Reports/CaseReportDelivery.cs", 1, "Admits both kinds."),
         ("Pegasus.Core/Triage/TriageLifecycle.cs", 1, "Admits both kinds."),
         ("Pegasus.Core/WhatsApp/WhatsAppCaseActions.cs", 1, "Files a message's file as an Automation upload for the Automation Actor and a staff upload for a member of staff."),
-        ("Pegasus.Core/Workflow/CaseEditAuthority.cs", 4, "The lease rules by holder kind; a member of staff follows the staff rules, and through a connector keeps the lease across writes (docs/product/case-workspace.md)."),
+        ("Pegasus.Core/Workflow/CaseEditAuthority.cs", 4, "The lease rules by holder kind; a member of staff follows the staff rules, and through a connector or from Pegasus Desktop keeps the lease across writes (docs/product/case-workspace.md)."),
         ("Pegasus.Infrastructure/Glass/GlassRepairEstimateGateway.cs", 3, "The owner kind of a session a connector starts, whose import lands as a Draft."),
         ("Pegasus.Infrastructure/Persistence/AssessmentFieldWriter.cs", 5, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/CaseDataSnapshotFactory.cs", 1, "Admits both kinds."),

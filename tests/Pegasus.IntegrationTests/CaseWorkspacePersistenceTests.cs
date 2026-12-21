@@ -5666,16 +5666,17 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         };
 
     /// <summary>A kept, held reading for this car, as a lookup or a document adds one.</summary>
-    private static void AddHeldMileage(
+    internal static void AddHeldMileage(
         PegasusDbContext context, Guid workId, Guid id, MileageCandidateSource source, string sourceIdentity,
-        string occurrence, string dataSourceKind, string dataSourceLabel, long value, DateTimeOffset observedAt)
+        string occurrence, string dataSourceKind, string dataSourceLabel, long value, DateTimeOffset observedAt,
+        string registration = "AB12CDE")
     {
         context.WorkMileageCandidates.Add(new()
         {
             Id = id, WorkId = workId, SourceKind = source.ToString(), Rank = WorkMileagePolicy.GetRank(source),
             SourceIdentity = sourceIdentity, DataSourceKind = dataSourceKind, DataSourceLabel = dataSourceLabel,
             Occurrence = occurrence, Value = value, Unit = nameof(VehicleMileageUnit.Miles), ObservedAtUtc = observedAt,
-            Qualifier = nameof(MileageCandidateQualifier.Reading), Registration = "AB12CDE",
+            Qualifier = nameof(MileageCandidateQualifier.Reading), Registration = registration,
             PolicyKey = "mileage-test", PolicyVersion = 1
         });
         context.WorkMileageDecisions.Add(new()

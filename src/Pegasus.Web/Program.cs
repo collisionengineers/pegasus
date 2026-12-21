@@ -41,6 +41,7 @@ using Pegasus.Infrastructure.Custody;
 using Pegasus.Infrastructure.Glass;
 using Pegasus.Infrastructure.Email;
 using Pegasus.Infrastructure.Transport;
+using Pegasus.Infrastructure.Vehicle;
 using Microsoft.ApplicationInsights.Extensibility;
 
 const string OriginalIssueClaim = "pegasus:original-issued-at";
@@ -937,11 +938,32 @@ builder.Services.AddScoped<IStaffMailAttachmentResolver, StaffMailAttachmentReso
 builder.Services.AddScoped<Pegasus.Web.Intake.StaffIntakeActions>();
 if (developmentOfflineProfile)
 {
-    // The Web only records the request either way; the mode names which
-    // adapter the offline Worker answers it with.
+    // For a Case the Web only records the request either way; the mode names
+    // which adapter the offline Worker answers it with.
     builder.Services.AddSingleton(liveVehicleLookup
         ? VehicleLookupAvailability.ProductionLive
         : VehicleLookupAvailability.DevelopmentOfflineReplay);
+    // The Tools page asks in the request, of the adapter the offline Worker
+    // composes.
+    if (liveVehicleLookup)
+    {
+        builder.Services.AddLiveVehicleLookupAdapter(
+            DvlaDvsaProductionOptions.Create(key => builder.Configuration[key]));
+    }
+    else
+    {
+        // Read on first use: a host that keeps no local artifacts starts.
+        builder.Services.AddSingleton<IVehicleLookupAdapter>(serviceProvider =>
+            new DvlaDvsaReplayAdapter(
+                Path.Combine(
+                    Path.GetFullPath(Path.Combine(
+                        builder.Environment.ContentRootPath,
+                        builder.Configuration["Intake:LocalArtifactPath"]
+                            ?? throw new InvalidOperationException(
+                                "Intake:LocalArtifactPath is required for the DevelopmentOffline runtime profile."))),
+                    "vehicle-replay"),
+                serviceProvider.GetRequiredService<TimeProvider>()));
+    }
     if (liveClassifierRuns)
     {
         // The hosted test instance reads the live classifier's runs from its
@@ -974,11 +996,16 @@ if (developmentOfflineProfile)
 }
 else
 {
-    // The production profile enables staff vehicle lookup requests. The Web only
-    // records the request; the production Worker owns the live DVLA/DVSA adapter
-    // and executes it from the recorded work item.
+    // The production profile enables staff vehicle lookup requests. For a Case
+    // the Web only records the request; the production Worker executes it from
+    // the recorded work item. The Web holds the DVLA/DVSA adapter for the Tools
+    // page, which has no Case and asks in the request.
     builder.Services.AddSingleton(VehicleLookupAvailability.ProductionLive);
+    builder.Services.AddLiveVehicleLookupAdapter(
+        DvlaDvsaProductionOptions.Create(key => builder.Configuration[key]));
 }
+// The Tools page's asks about a registration with no Case.
+builder.Services.AddScoped<VehicleTools>();
 // The audit store, the intake work store, the dispatchers and the intake
 // submissions are registered by AddPegasusInfrastructure for both hosts.
 builder.Services.AddScoped<ISecurityEventWriter>(serviceProvider =>

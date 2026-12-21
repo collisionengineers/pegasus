@@ -83,7 +83,7 @@ if ($IncludeProblemReports) {
 }
 
 # Non-secret literals: infra/modules/platform.bicep app settings for the Web
-# (Glass's) and Worker (Box, DVLA, DVSA) hosts.
+# (Glass's, DVLA, DVSA) and Worker (Box, DVLA, DVSA) hosts.
 $literals = [ordered]@{
     Features__LiveVehicleLookup = 'true'
     Features__LiveBoxCustody = 'true'

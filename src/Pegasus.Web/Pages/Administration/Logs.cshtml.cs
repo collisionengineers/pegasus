@@ -539,6 +539,10 @@ public sealed partial class LogsModel(
             or "pegasus_edit_end"
             or "pegasus_case_update_details"
             or "pegasus_case_note_add"
+            or "pegasus_case_task_list"
+            or "pegasus_case_task_action"
+            or "pegasus_case_activity_get"
+            or "pegasus_case_activity_action"
             or "pegasus_valuation_list"
             or "pegasus_valuation_save"
             // The Automation's own Glass's session is found by its Case.
@@ -566,6 +570,7 @@ public sealed partial class LogsModel(
             or "pegasus_image_preparation_get"
             or "pegasus_image_prepare"
             or "pegasus_report_send"
+            or "pegasus_send_prepare"
             // A mail send is recorded against the Case it is filed under (the
             // Triage Case for a Triage reply).
             or "pegasus_mail_send"

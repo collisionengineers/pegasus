@@ -161,9 +161,8 @@ public sealed partial class OneCommandEdit(
     /// caller that presents none gets the lease for that one command, claimed with a key derived
     /// from the command's so a replay replays the claim (operator, 1 October 2026). A member of
     /// staff who already holds the Case's lease runs the command under that lease
-    /// (<see cref="ResumeOwnCaseLeaseAsync"/>): a write from Pegasus Desktop ends it as every staff
-    /// change does, one through their connector leaves it standing
-    /// (<see cref="CaseEditAuthority.WriteEndsLease"/>), and
+    /// (<see cref="ResumeOwnCaseLeaseAsync"/>): a write from Pegasus Desktop or through their
+    /// connector leaves it standing (<see cref="CaseEditAuthority.WriteEndsLease"/>), and
     /// a refused command leaves it as it was, since it was never this command's to give back.
     /// </summary>
     public async Task<T> RunCaseAsync<T>(
@@ -184,6 +183,27 @@ public sealed partial class OneCommandEdit(
 
         return await RunUnlessHeldAsync(
             caseId, false, expectedVersion, heldToken, actor, operationKey, action, cancellationToken);
+    }
+
+    /// <summary>
+    /// A command on a link destination under the authority that destination takes: a Triage
+    /// Case's Triage edit scope, a Case's edit lease (<see cref="RunTriageAsync{T}"/>,
+    /// <see cref="RunCaseAsync{T}"/>). A presented token runs the command unchanged; with none,
+    /// the authority is held for this one command.
+    /// </summary>
+    public Task<T> RunDestinationAsync<T>(
+        IntakeAssociationDestination destination,
+        long expectedVersion,
+        string? heldToken,
+        ActionActor actor,
+        string operationKey,
+        Func<string, Task<T>> action,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        return destination.IsTriageCase
+            ? RunTriageAsync(destination.CaseId, expectedVersion, heldToken, actor, operationKey, action, cancellationToken)
+            : RunCaseAsync(destination.CaseId, expectedVersion, heldToken, actor, operationKey, action, cancellationToken);
     }
 
     /// <summary>The same, for an Automation write to a Triage Case under its Triage edit scope.</summary>

@@ -2163,7 +2163,7 @@ public sealed class CaseReportGenerationTests
     private sealed class RefusingRepairSpecificationDocuments : IRenderCaseEstimateDocument
     {
         public Task<RenderCaseEstimateDocumentResult> ExecuteAsync(
-            Guid caseId, Guid estimateId, ActionActor actor, CancellationToken cancellationToken = default) =>
+            Guid caseId, Guid estimateId, ActionActor actor, CaseWorkSelector work, CancellationToken cancellationToken = default) =>
             throw new InvalidOperationException("No repair specification document was expected.");
     }
 
@@ -2173,7 +2173,7 @@ public sealed class CaseReportGenerationTests
         public Guid EstimateId { get; private set; }
 
         public Task<RenderCaseEstimateDocumentResult> ExecuteAsync(
-            Guid caseId, Guid estimateId, ActionActor actor, CancellationToken cancellationToken = default)
+            Guid caseId, Guid estimateId, ActionActor actor, CaseWorkSelector work, CancellationToken cancellationToken = default)
         {
             EstimateId = estimateId;
             return Task.FromResult(new RenderCaseEstimateDocumentResult(

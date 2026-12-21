@@ -62,7 +62,8 @@ internal static class AudatexEstimateFixture
         string? paintPrice = "£80.00",
         bool paintColumnHeading = true,
         (string Label, string Amount, bool FixedRow)? calculationPaintMaterials = null,
-        AudatexCalculationRows? calculation = null)
+        AudatexCalculationRows? calculation = null,
+        double? splitSpecialistDigitOffset = null)
     {
         var builder = new PdfDocumentBuilder();
         var font = builder.AddStandard14Font(Standard14Font.Helvetica);
@@ -262,7 +263,15 @@ internal static class AudatexEstimateFixture
                     CalculationRow(20, "Additional Costs", null);
                     foreach (var (itemLabel, itemAmount) in calc.AdditionalCosts)
                     {
-                        CalculationRow(159, itemLabel, itemAmount);
+                        if (itemLabel == "Cost of Specialist" && splitSpecialistDigitOffset is { } offset)
+                        {
+                            Text(159, y, itemLabel);
+                            Text(369, y - 1.2, itemAmount[..^1]);
+                            Text(369 + offset, y - 13.2, itemAmount[^1..]);
+                            y -= 24;
+                        }
+                        else
+                            CalculationRow(159, itemLabel, itemAmount);
                     }
                 }
                 if (calc.TotalAdditionalCosts is not null)

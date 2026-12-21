@@ -12,7 +12,10 @@ public sealed record WhatsAppGroupingPicture(
     Guid ChatId,
     string SenderKey,
     string? AlbumKey,
-    DateTimeOffset TimestampUtc);
+    DateTimeOffset TimestampUtc)
+{
+    public long? RowId { get; init; }
+}
 
 /// <summary>
 /// A message of one sender and the one or more vehicle registrations its own
@@ -48,7 +51,10 @@ public sealed record WhatsAppPictureSet(
 public sealed record WhatsAppSetDestination(Guid? DeclaredCaseId, string? TypedRegistration);
 
 /// <summary>A picture of a run to be cut by its plates, and the read taken of it.</summary>
-public sealed record WhatsAppPlatedPicture(Guid MessageId, DateTimeOffset TimestampUtc, WhatsAppStoredPlateRead Read);
+public sealed record WhatsAppPlatedPicture(Guid MessageId, DateTimeOffset TimestampUtc, WhatsAppStoredPlateRead Read)
+{
+    public string? AlbumKey { get; init; }
+}
 
 /// <summary>
 /// The one owner of how a chat's unsubmitted pictures divide into vehicles
@@ -59,6 +65,11 @@ public sealed record WhatsAppPlatedPicture(Guid MessageId, DateTimeOffset Timest
 /// </summary>
 public static class WhatsAppVehicleGrouping
 {
+    /// <summary>A stable order within a timestamp; a row id is not a cross-reader sequence.</summary>
+    public static IOrderedEnumerable<T> Order<T>(IEnumerable<T> pictures,
+        Func<T, DateTimeOffset> timestamp, Func<T, long?> rowId, Func<T, Guid> messageId) =>
+        pictures.OrderBy(timestamp).ThenBy(item => rowId(item) ?? long.MaxValue).ThenBy(messageId);
+
     /// <summary>How far from a picture the same sender's typed registration counts.</summary>
     public static readonly TimeSpan TypedWindow = TimeSpan.FromMinutes(15);
 
@@ -239,17 +250,41 @@ public static class WhatsAppVehicleGrouping
             assigned[index] = vehicleOf[pick]!;
         }
 
-        var sets = new List<IReadOnlyList<Guid>>();
-        List<Guid>? current = null;
+        // An album is one unit of the plate cut, even if its pictures are
+        // interleaved with another album. A conflicting album is its own run;
+        // the existing group routing will send it to Unidentified.
+        var units = new List<List<int>>();
+        var albums = new Dictionary<string, List<int>>(StringComparer.Ordinal);
         for (var index = 0; index < pictures.Count; index++)
         {
-            if (current is null || !string.Equals(assigned[index], assigned[index - 1], StringComparison.Ordinal))
+            if (pictures[index].AlbumKey is not { } album)
+            {
+                units.Add([index]);
+                continue;
+            }
+            if (!albums.TryGetValue(album, out var unit))
+            {
+                unit = [];
+                albums.Add(album, unit);
+                units.Add(unit);
+            }
+            unit.Add(index);
+        }
+
+        var sets = new List<IReadOnlyList<Guid>>();
+        List<Guid>? current = null;
+        string? previousVehicle = null;
+        foreach (var unit in units)
+        {
+            var unitVehicles = unit.Select(index => vehicleOf[index]).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+            var vehicle = unitVehicles.Length > 1 ? null : unitVehicles.FirstOrDefault() ?? assigned[unit[0]];
+            if (current is null || vehicle is null || !string.Equals(vehicle, previousVehicle, StringComparison.Ordinal))
             {
                 current = [];
                 sets.Add(current);
             }
-
-            current.Add(pictures[index].MessageId);
+            current.AddRange(unit.Select(index => pictures[index].MessageId));
+            previousVehicle = vehicle;
         }
 
         return sets;

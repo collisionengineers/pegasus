@@ -761,7 +761,9 @@ public interface ICaseQueryStore
     /// The keyset-paged sibling of <see cref="SearchAsync"/>. The
     /// after-values are the decoded cursor's sort position: <paramref
     /// name="afterReceivedAtUtc"/> for the two received-date orders,
-    /// <paramref name="afterSortText"/> for every text-column order; both
+    /// <paramref name="afterSortText"/> for every text-column order (null with
+    /// an identifier, for a registration or claimant order, stands among the
+    /// Cases that have none, which come last either way); both
     /// null on the first page. <paramref name="fetchCount"/> is the caller's
     /// limit plus one, so it can tell whether another page follows.
     /// </summary>
@@ -1234,23 +1236,23 @@ public sealed class GetCaseTasksSection(
 
         var listed = await tasks.ListAsync(query.CaseId, cancellationToken);
         var assigneeIds = new HashSet<Guid>();
-        var anyOpen = false;
+        var anyAssignable = false;
         foreach (var task in listed)
         {
             if (task.AssigneeId is { } assigneeId)
             {
                 assigneeIds.Add(assigneeId);
             }
-            anyOpen |= task.State == CaseTaskState.Open;
+            anyAssignable |= task.State is CaseTaskState.Open or CaseTaskState.Scheduled;
         }
 
-        // The enabled staff are an open task's Assign choices and the only
+        // The enabled staff are an open or Scheduled task's Assign choices and the only
         // names an assignee reads as, so a task held by an account no longer
         // enabled reads Unassigned and has no option of its own (operator,
         // 22 October 2026). They are read once, and only when an Assign form
-        // can render (a task is open and the actions are offered) or a task
+        // can render (an open or Scheduled task and actions are offered) or a task
         // names an assignee.
-        var assignOffered = anyOpen && CaseTaskActions.MayChange(frame.Workflow, query.ColleagueIsEditing);
+        var assignOffered = anyAssignable && CaseTaskActions.MayChange(frame.Workflow, query.ColleagueIsEditing);
         IReadOnlyList<CaseEngineerChoice> enabled = assignOffered || assigneeIds.Count > 0
             ? await enabledStaff.GetAsync(query.Actor, cancellationToken)
             : [];
@@ -1699,6 +1701,13 @@ public sealed record SearchCasesCursorQuery(
 /// </summary>
 public sealed class SearchCasesByCursor(ICaseQueryStore store, ICursorProtector protector)
 {
+    private static readonly string[] TriageScopePart = ["triage"];
+    private static readonly string[] OpenQueryScopePart = ["open-query"];
+    private static readonly string[] NoOpenQueryScopePart = ["no-open-query"];
+    private static readonly string[] UnassignedScopePart = ["unassigned"];
+    private static readonly string[] UrgentScopePart = ["urgent"];
+    private static readonly string[] NoScopePart = [];
+
     private readonly ICaseQueryStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly ICursorProtector _protector = protector ?? throw new ArgumentNullException(nameof(protector));
 
@@ -1719,19 +1728,27 @@ public sealed class SearchCasesByCursor(ICaseQueryStore store, ICursorProtector 
         var scope = CursorPaging.CreateScope(
             "SearchCases",
             query.Actor,
-            filters.CaseReference,
-            filters.Registration,
-            filters.Claimant,
-            filters.ClaimNumber,
-            filters.Principal,
-            filters.States is { } states ? string.Join(",", states) : null,
-            filters.EngineerId?.ToString(),
-            InvariantDate(filters.ReceivedDate),
-            InvariantDate(filters.FromDate),
-            InvariantDate(filters.ToDate),
-            filters.Origin,
-            filters.Query,
-            query.Order.ToString());
+            [
+                filters.CaseReference,
+                filters.Registration,
+                filters.Claimant,
+                filters.ClaimNumber,
+                filters.Principal,
+                filters.States is { } states ? string.Join(",", states) : null,
+                filters.EngineerId?.ToString(),
+                InvariantDate(filters.ReceivedDate),
+                InvariantDate(filters.FromDate),
+                InvariantDate(filters.ToDate),
+                filters.Origin,
+                filters.Query,
+                query.Order.ToString(),
+                // Triage Cases are part of the filter: a page that holds them continues only with them.
+                .. filters.IncludeTriage ? TriageScopePart : NoScopePart,
+                // So are the open-query mark, "or unassigned" and urgent-only: a cursor never continues another list.
+                .. filters.HasOpenQuery switch { true => OpenQueryScopePart, false => NoOpenQueryScopePart, _ => NoScopePart },
+                .. filters.Unassigned ? UnassignedScopePart : NoScopePart,
+                .. filters.UrgentOnly ? UrgentScopePart : NoScopePart,
+            ]);
 
         DateTimeOffset? afterReceivedAtUtc = null;
         string? afterSortText = null;
@@ -1742,6 +1759,18 @@ public sealed class SearchCasesByCursor(ICaseQueryStore store, ICursorProtector 
             if (IsReceivedDateOrder(query.Order))
             {
                 afterReceivedAtUtc = CursorPaging.DecodeUtcTimestamp(position.SortKey);
+            }
+            else if (MissingLast(query.Order))
+            {
+                // A Case without the sorted value comes last either way, so a
+                // cursor stands in the group of Cases that have one or in the
+                // group that have none (afterSortText null).
+                afterSortText = position.SortKey switch
+                {
+                    MissingSortKey => null,
+                    { Length: > 1 } key when key[0] == PresentSortKeyPrefix => key[1..],
+                    _ => throw new CursorRejectedException()
+                };
             }
             else
             {
@@ -1767,14 +1796,30 @@ public sealed class SearchCasesByCursor(ICaseQueryStore store, ICursorProtector 
     private static bool IsReceivedDateOrder(CaseSearchOrder order) =>
         order is CaseSearchOrder.ReceivedAsc or CaseSearchOrder.ReceivedDesc;
 
+    /// <summary>
+    /// The orders on a value a Case may lack: such a Case comes last in either
+    /// direction ([work-centre](docs/product/work-centre.md): "A Case without a
+    /// value for the sorted column comes last either way").
+    /// </summary>
+    private static bool MissingLast(CaseSearchOrder order) =>
+        order is CaseSearchOrder.RegistrationAsc or CaseSearchOrder.RegistrationDesc
+            or CaseSearchOrder.ClaimantAsc or CaseSearchOrder.ClaimantDesc;
+
+    private const string MissingSortKey = "0";
+    private const char PresentSortKeyPrefix = '1';
+
     private static string SortTextOf(CaseSearchItem item, CaseSearchOrder order) => order switch
     {
         CaseSearchOrder.ReferenceAsc or CaseSearchOrder.ReferenceDesc => item.Reference,
-        CaseSearchOrder.RegistrationAsc or CaseSearchOrder.RegistrationDesc => item.Registration ?? string.Empty,
-        CaseSearchOrder.ClaimantAsc or CaseSearchOrder.ClaimantDesc => item.Claimant ?? string.Empty,
+        CaseSearchOrder.RegistrationAsc or CaseSearchOrder.RegistrationDesc => MissingLastKey(item.Registration),
+        CaseSearchOrder.ClaimantAsc or CaseSearchOrder.ClaimantDesc => MissingLastKey(item.Claimant),
         CaseSearchOrder.PrincipalAsc or CaseSearchOrder.PrincipalDesc => item.Principal,
         _ => throw new ArgumentOutOfRangeException(nameof(order), order, "Unsupported cursor sort order.")
     };
+
+    /// <summary>"0" for a Case without the value, else the value after "1": a bounded key a cursor can carry.</summary>
+    private static string MissingLastKey(string? value) =>
+        string.IsNullOrEmpty(value) ? MissingSortKey : PresentSortKeyPrefix + value;
 
     private static string? InvariantDate(DateOnly? value) =>
         value?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);

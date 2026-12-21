@@ -33,6 +33,13 @@ internal sealed class EfOperationsStore(
                     && (item.State == "failed"
                         || (item.Kind == ExternalWorkKinds.CaseFolderHold && item.State != "completed"))
                     && item.Kind != ExternalWorkKinds.DashboardPhoto
+                    // Left out before the limit, so an answered lookup never
+                    // crowds out work still outstanding.
+                    && !(item.Kind == ExternalWorkKinds.VehicleLookup
+                        && context.ExternalWorkItems.Any(later => later.CaseId == item.CaseId
+                            && later.Kind == ExternalWorkKinds.VehicleLookup
+                            && later.State == "completed"
+                            && later.CompletedAtUtc > item.DueAtUtc))
                     && (item.Kind == ExternalWorkKinds.CaseFolderHold
                         || (item.LeaseToken == null && item.LeaseExpiresAtUtc == null)
                         || (item.LeaseToken != null && item.LeaseExpiresAtUtc <= nowUtc))

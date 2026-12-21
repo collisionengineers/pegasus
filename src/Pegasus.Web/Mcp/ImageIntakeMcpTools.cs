@@ -19,7 +19,10 @@ internal sealed record ImageIntakeToolSummary(
     int ImageCount,
     string Source,
     string? PrincipalCode,
-    Guid OriginReceiptId);
+    Guid OriginReceiptId,
+    [property: Description("The Case the record is associated with now (an association can change after a reversal); null when it has none. With a t. reference it is a Triage Case: open it with pegasus_triage_get and this caseId. Any other Case opens with pegasus_case_get, which needs the Cases grant.")] Guid? AssociatedCaseId = null,
+    [property: Description("The reference of that Case; a t. reference marks a Triage Case.")] string? AssociatedCaseReference = null,
+    [property: Description("Why the record was closed, for a Staff-closed record.")] string? ClosureReason = null);
 
 internal sealed record ImageIntakeListToolResult(
     IReadOnlyList<ImageIntakeToolSummary> Items,
@@ -111,9 +114,9 @@ internal sealed record ImageIntakeToolDetail(
 /// <summary>
 /// The Image Intake record (staff label Vehicle images) for the Automation
 /// Actor: the list the Cases page's images awaiting instruction shows, the
-/// record as its page shows it, and the page's two changes, recording the known
-/// Principal and Close with reason, through the same store commands under
-/// <c>automation.intake</c>. Each change presents an Image Intake lease from
+/// record as its page shows it, and the page's three changes, recording the known
+/// Principal, Close with reason and correcting the registration, through the same
+/// Core commands under <c>automation.intake</c>. Each change presents an Image Intake lease from
 /// <c>pegasus_edit_begin</c>, or holds the record's edit scope for its one
 /// command.
 /// </summary>
@@ -125,7 +128,9 @@ internal sealed class ImageIntakeMcpTools(
     IImageIntakeCaseCandidates caseCandidates,
     ITriageQueries triages,
     OneCommandEdit leases,
+    CorrectImageIntakeRegistration correctRegistration,
     ListAwaitingImageIntakesByCursor listAwaiting,
+    FindImageIntakesByCursor find,
     AutomationMcpAuditor auditor,
     IImageIntakeSourceReads? sourceReads = null,
     Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null)
@@ -145,14 +150,16 @@ internal sealed class ImageIntakeMcpTools(
 
     [McpServerTool(
         Name = "pegasus_image_intake_list",
-        Title = "List Vehicle images awaiting instruction",
+        Title = "List or find Vehicle images",
         ReadOnly = true,
         Destructive = false,
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists the Image Intake records (staff label Vehicle images) awaiting instruction with no Case, newest first, as the Cases page lists them. Each item carries its id, Image Intake Reference, registration and state.")]
+    [Description("Lists the Image Intake records (staff label Vehicle images) awaiting instruction with no Case, newest first, as the Cases page lists them. Each item carries its id, Image Intake Reference, registration and state; pass the id as imageIntakeId to pegasus_image_intake_get. With reference, registration or both it instead finds records in every state (Awaiting instruction, Merged, Staff-closed), as the Cases page's Search does (with both, the records either one finds, each once, newest first), each with the Case it is associated with now (associatedCaseId and associatedCaseReference; a t. reference is a Triage Case, opened with pegasus_triage_get and that caseId, any other Case with pegasus_case_get under the Cases grant) and its closure reason.")]
     public async Task<ImageIntakeListToolResult> ListAsync(
+        [Description("Find the record under this exact Image Intake Reference, in any state. With registration as well, the records either one finds are listed. The result pages with a cursor tied to this lookup.")] string? reference = null,
+        [Description("Find the records under this vehicle registration (spaces and case are ignored), newest first, in any state. With reference as well, the records either one finds are listed. The result pages with a cursor tied to this lookup.")] string? registration = null,
         [Description(AutomationToolText.Cursor)] string? cursor = null,
         [Description(AutomationToolText.PageSize)] int? limit = null,
         CancellationToken cancellationToken = default)
@@ -162,25 +169,47 @@ internal sealed class ImageIntakeMcpTools(
             "image-intake",
             async context =>
             {
+                if (!string.IsNullOrWhiteSpace(reference) || !string.IsNullOrWhiteSpace(registration))
+                {
+                    if (!string.IsNullOrWhiteSpace(registration)
+                        && ImageIntakeLifecycleRules.NormalizeRegistrationInput(registration).Length == 0)
+                    {
+                        throw new McpException("registration must hold letters or digits.");
+                    }
+
+                    var found = await find.ExecuteAsync(
+                        context.Actor, reference, registration, cursor, limit, cancellationToken);
+                    return new ImageIntakeListToolResult(
+                        found.Items.Select(ToSummary).ToArray(),
+                        found.NextCursor,
+                        CursorPaging.NormalizeLimit(limit),
+                        context.TraceIdentifier);
+                }
+
                 var page = await listAwaiting.ExecuteAsync(
                     context.Actor, cursor, limit, cancellationToken);
                 return new ImageIntakeListToolResult(
-                    page.Items.Select(item => new ImageIntakeToolSummary(
-                        item.Id,
-                        item.ImageIntakeReference,
-                        item.NormalizedVehicleRegistration,
-                        item.State.ToString(),
-                        item.RegisteredAtUtc,
-                        item.ImageCount,
-                        item.Source.ToString(),
-                        item.PrincipalCode,
-                        item.OriginReceiptId)).ToArray(),
+                    page.Items.Select(ToSummary).ToArray(),
                     page.NextCursor,
                     CursorPaging.NormalizeLimit(limit),
                     context.TraceIdentifier);
             },
             cancellationToken);
     }
+
+    private static ImageIntakeToolSummary ToSummary(ImageIntakeSummary item) => new(
+        item.Id,
+        item.ImageIntakeReference,
+        item.NormalizedVehicleRegistration,
+        item.State.ToString(),
+        item.RegisteredAtUtc,
+        item.ImageCount,
+        item.Source.ToString(),
+        item.PrincipalCode,
+        item.OriginReceiptId,
+        item.AssociatedCaseId,
+        item.AssociatedCaseReference,
+        item.ClosureReason);
 
     [McpServerTool(
         Name = "pegasus_image_intake_get",
@@ -190,7 +219,7 @@ internal sealed class ImageIntakeMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Gets one Image Intake record (staff label Vehicle images) as its page shows it: Image Intake Reference, registration, state and version, the known Principal, the Case it is associated with, its images, its registration readings, the eligible Cases its registration matches while it has none, why automatic association leaves it to staff, the Triage its origin opened, its history, and the active Principals pegasus_image_intake_action set_principal takes. For a record whose photographs came from a WhatsApp chat, a caller holding the WhatsApp scope as well also gets imageSource: the chat, who sent, its confirmed contacts by type and the Principals they suggest; it is read, never stored, and a suggested Principal is not the known Principal.")]
+    [Description("Gets one Image Intake record (staff label Vehicle images) as its page shows it: Image Intake Reference, registration, state and version, the known Principal, the Case it is associated with, its images, its registration readings, the eligible Cases its registration matches while it has none, why automatic association leaves it to staff, the Triage its origin opened, its history, and the active Principals pegasus_image_intake_action set_principal takes. For a record whose photographs came from a WhatsApp chat, a caller holding the WhatsApp scope as well also gets imageSource: the chat, who sent, its confirmed contacts by type and the Principals they suggest; it is read, never stored, and a suggested Principal is not the known Principal. Notes and History are read with pegasus_intake_record_get. set_principal, close and correct_registration are offered while state is AwaitingInstruction, and refused once it is MergedIntoInstructionCase or StaffClosed, when Principal, registration, notes and photographs can no longer change.")]
     public async Task<ImageIntakeToolDetail> GetAsync(
         [Description(IdDescription)] Guid imageIntakeId,
         CancellationToken cancellationToken = default)
@@ -214,15 +243,16 @@ internal sealed class ImageIntakeMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One change to an Image Intake record (staff label Vehicle images), as on its page. set_principal records, replaces or clears the known Principal: principalId from pegasus_image_intake_get principalOptions, or omitted for Not known; it takes no reason. close is Close with reason: the record leaves those awaiting instruction for good. Each needs the record version from pegasus_image_intake_get and returns the updated record.")]
+    [Description("One change to an Image Intake record (staff label Vehicle images), as on its page. set_principal records, replaces or clears the known Principal: principalId from pegasus_image_intake_get principalOptions, or omitted for Not known; it takes no reason. close is Close with reason: the record leaves those awaiting instruction for good. correct_registration corrects the as-read registration of a record awaiting its Case: vehicleRegistration, and it takes no reason; the correction is a named history event that states the old and the new registration, the Image reference keeps its name, and pairing runs again on the corrected registration. Each needs the record version from pegasus_image_intake_get and returns the updated record.")]
     public async Task<ImageIntakeToolDetail> ActAsync(
         [Description(IdDescription)] Guid imageIntakeId,
-        [Description("set_principal or close.")] string action,
+        [Description("set_principal, close or correct_registration.")] string action,
         [Description("The record version the caller observed; a stale value fails closed.")] long expectedVersion,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("set_principal only: the active Principal's identifier; omit for Not known.")] Guid? principalId = null,
         [Description("close only: why the record is closed, at most 500 characters.")] string? reason = null,
-        [Description("Edit lease token from pegasus_edit_begin (recordKind ImageIntake) for multi-step work; omit it and the tool holds the record's edit scope for this one command.")] string? editLeaseToken = null,
+        [Description("correct_registration only: the vehicle registration as it should read; it is uppercased and separators are removed, as register_images takes it.")] string? vehicleRegistration = null,
+        [Description(AutomationToolText.ImageIntakeLeaseToken)] string? editLeaseToken = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -232,21 +262,49 @@ internal sealed class ImageIntakeMcpTools(
             async (context, key) =>
             {
                 var id = AutomationMcpErrors.RequireId(imageIntakeId, "Image Intake record identifier");
-                var close = action?.Trim() switch
+                var close = false;
+                var correct = false;
+                switch (action?.Trim())
                 {
-                    "set_principal" => false,
-                    "close" => true,
-                    _ => throw new McpException("action must be set_principal or close.")
-                };
-                if (close ? principalId is not null : reason is not null)
-                {
-                    throw new McpException(close
-                        ? "close takes reason and no principalId."
-                        : "set_principal takes principalId and no reason.");
-                }
+                    case "set_principal":
+                        if (reason is not null || vehicleRegistration is not null)
+                        {
+                            throw new McpException("set_principal takes principalId and no reason or vehicleRegistration.");
+                        }
 
+                        break;
+                    case "close":
+                        close = true;
+                        if (principalId is not null || vehicleRegistration is not null)
+                        {
+                            throw new McpException("close takes reason and no principalId or vehicleRegistration.");
+                        }
+
+                        break;
+                    case "correct_registration":
+                        correct = true;
+                        if (principalId is not null || reason is not null)
+                        {
+                            throw new McpException("correct_registration takes vehicleRegistration and no principalId or reason.");
+                        }
+
+                        break;
+                    default:
+                        throw new McpException("action must be set_principal, close or correct_registration.");
+                }
                 _ = await imageIntakes.GetAsync(id, cancellationToken)
                     ?? throw new McpException("The Image Intake record was not found.");
+                // Core's own refusal of a missing registration is read before any
+                // lease is claimed, as a page's form refuses it before posting.
+                var correction = correct
+                    ? new CorrectImageIntakeRegistrationRequest(
+                        id, ImageIntakeLifecycleRules.NormalizeRegistrationInput(vehicleRegistration), context.Actor, expectedVersion)
+                    : null;
+                if (correction is not null)
+                {
+                    ImageIntakeLifecycleRules.ValidateCorrectRegistration(correction);
+                }
+
                 try
                 {
                     await leases.RunImageIntakeAsync(
@@ -255,19 +313,33 @@ internal sealed class ImageIntakeMcpTools(
                         editLeaseToken,
                         context.Actor,
                         key,
-                        async token => close
-                            ? await imageIntakes.CloseAsync(
-                                new(id, context.Actor, key, reason ?? string.Empty, expectedVersion)
-                                {
-                                    EditLeaseToken = token
-                                },
-                                cancellationToken)
-                            : await imageIntakes.SetPrincipalAsync(
-                                new(id, principalId, context.Actor, expectedVersion)
-                                {
-                                    EditLeaseToken = token
-                                },
-                                cancellationToken),
+                        async token =>
+                        {
+                            if (correction is not null)
+                            {
+                                await correctRegistration.ExecuteAsync(correction with { EditLeaseToken = token }, cancellationToken);
+                            }
+                            else if (close)
+                            {
+                                await imageIntakes.CloseAsync(
+                                    new(id, context.Actor, key, reason ?? string.Empty, expectedVersion)
+                                    {
+                                        EditLeaseToken = token
+                                    },
+                                    cancellationToken);
+                            }
+                            else
+                            {
+                                await imageIntakes.SetPrincipalAsync(
+                                    new(id, principalId, context.Actor, expectedVersion)
+                                    {
+                                        EditLeaseToken = token
+                                    },
+                                    cancellationToken);
+                            }
+
+                            return true;
+                        },
                         cancellationToken);
                 }
                 catch (DbUpdateConcurrencyException)

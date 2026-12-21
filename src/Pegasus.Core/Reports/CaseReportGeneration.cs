@@ -551,6 +551,13 @@ public interface IGeneratedCaseArtifactStore
     Task<LogicalDocumentContent> OpenAsync(
         ActionActor actor, Guid caseId, Guid generationId, Guid artifactId,
         CancellationToken cancellationToken);
+
+    /// <summary>Opens content without recording a download; the caller records only content it returns.</summary>
+    Task<LogicalDocumentContent> OpenForDeliveryAsync(
+        ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken);
+
+    Task RecordDeliveredAsync(
+        ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -1376,7 +1383,7 @@ public sealed class GenerateCaseReport(
     {
         var pinned = generation.Snapshot;
         var document = await repairSpecificationDocuments
-            .ExecuteAsync(request.CaseId, pinned.CurrentEstimateId, request.Actor, cancellationToken)
+            .ExecuteAsync(request.CaseId, pinned.CurrentEstimateId, request.Actor, request.Work, cancellationToken)
             .ConfigureAwait(false);
         if (document.Outcome != RenderCaseEstimateDocumentOutcome.Rendered || document.Artifact is null)
         {

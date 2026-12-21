@@ -66,6 +66,7 @@ internal sealed class EfPreCaseImagePreparationStore(
             return await ReadAsync(context, request.IntakeAssetId, cancellationToken);
         }
 
+        RequireNamedOwner(request.NamedRecord, owner);
         owner?.RequireOpen();
         var row = await context.Set<IntakeAssetPreparationEntity>()
             .SingleOrDefaultAsync(item => item.IntakeAssetId == request.IntakeAssetId, cancellationToken);
@@ -126,6 +127,7 @@ internal sealed class EfPreCaseImagePreparationStore(
             return await ReadAsync(context, request.IntakeAssetId, cancellationToken);
         }
 
+        RequireNamedOwner(request.NamedRecord, owner);
         owner?.RequireOpen();
         var assignment = await context.Set<IntakeAssetTagEntity>()
             .SingleOrDefaultAsync(item => item.IntakeAssetId == request.IntakeAssetId && item.TagId == tag.Id, cancellationToken);
@@ -303,6 +305,22 @@ internal sealed class EfPreCaseImagePreparationStore(
             || capturedImage is { InReportOnArrival: false })
         {
             occurrence.InReport = false;
+        }
+    }
+
+    /// <summary>
+    /// A caller that names the record it acts on is held to the record that owns
+    /// the photograph now: when Register images has resolved an Unidentified
+    /// item, its Vehicle images record owns the preparation and a fresh change
+    /// in the item's name is refused. Read after the exact-replay probe, so a
+    /// retry of a key answered before the move is still answered. The record
+    /// pages' own posts name no record and are not held.
+    /// </summary>
+    private static void RequireNamedOwner(IntakeRecord? named, LockedIntakeRecord? owner)
+    {
+        if (named is not null && owner is not null && owner.Record != named)
+        {
+            throw new InvalidOperationException("This record no longer holds the photograph's preparation.");
         }
     }
 

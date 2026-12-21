@@ -141,6 +141,22 @@ internal sealed class EfIntakeLogQueries(
                 .Min());
     }
 
+    /// <summary>
+    /// The files of failed work items that have not since reached a Case, each
+    /// judged by the log's own composition. A work item that failed before any
+    /// receipt was recorded is not among them; its caller counts it.
+    /// </summary>
+    internal static async Task<int> CountFailedReceiptsNotOnACaseAsync(
+        PegasusDbContext context,
+        CancellationToken cancellationToken)
+    {
+        var candidates = await Candidates(context, context.IntakeReceipts.AsNoTracking()
+                .Where(item => context.IntakeWorkItems.Any(work =>
+                    work.ProcessedReceiptId == item.Id && work.State == "failed")))
+            .ToListAsync(cancellationToken);
+        return candidates.Count(candidate => !IntakeLogPolicy.ReachedACase(ComposeOutcome(candidate)));
+    }
+
     private static IQueryable<IntakeReceiptEntity> Newest(IQueryable<IntakeReceiptEntity> query) =>
         query
             .OrderByDescending(item => item.ReceivedAtUtc)

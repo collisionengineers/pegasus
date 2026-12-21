@@ -5,6 +5,7 @@ using ModelContextProtocol.Server;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Workflow;
 using Pegasus.Web.Presentation;
 
@@ -18,6 +19,7 @@ internal sealed record CaseUpdateDetailsToolResult(
 
 internal sealed record CaseNoteAddToolResult(
     Guid CaseId,
+    [property: Description("The note's history entry: the noteId pegasus_case_activity_action pin_note and unpin_note take.")] Guid NoteId,
     string OperationKey);
 
 internal sealed record AssessmentFieldVocabularyItem(
@@ -53,7 +55,7 @@ internal sealed record VocabularyToolResult(
     IReadOnlyList<CodeMeaningItem> EstimateEvidenceLabels,
     IReadOnlyList<string> RepairerVatStatuses,
     IReadOnlyList<string> EstimateVatCategories,
-    IReadOnlyList<string> ValuationSources,
+    [property: Description("Every source a recorded valuation can carry, as pegasus_valuation_list reads it. It is not the list of inputs: pegasus_valuation_save takes the guides and ManualMarketResearch as cards, and pegasus_valuation_get fetches Glasses, Cazana, Brego, SuperCap or Cap.")] IReadOnlyList<string> ValuationSources,
     IReadOnlyList<ImageTagVocabularyItem> ImageTags,
     [property: Description("The enabled staff, by username: the identifiers pegasus_case_action assign_engineer, pegasus_triage_assign and pegasus_case_query assign accept.")] IReadOnlyList<StaffVocabularyItem> Staff,
     [property: Description("The eligible Sign-off Engineers, by printed name: the identifiers pegasus_case_update_details signOffEngineerId accepts.")] IReadOnlyList<SignOffEngineerVocabularyItem> SignOffEngineers,
@@ -89,6 +91,7 @@ internal sealed class CaseEditMcpTools(
     IGetCaseHeader getCaseHeader,
     IGetCaseEditBasis getCaseEditBasis,
     IGetCaseAssessment getAssessment,
+    ICaseDataQueries caseDataQueries,
     ISaveCaseWorkspace saveCaseWorkspace,
     IAddCaseNote addCaseNote,
     IContactDirectoryQueries contactDirectory,
@@ -107,7 +110,7 @@ internal sealed class CaseEditMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Edits the Case facts staff edit on the Case page: claimant, claim, accident, VAT status, repairer (typed, or linked to a directory Repairer), claim source (a directory Claim source) and its contact for this Case, Principal and Claim source notes, due by, vehicle identity and mileage, inspection and the Sign-off Engineer. Omit a value to leave it as it is; send an empty string to clear a text or date value. Values not named are never changed. Needs the expected case version. Dates are yyyy-MM-dd. Every Case's inspection type is Image Based Assessment; inspectionAddress is Inspect at, a place or the words 'Image Based Assessment'. Assessment fields (outcome, roadworthiness, values, damage and the rest) are written with pegasus_assessment_update.")]
+    [Description("Edits the Case facts staff edit on the Case page: claimant, claim, accident, VAT status, repairer (typed, or linked to a directory Repairer), claim source (a directory Claim source) and its contact for this Case, Principal and Claim source notes, due by, received date, whether the vehicle is in hire, vehicle identity and mileage (typed, cleared or picked from the figures pegasus_case_get lists), inspection and the Sign-off Engineer. Omit a value to leave it as it is; send an empty string to clear a text or date value, except the received date, which a Case always keeps. Needs the expected case version. Dates are yyyy-MM-dd. Every Case's inspection type is Image Based Assessment; inspectionAddress is Inspect at, a place or the words 'Image Based Assessment'. Assessment fields (outcome, roadworthiness, values, damage and the rest) are written with pegasus_assessment_update.")]
     public async Task<CaseUpdateDetailsToolResult> UpdateDetailsAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
@@ -136,6 +139,10 @@ internal sealed class CaseEditMcpTools(
         [Description("Vehicle year.")] string? vehicleYear = null,
         [Description("Vehicle mileage (whole number).")] long? vehicleMileage = null,
         [Description("Vehicle mileage unit: miles or km.")] string? vehicleMileageUnit = null,
+        [Description("True clears the vehicle mileage, which then stays empty as when staff clear it on the Case; not with vehicleMileage.")] bool? clearMileage = null,
+        [Description("Picks a figure from pegasus_case_get mileageSources (its sourceId), which it lists while you hold the Case's edit lease: the Case takes that figure and unit and keeps the figure's source. vehicleMileage sent with it is saved as your own typed figure when it, or its unit (vehicleMileageUnit, else the Case's), differs from the figure picked. clearMileage clears the mileage whatever is picked. The line the mileage already stands on picks nothing: its identifier alone changes nothing, a vehicleMileage sent with it is your own typed figure even when the number is the same, and a vehicleMileageUnit sent with it changes the unit. With another line and no vehicleMileage, that line's unit is used. An identifier from an earlier read of the current line's document, with the same figure and unit, counts as the current line. Any other line that can no longer be picked is refused as a changed case.")] Guid? mileageSourceId = null,
+        [Description("The day the Case was received, yyyy-MM-dd (UK date); omit to keep. A Case always has one, so an empty value leaves it as it is. Once the Case has its Audit, the earlier report's work (work inspection or primary) only reads it: a date sent there is not saved.")] string? receivedDate = null,
+        [Description("Whether the claimant's vehicle is in hire: Yes or No; omit to keep, empty for Not told.")] string? inHire = null,
         [Description("Inspection address (Inspect at): a place, or the words 'Image Based Assessment'.")] string? inspectionAddress = null,
         [Description("Storage location for the vehicle.")] string? storageLocation = null,
         [Description("Inspection date, yyyy-MM-dd; the report prints it as the date the damage was assessed.")] string? inspectionDate = null,
@@ -152,6 +159,15 @@ internal sealed class CaseEditMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
+                if (mileageSourceId is { } pickedSource)
+                {
+                    AutomationMcpErrors.RequireId(pickedSource, "mileage source identifier");
+                }
+                var clearsMileage = clearMileage is true;
+                if (clearsMileage && vehicleMileage is not null)
+                {
+                    throw new McpException("Name a vehicleMileage or clearMileage, not both.");
+                }
                 var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
                     getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 var saved = await leases.RunCaseAsync(
@@ -182,7 +198,7 @@ internal sealed class CaseEditMcpTools(
                         if (Any(claimantName, claimantContactNumber, claimantAddress, claimNumber,
                                 incidentDate, accidentCircumstances, vatStatus, repairerName, repairerAddress,
                                 principalNotes, claimSourceNotes, dueBy, claimSourceContactName,
-                                claimSourceContactTelephone, claimSourceContactEmail)
+                                claimSourceContactTelephone, claimSourceContactEmail, receivedDate, inHire)
                             || repairerDirectoryId is not null
                             || claimSourceId is not null)
                         {
@@ -251,7 +267,8 @@ internal sealed class CaseEditMcpTools(
                                 Text(claimSourceNotes, persisted?.ClaimSourceNotes),
                                 Date(dueBy, nameof(dueBy),
                                     current.Workflow.DueWork?.DueBy ?? Accepted(data.Inspection.Deadline)),
-                                persisted?.InHire);
+                                InHireFlag(inHire, persisted?.InHire),
+                                Date(receivedDate, nameof(receivedDate), null));
                         }
 
                         CaseWorkspaceInspection? inspection = null;
@@ -277,11 +294,24 @@ internal sealed class CaseEditMcpTools(
 
                         CaseWorkspaceVehicle? vehicle = null;
                         if (Any(vehicleRegistration, vehicleMake, vehicleModel, vehicleYear, vehicleMileageUnit)
-                            || vehicleMileage is not null)
+                            || vehicleMileage is not null || clearsMileage || mileageSourceId is not null)
                         {
                             await LoadAssessmentAsync();
-                            var mileage = vehicleMileage ?? Accepted(data.Vehicle.Mileage);
-                            var unitText = Text(vehicleMileageUnit, Accepted(data.Vehicle.MileageUnit));
+                            // A call that picks a line posts that line's figure
+                            // and unit, not the Case's, so a repeat of it after the
+                            // pick has landed stays the same request. A unit sent
+                            // with the line the figure already stands on is a unit
+                            // change, as it is alone.
+                            var line = mileageSourceId is { } picked && vehicleMileage is null && !clearsMileage
+                                ? (await caseDataQueries.GetMileageSourcesAsync(caseId, selector, cancellationToken))
+                                    .FirstOrDefault(item => item.CandidateId == picked)
+                                : null;
+                            var mileage = clearsMileage ? null : vehicleMileage ?? line?.Value ?? Accepted(data.Vehicle.Mileage);
+                            var unitText = Text(
+                                vehicleMileageUnit,
+                                line is null
+                                    ? Accepted(data.Vehicle.MileageUnit)
+                                    : CaseWorkspaceLabels.Vehicle.MileageUnitWord(line.Unit));
                             CaseOdometerUnit? unit = null;
                             if (!string.IsNullOrWhiteSpace(unitText))
                             {
@@ -326,8 +356,9 @@ internal sealed class CaseEditMcpTools(
                                 Overview = overview,
                                 Inspection = inspection,
                                 Vehicle = vehicle,
-                                MileageTyped = vehicleMileage is not null,
-                                MileageUnchangedSinceOpen = vehicleMileage is null && vehicleMileageUnit is null,
+                                MileageTyped = vehicleMileage is not null || clearsMileage,
+                                MileageUnchangedSinceOpen = vehicleMileage is null && !clearsMileage && vehicleMileageUnit is null,
+                                MileageSourceId = mileageSourceId,
                                 Report = report,
                             },
                             cancellationToken);
@@ -355,6 +386,7 @@ internal sealed class CaseEditMcpTools(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key adds the note once.")] string operationKey,
         [Description("The note text.")] string note,
+        [Description("Pin the note to the Case sidebar as it is added, as Pin to sidebar does. A member of staff only; the Automation Actor cannot pin.")] bool pin = false,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -364,8 +396,15 @@ internal sealed class CaseEditMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
-                await addCaseNote.ExecuteAsync(new(caseId, context.Actor, key, note), cancellationToken);
-                return new CaseNoteAddToolResult(caseId, key);
+                // A pin is an act Core asks the staff application's access right for, as an
+                // alert and an urgent mark are; the Automation Actor is refused before the write.
+                if (pin && !StaffAuthorization.IsAuthorized(context.Actor, StaffAccessRight.AccessStaffApplication))
+                {
+                    throw new McpException("A pin is a member of staff's: the Automation Actor takes none.");
+                }
+
+                var noteId = await addCaseNote.ExecuteAsync(new(caseId, context.Actor, key, note) { Pin = pin }, cancellationToken);
+                return new CaseNoteAddToolResult(caseId, noteId, key);
             },
             cancellationToken);
     }
@@ -378,7 +417,7 @@ internal sealed class CaseEditMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Returns the vocabularies the write tools accept: every assessment field path with its type, accepted codes, the format a structured value takes (assessment.impacts, the impacts; damage.impacts, the damage markers), staff label and whether pegasus_assessment_update may write it (for example Roadworthiness is assessment.legal_status and the outcome is assessment.outcome); the estimate line types and evidence labels with their meanings; repairer VAT statuses and VAT categories; valuation sources; the shared image tags pegasus_document_action applies; the enabled staff by username, whose identifiers the assign actions take; the eligible Sign-off Engineers by printed name; and the unroadworthy wordings bank.")]
+    [Description("Returns the vocabularies the write tools accept, except valuation sources, which are the read list: every assessment field path with its type, accepted codes, the format a structured value takes (assessment.impacts, the impacts; damage.impacts, the damage markers), staff label and whether pegasus_assessment_update may write it (for example Roadworthiness is assessment.legal_status and the outcome is assessment.outcome); the estimate line types and evidence labels with their meanings; repairer VAT statuses and VAT categories; every source a recorded valuation can carry, as pegasus_valuation_list reads it (a read list, not an input list: pegasus_valuation_save and pegasus_valuation_get name the sources they take); the shared image tags pegasus_document_action applies; the enabled staff by username, whose identifiers the assign actions take; the eligible Sign-off Engineers by printed name; and the unroadworthy wordings bank.")]
     public async Task<VocabularyToolResult> GetVocabularyAsync(CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -499,6 +538,16 @@ internal sealed class CaseEditMcpTools(
         if (submitted is null) return current;
         if (string.IsNullOrWhiteSpace(submitted)) return null;
         if (ClaimantVatPolicy.TryParseFlag(submitted, out var flag)) return flag;
+        if (string.Equals(submitted.Trim(), "Yes", StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(submitted.Trim(), "No", StringComparison.OrdinalIgnoreCase)) return false;
+        throw new McpException("The value is invalid.");
+    }
+
+    /// <summary>Omitted keeps the Case's value; an empty string is Not told.</summary>
+    private static bool? InHireFlag(string? submitted, bool? current)
+    {
+        if (submitted is null) return current;
+        if (string.IsNullOrWhiteSpace(submitted)) return null;
         if (string.Equals(submitted.Trim(), "Yes", StringComparison.OrdinalIgnoreCase)) return true;
         if (string.Equals(submitted.Trim(), "No", StringComparison.OrdinalIgnoreCase)) return false;
         throw new McpException("The value is invalid.");
