@@ -129,8 +129,8 @@ owns the rule.
   box can be set independently. Every Principal starts with the three
   Total loss boxes selected. A successor keeps its predecessor's grid.
 - The setting is read when a report is frozen. It applies to the primary
-  report only when the Case has an Audit; the Audit report and a Case with
-  one report keep all three parts.
+  report only when the Case has Audit work; the Audit report and a Case
+  without Audit work follow the normal content switches.
 
 ### Fee note VAT number
 

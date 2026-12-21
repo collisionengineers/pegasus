@@ -2357,6 +2357,9 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             var json = await context.Set<CaseReportGenerationEntity>().Where(item => item.Id == single.Generation.Id)
                 .Select(item => item.SnapshotJson).SingleAsync();
             Assert.False(JsonNode.Parse(json)!["report"]!.AsObject().ContainsKey("omittedCourtParts"));
+            var primaryJson = await context.Set<CaseReportGenerationEntity>().Where(item => item.Id == primary.Generation.Id)
+                .Select(item => item.SnapshotJson).SingleAsync();
+            Assert.True(JsonNode.Parse(primaryJson)!["report"]!.AsObject().ContainsKey("omittedCourtParts"));
             await context.SaveChangesAsync();
         }
         var reloadedPrimary = await real.Store.GetAsync(harness.StaffActor, harness.CaseId, primary.Generation.Id, default);

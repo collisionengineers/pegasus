@@ -132,8 +132,8 @@ names and sending rules.
   from the report, both fee notes and the image pack's typed addressee; the
   statement page is omitted in full, including its signature and
   qualifications; the addendum fee paragraph is omitted from both fee notes.
-  The Audit report and a Case with one report retain the parts. The setting
-  is frozen with the report.
+  The Audit report and a Case without Audit work follow the normal content
+  switches. The setting is frozen with the report.
 - Every heading, label and sentence is the template's
   (`reference/rendererref1`) or the old case manager's wording, never a
   placeholder; the one exception is the `TOTAL LOSS` badge without a
@@ -150,8 +150,8 @@ names and sending rules.
 - The statement of truth is Core's accepted wording; no Case edits it. Its
   Glass's guide sentence prints only with **Disclose guide source** on and a
   Glass's guide used. **Include statement of truth** off leaves out its
-  heading and the two court declarations; the parts-price caveat, fee-note
-  paragraph and sign-off still print.
+  heading and the two court declarations; unless the grid omits the whole
+  page, the parts-price caveat, fee-note paragraph and sign-off still print.
 - Vehicle Details prints the template's eight facts; unprinted facts
   (transmission, colour, MOT expiry, equity) stale nothing. "Vehicle
   located at:" prints the place, or Image Based Assessment, whether or not

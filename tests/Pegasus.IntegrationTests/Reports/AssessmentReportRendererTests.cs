@@ -54,6 +54,7 @@ public sealed partial class AssessmentReportRendererTests
         Assert.DoesNotContain("FAO The Court", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Statement of Truth", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Yours faithfully,", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Civil Procedure Rule 35.6", text, StringComparison.Ordinal);
     }
 
     [Theory]
