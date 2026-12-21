@@ -106,10 +106,8 @@ public sealed class AutomationIntakeSubmitIngressTests
         {
             reference,
             expectedVersion = version + 5,
-            reason = "Belongs to an external file.",
-            targetKind = "ExternalReference",
-            targetId = "External file 42",
-            targetReference = (string?)null,
+            reason = "Not ours.",
+            targetKind = "Closed",
             operationKey = "mcp:unidentified-resolve-stale"
         })))
         {
@@ -120,10 +118,8 @@ public sealed class AutomationIntakeSubmitIngressTests
         {
             reference,
             expectedVersion = version,
-            reason = "Belongs to an external file.",
-            targetKind = "ExternalReference",
-            targetId = "External file 42",
-            targetReference = (string?)null,
+            reason = "Not ours.",
+            targetKind = "Closed",
             operationKey = "mcp:unidentified-resolve"
         })))
         {
@@ -147,7 +143,7 @@ public sealed class AutomationIntakeSubmitIngressTests
         {
             reference,
             expectedVersion = version,
-            reason = "The external file was the wrong one.",
+            reason = "The close was the wrong call.",
             operationKey = "mcp:unidentified-reopen"
         })))
         {
@@ -156,18 +152,26 @@ public sealed class AutomationIntakeSubmitIngressTests
             version = reopened.GetProperty("version").GetInt64();
         }
 
-        // Closed names no destination.
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(12, "pegasus_unidentified_resolve", new
+        // The destinations that only recorded an outcome are gone: each name is
+        // refused when the argument is bound and the item stays open.
+        var removedDestination = 20;
+        foreach (var removed in new[] { "InstructionCase", "ImageIntake", "Triage", "ExternalReference" })
         {
-            reference,
-            expectedVersion = version,
-            reason = "Not ours.",
-            targetKind = "Closed",
-            targetId = "closed",
-            operationKey = "mcp:unidentified-close-with-target"
-        })))
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(removedDestination++, "pegasus_unidentified_resolve", new
+            {
+                reference,
+                expectedVersion = version,
+                reason = "Not ours.",
+                targetKind = removed,
+                operationKey = "mcp:unidentified-resolve-" + removed
+            }));
+            _ = await ReadErrorTextAsync(response);
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(12, "pegasus_unidentified_get", new { reference })))
         {
-            Assert.Contains("no destination", await ReadErrorTextAsync(response), StringComparison.Ordinal);
+            var unchanged = (await ReadStructuredContentAsync(response)).GetProperty("item");
+            Assert.Equal("Open", unchanged.GetProperty("state").GetString());
+            Assert.Equal(version, unchanged.GetProperty("version").GetInt64());
         }
 
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(13, "pegasus_unidentified_resolve", new
@@ -500,9 +504,7 @@ public sealed class AutomationIntakeSubmitIngressTests
                 reference = "U1",
                 expectedVersion = 0,
                 reason = "Scope probe.",
-                targetKind = "ExternalReference",
-                targetId = "x",
-                targetReference = (string?)null,
+                targetKind = "Closed",
                 operationKey = "mcp:unidentified-resolve-scope"
             }),
             ToolCallPayload(3, "pegasus_unidentified_reopen", new

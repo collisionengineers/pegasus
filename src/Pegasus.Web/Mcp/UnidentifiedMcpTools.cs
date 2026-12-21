@@ -154,12 +154,21 @@ internal sealed record UnidentifiedSourceToolItem(
     string SourceChannel,
     string SourceIdentity);
 
+/// <summary>
+/// What <c>pegasus_unidentified_resolve</c> records: Close with reason, the
+/// only resolution it takes. Linking the received file to a Case or Triage
+/// Case is <c>pegasus_unidentified_action</c> <c>link_case</c>.
+/// </summary>
+internal enum UnidentifiedMcpResolution
+{
+    Closed
+}
+
 [McpServerToolType]
 internal sealed class UnidentifiedMcpTools(
     IUploadImageReview imageFilings,
     IUnidentifiedStore store,
     ListUnidentifiedQueueByCursor listQueue,
-    IResolveUnidentified resolve,
     ICloseUnidentified close,
     ReopenUnidentified reopen,
     IGetIntake getIntake,
@@ -484,15 +493,13 @@ internal sealed class UnidentifiedMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Records the resolution of one open Unidentified item: a destination (InstructionCase, ImageIntake, Triage or ExternalReference) or Close with reason, the item's one refusal, which names no destination and keeps the U-reference reachable under Closed. A destination is only recorded: the item is resolved and nothing is linked, filed or moved; to link the item's received file to a Case or Triage Case, use pegasus_unidentified_action link_case. Requires a mcp:-prefixed operation key, reason and expected version. pegasus_unidentified_reopen withdraws either.")]
+    [Description("Records the resolution of one open Unidentified item as Close with reason, the item's one refusal, which names no destination and keeps the U-reference reachable under Closed. Requires a mcp:-prefixed operation key, reason and expected version. pegasus_unidentified_reopen withdraws it.")]
     public async Task<UnidentifiedToolItem> ResolveAsync(
         [Description(ReferenceDescription)] string reference,
         [Description("The item version the caller observed; a stale value fails closed.")] long expectedVersion,
         [Description("Why, for the item's history, at most 500 characters. For Closed it is the closure reason.")] string reason,
-        [Description("The destination to record: InstructionCase, ImageIntake or Triage (targetId is that record's id, which must exist), ExternalReference (free-form targetId), or Closed (close with reason; no targetId). Recorded on the item only; nothing is linked or filed.")] UnidentifiedResolutionTargetKind targetKind,
+        [Description("Closed (close with reason).")] string targetKind,
         [Description(AutomationToolText.OperationKey)] string operationKey,
-        [Description("The destination identifier for that kind; required for every kind except Closed, which takes none.")] string? targetId = null,
-        [Description("Optional display reference for the destination; not taken by Closed.")] string? targetReference = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -501,35 +508,17 @@ internal sealed class UnidentifiedMcpTools(
             operationKey,
             async (context, key) =>
             {
+                // The one value: a caller still naming a removed destination
+                // is refused here, never closed.
+                _ = AutomationMcpErrors.ParseName<UnidentifiedMcpResolution>(
+                    targetKind, "The Unidentified resolution is not recognized: Closed.");
                 var normalizedReference = RequireReference(reference);
                 var item = await store.GetByReferenceAsync(normalizedReference, cancellationToken)
                     ?? throw new McpException("The Unidentified reference was not found.");
-                if (targetKind == UnidentifiedResolutionTargetKind.Closed)
-                {
-                    if (targetId is not null || targetReference is not null)
-                    {
-                        throw new McpException("Closed names no destination; omit targetId and targetReference.");
-                    }
-
-                    var closed = await close.ExecuteAsync(
-                        new(item.Id, expectedVersion, context.Actor, key, reason, timeProvider.GetUtcNow()),
-                        cancellationToken);
-                    return Map(closed.Item);
-                }
-
-                var result = await resolve.ExecuteAsync(
-                    new(
-                        item.Id,
-                        expectedVersion,
-                        context.Actor,
-                        key,
-                        reason,
-                        targetKind,
-                        targetId ?? throw new McpException("targetId is required for a destination."),
-                        targetReference,
-                        timeProvider.GetUtcNow()),
+                var closed = await close.ExecuteAsync(
+                    new(item.Id, expectedVersion, context.Actor, key, reason, timeProvider.GetUtcNow()),
                     cancellationToken);
-                return Map(result.Item);
+                return Map(closed.Item);
             },
             cancellationToken);
     }
