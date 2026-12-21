@@ -334,7 +334,8 @@ and other Case work.
   The lists find what the Cases page and its Search find:
   `pegasus_triage_list` takes `activeOnly` (the Triage tab's states: Open,
   Awaiting information, Finding recorded; a Completed or Cancelled Triage Case
-  is found without it) or one `state`, and an exact t. reference.
+  is found without it) or one `state`, not both (`activeOnly` true with a
+  `state` is refused), and an exact t. reference.
   `pegasus_case_search` with `includeTriage` lists Triage Cases in any Triage
   state beside Cases, as Search does, and refuses the flag without the Received
   files grant; a Triage row carries its `triageState` and no Case stage
@@ -660,7 +661,9 @@ Pegasus can schedule mail for the Worker to dispatch in their name. EVA submissi
   retained message's subject and recipients are carried only for a caller
   holding the Mail scope. When a report's plan uses an instruction message,
   its To, Cc, removed and excluded addresses are withheld without that scope;
-  the instruction's subject is withheld for a report or chaser. A Triage reply also says which reply the Triage
+  the instruction's subject is withheld for a report or chaser. A chaser's
+  own starting recipients (the Case's recorded addresses Send chaser starts
+  on) are carried under the Sending grant alone. A Triage reply also says which reply the Triage
   offers and whether its composer is offered now, not while a send by the same
   sender is in flight or once the outcome reply has been sent. When Reply with
   finding is offered it includes the Triage outcome reply template filled with
