@@ -267,11 +267,17 @@ public sealed class RunVehicleHistoryCheck(
             throw new ArgumentException("An operation key is required.", nameof(request));
         }
 
-        var registration = new VehicleLookupRequest(request.Registration).Registration;
+        // What is typed is what is checked, spaces and letter case aside, and the
+        // Case may hold its registration with a space.
+        var registration = VehicleTools.Registration(request.Registration)?.Registration
+            ?? throw new ArgumentException("The vehicle registration is invalid.", nameof(request));
         var provider = _provider ?? throw new VehicleHistoryCheckUnavailableException();
         var data = await _caseData.GetAsync(request.CaseId, CaseWorkSelector.Current, cancellationToken)
             ?? throw new KeyNotFoundException($"Case '{request.CaseId}' was not found.");
-        if (!string.Equals(AcceptedRegistration(data), registration, StringComparison.Ordinal))
+        if (!string.Equals(
+                VehicleTools.Registration(AcceptedRegistration(data))?.Registration,
+                registration,
+                StringComparison.Ordinal))
         {
             throw new AcceptedVehicleRegistrationConflictException(request.CaseId);
         }

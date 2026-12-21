@@ -801,7 +801,7 @@
     function readRegistration(form) {
         var box = registrationBox();
         var copy = form.elements.namedItem('registration');
-        if (box && copy) { copy.value = box.value; }
+        if (box && copy) { copy.value = compactRegistration(box.value); }
     }
     // A choice that only says the value will be typed (Manual entry at
     // Inspect at, a Custom labour rate) is not a value. Nothing is saved
