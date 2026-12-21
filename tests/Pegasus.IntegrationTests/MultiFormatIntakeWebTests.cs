@@ -684,6 +684,10 @@ public sealed partial class MultiFormatIntakeWebTests
         + "Subject: Inspection request\r\n\r\n"
         + "Please inspect AB12 CDE.";
 
+    /// <summary>A receipt token as the instructions@ poll writes it.</summary>
+    private static string PolledToken() =>
+        $"36:{TestMailboxId.From("instructions"):D}rfc:{Guid.NewGuid():N}";
+
     /// <summary>
     /// A desk@ message as the poll retains it in instructions@ and intake then
     /// reads it: the retained row holds the arrival mailbox and the recipients.
@@ -700,7 +704,7 @@ public sealed partial class MultiFormatIntakeWebTests
         using var output = new MemoryStream();
         await message.WriteToAsync(output);
         var content = output.ToArray();
-        var token = Guid.NewGuid().ToString("N");
+        var token = PolledToken();
         var received = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow();
         await using (var scope = factory.Services.CreateAsyncScope())
         {
@@ -794,14 +798,13 @@ public sealed partial class MultiFormatIntakeWebTests
         message.Body = new TextPart("plain") { Text = ReplyOverAQuotedRequest };
         using var output = new MemoryStream();
         await message.WriteToAsync(output);
-        var mailboxId = TestMailboxId.From("instructions").ToString("D");
 
         var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(
             factory.Services,
             "reply.eml",
             "message/rfc822",
             output.ToArray(),
-            $"{mailboxId.Length}:{mailboxId}rfc:{Guid.NewGuid():N}");
+            PolledToken());
 
         var route = Assert.IsType<MailRouteEvaluationResult>((await GetReceiptAsync(factory, receiptId)).MailRouteDecision);
         Assert.Equal(DeskAddress, route.EffectiveSender?.Address);

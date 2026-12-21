@@ -1152,43 +1152,6 @@ internal sealed class EfRetainedMailboxMessageStore(
         return SingleRetainedId(retainedIds, "The external receipt token");
     }
 
-    public async Task<string?> FindArrivalMailboxByExternalReceiptTokenAsync(
-        string externalReceiptToken,
-        CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrEmpty(externalReceiptToken))
-        {
-            return null;
-        }
-
-        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var addresses = await context.RetainedMailboxMessages
-            .AsNoTracking()
-            .Where(retained => retained.ExternalReceiptToken == externalReceiptToken && retained.MailboxId != null)
-            .Select(retained => retained.MailboxAddress)
-            .Take(2)
-            .ToListAsync(cancellationToken);
-        // The poll submits intake before it keeps the row, so a fast worker, or
-        // one after a failed retain, asks first: the token names the mailbox.
-        if (addresses.Count == 0
-            && PollApprovedInbox.ApprovedMailboxIdOf(externalReceiptToken) is { } approvedMailboxId)
-        {
-            return await context.ApprovedMailboxes
-                .AsNoTracking()
-                .Where(mailbox => mailbox.Id == approvedMailboxId)
-                .Select(mailbox => mailbox.Address)
-                .SingleOrDefaultAsync(cancellationToken);
-        }
-
-        return addresses.Count switch
-        {
-            0 => null,
-            1 => addresses[0],
-            _ => throw new InvalidOperationException(
-                "The external receipt token matches more than one retained mailbox message.")
-        };
-    }
-
     private static Guid? SingleRetainedId(List<Guid> retainedIds, string subject) =>
         retainedIds.Count switch
         {

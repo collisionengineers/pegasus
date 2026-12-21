@@ -657,15 +657,6 @@ public interface IRetainedMailQueries
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// The address of the approved mailbox the message with this external
-    /// receipt token arrived in: the retained row's, or the approved mailbox a
-    /// poll's token names when the row is not kept yet. Null when neither does.
-    /// </summary>
-    Task<string?> FindArrivalMailboxByExternalReceiptTokenAsync(
-        string externalReceiptToken,
-        CancellationToken cancellationToken);
-
-    /// <summary>
     /// The identifier of the intake receipt a retained message became, or null
     /// when it has none or the message is unknown. A store that can answer
     /// without loading the message overrides this; the default reads the whole

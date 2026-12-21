@@ -1014,7 +1014,7 @@ public sealed class ProcessQueuedIntake(
     PhotoCapture.IPhotoCaptureStore? photoCaptures = null,
     Pegasus.Core.ImageIntake.IImageIntakeStore? imageIntakeStore = null,
     IIntakeProcessingFailureLog? failureLog = null,
-    IRetainedMailQueries? retainedMail = null) : IProcessQueuedIntake
+    IApprovedMailboxStore? approvedMailboxes = null) : IProcessQueuedIntake
 {
     private const string SystemActor = "system-worker:intake-processing";
 
@@ -1207,10 +1207,10 @@ public sealed class ProcessQueuedIntake(
                     : null;
                 // Which mailbox a message arrived in decides whether a staff
                 // message forwards anything.
-                var arrivedInMailbox = retainedMail is not null
+                var arrivedInMailbox = approvedMailboxes is not null
                     && stagedReceipt.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
-                    ? await retainedMail.FindArrivalMailboxByExternalReceiptTokenAsync(
-                        stagedReceipt.SourceIdentity.ExternalReceiptToken, cancellationToken)
+                    ? await PollApprovedInbox.ArrivalMailboxAsync(
+                        approvedMailboxes, stagedReceipt.SourceIdentity.ExternalReceiptToken, cancellationToken)
                     : null;
                 processed = await processIntake.ExecuteRetainedAsync(
                     new IntakeSource(

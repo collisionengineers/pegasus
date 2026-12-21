@@ -973,10 +973,6 @@ public sealed class RetainedMailTests
             return Task.FromResult(IdToReturnForToken);
         }
 
-        public Task<string?> FindArrivalMailboxByExternalReceiptTokenAsync(
-            string externalReceiptToken,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
-
         public Task<RetainedMailSearchMatches> FindSearchMatchesAsync(string searchTerm, string? principalCode, CancellationToken cancellationToken) =>
             Task.FromResult(new RetainedMailSearchMatches(searchTerm, [], principalCode));
 

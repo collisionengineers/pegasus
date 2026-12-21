@@ -154,7 +154,7 @@ public sealed class RetainedInstructionAnalysisTests
             senderAddress: desk,
             subject: "RE: Instruction paperwork",
             recipientAddress: recipient);
-        var token = Guid.NewGuid().ToString("N");
+        var token = $"36:{TestMailboxId.From("instructions"):D}rfc:{Guid.NewGuid():N}";
 
         await using var scope = host.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
