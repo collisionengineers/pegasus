@@ -804,7 +804,8 @@ Inspection, or a standalone Audit Case's first Audit.
   while a lease is live unless it asks. A write without a token claims for
   one command; a write under its lease keeps it until released or lapsed.
 - A connector's lease is its person's and follows the staff rules: a call
-  resumes the lease they hold or claims a free Case, is refused while someone
+  resumes the lease they hold, whatever version it sends, or claims a free
+  Case, is refused while someone
   else holds it, and asking waits for the colleague with no Take over anyway
   and no Automation takeover. A write through it keeps the lease, so one token
   carries several, until it is ended or lapses, which ends the person's own window's
@@ -813,7 +814,8 @@ Inspection, or a standalone Audit Case's first Audit.
   and reloads. Stopping the automation client refuses the connector and leaves
   its person's leases alone.
 - Staff signed in from Pegasus Desktop follow the staff rules: a call
-  resumes their own lease or claims a free Case for one command, is refused
+  resumes their own lease, whatever version it sends, or claims a free Case
+  for one command, is refused
   while someone else holds it, and asking waits for the colleague with no
   Take over anyway and no Automation takeover. A write ends their lease, so
   a token carries one write; a refused command leaves a resumed lease as it

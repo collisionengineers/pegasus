@@ -364,7 +364,8 @@ there is none of is written as `null`, never left out.
   write by the Automation Actor or through a connector keeps the lease (archive always ends it), so one
   token carries the whole piece of work; a write from Pegasus Desktop ends the
   lease, so a token carries one write ([case-workspace](case-workspace.md)). A connector's lease is its person's: a
-  begin resumes the lease they hold, an end or a lapse ends their own window's
+  begin resumes the lease they hold whatever `expectedVersion` it sends (a fresh
+  claim at a version newer than the record's is refused), an end or a lapse ends their own window's
   edit too, and that window, when it read the record before the connector's
   last write, is refused as changed. Renew is a heartbeat with no version; a replayed begin
   returns the same token while the lease is live; an end on a released lease
