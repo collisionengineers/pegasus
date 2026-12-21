@@ -215,7 +215,7 @@ public sealed class CaseEstimateDocumentWebTests
             TimeProvider.System);
 
         var result = await useCase.ExecuteAsync(
-            caseId, estimateId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]));
+            caseId, estimateId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), CaseWorkSelector.Current);
 
         Assert.Equal(RenderCaseEstimateDocumentOutcome.Rendered, result.Outcome);
         Assert.Equal(printed, renderer.Snapshot?.VehicleDescription);
@@ -249,12 +249,12 @@ public sealed class CaseEstimateDocumentWebTests
         var useCase = new RenderCaseEstimateDocument(workspace, workspace, store, renderer, TimeProvider.System);
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
 
-        var result = await useCase.ExecuteAsync(caseId, estimateId, actor, default, CaseWorkSelector.Primary);
+        var result = await useCase.ExecuteAsync(caseId, estimateId, actor, CaseWorkSelector.Primary);
         Assert.Equal(RenderCaseEstimateDocumentOutcome.Rendered, result.Outcome);
         Assert.Equal("AB12CDE", renderer.Snapshot!.Registration);
         Assert.Equal("Inspection claimant", renderer.Snapshot.ClaimantName);
         Assert.Equal("Inspection make Inspection model", renderer.Snapshot.VehicleDescription);
-        var wrongWork = await useCase.ExecuteAsync(caseId, estimateId, actor, default, CaseWorkSelector.Current);
+        var wrongWork = await useCase.ExecuteAsync(caseId, estimateId, actor, CaseWorkSelector.Current);
         Assert.Equal(RenderCaseEstimateDocumentOutcome.NotFound, wrongWork.Outcome);
     }
 
@@ -267,8 +267,8 @@ public sealed class CaseEstimateDocumentWebTests
             Guid caseId,
             Guid estimateId,
             ActionActor actor,
-            CancellationToken cancellationToken = default,
-            CaseWorkSelector work = CaseWorkSelector.Current)
+            CaseWorkSelector work,
+            CancellationToken cancellationToken = default)
         {
             Calls++;
             return Task.FromResult(result);

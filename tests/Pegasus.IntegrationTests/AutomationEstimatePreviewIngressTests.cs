@@ -372,7 +372,7 @@ public sealed class AutomationEstimatePreviewIngressTests
     private sealed class StubRenderer(byte[] pdf) : IRenderCaseEstimateDocument
     {
         public int Calls { get; private set; }
-        public Task<RenderCaseEstimateDocumentResult> ExecuteAsync(Guid caseId, Guid estimateId, ActionActor actor, CancellationToken cancellationToken = default, CaseWorkSelector work = CaseWorkSelector.Current)
+        public Task<RenderCaseEstimateDocumentResult> ExecuteAsync(Guid caseId, Guid estimateId, ActionActor actor, CaseWorkSelector work, CancellationToken cancellationToken = default)
         {
             Calls++;
             return Task.FromResult(new RenderCaseEstimateDocumentResult(RenderCaseEstimateDocumentOutcome.Rendered,

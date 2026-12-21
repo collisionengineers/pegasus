@@ -825,7 +825,7 @@ public sealed partial class DetailsModel
         }
 
         var result = await renderEstimateDocument.ExecuteAsync(
-            id, estimateId, actor, cancellationToken, WorkSelector);
+            id, estimateId, actor, WorkSelector, cancellationToken);
         switch (result.Outcome)
         {
             case RenderCaseEstimateDocumentOutcome.NotFound:

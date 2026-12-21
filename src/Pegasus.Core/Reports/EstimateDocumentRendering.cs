@@ -218,8 +218,8 @@ public interface IRenderCaseEstimateDocument
         Guid caseId,
         Guid estimateId,
         ActionActor actor,
-        CancellationToken cancellationToken = default,
-        CaseWorkSelector work = CaseWorkSelector.Current);
+        CaseWorkSelector work,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed class RenderCaseEstimateDocument(
@@ -233,8 +233,8 @@ public sealed class RenderCaseEstimateDocument(
         Guid caseId,
         Guid estimateId,
         ActionActor actor,
-        CancellationToken cancellationToken = default,
-        CaseWorkSelector work = CaseWorkSelector.Current)
+        CaseWorkSelector work,
+        CancellationToken cancellationToken = default)
     {
         if (caseId == Guid.Empty || estimateId == Guid.Empty)
         {

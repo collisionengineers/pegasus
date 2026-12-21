@@ -138,7 +138,7 @@ internal sealed class EstimatePreviewMcpTools(
             {
                 var limit = AutomationFileContent.NormalizeInlineLimit(maxInlineBytes);
                 if (fromPage is < 1) throw new McpException("fromPage must be 1 or greater.");
-                var rendered = await renderDocument.ExecuteAsync(caseId, fromVersion.EstimateId, context.Actor, cancellationToken, selector);
+                var rendered = await renderDocument.ExecuteAsync(caseId, fromVersion.EstimateId, context.Actor, selector, cancellationToken);
                 if (rendered.Outcome == RenderCaseEstimateDocumentOutcome.NotFound)
                     throw new McpException("The estimate was not found on this case.");
                 if (rendered.Outcome == RenderCaseEstimateDocumentOutcome.NotRenderable)
