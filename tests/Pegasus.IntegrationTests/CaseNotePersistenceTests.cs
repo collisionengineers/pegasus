@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Actors;
 using Pegasus.Core.Cases;
@@ -452,6 +454,77 @@ public sealed class CaseNotePersistenceTests
             .ToArrayAsync();
         Assert.Contains(SetCaseNotePin.PinnedEventType, acts);
         Assert.Contains(SetCaseUrgency.MarkedEventType, acts);
+    }
+
+    /// <summary>
+    /// The conversion to actor kind and subject carries every existing row across as the member of
+    /// staff who acted, with the subject in the lower-case "D" form the code compares exactly, and
+    /// keeps an open alert's empty cancellation empty.
+    /// </summary>
+    [Fact]
+    public async Task TheActorIdentityMigrationCarriesExistingAlertsAcknowledgementsAndPinsAsStaff()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync(migrate: false);
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Database.GetService<IMigrator>().MigrateAsync("20261220221928_AddPrincipalReportFigureIndex");
+        }
+
+        // Ids with letters, so upper and lower case differ.
+        var raiser = Guid.Parse("abcdefab-cdef-4abc-8def-abcdefabcd01");
+        var canceller = Guid.Parse("abcdefab-cdef-4abc-8def-abcdefabcd02");
+        var acknowledger = Guid.Parse("abcdefab-cdef-4abc-8def-abcdefabcd03");
+        var pinner = Guid.Parse("abcdefab-cdef-4abc-8def-abcdefabcd04");
+        var cancelledAlertId = Guid.NewGuid();
+        var openAlertId = Guid.NewGuid();
+        var caseId = await SeedCaseAsync(database);
+        Guid noteId;
+        await using (var scope = database.CreateAsyncScope())
+        {
+            noteId = await scope.ServiceProvider.GetRequiredService<IAddCaseNote>().ExecuteAsync(
+                new(caseId, ActionActor.Staff(pinner, [StaffRole.User]), "seed-note", "Garage will ring."),
+                CancellationToken.None);
+        }
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Database.ExecuteSqlAsync($"""
+                INSERT INTO CaseAlerts (Id, CaseId, [Text], RaisedByStaffId, RaisedAtUtc, CancelledByStaffId, CancelledAtUtc)
+                VALUES ({cancelledAlertId}, {caseId}, {"Hold the figures."}, {raiser}, {FixedUtcNow}, {canceller}, {FixedUtcNow.AddMinutes(1)});
+                INSERT INTO CaseAlerts (Id, CaseId, [Text], RaisedByStaffId, RaisedAtUtc, CancelledByStaffId, CancelledAtUtc)
+                VALUES ({openAlertId}, {caseId}, {"Ring the garage."}, {raiser}, {FixedUtcNow.AddMinutes(2)}, NULL, NULL);
+                INSERT INTO CaseAlertAcknowledgements (AlertId, StaffId, AcknowledgedAtUtc)
+                VALUES ({openAlertId}, {acknowledger}, {FixedUtcNow.AddMinutes(3)});
+                INSERT INTO CaseNotePins (NoteId, CaseId, PinnedByStaffId, PinnedAtUtc)
+                VALUES ({noteId}, {caseId}, {pinner}, {FixedUtcNow.AddMinutes(4)});
+                """);
+        }
+
+        await database.MigrateAsync();
+
+        await using var result = await database.CreateContextAsync();
+        var cancelled = await result.CaseAlerts.AsNoTracking().SingleAsync(item => item.Id == cancelledAlertId);
+        Assert.Equal(("Staff", raiser.ToString("D")), (cancelled.RaisedByActorKind, cancelled.RaisedByActorSubjectId));
+        Assert.Equal(("Staff", canceller.ToString("D")), (cancelled.CancelledByActorKind, cancelled.CancelledByActorSubjectId));
+        Assert.Equal(FixedUtcNow.AddMinutes(1), cancelled.CancelledAtUtc);
+        var open = await result.CaseAlerts.AsNoTracking().SingleAsync(item => item.Id == openAlertId);
+        Assert.Equal(("Staff", raiser.ToString("D")), (open.RaisedByActorKind, open.RaisedByActorSubjectId));
+        Assert.Null(open.CancelledByActorKind);
+        Assert.Null(open.CancelledByActorSubjectId);
+        Assert.Null(open.CancelledAtUtc);
+        var acknowledgement = await result.CaseAlertAcknowledgements.AsNoTracking().SingleAsync(item => item.AlertId == openAlertId);
+        Assert.Equal(("Staff", acknowledger.ToString("D")), (acknowledgement.ActorKind, acknowledgement.ActorSubjectId));
+        Assert.Equal(FixedUtcNow.AddMinutes(3), acknowledgement.AcknowledgedAtUtc);
+        var pin = await result.CaseNotePins.AsNoTracking().SingleAsync(item => item.NoteId == noteId);
+        Assert.Equal(("Staff", pinner.ToString("D")), (pin.PinnedByActorKind, pin.PinnedByActorSubjectId));
+
+        // What the code reads is the person it was: their acknowledgement is still theirs.
+        await using var after = database.CreateAsyncScope();
+        var alerts = (await after.ServiceProvider.GetRequiredService<ICaseAlertStore>()
+            .ListAsync(caseId, CancellationToken.None)).Alerts;
+        Assert.Contains(
+            CaseActivityActor.Staff(acknowledger),
+            Assert.Single(alerts, item => item.Alert.AlertId == openAlertId).Alert.AcknowledgedBy);
     }
 
     [Fact]
