@@ -540,7 +540,8 @@ Pegasus can schedule mail for the Worker to dispatch in their name. EVA submissi
   and the one website link, with the address to copy, whether it starts photo
   links now, the defaults a photo link it starts takes and how many it has
   started. A link that has started none is listed. Asked for one link by its
-  id, it lists that link with its QR code as SVG markup.
+  id, it lists that link with its QR code as SVG markup. The website link has
+  no contact and its `contactActive` is true.
 
 ## WhatsApp
 

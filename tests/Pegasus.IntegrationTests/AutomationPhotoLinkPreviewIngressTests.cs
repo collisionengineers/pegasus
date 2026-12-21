@@ -85,6 +85,7 @@ public sealed class AutomationPhotoLinkPreviewIngressTests
             Assert.Equal(website.Id, last.GetProperty("standingLinkId").GetGuid());
             Assert.Equal(nameof(StandingPhotoLinkKind.Website), last.GetProperty("kind").GetString());
             Assert.Equal(JsonValueKind.Null, last.GetProperty("contact").ValueKind);
+            Assert.True(last.GetProperty("contactActive").GetBoolean());
             Assert.Equal(PhotoLinkUrls.StandingUrl(origin, "private-customers"), last.GetProperty("address").GetString());
         }
 
