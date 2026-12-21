@@ -802,14 +802,6 @@ public sealed partial class DetailsModel
         var entries = new List<ValuationDetails>(forms.Length);
         foreach (var form in forms)
         {
-            // The month of a source valued only as it stands today is never
-            // staff's entry, so on its card a month alone is no card.
-            var monthEntered = ValuationSources.IsValuedTodayOnly(form.Source) ? null : form.GuideMonth;
-            if (new[] { form.RetailValue, form.TradeValue, monthEntered }.All(string.IsNullOrWhiteSpace))
-            {
-                continue;
-            }
-
             var details = new ValuationDetails(
                 form.Source,
                 DateOnly.FromDateTime(recordedAt),
@@ -821,6 +813,10 @@ public sealed partial class DetailsModel
                 Box(form.TradeValue, value => decimal.Parse(value, NumberStyles.Number, CultureInfo.InvariantCulture)),
                 ParseGuideMonth(form.GuideMonth),
                 form.PricedAtFetchId);
+            if (ValuationPolicy.IsEmptyCard(details))
+            {
+                continue;
+            }
             // A card carries no mileage, so one a card recorded earlier is no difference.
             // A card whose figures a new ask just returned still goes on, so the save
             // can store which ask priced it.

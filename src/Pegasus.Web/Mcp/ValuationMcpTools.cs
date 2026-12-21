@@ -172,7 +172,8 @@ internal sealed class ValuationMcpTools(
                     })
                     .ToArray();
                 var selection = adoption is null ? null : SelectionOf(adoption);
-                if (cards.Length == 0 && selection is null)
+                if (selection is null
+                    && cards.All(card => ValuationSources.IsGuide(card.Source) && ValuationPolicy.IsEmptyCard(card)))
                 {
                     throw new McpException("Name at least one guide card or a calculation to record.");
                 }

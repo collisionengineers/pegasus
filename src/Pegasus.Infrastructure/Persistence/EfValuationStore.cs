@@ -676,15 +676,19 @@ public sealed class EfValuationStore(
     private static (DateOnly Date, TimeOnly Time, DateTimeOffset RecordedAtUtc, Guid Id) OrderKey(
         CaseValuationEntity item) => (item.Date, item.Time, item.RecordedAtUtc, item.Id);
 
+    /// <summary>The work's current Glass's cards holding a figure (<see cref="ValuationPolicy.CarriesFigure"/>).</summary>
+    private static IQueryable<CaseValuationEntity> CardsUsingGlasses(PegasusDbContext context, Guid workId) =>
+        VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations).Where(
+            item => item.WorkId == workId
+                && item.Source == nameof(ValuationSource.Glasses)
+                && (item.RetailValue != null || item.TradeValue != null));
+
     internal static async Task<CaseReportValuationDependencies> ReadReportDependenciesAsync(
         PegasusDbContext context,
         Guid workId,
         CancellationToken cancellationToken)
     {
-        var usesGlasses = await VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations).AnyAsync(
-            item => item.WorkId == workId
-                && item.Source == nameof(ValuationSource.Glasses),
-            cancellationToken);
+        var usesGlasses = await CardsUsingGlasses(context, workId).AnyAsync(cancellationToken);
         var engineersValue = await context.CaseAssessmentFields.AsNoTracking()
             .Where(item => item.WorkId == workId
                 && item.FieldPath == AssessmentVocabulary.ValueEngineer)
@@ -891,15 +895,17 @@ public sealed class EfValuationStore(
             written.Add(entity);
         }
 
+        // The written rows are not saved yet, so they answer for themselves.
+        var writtenIds = written.Select(entity => entity.Id).ToArray();
+        var usesGlasses = written.Any(entity => entity.Source == nameof(ValuationSource.Glasses)
+                && ValuationPolicy.CarriesFigure(entity.RetailValue, entity.TradeValue))
+            || await CardsUsingGlasses(context, workId)
+                .AnyAsync(item => !writtenIds.Contains(item.Id), cancellationToken);
         return new(
             recorded,
             written,
             beforeDependencies,
-            beforeDependencies with
-            {
-                UsesGlassesValuationGuide = beforeDependencies.UsesGlassesValuationGuide
-                    || recorded.Any(details => details.Source == ValuationSource.Glasses),
-            });
+            beforeDependencies with { UsesGlassesValuationGuide = usesGlasses });
     }
 
     /// <summary>

@@ -35,6 +35,29 @@ public sealed class AutomationValuationPreviewIngressTests
         Assert.Equal(0, await GetWorkflowVersionAsync(mcp, caseId));
     }
 
+    [Fact]
+    public async Task AnEmptyGuideCardIsNotRecorded()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcp = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcp);
+        using var client = mcp.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var (version, lease) = await BeginEditAsync(client, token, caseId, 0, 1);
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_valuation_save", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:empty-card",
+            guideCards = new[] { new { source = "Glasses" } }
+        })))
+        using (var json = await ReadJsonRpcAsync(response))
+            Assert.Contains("Name at least one guide card or a calculation to record.",
+                json.RootElement.ToString(), StringComparison.Ordinal);
+        Assert.Equal(version, await GetWorkflowVersionAsync(mcp, caseId));
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_valuation_list", new { caseId })))
+            Assert.Empty((await ReadStructuredContentAsync(response)).GetProperty("valuations").EnumerateArray());
+    }
+
     [Theory]
     [InlineData("Glasses, Brego")]
     [InlineData("99")]

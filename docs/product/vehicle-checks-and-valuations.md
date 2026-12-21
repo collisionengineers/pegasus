@@ -654,10 +654,12 @@ does not.
 The Valuation section has one card per guide source: Glass's, Brego, Super
 CAP, CAP and Cazana. Each card holds a guide month, a retail figure and a
 trade figure, any of which may be typed by hand or left blank; the Case's
-single workspace Save records each changed card. A guide card carries no
-mileage: a valuation uses the Case's own accepted mileage. AI market
-research is not a guide source and is never typed; market research typed on
-the Manual side of its card is a source of its own, never fetched
+single workspace Save records each changed card. A card with every box empty
+records nothing, from the page or the Automation Actor alike; CAP's month is
+not staff's to enter, so a CAP card holding no figure is empty. A guide card
+carries no mileage: a valuation uses the Case's own accepted mileage. AI
+market research is not a guide source and is never typed; market research
+typed on the Manual side of its card is a source of its own, never fetched
 ([findings-and-settlement](findings-and-settlement.md#market-research)).
 
 Glass's, Brego, Cazana and CAP are connected. Super CAP is not. **Get

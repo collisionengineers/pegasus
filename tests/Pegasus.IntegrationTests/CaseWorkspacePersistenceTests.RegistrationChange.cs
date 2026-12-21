@@ -349,6 +349,65 @@ public sealed partial class CaseWorkspacePersistenceTests
         Assert.Equal(ValuationSource.Glasses, Assert.Single(named).Value);
     }
 
+    /// <summary>
+    /// A Glass's card holding no figure is not use of Glass's: an empty card
+    /// is not stored, a card holding its month alone is stored but not named,
+    /// and clearing a recorded card's figures ends the use.
+    /// </summary>
+    [Fact]
+    public async Task AGlassCardWithoutAFigureIsNotGlassesUse()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var april = new DateOnly(2030, 4, 1);
+        var initial = await harness.GetRequiredDataAsync();
+        var engineer = Engineer(harness);
+        var monthOnly = GuideCard(ValuationSource.Glasses, april, 12_500m) with
+        {
+            Mileage = null,
+            RetailValue = null,
+            TradeValue = null
+        };
+        var lease = await harness.AcquireLeaseAsync(initial.Version, engineer, "glass-empty-lease");
+        var saved = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "glass-empty", engineer) with
+            {
+                Valuation = new([monthOnly with { GuideMonth = null }, monthOnly])
+            }, CancellationToken.None);
+
+        Assert.Equal(april, Assert.Single(await new EfValuationStore(harness.Factory).ListForCaseAsync(
+            harness.CaseId, CaseWorkSelector.Current, CancellationToken.None)).Details.GuideMonth);
+        Assert.False(await UsesGlassesAsync(harness));
+        Assert.False(await ReportUsesGlassesAsync(harness));
+
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
+        var figureLease = await harness.AcquireLeaseAsync(saved.Version, engineer, "glass-figure-lease");
+        await harness.WorkspaceStore.SaveAsync(
+            Request(harness, saved.Version, figureLease.Token, "glass-figure", engineer) with
+            {
+                Valuation = new([GuideCard(ValuationSource.Glasses, april, 12_500m)])
+            }, CancellationToken.None);
+
+        Assert.True(await UsesGlassesAsync(harness));
+        Assert.True(await ReportUsesGlassesAsync(harness));
+
+        // Clearing the figures is a change the report must be marked stale by.
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+        var cleared = await EfValuationStore.RecordGuideEntriesAsync(
+            context, workflow, harness.CaseId, engineer, "glass-cleared", [monthOnly],
+            harness.TimeProvider.GetUtcNow(), CancellationToken.None);
+
+        Assert.True(cleared.Before.UsesGlassesValuationGuide);
+        Assert.False(cleared.After.UsesGlassesValuationGuide);
+    }
+
+    private static async Task<bool> ReportUsesGlassesAsync(Harness harness)
+    {
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        return (await EfAssessmentReportProjectionSource.GuidesOfAsync(context, harness.CaseId, CancellationToken.None))
+            .Guides.UsesGlassesValuationGuide;
+    }
+
     private static async Task<bool> UsesGlassesAsync(Harness harness)
     {
         await using var context = await harness.Factory.CreateDbContextAsync();
