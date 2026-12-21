@@ -352,6 +352,31 @@ public sealed class WhatsAppPlateSplitTests
     }
 
     [Fact]
+    public void RepeatedUnsureAlbumsReturnToTheSameAcceptedSet()
+    {
+        var run = Run(Seen(0, "WU19VRL", 0.89), Seen(10, "LX671WW", 0.72),
+            Seen(20, "WU19VRL", 0.89), Seen(30, "ZZ55ZZZ", 0.72), Seen(40, "WU19VRL", 0.89));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "unsure-one" };
+        run[3] = run[3] with { AlbumKey = "unsure-two" };
+
+        var sets = Cut(run);
+        Assert.Collection(sets,
+            group => Assert.Collection(group, item => Assert.Equal(0, item), item => Assert.Equal(2, item), item => Assert.Equal(4, item)),
+            group => Assert.Equal(1, Assert.Single(group)),
+            group => Assert.Equal(3, Assert.Single(group)));
+        foreach (var index in new[] { 1, 3 })
+        {
+            var read = run[index];
+            var member = new ImageIntakeGroupMemberRecognition(read.MessageId, true,
+                read.Read.Outcome, read.Read.Registration, read.Read.Confidence);
+            var routing = ImageIntakeGroupRoutingPolicy.Evaluate([member], 1);
+            Assert.Equal(ImageIntakeGroupRoutingDecision.RouteToUnidentified, routing.Decision);
+            Assert.Equal("group_no_accepted_vrm", routing.ReasonCode);
+        }
+    }
+
+    [Fact]
     public void ASeparatedUnsureAlbumDoesNotJoinTwoDistinctAcceptedVehicles()
     {
         var run = Run(Seen(0, "PK20YHR"), Seen(1, "ZZ55ZZZ", 0.72), Seen(10, "PK201YHR"));

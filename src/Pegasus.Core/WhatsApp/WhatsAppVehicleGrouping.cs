@@ -278,7 +278,7 @@ public static class WhatsAppVehicleGrouping
         var sets = new List<List<int>>();
         List<int>? current = null;
         string? previousVehicle = null;
-        int? returnSet = null;
+        List<int>? returnSet = null;
         string? returnPlate = null;
         string? returnVehicle = null;
         foreach (var unit in units)
@@ -298,7 +298,7 @@ public static class WhatsAppVehicleGrouping
                 && (VrmRegistrationMatching.IsMatch(acceptedVehicle, earlierPlate)
                     || VrmRegistrationMatching.IsMatch(earlierPlate, acceptedVehicle)))
             {
-                current = sets[earlier];
+                current = earlier;
                 current.AddRange(unit);
                 previousVehicle = vehicle;
                 returnSet = null;
@@ -328,7 +328,7 @@ public static class WhatsAppVehicleGrouping
                 if (accepted is [var plate] && reads.Length > 0
                     && !reads.Any(read => VrmRegistrationMatching.IsMatch(read, plate)))
                 {
-                    returnSet = sets.Count - 1;
+                    returnSet = current;
                     returnPlate = plate;
                     returnVehicle = previousVehicle;
                     current = [];
