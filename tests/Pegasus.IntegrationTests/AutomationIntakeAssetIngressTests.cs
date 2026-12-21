@@ -107,7 +107,7 @@ public sealed class AutomationIntakeAssetIngressTests
             Assert.True(pdf.GetProperty("contentIncluded").GetBoolean());
             Assert.Equal($"/automation/intake-assets/{mailReceipt:D}/{pdfAsset.Id:D}", pdf.GetProperty("contentUrl").GetString());
             var blocks = content.EnumerateArray().ToArray();
-            Assert.Contains(blocks[0].GetProperty("text").GetString(), "instruction.pdf", StringComparison.Ordinal);
+            Assert.Contains("instruction.pdf", blocks[0].GetProperty("text").GetString(), StringComparison.Ordinal);
             Assert.All(blocks, block => Assert.Equal("text", block.GetProperty("type").GetString()));
         }
 
@@ -146,7 +146,7 @@ public sealed class AutomationIntakeAssetIngressTests
 
         // A photograph nobody has prepared previews whole, at preparation version 0; a
         // rotation recorded on it is drawn by the next preview, at version 1.
-        foreach (var (rpcId, version) in new long[] { 0, 1 })
+        foreach (var version in new long[] { 0, 1 })
         {
             if (version == 1)
             {
@@ -229,7 +229,7 @@ public sealed class AutomationIntakeAssetIngressTests
     private static void AssertImageBlock(JsonElement content, string fileName)
     {
         var blocks = content.EnumerateArray().ToArray();
-        Assert.Contains(blocks[0].GetProperty("text").GetString(), fileName, StringComparison.Ordinal);
+        Assert.Contains(fileName, blocks[0].GetProperty("text").GetString(), StringComparison.Ordinal);
         var image = Assert.Single(blocks, block => block.GetProperty("type").GetString() == "image");
         Assert.Equal("image/jpeg", image.GetProperty("mimeType").GetString());
         Assert.False(string.IsNullOrWhiteSpace(image.GetProperty("data").GetString()));
