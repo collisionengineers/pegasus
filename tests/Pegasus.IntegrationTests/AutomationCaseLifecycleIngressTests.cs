@@ -2260,7 +2260,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         return id;
     }
 
-    private static async Task<Guid> SeedConfirmedAssessmentReportAsync(
+    internal static async Task<Guid> SeedConfirmedAssessmentReportAsync(
         WebApplicationFactory<Program> factory,
         Guid caseId,
         int documentOrdinal = 1)

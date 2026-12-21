@@ -128,7 +128,9 @@ internal static class AutomationToolScopes
         [
             "pegasus_report_send",
             "pegasus_mail_send",
-            "pegasus_photo_link_send"
+            "pegasus_photo_link_send",
+            "pegasus_send_prepare",
+            "pegasus_send_status"
         ]),
         (AutomationMcp.GlassScope,
         [

@@ -214,6 +214,7 @@ public static class AutomationMcpExtensions
             .WithTools<WorkCentreMcpTools>(ToolJson)
             .WithTools<PhotoCaptureMcpTools>(ToolJson)
             .WithTools<SendMcpTools>(ToolJson)
+            .WithTools<SendPreparationMcpTools>(ToolJson)
             .WithTools<GlassMcpTools>(ToolJson)
             .WithTools<WhatsAppMcpTools>(ToolJson);
         return services;

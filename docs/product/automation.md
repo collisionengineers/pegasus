@@ -518,6 +518,22 @@ Pegasus can schedule mail for the Worker to dispatch in their name. EVA submissi
   the reason being "it was cancelled", "it was already completed" or "it
   changed while the reply was being sent". The staff composer shows the
   same line.
+- `pegasus_send_prepare` reads what a send's dialogue starts with and sends
+  nothing: for a report the Principal's plan for the work's generation (To,
+  Cc, the removed and excluded addresses, the required and missing companions,
+  the filed estimates, the offered Case files and which are ticked, the
+  warnings, holds, Stop and after-send tasks), the generation's documents and
+  whether they can be sent, the senders and the derived subject; for a
+  chaser, reply, reply all, forward or Triage reply, the mailboxes the send
+  may leave from with the default first, the recipients the composer starts
+  on, the subject, and for a reply whether the message holds an open query.
+  Forward's mailbox is the one holding the message, alone.
+- `pegasus_send_status` reads a send operation by its identifier: its state
+  as the staff send log shows it and what it means
+  ([reports-and-sending](reports-and-sending.md), Send operations), the stage
+  it reached, its failure code and reason, and whether the same send may be
+  made again at once (a Failed stop proved to be before the send; never an
+  Unknown one).
 
 ## WhatsApp
 
@@ -1173,6 +1189,9 @@ Quoted exactly:
 - "dismiss_reading is not offered on this reading; pegasus_unidentified_get
   lists the readings that offer it.", "leave is not offered on this upload;
   pegasus_upload_group_get says whether it is."
+- "The mode must be one of: report, chaser, reply, reply_all, forward,
+  triage_reply.", "work and generationId apply to report." and "The send
+  operation was not found."
 - "An original report can be recorded only for an Audit of an original
   engineer report.", "Authorise garage is not offered on this Case.",
   "Undo garage authorisation is not offered on this Case."; history reasons
