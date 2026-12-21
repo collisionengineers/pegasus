@@ -1177,13 +1177,18 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("AlertId")
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<Guid>("StaffId")
-                        .HasColumnType("uniqueidentifier");
+                    b.Property<string>("ActorKind")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("ActorSubjectId")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.Property<DateTimeOffset>("AcknowledgedAtUtc")
                         .HasColumnType("datetimeoffset");
 
-                    b.HasKey("AlertId", "StaffId");
+                    b.HasKey("AlertId", "ActorKind", "ActorSubjectId");
 
                     b.ToTable("CaseAlertAcknowledgements", (string)null);
                 });
@@ -1197,8 +1202,13 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("CancelledAtUtc")
                         .HasColumnType("datetimeoffset");
 
-                    b.Property<Guid?>("CancelledByStaffId")
-                        .HasColumnType("uniqueidentifier");
+                    b.Property<string>("CancelledByActorKind")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("CancelledByActorSubjectId")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.Property<Guid>("CaseId")
                         .HasColumnType("uniqueidentifier");
@@ -1206,8 +1216,15 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("RaisedAtUtc")
                         .HasColumnType("datetimeoffset");
 
-                    b.Property<Guid>("RaisedByStaffId")
-                        .HasColumnType("uniqueidentifier");
+                    b.Property<string>("RaisedByActorKind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("RaisedByActorSubjectId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.Property<string>("Text")
                         .IsRequired()
@@ -1220,7 +1237,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.ToTable("CaseAlerts", null, t =>
                         {
-                            t.HasCheckConstraint("CK_CaseAlerts_Cancellation", "([CancelledByStaffId] IS NULL AND [CancelledAtUtc] IS NULL) OR ([CancelledByStaffId] IS NOT NULL AND [CancelledAtUtc] IS NOT NULL)");
+                            t.HasCheckConstraint("CK_CaseAlerts_Cancellation", "([CancelledByActorKind] IS NULL AND [CancelledByActorSubjectId] IS NULL AND [CancelledAtUtc] IS NULL) OR ([CancelledByActorKind] IS NOT NULL AND [CancelledByActorSubjectId] IS NOT NULL AND [CancelledAtUtc] IS NOT NULL)");
                         });
                 });
 
@@ -2361,8 +2378,15 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("PinnedAtUtc")
                         .HasColumnType("datetimeoffset");
 
-                    b.Property<Guid>("PinnedByStaffId")
-                        .HasColumnType("uniqueidentifier");
+                    b.Property<string>("PinnedByActorKind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("PinnedByActorSubjectId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.HasKey("NoteId");
 
