@@ -57,6 +57,15 @@ public sealed class EfCaseReportGenerationStore(
         StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Reason);
         var operationKey = ValidateOperationKey(request.OperationKey);
+        if (request.FeeNoteOperationKey is not null && request.Kind != CaseReportArtifactKind.AssessmentReport)
+        {
+            throw new ArgumentException("Only a report can carry a fee note operation key.", nameof(request));
+        }
+        var feeNoteKey = request.FeeNoteOperationKey is null ? null : ValidateOperationKey(request.FeeNoteOperationKey);
+        if (feeNoteKey is not null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.FeeNoteReason);
+        }
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
 
@@ -147,14 +156,23 @@ public sealed class EfCaseReportGenerationStore(
             catch { lockTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
         }
 
+        var feeNoteKeyExists = false;
         using (var replayTiming = DocumentReadTelemetry.StartReportPhase("report.freeze.replay"))
         {
             try
             {
-                if (await ResolveReplayAsync().ConfigureAwait(false) is { } concurrentReplay)
+                var existingKeys = await context.Set<GeneratedCaseArtifactEntity>()
+                    .Where(item => item.OperationKey == operationKey || (feeNoteKey != null && item.OperationKey == feeNoteKey))
+                    .Select(item => new { Artifact = item, IsReportKey = item.OperationKey == operationKey })
+                    .ToListAsync(cancellationToken).ConfigureAwait(false);
+                if (existingKeys.FirstOrDefault(item => item.IsReportKey)?.Artifact is { } replay)
                 {
-                    return concurrentReplay;
+                    var replayed = await ReadReplayAsync(context, request, replay, cancellationToken).ConfigureAwait(false);
+                    return new(replay.State == nameof(CaseReportArtifactStatus.Confirmed)
+                        ? CaseReportFreezeOutcome.AlreadyConfirmed : CaseReportFreezeOutcome.Frozen,
+                        replayed, replay.Id, []);
                 }
+                feeNoteKeyExists = existingKeys.Count != 0 || string.Equals(operationKey, feeNoteKey, StringComparison.OrdinalIgnoreCase);
             }
             catch { replayTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
         }
@@ -319,6 +337,7 @@ public sealed class EfCaseReportGenerationStore(
                     && item.State != nameof(CaseReportGenerationState.Stale),
                 cancellationToken)
             .ConfigureAwait(false);
+        var newGeneration = generation is null;
         if (generation is null)
         {
             generation = new CaseReportGenerationEntity
@@ -399,6 +418,33 @@ public sealed class EfCaseReportGenerationStore(
                 snapshot.RendererVersion,
                 snapshot.ReportDate,
             })));
+
+        if (newGeneration && feeNoteKey is not null && !feeNoteKeyExists)
+        {
+            var feeNote = new GeneratedCaseArtifactEntity
+            {
+                Id = Guid.NewGuid(),
+                GenerationId = generation.Id,
+                Kind = nameof(CaseReportArtifactKind.FeeNote),
+                State = nameof(CaseReportArtifactStatus.Pending),
+                OperationKey = feeNoteKey,
+            };
+            context.Set<GeneratedCaseArtifactEntity>().Add(feeNote);
+            context.ActionHistory.Add(DocumentActionHistory.Succeeded(
+                "case", request.CaseId.ToString("D"), FrozenEventKind, request.Actor, now,
+                feeNoteKey, request.FeeNoteReason!,
+                afterJson: DocumentActionHistory.Serialize(new
+                {
+                    GenerationId = generation.Id,
+                    ArtifactId = feeNote.Id,
+                    Kind = nameof(CaseReportArtifactKind.FeeNote),
+                    SnapshotHash = snapshotHash,
+                    CaseVersion = workflow.Version,
+                    snapshot.TemplateVersion,
+                    snapshot.RendererVersion,
+                    snapshot.ReportDate,
+                })));
+        }
 
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
