@@ -993,7 +993,8 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         var writeOffCheck = new RunVehicleHistoryCheck(
             [new FixedHistoryCheckProvider(VehicleHistoryCheckResult.Found([new("CAT N", "NOT STOLEN", new DateOnly(2025, 1, 10))]))],
             caseData,
-            new SaveAssessment(assessments));
+            new SaveAssessment(assessments),
+            new EfVehicleHistoryCheckAnswers(harness.Factory, harness.Clock));
         await writeOffCheck.ExecuteAsync(
             new(caseId, lease1.Version, harness.EngineerActor, "experian-ptl-1", lease1.Token, "AB12CDE"),
             CancellationToken.None);
@@ -1038,7 +1039,8 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         var cleanCheck = new RunVehicleHistoryCheck(
             [new FixedHistoryCheckProvider(VehicleHistoryCheckResult.Found([]))],
             caseData,
-            new SaveAssessment(assessments));
+            new SaveAssessment(assessments),
+            new EfVehicleHistoryCheckAnswers(harness.Factory, harness.Clock));
         await cleanCheck.ExecuteAsync(
             new(caseId, lease3.Version, harness.EngineerActor, "experian-ptl-3", lease3.Token, "CD34EFG"),
             CancellationToken.None);

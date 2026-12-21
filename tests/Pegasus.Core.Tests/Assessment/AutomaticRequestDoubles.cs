@@ -31,7 +31,8 @@ internal static class AutomaticRequestDoubles
         new(
             fetch,
             ledger ?? new EmptyGuideValuationFetchLedger(),
-            historyCheck ?? new RunVehicleHistoryCheck([], caseData, new SaveAssessment(new UnusedAssessmentStore())),
+            historyCheck ?? new RunVehicleHistoryCheck(
+                [], caseData, new SaveAssessment(new UnusedAssessmentStore()), new KeptHistoryAnswers()),
             new OneCommandEditAuthority(
                 new CaseEditLeases(leases ?? new ScriptedCaseLeases(), new RecordingCaseEditSignal()),
                 new UnusedEditScopes()),
@@ -368,4 +369,21 @@ internal sealed class FixedAutomaticClock(DateTimeOffset now) : TimeProvider
     public override DateTimeOffset GetUtcNow() => current;
 
     public void Advance(TimeSpan delta) => current += delta;
+}
+
+/// <summary>The kept history answers, one for a Case and registration, in memory.</summary>
+internal sealed class KeptHistoryAnswers : IVehicleHistoryCheckAnswers
+{
+    private readonly Dictionary<(Guid, string), VehicleHistoryCheckResult> kept = [];
+
+    public Task<VehicleHistoryCheckResult?> FindAsync(
+        Guid caseId, string registration, CancellationToken cancellationToken) =>
+        Task.FromResult(kept.GetValueOrDefault((caseId, registration)));
+
+    public Task KeepAsync(
+        Guid caseId, string registration, VehicleHistoryCheckResult answer, CancellationToken cancellationToken)
+    {
+        kept.TryAdd((caseId, registration), answer);
+        return Task.CompletedTask;
+    }
 }

@@ -61,6 +61,22 @@ public interface IVehicleHistoryCheckProvider
 }
 
 /// <summary>
+/// The paid answers no save has recorded yet, one for a Case and registration.
+/// The save that records an answer removes it, in the save's own transaction.
+/// </summary>
+public interface IVehicleHistoryCheckAnswers
+{
+    Task<VehicleHistoryCheckResult?> FindAsync(Guid caseId, string registration, CancellationToken cancellationToken);
+
+    /// <summary>Keeps the answer; one already kept for the Case and registration stands.</summary>
+    Task KeepAsync(
+        Guid caseId,
+        string registration,
+        VehicleHistoryCheckResult answer,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>
 /// The check could not answer: no provider is connected, or the connected one
 /// failed. The page says the same either way, and the provider logs why.
 /// </summary>
@@ -219,12 +235,15 @@ public sealed record RunVehicleHistoryCheckRequest(
 /// the work's Vehicle history, together with whether any write-off was found so
 /// Valuation pre-selects Previous total loss while no valuation is saved, through
 /// the same assessment save, guards and history as a staff edit. A vehicle
-/// Experian does not hold writes nothing.
+/// Experian does not hold writes nothing. The answer is kept before the save,
+/// so a refused save loses nothing: the next check at that registration
+/// records the kept answer without asking Experian again.
 /// </summary>
 public sealed class RunVehicleHistoryCheck(
     IEnumerable<IVehicleHistoryCheckProvider> providers,
     ICaseDataQueries caseData,
-    SaveAssessment saveAssessment)
+    SaveAssessment saveAssessment,
+    IVehicleHistoryCheckAnswers answers)
 {
     /// <summary>The reason the Case history records for the save.</summary>
     public const string Reason = "Experian vehicle history check recorded.";
@@ -235,6 +254,8 @@ public sealed class RunVehicleHistoryCheck(
         caseData ?? throw new ArgumentNullException(nameof(caseData));
     private readonly SaveAssessment _saveAssessment =
         saveAssessment ?? throw new ArgumentNullException(nameof(saveAssessment));
+    private readonly IVehicleHistoryCheckAnswers _answers =
+        answers ?? throw new ArgumentNullException(nameof(answers));
 
     /// <summary>Whether a provider is connected, so the page offers the check only where it can run.</summary>
     public bool IsConnected => _provider is not null;
@@ -282,11 +303,18 @@ public sealed class RunVehicleHistoryCheck(
             throw new AcceptedVehicleRegistrationConflictException(request.CaseId);
         }
 
-        var result = await provider.CheckAsync(registration, cancellationToken);
-        ArgumentNullException.ThrowIfNull(result);
-        if (!result.VehicleFound)
+        var result = await _answers.FindAsync(request.CaseId, registration, cancellationToken);
+        if (result is null)
         {
-            return VehicleHistoryCheckOutcome.NotFound;
+            result = await provider.CheckAsync(registration, cancellationToken);
+            ArgumentNullException.ThrowIfNull(result);
+            if (!result.VehicleFound)
+            {
+                return VehicleHistoryCheckOutcome.NotFound;
+            }
+
+            // The answer is paid for: it is kept even if the request is abandoned here.
+            await _answers.KeepAsync(request.CaseId, registration, result, CancellationToken.None);
         }
 
         await _saveAssessment.ExecuteAsync(

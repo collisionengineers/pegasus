@@ -92,10 +92,17 @@ public sealed class EfCaseAssessmentStore(
         }
 
         var workId = await CaseWorkScope.ResolveIdAsync(context, request.CaseId, request.Work, cancellationToken);
-        if (request.HistoryCheckRegistration is { } registration
-            && !await ValuationRegistrationGuard.MatchesAsync(context, workId, registration, cancellationToken))
+        if (request.HistoryCheckRegistration is { } registration)
         {
-            throw new StaleVehicleAnswerException(request.CaseId);
+            if (!await ValuationRegistrationGuard.MatchesAsync(context, workId, registration, cancellationToken))
+            {
+                throw new StaleVehicleAnswerException(request.CaseId);
+            }
+
+            // This save records the kept answer, so it is no longer waiting.
+            context.VehicleHistoryCheckAnswers.RemoveRange(await context.VehicleHistoryCheckAnswers
+                .Where(item => item.CaseId == request.CaseId && item.Registration == registration)
+                .ToListAsync(cancellationToken));
         }
         AssessmentPolicy.RequireOriginalReportScope(
             request.Fields.Keys,

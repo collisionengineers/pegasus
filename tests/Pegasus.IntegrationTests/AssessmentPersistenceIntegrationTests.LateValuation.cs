@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Vehicle;
+using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.IntegrationTests;
@@ -123,7 +124,9 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         var actor = harness.AutomationActor;
         var lease = await harness.AcquireLeaseAsync(caseId, 0, actor, $"late-history-lease-{changeRegistration}");
         var provider = new PausedHistory();
-        var check = new RunVehicleHistoryCheck([provider], new EfCaseDataStore(harness.Factory), harness.SaveAssessment);
+        var check = new RunVehicleHistoryCheck(
+            [provider], new EfCaseDataStore(harness.Factory), harness.SaveAssessment,
+            new EfVehicleHistoryCheckAnswers(harness.Factory, harness.Clock));
         var pending = check.ExecuteAsync(new(caseId, lease.Version, actor, $"late-history-check-{changeRegistration}",
             lease.Token, "AB12CDE"), CancellationToken.None);
         await provider.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
@@ -151,6 +154,44 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         await using var read = await harness.Factory.CreateDbContextAsync();
         Assert.Equal(changeRegistration ? 0 : 1, await read.CaseAssessmentFields.CountAsync(item =>
             item.WorkId == caseId && item.FieldPath == AssessmentVocabulary.HistoryCheck));
+    }
+
+    [Fact]
+    public async Task AnExperianAnswerWhoseSaveIsRefusedAsStaleIsKeptAndNotBoughtAgain()
+    {
+        await using var harness = await Harness.CreateAsync(shared);
+        var accepted = await harness.AcceptAsync("kept-history");
+        var caseId = accepted.Identity.CaseId;
+        var actor = harness.AutomationActor;
+        var lease = await harness.AcquireLeaseAsync(caseId, 0, actor, "kept-history-lease");
+        var answer = VehicleHistoryCheckResult.Found(
+            [new("CAT S", "NOT STOLEN", new DateOnly(2020, 2, 1))],
+            plateChangeOnRecord: true,
+            importedFromOutsideEu: new(2015, 2010));
+        var provider = new CountingHistory(answer);
+        var answers = new EfVehicleHistoryCheckAnswers(harness.Factory, harness.Clock);
+        var check = new RunVehicleHistoryCheck(
+            [provider], new EfCaseDataStore(harness.Factory), harness.SaveAssessment, answers);
+
+        await Assert.ThrowsAsync<CaseVersionConflictException>(() => check.ExecuteAsync(
+            new(caseId, lease.Version + 1, actor, "kept-history-stale", lease.Token, "AB12CDE"),
+            CancellationToken.None));
+
+        Assert.NotNull(await answers.FindAsync(caseId, "AB12CDE", CancellationToken.None));
+        Assert.Null(await answers.FindAsync(caseId, "CD34EFG", CancellationToken.None));
+
+        var outcome = await check.ExecuteAsync(
+            new(caseId, lease.Version, actor, "kept-history-again", lease.Token, "AB12CDE"),
+            CancellationToken.None);
+
+        Assert.Equal(VehicleHistoryCheckOutcome.Recorded, outcome);
+        Assert.Equal(1, provider.Calls);
+        // The save that records the answer removes it.
+        Assert.Null(await answers.FindAsync(caseId, "AB12CDE", CancellationToken.None));
+        await using var read = await harness.Factory.CreateDbContextAsync();
+        var recorded = await read.CaseAssessmentFields.AsNoTracking().SingleAsync(item =>
+            item.WorkId == caseId && item.FieldPath == AssessmentVocabulary.HistoryCheck);
+        Assert.Equal(VehicleHistoryCheckNarrative.Compose(answer), recorded.Value);
     }
 
     [Theory]
@@ -226,6 +267,17 @@ public sealed partial class AssessmentPersistenceIntegrationTests
     {
         public string Identity => "fixture-report";
         public Task<byte[]> FetchPdfAsync(CancellationToken cancellationToken) => Task.FromResult(Array.Empty<byte>());
+    }
+
+    private sealed class CountingHistory(VehicleHistoryCheckResult answer) : IVehicleHistoryCheckProvider
+    {
+        public int Calls { get; private set; }
+
+        public Task<VehicleHistoryCheckResult> CheckAsync(string registration, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(answer);
+        }
     }
 
     private sealed class PausedHistory : IVehicleHistoryCheckProvider

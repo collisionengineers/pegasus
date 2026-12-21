@@ -731,6 +731,11 @@ either work) are not asked again, as before.
   its host stops.
 - Get valuation stays on the card; a press for an ask already answered asks
   nothing and the card says "{Source} has already been asked for this Case."
+- Experian's history check keeps its paid answer for the Case and registration
+  until a save records it. When that save is refused, the next check at the
+  same registration records the kept answer and does not ask Experian again.
+  An answer kept for one registration is never put on the Case under another.
+  Once an answer is recorded, a later check asks Experian again.
 
 ### What a card was priced at
 
