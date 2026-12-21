@@ -695,6 +695,19 @@ public sealed class CreateAuditPersistenceTests
         await withClaimSource.AssertNoAuditAsync();
     }
 
+    /// <summary>The insurer's rule is an Inspection's; a standalone Audit answers to its Claim Source alone.</summary>
+    [Fact]
+    public async Task AThirdPartyInsurerOfHastingsLeavesAStandaloneAuditToItsClaimSource()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.AddThirdPartyInsurerAsync(ThirdPartyInsurers.Hastings);
+        await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH26001");
+        Assert.Null(await ReadLimitAsync(harness));
+
+        await harness.NameClaimSourceAsync("Alder Direct", ClaimSourceAuditReportsPolicy.NeverCode);
+        Assert.Equal("Alder Direct", (await ReadLimitAsync(harness))?.Name);
+    }
+
     [Fact]
     public async Task AConfirmedClearedClaimSourceDoesNotFallBackToItsIntakeFact()
     {

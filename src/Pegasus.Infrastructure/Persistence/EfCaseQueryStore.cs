@@ -597,7 +597,7 @@ public sealed class EfCaseQueryStore(
         frame = frame with
         {
             AuditLimit = await EfCaseAuditLimit.ForAsync(
-                context, primaryId, row.ThirdPartyInsurer, row.ClaimSourceId, cancellationToken),
+                context, primaryId, frame.Summary.CaseType, row.ThirdPartyInsurer, row.ClaimSourceId, cancellationToken),
             CreateAuditPrompt = prompt,
             FinalReportSent = frame.Workflow.AuditWorkflow == AuditWorkflowKind.GarageAuthorisationAndInvoice
                 && await EfCaseReportSendHistoryQueries.SentCountAsync(context, primaryId, cancellationToken) > 0

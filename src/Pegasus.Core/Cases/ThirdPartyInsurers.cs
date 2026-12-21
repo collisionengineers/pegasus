@@ -5,7 +5,7 @@ namespace Pegasus.Core.Cases;
 /// fills <see cref="CaseDataFieldNames.ThirdPartyInsurer"/> from an instruction
 /// and only with one of these names; an insurer not listed, or none, leaves it
 /// empty. Staff neither type nor change it. Create audit reads it on
-/// every Case.
+/// Inspections.
 /// </summary>
 public static class ThirdPartyInsurers
 {

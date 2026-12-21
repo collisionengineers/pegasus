@@ -15,10 +15,10 @@ internal static class EfCaseAuditLimit
     private const string TotalLossOutcome = "total_loss";
 
     /// <summary>
-    /// The rule for the third-party insurer the <paramref name="workId"/>
-    /// records, or for the Claim Source it names, or null when neither
-    /// withholds Audit reports. CE's outcome is read only when the Claim
-    /// Source setting turns on it.
+    /// The rule for the third-party insurer an Inspection's
+    /// <paramref name="workId"/> records, or for the Claim Source any Case's
+    /// names, or null when neither withholds Audit reports. CE's outcome is
+    /// read only when the Claim Source setting turns on it.
     /// </summary>
     public static async Task<CaseAuditLimit?> ReadAsync(
         PegasusDbContext context, Guid workId, CancellationToken cancellationToken)
@@ -29,24 +29,28 @@ internal static class EfCaseAuditLimit
             .Where(work => work.Id == workId)
             .Select(work => new
             {
+                work.Case.Type,
                 Insurer = insurers.Where(field => field.WorkId == work.Id)
                     .Select(field => field.Value).FirstOrDefault(),
                 ClaimSource = claimSources.Where(field => field.WorkId == work.Id)
                     .Select(field => field.Value).FirstOrDefault()
             })
             .SingleAsync(cancellationToken);
-        return await ForAsync(context, workId, recorded.Insurer, recorded.ClaimSource, cancellationToken);
+        return await ForAsync(
+            context, workId, CaseTypeCodes.Parse(recorded.Type), recorded.Insurer, recorded.ClaimSource, cancellationToken);
     }
 
     /// <summary>The same rule for a caller that read the two fields with its own statement.</summary>
     public static async Task<CaseAuditLimit?> ForAsync(
         PegasusDbContext context,
         Guid workId,
+        CaseType caseType,
         string? thirdPartyInsurer,
         string? claimSource,
         CancellationToken cancellationToken)
     {
-        if (CaseAuditLimit.ForThirdPartyInsurer(thirdPartyInsurer) is { } insurerLimit)
+        if (caseType == CaseType.Inspection
+            && CaseAuditLimit.ForThirdPartyInsurer(thirdPartyInsurer) is { } insurerLimit)
         {
             return insurerLimit;
         }

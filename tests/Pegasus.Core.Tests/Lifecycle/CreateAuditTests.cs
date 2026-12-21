@@ -384,15 +384,6 @@ public sealed class CreateAuditTests
                 hasAudit: false,
                 hasAssignedEngineer: false,
                 limit));
-        Assert.Equal(
-            AuditRefusal.ClaimSourceLimit,
-            AuditPolicy.Refusal(
-                CaseType.Audit,
-                CaseLifecycleState.ReportPreparation,
-                archived: false,
-                hasAudit: false,
-                hasAssignedEngineer: true,
-                limit));
     }
 
     [Theory]

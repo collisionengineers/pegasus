@@ -553,8 +553,8 @@ generation or an active report-sent mark for that generation. A PDF, the
 stage, a filed invoice, an initial send, submission awaiting Sent or a
 withdrawn mark cannot meet that test.
 
-The **Third party insurer** the instruction named is read first, from the
-primary work, on every Case. Hastings refuses with "Audit not produced —
+On an Inspection the **Third party insurer** the instruction named is read
+first, from the primary work. Hastings refuses with "Audit not produced —
 Hastings rule (no audit on any Case).", whatever the Claim Source allows.
 
 The primary work's Claim Source sets **Audit reports**
