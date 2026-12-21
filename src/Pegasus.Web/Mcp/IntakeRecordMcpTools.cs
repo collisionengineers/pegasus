@@ -20,7 +20,7 @@ internal sealed record IntakeRecordNoteToolItem(
     Guid EntryId,
     string ActorKind,
     string ActorSubjectId,
-    [property: Description("Who wrote it, as the record resolves the name: a member of staff's username, Automation or System.")] string Actor,
+    [property: Description("Who wrote it, as the record resolves the name: a member of staff's username, Former staff when their account is gone, Unknown user when the writer cannot be recognised, Automation, System or Principal API.")] string Actor,
     DateTimeOffset OccurredAtUtc,
     string Note,
     bool ViaConnector,
