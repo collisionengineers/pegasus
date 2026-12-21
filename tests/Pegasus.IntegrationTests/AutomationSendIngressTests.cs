@@ -10,6 +10,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Presentation;
 using Pegasus.Web.Mcp;
@@ -28,6 +29,7 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class AutomationSendIngressTests
 {
+    private static readonly CaseLifecycleState[] NonRejectedStates = [CaseLifecycleState.PrincipalCancelled, CaseLifecycleState.Review];
     private static readonly string[] Handler = ["handler@principal.example"];
     private static readonly string[] Desk = ["desk@principal.example"];
     private static readonly string[] Invoice = ["Invoice"];
@@ -161,6 +163,35 @@ public sealed class AutomationSendIngressTests
               AND AggregateId = N'{caseId:D}'
               AND Outcome = N'Succeeded'
             """));
+    }
+
+    [Fact]
+    public async Task ReportSendReturnsTheScheduledReportRefusalToAutomation()
+    {
+        var generationId = Guid.NewGuid();
+        var sends = new RecordingReportSend { ScheduledConflict = ScheduledReportConflictException.Booked };
+        var mailbox = OutgoingMailbox();
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ISendCaseReport>();
+                services.AddSingleton<ISendCaseReport>(sends);
+                services.RemoveAll<IApprovedMailboxStore>();
+                services.AddSingleton<IApprovedMailboxStore>(new FixedMailboxes(mailbox));
+                WithCurrentGeneration(services, generationId);
+            }));
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, SendScopes);
+        await EnsureInReviewAsync(mcpFactory, client, token, caseId);
+        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        using var refused = await PostMcpAsync(client, token, ToolCallPayload(21, "pegasus_report_send", new
+        {
+            caseId, expectedVersion = version, operationKey = "mcp:scheduled-refusal",
+            coveringMessage = "Please find our report attached.", to = Handler, fromMailbox = mailbox.Address
+        }));
+        Assert.Contains(ScheduledReportConflictException.Booked, await ReadErrorTextAsync(refused), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -772,7 +803,7 @@ public sealed class AutomationSendIngressTests
         })))
         {
             Assert.Contains(
-                "deleteCaseCorrespondence applies to a reply to a message that holds an open query on the Case.",
+                "deleteCaseCorrespondence applies to a reply to a message that holds an open query on the Case, or a reply to the instruction e-mail of a Case closed as Collision Engineers rejected.",
                 await ReadErrorTextAsync(noQuery),
                 StringComparison.Ordinal);
         }
@@ -818,6 +849,107 @@ public sealed class AutomationSendIngressTests
         }
         Assert.Equal(2, mail.Commands.Count);
         Assert.False(mail.Commands[1].TidiesCaseCorrespondence);
+    }
+
+    [Fact]
+    public async Task DeleteCaseCorrespondenceRidesARejectedCasesInstructionReply()
+    {
+        const string graphId = "mcp-rejection-delete";
+        const string address = "rejection-replies@collisionengineers.example";
+        var mail = new RecordingMailSend();
+        var mailbox = OutgoingMailbox() with { Id = TestMailboxId.From(graphId), Address = address };
+        var instructions = new FixedInstructionEmail();
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var sendingFactory = WithMailSend(factory, mail, mailbox);
+        using var mcpFactory = sendingFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<ICaseInstructionEmailQueries>();
+            services.AddSingleton<ICaseInstructionEmailQueries>(instructions);
+        }));
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        var messageId = await SeedRetainedMessageAsync(mcpFactory, graphId, address);
+        instructions.Value = new CaseInstructionEmail(messageId, mailbox.Id, address, "immutable", null, null, null, null, null);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, SendScopes);
+        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        using (var openCase = await PostMcpAsync(client, token, ToolCallPayload(66, "pegasus_mail_send", new
+        {
+            mode = "reply", caseId, expectedVersion = version, messageId, subject = "Re: instruction", body = "Reply.",
+            operationKey = "mcp:open-rejection-delete", deleteCaseCorrespondence = true,
+        })))
+        {
+            Assert.Contains("deleteCaseCorrespondence applies", await ReadErrorTextAsync(openCase), StringComparison.Ordinal);
+        }
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var contextFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await contextFactory.CreateDbContextAsync();
+            var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
+            workflow.State = nameof(CaseLifecycleState.CollisionEngineersRejected);
+            await context.SaveChangesAsync();
+        }
+        version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        using (var accepted = await PostMcpAsync(client, token, ToolCallPayload(67, "pegasus_mail_send", new
+        {
+            mode = "reply", caseId, expectedVersion = version, messageId, subject = "Re: instruction", body = "Reply.",
+            operationKey = "mcp:rejection-delete", deleteCaseCorrespondence = true,
+        })))
+        {
+            Assert.Equal("reply", (await ReadStructuredContentAsync(accepted)).GetProperty("mode").GetString());
+        }
+        Assert.True(Assert.Single(mail.Commands).TidiesCaseCorrespondence);
+        using (var unticked = await PostMcpAsync(client, token, ToolCallPayload(70, "pegasus_mail_send", new
+        {
+            mode = "reply", caseId, expectedVersion = version, messageId, subject = "Re: instruction", body = "Reply.",
+            operationKey = "mcp:rejection-keep",
+        })))
+        {
+            Assert.Equal("reply", (await ReadStructuredContentAsync(unticked)).GetProperty("mode").GetString());
+        }
+        Assert.Equal(2, mail.Commands.Count);
+        Assert.False(mail.Commands[1].TidiesCaseCorrespondence);
+        using (var replyAll = await PostMcpAsync(client, token, ToolCallPayload(68, "pegasus_mail_send", new
+        {
+            mode = "reply_all", caseId, expectedVersion = version, messageId, subject = "Re: instruction", body = "Reply.",
+            operationKey = "mcp:rejection-all-delete", deleteCaseCorrespondence = true,
+        })))
+        {
+            Assert.Contains("deleteCaseCorrespondence applies", await ReadErrorTextAsync(replyAll), StringComparison.Ordinal);
+        }
+        instructions.Value = instructions.Value! with { RetainedMessageId = Guid.NewGuid() };
+        using var other = await PostMcpAsync(client, token, ToolCallPayload(69, "pegasus_mail_send", new
+        {
+            mode = "reply", caseId, expectedVersion = version, messageId, subject = "Re: instruction", body = "Reply.",
+            operationKey = "mcp:rejection-other-delete", deleteCaseCorrespondence = true,
+        }));
+        Assert.Contains("deleteCaseCorrespondence applies", await ReadErrorTextAsync(other), StringComparison.Ordinal);
+        instructions.Value = instructions.Value! with { RetainedMessageId = messageId };
+        foreach (var state in NonRejectedStates)
+        {
+            await using (var scope = mcpFactory.Services.CreateAsyncScope())
+            {
+                var contextFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+                await using var context = await contextFactory.CreateDbContextAsync();
+                var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
+                workflow.State = state.ToString();
+                await context.SaveChangesAsync();
+            }
+            version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+            using var refusedState = await PostMcpAsync(client, token, ToolCallPayload(71, "pegasus_mail_send", new
+            {
+                mode = "reply", caseId, expectedVersion = version, messageId, subject = "Re: instruction", body = "Reply.",
+                operationKey = $"mcp:rejection-{state}-delete", deleteCaseCorrespondence = true,
+            }));
+            Assert.Contains("deleteCaseCorrespondence applies", await ReadErrorTextAsync(refusedState), StringComparison.Ordinal);
+        }
+        Assert.Equal(2, mail.Commands.Count);
+    }
+
+    private sealed class FixedInstructionEmail : ICaseInstructionEmailQueries
+    {
+        public CaseInstructionEmail? Value { get; set; }
+        public Task<CaseInstructionEmail?> GetAsync(Guid caseId, CancellationToken cancellationToken) => Task.FromResult(Value);
+        public Task<string?> SendFromAsync(Guid caseId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
     }
 
     /// <summary>
@@ -869,7 +1001,7 @@ public sealed class AutomationSendIngressTests
     /// one for mail: the query names the receipt the message was retained
     /// under, here the Case's origin receipt.
     /// </summary>
-    private static async Task OpenQueryOnMessageAsync(
+    internal static async Task OpenQueryOnMessageAsync(
         WebApplicationFactory<Program> factory, Guid caseId, Guid messageId)
     {
         await using var scope = factory.Services.CreateAsyncScope();
@@ -892,6 +1024,7 @@ public sealed class AutomationSendIngressTests
             CaseId = caseId,
             Source = nameof(Pegasus.Core.Workflow.CaseQuerySource.Mail),
             IntakeReceiptId = receiptId,
+            CategoryType = nameof(Pegasus.Core.Workflow.CaseQueryCategoryType.Miscellaneous),
             RaisedAtUtc = SeedUtcNow,
             RaisedByKind = nameof(ActorKind.Staff),
             RaisedBySubjectId = Guid.NewGuid().ToString("D"),
@@ -1019,7 +1152,7 @@ public sealed class AutomationSendIngressTests
     }
 
     /// <summary>One retained inbox message, written as the poller's retention path writes it.</summary>
-    private static async Task<Guid> SeedRetainedMessageAsync(
+    internal static async Task<Guid> SeedRetainedMessageAsync(
         WebApplicationFactory<Program> factory,
         string graphId,
         string address)
@@ -1220,6 +1353,7 @@ public sealed class AutomationSendIngressTests
         /// does on an ambiguous provider answer, carrying the names it sends.
         /// </summary>
         public Exception? ProviderFault { get; init; }
+        public string? ScheduledConflict { get; init; }
 
         public Task<StaffMailOperation> ExecuteAsync(SendCaseReportRequest request, CancellationToken cancellationToken)
         {
@@ -1227,6 +1361,7 @@ public sealed class AutomationSendIngressTests
             {
                 requests.Add(request);
             }
+            if (ScheduledConflict is { } refusal) throw new ScheduledReportConflictException(refusal);
             if (ProviderFault is { } fault)
             {
                 throw new StaffMailOutcomeUnknownException(

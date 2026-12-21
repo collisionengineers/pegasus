@@ -25,6 +25,78 @@ public sealed class WhatsAppReadsPersistenceTests
     private static readonly DateTimeOffset At = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
 
     [Fact]
+    public async Task ABatchWaitsForAnotherReadersBatchAndTreatsItsMessageAsStored()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var factory = Factory(database);
+        await using var holder = await factory.CreateDbContextAsync();
+        await using var transaction = await holder.Database.BeginReadCommittedAsync(CancellationToken.None);
+        await holder.Database.AcquireExclusiveAppLockAsync(transaction, EfWhatsAppStore.IngestLockResource,
+            "test lock", CancellationToken.None);
+        var store = new EfWhatsAppStore(factory);
+        var applying = store.ApplyBatchAsync("reader-b", Batch(
+            Message("shared", GroupChat, At, "shared"), Message("new", GroupChat, At, "new")),
+            WhatsAppOwnNumbers.None, At, CancellationToken.None);
+        try
+        {
+            Assert.NotSame(applying, await Task.WhenAny(applying, Task.Delay(TimeSpan.FromMilliseconds(500))));
+            var chatId = Guid.NewGuid();
+            holder.Add(new WhatsAppChatEntity
+            {
+                Id = chatId, ChatJid = GroupChat, DisplayName = GroupChat, IsGroup = true, UpdatedAtUtc = At, Version = 1
+            });
+            holder.Add(new RetainedWhatsAppMessageEntity
+            {
+                Id = Guid.NewGuid(), ChatId = chatId, ProviderMessageId = "shared", MessageType = "chat",
+                TimestampUtc = At, RetainedAtUtc = At, UpdatedAtUtc = At, Version = 1,
+                TriageDisposition = EfWhatsAppStore.UndecidedDisposition
+            });
+            await holder.SaveChangesAsync();
+            await transaction.CommitAsync();
+            var result = await applying;
+            Assert.Equal(1, result.AcceptedMessages);
+            await using var check = await factory.CreateDbContextAsync();
+            Assert.Equal(1, await check.Set<WhatsAppChatEntity>().CountAsync(item => item.ChatJid == GroupChat));
+            var messages = await check.Set<RetainedWhatsAppMessageEntity>().Where(item => item.ChatId == chatId).ToListAsync();
+            Assert.Equal(2, messages.Count);
+            Assert.Single(messages, item => item.ProviderMessageId == "shared");
+            Assert.Single(messages, item => item.ProviderMessageId == "new");
+            var sharedId = messages.Single(item => item.ProviderMessageId == "shared").Id;
+            Assert.True(await check.Set<WhatsAppMessageReaderObservationEntity>()
+                .AnyAsync(item => item.MessageId == sharedId && item.ReaderId == "reader-b"));
+        }
+        finally
+        {
+            if (!applying.IsCompleted)
+            {
+                await transaction.RollbackAsync();
+                await applying;
+            }
+        }
+    }
+
+    [Fact]
+    public async Task TwoReadersApplyingOverlappingBatchesTogetherBothSucceed()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = new EfWhatsAppStore(Factory(database));
+        var shared = Enumerable.Range(0, 50).Select(index => Message($"shared-{index}", GroupChat, At, "shared")).ToArray();
+        var first = Batch([.. shared, Message("only-a", GroupChat, At, "a")]);
+        var second = Batch([.. shared, Message("only-b", GroupChat, At, "b")]);
+        var results = await Task.WhenAll(
+            store.ApplyBatchAsync("reader-a", first, WhatsAppOwnNumbers.None, At, CancellationToken.None),
+            store.ApplyBatchAsync("reader-b", second, WhatsAppOwnNumbers.None, At, CancellationToken.None));
+        Assert.Equal(52, results.Sum(result => result.AcceptedMessages));
+        await using var context = await Factory(database).CreateDbContextAsync();
+        Assert.Equal(1, await context.Set<WhatsAppChatEntity>().CountAsync(item => item.ChatJid == GroupChat));
+        Assert.Equal(52, await context.Set<RetainedWhatsAppMessageEntity>().CountAsync());
+        Assert.Equal(102, await context.Set<WhatsAppMessageReaderObservationEntity>().CountAsync());
+    }
+
+    private static WhatsAppIngestBatch Batch(params WhatsAppMessageInput[] messages) =>
+        new(Guid.NewGuid(), false, At, null, null, null, null, messages, null, null, null);
+
+    [Fact]
     public async Task ACasesMessagesArePagedNewestFirstWithTheirChipsAndAnEndedLinkIsNotOne()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -1638,11 +1710,15 @@ public sealed class WhatsAppReadsPersistenceTests
             new(actor, [ids[2]], WhatsAppTriageDecision.PrePegasusCase, null, "mcp:mark-4"), At.AddHours(4), CancellationToken.None);
         Assert.Equal(WhatsAppMarkOutcome.Marked, Assert.Single(afterUnlink).Outcome);
 
-        // Marked chatter is no longer a message that needs a Case, and the sweep skips it.
+        // Marked chatter no longer needs a Case. Only the completed-merge
+        // pass sees these messages. An ended link is final for both passes.
         var reads = new EfWhatsAppReads(Factory(database));
         Assert.Equal(0, (await reads.ListChatsAsync(
             new(WhatsAppChatScope.NeedsCase, null, 0, 10), CancellationToken.None)).Total);
-        Assert.Empty(await new EfWhatsAppCaseAssociationStore(Factory(database)).ListUnlinkedAsync(null, 10, CancellationToken.None));
+        var associations = new EfWhatsAppCaseAssociationStore(Factory(database));
+        var page = await associations.ListUnlinkedAsync(null, 10, CancellationToken.None);
+        Assert.Equal([ids[0], ids[1]], page.Select(item => item.MessageId));
+        Assert.Null(await associations.ReadEvidenceAsync(ids[0], CancellationToken.None));
     }
 
     /// <summary>

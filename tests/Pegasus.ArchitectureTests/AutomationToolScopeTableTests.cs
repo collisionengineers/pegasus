@@ -102,17 +102,26 @@ public sealed partial class AutomationToolScopeTableTests
         ];
         Assert.Equal(mailTools, Listed(AutomationMcp.MailScope));
         var casesAndDocuments = Listed(AutomationMcp.CasesScope, AutomationMcp.DocumentsScope);
-        Assert.Equal(28, casesAndDocuments.Length);
+        Assert.Equal(35, casesAndDocuments.Length);
+        Assert.Contains("pegasus_report_artifact_download", casesAndDocuments);
+        Assert.Contains("pegasus_work_centre_list", casesAndDocuments);
         Assert.Contains("pegasus_session_get", casesAndDocuments);
         Assert.Contains("pegasus_edit_begin", casesAndDocuments);
         var intakeTools = Listed(AutomationMcp.IntakeScope);
         Assert.Contains("pegasus_edit_begin", intakeTools);
-        Assert.Equal(31, intakeTools.Length);
+        Assert.Equal(36, intakeTools.Length);
         Assert.Contains("pegasus_image_intake_action", intakeTools);
+        Assert.Contains("pegasus_intake_record_get", intakeTools);
+        Assert.Contains("pegasus_intake_record_note_add", intakeTools);
+        Assert.Contains("pegasus_pre_case_image_get", intakeTools);
+        Assert.Contains("pegasus_pre_case_image_action", intakeTools);
+        Assert.Contains("pegasus_received_file_download", intakeTools);
         Assert.Contains("pegasus_upload_group_action", intakeTools);
         Assert.Contains("pegasus_unidentified_action", intakeTools);
         var assessmentTools = Listed(AutomationMcp.AssessmentScope);
-        Assert.Equal(11, assessmentTools.Length);
+        Assert.Equal(13, assessmentTools.Length);
+        Assert.Contains("pegasus_valuation_preview", assessmentTools);
+        Assert.Contains("pegasus_estimate_preview", assessmentTools);
         Assert.Contains("pegasus_market_research_submit", assessmentTools);
         // The Automation's own Glass's sessions are their own scope, so a
         // grant can hold casework without acting in Glass's.

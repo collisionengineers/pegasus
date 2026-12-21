@@ -6,6 +6,7 @@ using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.ImageIntake;
 using Pegasus.IntegrationTests.DocumentExtraction;
+using Pegasus.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using MimeKit;
@@ -590,6 +591,243 @@ public sealed partial class MultiFormatIntakeWebTests
         Assert.Equal(IntakeDecision.NeedsSorting, receipt.Decision);
         Assert.Contains(receipt.Evidence, evidence => evidence.Signal == "intake_limit_exceeded");
         Assert.DoesNotContain(receipt.AssetRecords, asset => asset.Kind == IntakeAssetKind.EmbeddedImage);
+    }
+
+    /// <summary>
+    /// An image budget stops image extraction and nothing else (#2919): an
+    /// instruction e-mail carrying a PDF over the decoded-pixel budget is still
+    /// routed, its sender identified, classified and its instruction extracted,
+    /// while it stays held for sorting, allocates nothing and out of image
+    /// automation, with the limit's own sentence as the receipt's failure.
+    /// </summary>
+    [Fact]
+    public async Task AnImageBudgetStopInsideAnInstructionEmailKeepsItsRouteClassificationAndFieldsAndHoldsItForSorting()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var instruction = IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
+            claimantName: "Budget Claimant", claimNumber: "BUDGET-001", registration: "AB12 CDE");
+        var oversized = CreateImagePdf(new PdfImagePlacement(
+            20, 20, 100, 100, 0xff, 0xff, 0xff, SampleWidth: 10_001, SampleHeight: 10_000));
+
+        var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(
+            factory.Services,
+            IntakeTestEvidence.CreateEmail(
+                "instruction-with-photographs.eml",
+                "Please see the attached instruction.",
+                attachments:
+                [
+                    ("instruction.pdf", "application/pdf", instruction),
+                    ("photographs.pdf", "application/pdf", oversized)
+                ]));
+        var receipt = await GetReceiptAsync(factory, receiptId);
+
+        // Held for sorting: nothing allocates and image automation stays blocked.
+        Assert.Equal(IntakeDecision.NeedsSorting, receipt.Decision);
+        Assert.Null(receipt.CurrentCaseId);
+        Assert.Contains(receipt.Evidence, evidence => evidence.Signal == IntakeEvidenceSignals.IncompleteRead);
+        // The limit's own sentence is the failure the receipt records.
+        Assert.Equal("intake_limit_exceeded", receipt.FailureCode);
+        Assert.Contains(
+            "photographs.pdf expands beyond the safe decoded-image pixel limit.",
+            receipt.FailureReason,
+            StringComparison.Ordinal);
+        // Everything the text allows is still read.
+        Assert.NotNull(receipt.MailRouteDecision);
+        Assert.Equal(MailRouteDisposition.Accepted, receipt.MailRouteDecision!.Disposition);
+        Assert.NotNull(receipt.MailRouteDecision.EffectiveSender);
+        Assert.NotNull(receipt.MailClassificationDecision?.CaseType);
+        Assert.NotNull(receipt.InstructionDraft);
+        Assert.Equal("BUDGET-001", receipt.InstructionDraft!.ClaimNumber);
+    }
+
+    /// <summary>
+    /// A source that broke a reader bound allocates nothing, a Triage Case
+    /// included: the same Engineer Triage request opens its Triage Case when it
+    /// reads whole, and none when an image budget stopped its PDF.
+    /// </summary>
+    [Fact]
+    public async Task AnEngineerTriageRequestWhoseImageBudgetStoppedOpensNoTriageAndStaysForSorting()
+    {
+        static async Task<(IntakeReceipt Receipt, int Triages)> SubmitAsync(
+            IReadOnlyList<(string FileName, string MediaType, byte[] Content)>? attachments)
+        {
+            using var factory = new IntakeWebApplicationFactory();
+            var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(
+                factory.Services,
+                IntakeTestEvidence.CreateEngineerTriageRequest("engineer-triage.eml", attachments));
+            var receipt = await GetReceiptAsync(factory, receiptId);
+            return (receipt, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM Triage"));
+        }
+
+        var whole = await SubmitAsync(null);
+        Assert.Equal(1, whole.Triages);
+
+        var oversized = CreateImagePdf(new PdfImagePlacement(
+            20, 20, 100, 100, 0xff, 0xff, 0xff, SampleWidth: 10_001, SampleHeight: 10_000));
+        var limited = await SubmitAsync([("photographs.pdf", "application/pdf", oversized)]);
+
+        Assert.Equal(IntakeDecision.NeedsSorting, limited.Receipt.Decision);
+        Assert.Contains(limited.Receipt.Evidence, evidence => evidence.Signal == IntakeEvidenceSignals.IncompleteRead);
+        Assert.Equal(0, limited.Triages);
+        Assert.Null(limited.Receipt.CurrentCaseId);
+    }
+
+    private const string ArrivalMailbox = "instructions@collisionengineers.co.uk";
+    private const string DeskAddress = "desk@collisionengineers.co.uk";
+    private const string OutsideAddress = "randerson@qdosassist.co.uk";
+
+    private const string ReplyOverAQuotedRequest =
+        "Thanks, we will inspect on Thursday.\r\n\r\n"
+        + "From: Robin Anderson <randerson@qdosassist.co.uk>\r\n"
+        + "Sent: 20 August 2026 09:00\r\n"
+        + "To: Desk <desk@collisionengineers.co.uk>\r\n"
+        + "Subject: Inspection request\r\n\r\n"
+        + "Please inspect AB12 CDE.";
+
+    /// <summary>A receipt token as the instructions@ poll writes it.</summary>
+    private static string PolledToken() =>
+        $"36:{TestMailboxId.From("instructions"):D}rfc:{Guid.NewGuid():N}";
+
+    /// <summary>
+    /// A desk@ message as the poll retains it in instructions@ and intake then
+    /// reads it: the retained row holds the arrival mailbox and the recipients.
+    /// </summary>
+    private static async Task<(IntakeReceipt Receipt, RetainedMailDetail Detail)> ReceiveInInstructionsAsync(
+        IntakeWebApplicationFactory factory, string[] to, string[] cc, string body)
+    {
+        var message = new MimeMessage();
+        message.From.Add(new MailboxAddress("Desk", DeskAddress));
+        message.To.AddRange(to.Select(address => (InternetAddress)MailboxAddress.Parse(address)));
+        message.Cc.AddRange(cc.Select(address => (InternetAddress)MailboxAddress.Parse(address)));
+        message.Subject = "RE: Inspection request";
+        message.Body = new TextPart("plain") { Text = body };
+        using var output = new MemoryStream();
+        await message.WriteToAsync(output);
+        var content = output.ToArray();
+        var token = PolledToken();
+        var received = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow();
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<EfRetainedMailboxMessageStore>().RetainAsync(
+                new(
+                    TestMailboxId.From("instructions"),
+                    ArrivalMailbox,
+                    "immutable-" + token,
+                    token,
+                    received,
+                    content.Length,
+                    Convert.ToHexString(SHA256.HashData(content)),
+                    new(
+                        "inbox",
+                        "conversation-" + token,
+                        $"<{token}@example.invalid>",
+                        [],
+                        DeskAddress,
+                        "Desk",
+                        to,
+                        cc,
+                        [],
+                        "RE: Inspection request",
+                        body,
+                        [],
+                        IsRead: false),
+                    received),
+                CancellationToken.None);
+        }
+
+        var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(
+            factory.Services, "reply.eml", "message/rfc822", content, token);
+        var receipt = await GetReceiptAsync(factory, receiptId);
+        await using var read = factory.Services.CreateAsyncScope();
+        var queries = read.ServiceProvider.GetRequiredService<IRetainedMailQueries>();
+        var messageId = Assert.IsType<Guid>(await queries.FindIdByExternalReceiptTokenAsync(token, CancellationToken.None));
+        return (receipt, Assert.IsType<RetainedMailDetail>(await queries.GetAsync(messageId, CancellationToken.None)));
+    }
+
+    [Fact]
+    public async Task AStaffReplyOnlyCopiedToTheArrivalMailboxIsOurOwnMessageAndNotAForward()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+
+        var (receipt, detail) = await ReceiveInInstructionsAsync(
+            factory, [OutsideAddress], [ArrivalMailbox], ReplyOverAQuotedRequest);
+
+        var route = Assert.IsType<MailRouteEvaluationResult>(receipt.MailRouteDecision);
+        Assert.Equal(MailRouteDisposition.NoMatch, route.Disposition);
+        Assert.Equal(DeskAddress, route.EffectiveSender?.Address);
+        Assert.Empty(route.OriginalIdentities);
+        Assert.False(IntakeSearchProjection.IsStaffForward(route));
+        // The list and the message name our own sender and keep our own words.
+        Assert.Equal(DeskAddress, detail.Summary.EffectiveSenderAddress);
+        Assert.Null(Pegasus.Web.Pages.Mail.IndexModel.ForwarderLine(detail.Summary));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var listed = Assert.Single((await scope.ServiceProvider.GetRequiredService<IRetainedMailQueries>()
+            .ListAsync(new(null, MailFolderScope.Inbox), 1, 25, CancellationToken.None)).Items);
+        Assert.Equal(DeskAddress, listed.EffectiveSenderAddress);
+        Assert.Null(Pegasus.Web.Pages.Mail.IndexModel.ForwarderLine(listed));
+        Assert.Contains("we will inspect on Thursday", detail.BodyPlainText, StringComparison.Ordinal);
+        Assert.Contains("we will inspect on Thursday", detail.Summary.BodyExcerpt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheSameStaffMessageWithTheArrivalMailboxInItsToIsStillAForward()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+
+        var (receipt, detail) = await ReceiveInInstructionsAsync(
+            factory, [ArrivalMailbox], [], ReplyOverAQuotedRequest);
+
+        Assert.Equal(OutsideAddress, receipt.MailRouteDecision?.EffectiveSender?.Address);
+        Assert.True(IntakeSearchProjection.IsStaffForward(receipt.MailRouteDecision));
+        Assert.Equal(OutsideAddress, detail.Summary.EffectiveSenderAddress);
+    }
+
+    /// <summary>
+    /// The poll submits intake before it keeps the message, so the rule holds
+    /// from the receipt token's approved mailbox when no row is there yet.
+    /// </summary>
+    [Fact]
+    public async Task ACopyReadBeforeThePollKeepsItIsStillOurOwnMessage()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var message = new MimeMessage();
+        message.From.Add(new MailboxAddress("Desk", DeskAddress));
+        message.To.Add(MailboxAddress.Parse(OutsideAddress));
+        message.Cc.Add(MailboxAddress.Parse(ArrivalMailbox));
+        message.Subject = "RE: Inspection request";
+        message.Body = new TextPart("plain") { Text = ReplyOverAQuotedRequest };
+        using var output = new MemoryStream();
+        await message.WriteToAsync(output);
+
+        var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(
+            factory.Services,
+            "reply.eml",
+            "message/rfc822",
+            output.ToArray(),
+            PolledToken());
+
+        var route = Assert.IsType<MailRouteEvaluationResult>((await GetReceiptAsync(factory, receiptId)).MailRouteDecision);
+        Assert.Equal(DeskAddress, route.EffectiveSender?.Address);
+        Assert.Empty(route.OriginalIdentities);
+    }
+
+    [Fact]
+    public async Task ACopyQuotingTwoOutsideSendersTakesNoOriginalAndRaisesNoAmbiguity()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var body = ReplyOverAQuotedRequest
+            + "\r\n\r\nFrom: Alex Bruce <abruce@qdosassist.co.uk>\r\n"
+            + "Sent: 19 August 2026 09:00\r\n"
+            + "To: Robin Anderson <randerson@qdosassist.co.uk>\r\n"
+            + "Subject: Inspection request\r\n\r\nThe first request.";
+
+        var (receipt, detail) = await ReceiveInInstructionsAsync(factory, [OutsideAddress], [ArrivalMailbox], body);
+
+        var route = Assert.IsType<MailRouteEvaluationResult>(receipt.MailRouteDecision);
+        Assert.Equal(MailRouteDisposition.NoMatch, route.Disposition);
+        Assert.Equal(DeskAddress, route.EffectiveSender?.Address);
+        Assert.Empty(route.OriginalIdentities);
+        Assert.Equal(DeskAddress, detail.Summary.EffectiveSenderAddress);
     }
 
     [Fact]

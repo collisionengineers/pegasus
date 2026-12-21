@@ -83,10 +83,12 @@ public sealed class DocumentReadTelemetryTests
 
         await Task.WhenAll(
             Task.Run(() => DocumentReadTelemetry.RecordPhotoCache(hit: true)),
-            Task.Run(() => DocumentReadTelemetry.RecordPhotoCache(hit: false)));
+            Task.Run(() => DocumentReadTelemetry.RecordPhotoCache(hit: false)),
+            Task.Run(() => DocumentReadTelemetry.RecordPhotoKept()));
 
         Assert.Equal(1, counts.Hits);
         Assert.Equal(1, counts.Misses);
+        Assert.Equal(1, counts.KeptHits);
         Assert.Equal("AssessmentReport", photos.GetTagItem("artifact.kind"));
     }
 
@@ -100,7 +102,7 @@ public sealed class DocumentReadTelemetryTests
         var entered = 0;
         var bothEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        async Task<(int Hits, int Misses)> PrepareAsync(int hits, int misses)
+        async Task<(int Hits, int Misses, int KeptHits)> PrepareAsync(int hits, int misses, int keptHits)
         {
             using var artifact = DocumentReadTelemetry.StartReportArtifact("AssessmentReport");
             using var photos = DocumentReadTelemetry.StartReportPhase("report.photos.prepare");
@@ -111,15 +113,17 @@ public sealed class DocumentReadTelemetryTests
             await release.Task;
             for (var index = 0; index < hits; index++) DocumentReadTelemetry.RecordPhotoCache(hit: true);
             for (var index = 0; index < misses; index++) DocumentReadTelemetry.RecordPhotoCache(hit: false);
-            return (counts.Hits, counts.Misses);
+            for (var index = 0; index < keptHits; index++) DocumentReadTelemetry.RecordPhotoKept();
+            return (counts.Hits, counts.Misses, counts.KeptHits);
         }
-        var first = Task.Run(() => PrepareAsync(2, 1));
-        var second = Task.Run(() => PrepareAsync(1, 3));
+        var first = Task.Run(() => PrepareAsync(2, 1, 1));
+        var second = Task.Run(() => PrepareAsync(1, 3, 0));
         await bothEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
         DocumentReadTelemetry.RecordPhotoCache(hit: true);
+        DocumentReadTelemetry.RecordPhotoKept();
         release.SetResult();
-        Assert.Equal((2, 1), await first);
-        Assert.Equal((1, 3), await second);
+        Assert.Equal((2, 1, 1), await first);
+        Assert.Equal((1, 3, 0), await second);
     }
 
     [Fact]

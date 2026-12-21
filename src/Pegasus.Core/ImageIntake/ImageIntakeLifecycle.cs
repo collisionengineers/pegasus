@@ -68,6 +68,23 @@ public sealed class CorrectImageIntakeRegistration(
 public static class ImageIntakeLifecycleRules
 {
     /// <summary>
+    /// A photo link's group, or a WhatsApp set, carries the registration its
+    /// sender typed, which stands in for plate recognition in the group's
+    /// routing (operator, 9 November 2026 for photo links, 15 December 2026
+    /// for WhatsApp): every image member reads as that registration.
+    /// </summary>
+    public static bool UsesDeclaredRegistration(IntakeSubmissionGroup group)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        return group.Channel is IntakeSourceChannel.PhotoCapture or IntakeSourceChannel.WhatsApp
+            && group.DeclaredRegistration is not null;
+    }
+
+    /// <summary>Staff can supply a missing registration at merge. A photo link's typed registration only routes it.</summary>
+    public static bool SuppliesRegistration(bool staffDecision, IntakeSourceChannel channel) =>
+        staffDecision && channel != IntakeSourceChannel.PhotoCapture;
+
+    /// <summary>
     /// Recording, replacing or clearing the known principal is casework, not a
     /// lifecycle transition, so it takes no operation key and no reason. A
     /// null principal is the `Not known` state and is accepted; only an empty
@@ -147,11 +164,18 @@ public static class ImageIntakeLifecycleRules
     /// </summary>
     public static void RequireTransitionable(ImageInitiatedCaseState current)
     {
-        if (current != ImageInitiatedCaseState.AwaitingInstruction)
+        if (!IsAwaitingInstruction(current))
         {
             throw new InvalidOperationException("A terminal Image-initiated Case cannot be changed.");
         }
     }
+
+    /// <summary>
+    /// Whether the record awaits its Case: the state in which it may change,
+    /// and in which its page offers Add note and photograph preparation.
+    /// </summary>
+    public static bool IsAwaitingInstruction(ImageInitiatedCaseState state) =>
+        state == ImageInitiatedCaseState.AwaitingInstruction;
 
     private static void RequireId(Guid value, string parameterName)
     {
@@ -162,7 +186,8 @@ public static class ImageIntakeLifecycleRules
     }
     /// <summary>
     /// Image evidence material: at least one selected photograph, no
-    /// extracted instruction evidence and no recognised non-image document.
+    /// extracted instruction evidence, no instruction recognised in an e-mail
+    /// body that was not read and no recognised non-image document.
     /// The retained source can be an image, a PDF of photographs, or an email
     /// carrying photographs; it is preserved alongside the selected images and
     /// does not itself disqualify the route. A source carrying a recognised
@@ -178,6 +203,7 @@ public static class ImageIntakeLifecycleRules
         return receipt.InstructionDraft is null
             && receipt.Fields.Count == 0
             && !HasRecognizedNonImageDocument(receipt)
+            && !HasInstructionInBody(receipt)
             && InstructionEvidenceImages.HasSelectedPhotographs(receipt);
     }
 
@@ -261,13 +287,19 @@ public static class ImageIntakeLifecycleRules
         InstructionEvidenceImages.Select(MailedPhotographCandidates(receipt)).Count != 0;
 
     private static bool HasRecognizedNonImageDocument(IntakeReceipt receipt) =>
+        HasSystemSignal(receipt, IntakeEvidenceSignals.RecognizedNonImageDocument);
+
+    private static bool HasInstructionInBody(IntakeReceipt receipt) =>
+        HasSystemSignal(receipt, IntakeEvidenceSignals.InstructionInBody);
+
+    private static bool HasSystemSignal(IntakeReceipt receipt, string signal) =>
         receipt.Evidence.Any(item =>
             item is
             {
                 Source: IntakeEvidenceSource.SystemDefault,
-                Finding: IntakeEvidenceFinding.Information,
-                Signal: IntakeEvidenceSignals.RecognizedNonImageDocument
-            });
+                Finding: IntakeEvidenceFinding.Information
+            }
+            && item.Signal == signal);
 
     /// <summary>
     /// The narrower automatic route for image evidence. A photograph does not
@@ -282,6 +314,7 @@ public static class ImageIntakeLifecycleRules
         if (!IsImageOnlyMaterial(receipt)
             || receipt.CurrentCaseId is not null
             || ProcessIntake.IsTriageRequest(receipt)
+            || ProcessIntake.CarriesIncompleteRead(receipt)
             || receipt.Evidence.Any(item =>
                 item is
                 {
@@ -289,7 +322,6 @@ public static class ImageIntakeLifecycleRules
                     Finding: IntakeEvidenceFinding.Information,
                     Signal: IntakeEvidenceSignals.AmbiguousInstructionSelection
                         or IntakeEvidenceSignals.ConflictingInstructionSelection
-                        or IntakeEvidenceSignals.IncompleteRead
                 })
             || !IsSupportedImageEvidenceSource(receipt.MediaType))
         {

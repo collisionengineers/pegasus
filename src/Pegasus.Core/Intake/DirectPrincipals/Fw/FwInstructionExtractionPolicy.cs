@@ -167,7 +167,11 @@ public sealed partial class FwInstructionExtractionPolicy
         foreach (Match match in RegistrationRegex().Matches(current))
             yield return Labelled(fragment, "Insured registration", match.Groups["value"].Value);
         foreach (Match match in VehicleRegex().Matches(current))
-            yield return Labelled(fragment, "Insured vehicle", match.Groups["value"].Value);
+        {
+            var value = Clean(match.Groups["value"].Value);
+            if (value.Length > 0)
+                yield return Labelled(fragment, "Insured vehicle", value);
+        }
         foreach (Match match in AccidentDateRegex().Matches(current))
             yield return Labelled(fragment, "Accident date", match.Groups["value"].Value);
         foreach (Match match in MileageRegex().Matches(current))
@@ -248,7 +252,7 @@ public sealed partial class FwInstructionExtractionPolicy
     [GeneratedRegex(@"(?im)^\s*Vehicle\s+Registration\s+Number\s*:\s*(?<value>[^\r\n]+)", RegexOptions.CultureInvariant, 100)]
     private static partial Regex RegistrationRegex();
 
-    [GeneratedRegex(@"(?ims)^\s*Make/Model\s*:\s*(?<value>.+?)(?=^\s*Damage\s*:|^\s*Accident\s+Location\s*:)", RegexOptions.CultureInvariant, 100)]
+    [GeneratedRegex(@"(?ims)^\s*Make/Model\s*:\s*(?<value>.*?)(?=\bDamage\s*:|^\s*Accident\s+Location\s*:)", RegexOptions.CultureInvariant, 100)]
     private static partial Regex VehicleRegex();
 
     [GeneratedRegex(@"(?im)^\s*Accident\s+Date\s*:\s*(?<value>.+?)(?=\s+Time\s*:|$)", RegexOptions.CultureInvariant, 100)]

@@ -7,6 +7,7 @@ using Azure.Core;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using System.Data.Common;
+using System.Data.SqlTypes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -22,6 +23,7 @@ using Pegasus.Core.Operations;
 using Pegasus.Infrastructure;
 using Pegasus.Infrastructure.Custody;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Infrastructure.Reports;
 using SkiaSharp;
 using System.Diagnostics;
 using Xunit.Abstractions;
@@ -388,6 +390,229 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
 
             Assert.Equal(bytes, await ReadAsync(read.Content));
             Assert.Equal(1, estate.Box.Downloads);
+        }
+    }
+
+    /// <summary>
+    /// A pending Case document version with a recorded pending recovery copy is
+    /// served from that copy when the request asks for it with
+    /// <see cref="ReadLogicalDocumentVersionRequest.PendingCopy"/>: Box is not
+    /// called, no cache entry is written, and a read without the flag still
+    /// refuses the pending version.
+    /// </summary>
+    [Fact]
+    public async Task PendingDocumentVersionWithPendingCopyFlagIsServedFromItsRecoveryCopy()
+    {
+        var bytes = "generated report pending Box filing"u8.ToArray();
+        var estate = await Estate.CreateDocumentAsync(bytes);
+        await using (estate)
+        {
+            const string storageKey = "sha256/ab/pending-report-copy";
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var version = await db.Set<DocumentVersionEntity>().SingleAsync();
+                version.CustodyStatus = DocumentCustodyStatus.Pending;
+                version.BoxFileId = null;
+                version.BoxVersionId = null;
+                version.PendingContentStorageKey = storageKey;
+                await db.SaveChangesAsync();
+            }
+            var reader = await estate.RetainedCopyPublisherAsync(
+                new RetainedCopies(new() { [storageKey] = bytes }));
+
+            // Every other reader keeps its Confirmed-only rule.
+            await Assert.ThrowsAsync<FileNotFoundException>(
+                () => reader.OpenAsync(estate.Request, CancellationToken.None));
+
+            await using var read = await reader.OpenAsync(
+                estate.Request with { PendingCopy = true }, CancellationToken.None);
+
+            Assert.Equal(bytes, await ReadAsync(read.Content));
+            Assert.Equal(estate.Request.DocumentId, read.DocumentId);
+            Assert.Equal(estate.Request.VersionId, read.VersionId);
+            Assert.Null(read.IntakeAssetId);
+            Assert.Equal(0, estate.Box.Downloads);
+            Assert.Equal(0, estate.Blob.UploadCount);
+            await using var check = await estate.Database.CreateContextAsync();
+            Assert.False(await check.Set<DocumentContentCacheEntryEntity>().AnyAsync());
+        }
+    }
+
+    /// <summary>
+    /// A pending Case document version without a pending recovery copy key or
+    /// whose recovery blob is missing is refused even with PendingCopy set.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("sha256/ab/missing-copy")]
+    public async Task PendingDocumentVersionWithPendingCopyFlagRefusesMissingOrUnkeyedCopy(string? storageKey)
+    {
+        var estate = await Estate.CreateDocumentAsync("pending without copy"u8.ToArray());
+        await using (estate)
+        {
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var version = await db.Set<DocumentVersionEntity>().SingleAsync();
+                version.CustodyStatus = DocumentCustodyStatus.Pending;
+                version.BoxFileId = null;
+                version.BoxVersionId = null;
+                version.PendingContentStorageKey = storageKey;
+                await db.SaveChangesAsync();
+            }
+            var reader = await estate.RetainedCopyPublisherAsync(new RetainedCopies(new()));
+
+            await Assert.ThrowsAsync<FileNotFoundException>(
+                () => reader.OpenAsync(estate.Request with { PendingCopy = true }, CancellationToken.None));
+            Assert.Equal(0, estate.Box.Downloads);
+        }
+    }
+
+    /// <summary>
+    /// A pending recovery copy whose bytes do not match the version's recorded
+    /// SHA-256 and length is refused, not handed over.
+    /// </summary>
+    [Fact]
+    public async Task PendingDocumentVersionWithPendingCopyFlagRefusesAlteredCopy()
+    {
+        var estate = await Estate.CreateDocumentAsync("generated report as recorded"u8.ToArray());
+        await using (estate)
+        {
+            const string storageKey = "sha256/ab/altered-copy";
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var version = await db.Set<DocumentVersionEntity>().SingleAsync();
+                version.CustodyStatus = DocumentCustodyStatus.Pending;
+                version.BoxFileId = null;
+                version.BoxVersionId = null;
+                version.PendingContentStorageKey = storageKey;
+                await db.SaveChangesAsync();
+            }
+            var reader = await estate.RetainedCopyPublisherAsync(
+                new RetainedCopies(new() { [storageKey] = "generated report as altered!"u8.ToArray() }));
+
+            await Assert.ThrowsAsync<InvalidDataException>(
+                () => reader.OpenAsync(estate.Request with { PendingCopy = true }, CancellationToken.None));
+            Assert.Equal(0, estate.Box.Downloads);
+        }
+    }
+
+    /// <summary>
+    /// PendingCopy serves only a non-removed Pending (or Confirmed) version:
+    /// Failed and logically removed versions are refused even when their
+    /// pending recovery blob still holds matching bytes.
+    /// </summary>
+    [Theory]
+    [InlineData(DocumentCustodyStatus.Failed, false)]
+    [InlineData(DocumentCustodyStatus.Pending, true)]
+    [InlineData(DocumentCustodyStatus.Confirmed, true)]
+    public async Task PendingCopyFlagRefusesFailedAndRemovedVersions(
+        DocumentCustodyStatus custodyStatus, bool logicallyRemoved)
+    {
+        var bytes = "refused pending copy version"u8.ToArray();
+        var estate = await Estate.CreateDocumentAsync(bytes);
+        await using (estate)
+        {
+            const string storageKey = "sha256/ab/refused-copy";
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var version = await db.Set<DocumentVersionEntity>().SingleAsync();
+                version.CustodyStatus = custodyStatus;
+                version.IsLogicallyRemoved = logicallyRemoved;
+                version.BoxFileId = null;
+                version.BoxVersionId = null;
+                version.PendingContentStorageKey = storageKey;
+                await db.SaveChangesAsync();
+            }
+            var reader = await estate.RetainedCopyPublisherAsync(
+                new RetainedCopies(new() { [storageKey] = bytes }));
+
+            await Assert.ThrowsAsync<FileNotFoundException>(
+                () => reader.OpenAsync(estate.Request with { PendingCopy = true }, CancellationToken.None));
+            Assert.Equal(0, estate.Box.Downloads);
+        }
+    }
+
+    /// <summary>
+    /// Once custody is confirmed the PendingCopy flag changes nothing: the
+    /// confirmed Box copy is served and cached as usual, not any pending copy.
+    /// </summary>
+    [Fact]
+    public async Task PendingCopyFlagWithConfirmedVersionServesConfirmedCustodyAsUsual()
+    {
+        var bytes = "confirmed report in Box"u8.ToArray();
+        var estate = await Estate.CreateDocumentAsync(bytes);
+        await using (estate)
+        {
+            var reader = await estate.RetainedCopyPublisherAsync(
+                new RetainedCopies(new() { ["sha256/ab/decoy"] = "must not be read"u8.ToArray() }));
+
+            await using var read = await reader.OpenAsync(
+                estate.Request with { PendingCopy = true }, CancellationToken.None);
+
+            Assert.Equal(bytes, await ReadAsync(read.Content));
+            Assert.Equal(1, estate.Box.Downloads);
+        }
+    }
+
+    /// <summary>
+    /// The offline logical reader honours PendingCopy the same way, serving a
+    /// pending version from its verified recovery copy without requiring a
+    /// filed copy in local custody and refusing removed or failed versions.
+    /// </summary>
+    [Fact]
+    public async Task LocalLogicalDocumentVersionReaderServesVerifiedPendingCopy()
+    {
+        var bytes = "offline pending report bytes"u8.ToArray();
+        var estate = await Estate.CreateDocumentAsync(bytes);
+        await using (estate)
+        {
+            const string storageKey = "sha256/cd/local-pending-copy";
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var version = await db.Set<DocumentVersionEntity>().SingleAsync();
+                version.CustodyStatus = DocumentCustodyStatus.Pending;
+                version.BoxFileId = null;
+                version.BoxVersionId = null;
+                version.PendingContentStorageKey = storageKey;
+                db.Add(new DocumentOccurrenceEntity
+                {
+                    Id = Guid.NewGuid(),
+                    CaseId = estate.Request.CaseId!.Value,
+                    DocumentId = version.DocumentId,
+                    VersionId = version.Id,
+                    Ordinal = 1,
+                    SemanticRole = DocumentSemanticRole.EngineerReport,
+                    Source = DocumentSource.Generated,
+                    SourceOccurrenceIdentity = "local-pending-report",
+                    RecordedAtUtc = version.CreatedAtUtc,
+                    OperationKey = $"local-pending:{version.Id:N}"
+                });
+                await db.SaveChangesAsync();
+            }
+
+            await using var scope = estate.Database.CreateAsyncScope();
+            var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            var reader = new LocalLogicalDocumentVersionReader(
+                factory,
+                new LocalDocumentContentStore(Path.Combine(Path.GetTempPath(), $"pegasus-local-pending-{Guid.NewGuid():N}")),
+                new RetainedCopies(new() { [storageKey] = bytes }));
+
+            await using (var read = await reader.OpenAsync(
+                estate.Request with { PendingCopy = true }, CancellationToken.None))
+            {
+                Assert.Equal(bytes, await ReadAsync(read.Content));
+                Assert.Equal(estate.Request.VersionId, read.VersionId);
+            }
+
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).CustodyStatus = DocumentCustodyStatus.Failed;
+                await db.SaveChangesAsync();
+            }
+
+            await Assert.ThrowsAsync<FileNotFoundException>(
+                () => reader.OpenAsync(estate.Request with { PendingCopy = true }, CancellationToken.None));
         }
     }
 
@@ -2181,6 +2406,59 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// A store answers a guarded delete of an object it does not hold with 412
+    /// too. The row goes in that same pass: rows are taken oldest first, so a
+    /// batch of them left in place would be every later pass's whole batch.
+    /// </summary>
+    [Fact]
+    public async Task ARowWhoseObjectIsMissingBehindAFailedPreconditionIsRemovedInThatPass()
+    {
+        var estate = await Estate.CreateDocumentAsync("first pinned image"u8.ToArray());
+        await using (estate)
+        {
+            var cache = await ExpiredCacheAsync(estate, 3);
+            var missing = cache.Images[0].Request.VersionId!.Value;
+            var blob = cache.Container.BlobOf(missing);
+            blob.Content = null;
+            blob.MissingContentIsNotFound = true;
+            blob.DeletePreconditionFails = true;
+
+            var result = await cache.Store.ExecuteAsync(50, CancellationToken.None);
+
+            Assert.Equal(new DocumentContentCacheCleanupResult(3, 3, 0, 0), result);
+            Assert.Empty(await EntriesAsync(estate));
+        }
+    }
+
+    /// <summary>
+    /// A publisher that finds the pass's lease lapsed records its access by
+    /// moving the expiry and keeps the token, so the delete reads the expiry too.
+    /// </summary>
+    [Fact]
+    public async Task ARowRenewedUnderTheSameTokenDuringTheBatchIsRetained()
+    {
+        var estate = await Estate.CreateDocumentAsync("first pinned image"u8.ToArray());
+        await using (estate)
+        {
+            var cache = await ExpiredCacheAsync(estate, 3);
+            var renewed = cache.Images[0].Request.VersionId!.Value;
+            cache.Container.BlobOf(renewed).OnDelete = async () =>
+            {
+                await using var db = await estate.Database.CreateContextAsync();
+                await db.Set<DocumentContentCacheEntryEntity>()
+                    .Where(entry => entry.DocumentVersionId == renewed)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(
+                        entry => entry.ExpiresAtUtc, estate.Clock.GetUtcNow().AddDays(14)));
+            };
+
+            var result = await cache.Store.ExecuteAsync(50, CancellationToken.None);
+
+            Assert.Equal(new DocumentContentCacheCleanupResult(3, 2, 1, 0), result);
+            Assert.Equal(renewed, Assert.Single(await EntriesAsync(estate)).DocumentVersionId);
+        }
+    }
+
     private sealed record ExpiredCache(
         List<(ReadLogicalDocumentVersionRequest Request, byte[] Bytes)> Images,
         NamedCacheContainer Container,
@@ -2371,6 +2649,270 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// A prepared handle reads a cached original into memory, and offers
+    /// derived copies of its own version only: none where the version is not
+    /// served under the identity asked for. A kept copy is read back under its
+    /// own version and name, and lives unread as long as the cached original it
+    /// is made from: still there a day and a minute later, gone once that
+    /// lifetime has passed since it was last read. What is kept is loaded with
+    /// the other lookups, so a copy that is not held costs no call.
+    /// </summary>
+    [Fact]
+    public async Task APreparedHandleReadsACachedOriginalIntoMemoryAndKeepsCopiesForItsOwnVersion()
+    {
+        var estate = await Estate.CreateDocumentAsync("first pinned image"u8.ToArray());
+        await using (estate)
+        {
+            var images = await AddVersionsAsync(estate, "second pinned image");
+            await using var scope = estate.Database.CreateAsyncScope();
+            var commands = new SqlStatementCounter();
+            var store = new CachedDocumentContentStore(
+                new PooledDbContextFactory<PegasusDbContext>(
+                    new DbContextOptionsBuilder<PegasusDbContext>()
+                        .UseSqlServer(estate.Database.ConnectionString)
+                        .AddInterceptors(commands)
+                        .Options),
+                new NamedCacheContainer(),
+                new BoxContentClient(BoxOptions(), new HttpClient(estate.Box), new Header(), estate.Clock, TimeProviderMemoryCache.Create(estate.Clock)),
+                estate.Clock);
+            foreach (var image in images)
+            {
+                await store.PublishAsync(
+                    KeyOf(image.Request), image.Bytes, image.Request.ExpectedSha256, CancellationToken.None);
+            }
+            estate.Box.Unavailable = true;
+            var first = images[0].Request;
+            var second = images[1].Request;
+            LogicalDocumentVersionRead[] versions =
+            [
+                new(first.DocumentId!.Value, first.VersionId!.Value, first.ExpectedSha256, first.ExpectedContentLength),
+                new(second.DocumentId!.Value, second.VersionId!.Value, second.ExpectedSha256, second.ExpectedContentLength),
+                new(first.DocumentId!.Value, first.VersionId!.Value, second.ExpectedSha256, first.ExpectedContentLength),
+                new(first.DocumentId!.Value, Guid.NewGuid(), first.ExpectedSha256, first.ExpectedContentLength),
+            ];
+
+            var prepared = await store.PrepareAsync(
+                first.Actor, first.CaseId!.Value, versions, CancellationToken.None);
+
+            await using (var content = await prepared[0].OpenAsync(CancellationToken.None))
+            {
+                Assert.IsType<MemoryStream>(content.Content);
+                Assert.Equal(images[0].Bytes, await ReadAsync(content.Content));
+            }
+            Assert.Null(prepared[2].DerivedCopies);
+            Assert.Null(prepared[3].DerivedCopies);
+            var picture = "a print picture"u8.ToArray();
+            commands.Reset();
+            Assert.Null(await prepared[0].DerivedCopies!.ReadAsync("print-one", CancellationToken.None));
+            Assert.Null(await prepared[1].DerivedCopies!.ReadAsync("print-one", CancellationToken.None));
+            Assert.True(commands.Count == 0, commands.Describe());
+            await prepared[0].DerivedCopies!.KeepAsync("print-one", picture, CancellationToken.None);
+
+            commands.Reset();
+            var again = await store.PrepareAsync(
+                first.Actor, first.CaseId!.Value, versions, CancellationToken.None);
+            Assert.Equal(picture, await again[0].DerivedCopies!.ReadAsync("print-one", CancellationToken.None));
+            Assert.Null(await again[0].DerivedCopies!.ReadAsync("print-two", CancellationToken.None));
+            Assert.Null(await again[1].DerivedCopies!.ReadAsync("print-one", CancellationToken.None));
+            Assert.True(commands.Count <= 2, commands.Describe());
+            // The same for versions the caller authorised itself (a preview):
+            // one lookup for all of them.
+            commands.Reset();
+            var byVersion = store.DerivedCopiesOf(
+                first.Actor, [first.VersionId!.Value, second.VersionId!.Value]);
+            Assert.Equal(0, commands.Count);
+            Assert.Equal(
+                picture,
+                await byVersion[first.VersionId!.Value].ReadAsync("print-one", CancellationToken.None));
+            Assert.Null(await byVersion[second.VersionId!.Value].ReadAsync("print-one", CancellationToken.None));
+            Assert.True(commands.Count <= 1, commands.Describe());
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var entry = await db.Set<DocumentContentCacheEntryEntity>()
+                    .SingleAsync(value => value.Variant == "print-one");
+                Assert.Equal(first.VersionId, entry.DocumentVersionId);
+                Assert.Equal(
+                    estate.Clock.GetUtcNow().Add(CachedDocumentContentStore.IdleLifetime), entry.ExpiresAtUtc);
+            }
+            // The original is untouched by what is kept beside it.
+            await using (var content = await prepared[0].OpenAsync(CancellationToken.None))
+            {
+                Assert.Equal(images[0].Bytes, await ReadAsync(content.Content));
+            }
+            Assert.Equal(0, estate.Box.Downloads);
+
+            // A prepared thumbnail's day is not the print picture's lifetime.
+            estate.Clock.Advance(TimeSpan.FromDays(1).Add(TimeSpan.FromMinutes(1)));
+            Assert.Equal(
+                picture,
+                await store.DerivedCopiesOf(first.Actor, [first.VersionId!.Value])[first.VersionId!.Value]
+                    .ReadAsync("print-one", CancellationToken.None));
+            // That read pushed its expiry out by the original's lifetime, and
+            // once the lifetime has passed unread it is gone.
+            estate.Clock.Advance(CachedDocumentContentStore.IdleLifetime);
+            Assert.Null(
+                await store.DerivedCopiesOf(first.Actor, [first.VersionId!.Value])[first.VersionId!.Value]
+                    .ReadAsync("print-one", CancellationToken.None));
+        }
+    }
+
+    /// <summary>
+    /// A report's print picture is kept in the same table under its own name;
+    /// it is not the thumbnail of a saved rotation and crop, which is still
+    /// listed for making.
+    /// </summary>
+    [Fact]
+    public async Task AReportsPrintPictureIsNotTheSavedVariantsThumbnail()
+    {
+        var image = TransparentPng(width: 960, height: 480);
+        var estate = await Estate.CreateDocumentAsync(image, "image/png");
+        await using (estate)
+        {
+            var now = estate.Clock.GetUtcNow();
+            var versionId = estate.Request.VersionId!.Value;
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).CreatedAtUtc = now.AddHours(-1);
+                db.Add(new DocumentOccurrenceEntity
+                {
+                    Id = Guid.NewGuid(), CaseId = estate.Request.CaseId!.Value,
+                    DocumentId = estate.Request.DocumentId!.Value, VersionId = versionId,
+                    Ordinal = 1, SourceOccurrenceIdentity = "printed", OperationKey = "printed",
+                    SemanticRole = DocumentSemanticRole.Image, Source = DocumentSource.StaffUpload,
+                    RecordedAtUtc = now.AddHours(-1), PreparedAtUtc = now.AddMinutes(-5),
+                    RotationDegrees = 90
+                });
+                db.Add(new DocumentContentCacheEntryEntity
+                {
+                    Id = Guid.NewGuid(), DocumentVersionId = versionId,
+                    Variant = ReportPhotoPreparation.KeptPrefix + "picture",
+                    BlobIdentity = "print-picture", VerifiedSha256 = estate.Request.ExpectedSha256,
+                    // Written now, it lives as long as a cached original, past
+                    // a prepared thumbnail's day: still no thumbnail.
+                    VerifiedSize = 64, ExpiresAtUtc = now.Add(CachedDocumentContentStore.IdleLifetime),
+                    ConcurrencyToken = Guid.NewGuid()
+                });
+                await db.SaveChangesAsync();
+            }
+            await using var scope = estate.Database.CreateAsyncScope();
+            var candidates = new EfDocumentThumbnailCandidates(
+                scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                estate.Clock);
+
+            var listed = await candidates.ListAsync(5, CancellationToken.None);
+
+            Assert.Equal(
+                [CaseAssetRotation.None, CaseAssetRotation.Clockwise90],
+                listed.Select(candidate => candidate.Rotation));
+        }
+    }
+
+    [Fact]
+    public async Task PrintPictureCandidatesKeepTheMissingOverviewSlotAndNoticeEdits()
+    {
+        var image = TransparentPng(width: 960, height: 480);
+        var estate = await Estate.CreateDocumentAsync(image, "image/png");
+        await using (estate)
+        {
+            var now = estate.Clock.GetUtcNow();
+            var versionId = estate.Request.VersionId!.Value;
+            var occurrenceId = Guid.NewGuid();
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).CreatedAtUtc = now.AddHours(-1);
+                db.Add(new DocumentOccurrenceEntity
+                {
+                    Id = occurrenceId, CaseId = estate.Request.CaseId!.Value,
+                    DocumentId = estate.Request.DocumentId!.Value, VersionId = versionId,
+                    Ordinal = 1, SourceOccurrenceIdentity = "print-sweep", OperationKey = "print-sweep",
+                    SemanticRole = DocumentSemanticRole.Image, Source = DocumentSource.StaffUpload,
+                    RecordedAtUtc = now.AddHours(-1), PreparedAtUtc = now.AddMinutes(-5)
+                });
+                db.Add(new DocumentOccurrenceTagEntity
+                {
+                    OccurrenceId = occurrenceId, TagId = ImageTagVocabulary.OverviewId,
+                    AppliedByKind = "Staff", AppliedBySubjectId = "test", AppliedAtUtc = now, OperationKey = "overview"
+                });
+                db.Add(new DocumentContentCacheEntryEntity
+                {
+                    Id = Guid.NewGuid(), DocumentVersionId = versionId,
+                    Variant = ReportPhotoPreparation.KeptVariant(estate.Request.ExpectedSha256, CaseAssetRotation.None, CaseAssetCrop.Full, null),
+                    BlobIdentity = "page-picture", VerifiedSha256 = estate.Request.ExpectedSha256,
+                    VerifiedSize = 64, ExpiresAtUtc = now.AddDays(14), ConcurrencyToken = Guid.NewGuid()
+                });
+                await db.SaveChangesAsync();
+            }
+            await using var scope = estate.Database.CreateAsyncScope();
+            var candidates = new EfReportPrintPictureCandidates(scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(), estate.Clock);
+            var slot = Assert.Single(await candidates.ListAsync(5, CancellationToken.None));
+            Assert.True(slot.Slot);
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Cases.Include(item => item.Principal).SingleAsync()).Principal.ReportImages = false;
+                await db.SaveChangesAsync();
+            }
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Cases.Include(item => item.Principal).SingleAsync()).Principal.ReportImages = true;
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).IsCurrent = false;
+                await db.SaveChangesAsync();
+            }
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var version = await db.Set<DocumentVersionEntity>().SingleAsync();
+                version.IsCurrent = true;
+                version.IsLogicallyRemoved = true;
+                await db.SaveChangesAsync();
+            }
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).IsLogicallyRemoved = false;
+                var occurrence = await db.Set<DocumentOccurrenceEntity>().SingleAsync();
+                occurrence.RotationDegrees = 90;
+                occurrence.PreparedAtUtc = now;
+                await db.SaveChangesAsync();
+            }
+            var changed = await candidates.ListAsync(5, CancellationToken.None);
+            Assert.Equal(2, changed.Count);
+            Assert.All(changed, item => Assert.Equal(CaseAssetRotation.Clockwise90, item.Rotation));
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                for (var index = 0; index < 2; index++)
+                {
+                    float? height = index == 0 ? null : ReportChrome.LeadSlotHeight;
+                    db.Add(new DocumentContentCacheEntryEntity
+                    {
+                        Id = Guid.NewGuid(), DocumentVersionId = versionId,
+                        Variant = ReportPhotoPreparation.KeptVariant(estate.Request.ExpectedSha256, CaseAssetRotation.Clockwise90, CaseAssetCrop.Full, height),
+                        BlobIdentity = index == 0 ? "rotated-page" : "rotated-slot", VerifiedSha256 = estate.Request.ExpectedSha256,
+                        VerifiedSize = 64, ExpiresAtUtc = now.AddDays(14).AddMinutes(1), ConcurrencyToken = Guid.NewGuid()
+                    });
+                }
+                await db.SaveChangesAsync();
+            }
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentOccurrenceEntity>().SingleAsync()).InReport = false;
+                await db.SaveChangesAsync();
+            }
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var occurrence = await db.Set<DocumentOccurrenceEntity>().SingleAsync();
+                occurrence.InReport = true;
+                occurrence.PreparedAtUtc = now;
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).CreatedAtUtc = now.AddDays(-31);
+                await db.SaveChangesAsync();
+            }
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+        }
+    }
+
+    /// <summary>
     /// Adds more document versions to the estate's Case, each in a document of
     /// its own, and returns every version the Case now holds, the estate's own
     /// first, with the bytes each holds.
@@ -2509,6 +3051,249 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
             estate.Clock.Advance(TimeSpan.FromDays(1).Add(TimeSpan.FromMinutes(1)));
             Assert.Equal(1, (await unrenderable.ExecuteAsync(5, CancellationToken.None)).Candidates);
         }
+    }
+
+    /// <summary>
+    /// The Worker's sweep makes one new Word document's PDF rendering as the
+    /// system worker through the viewer's own renderer: a version Box was
+    /// still making it for is tried once more the next run and then left for
+    /// a day, the made rendering ends it, and the first staff view that
+    /// follows asks Box nothing.
+    /// </summary>
+    [Fact]
+    public async Task WorkerWarmsWordOnce()
+    {
+        var estate = await Estate.CreateDocumentAsync(
+            "a Word letter as filed"u8.ToArray(), IntakeUploadFilePolicy.DocxMediaType);
+        await using (estate)
+        {
+            var versionId = estate.Request.VersionId!.Value;
+            await SeedWordOccurrenceAsync(estate);
+            var box = WordRepresentationBox();
+            await using var scope = estate.Database.CreateAsyncScope();
+            var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            var reader = new CaseDocumentPdfRenditionReader(
+                PdfRepresentationStore(estate, factory, box),
+                new DocumentThumbnailCache(factory, new CacheContainer(estate.Blob), estate.Clock));
+            var sweep = new PrepareWordPreviews(new EfDocumentThumbnailCandidates(factory, estate.Clock), reader);
+
+            // Box still making it: tried again the next run, once, then left.
+            box.ContentStatus = HttpStatusCode.Accepted;
+            Assert.Equal(new PrepareWordPreviewsResult(1, 0, 1, 0, 0, null), await sweep.ExecuteAsync());
+            Assert.Equal(new PrepareWordPreviewsResult(1, 0, 1, 0, 0, null), await sweep.ExecuteAsync());
+            Assert.Equal(new PrepareWordPreviewsResult(0, 0, 0, 0, 0, null), await sweep.ExecuteAsync());
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                Assert.Empty(await db.Set<DocumentContentCacheEntryEntity>().ToArrayAsync());
+            }
+
+            // A day later it is offered again and Box has made it.
+            estate.Clock.Advance(TimeSpan.FromDays(1).Add(TimeSpan.FromMinutes(1)));
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).CreatedAtUtc =
+                    estate.Clock.GetUtcNow().AddHours(-1);
+                await db.SaveChangesAsync();
+            }
+            box.ContentStatus = HttpStatusCode.OK;
+            Assert.Equal(new PrepareWordPreviewsResult(1, 1, 0, 0, 0, null), await sweep.ExecuteAsync());
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var rendering = await db.Set<DocumentContentCacheEntryEntity>().SingleAsync();
+                Assert.Equal(CaseDocumentPreviews.RenditionVariant, rendering.Variant);
+                Assert.Equal(versionId, rendering.DocumentVersionId);
+            }
+            Assert.Equal(new PrepareWordPreviewsResult(0, 0, 0, 0, 0, null), await sweep.ExecuteAsync());
+
+            // The first staff view reads the kept copy: no further Box request.
+            var asked = box.Requests.Count;
+            var preview = WordPreview(estate, IntakeUploadFilePolicy.DocxMediaType, "letter.docx");
+            Assert.Equal(box.Rendering, await reader.RenderAsync(estate.Request.Actor, preview, CancellationToken.None));
+            Assert.Equal(asked, box.Requests.Count);
+        }
+    }
+
+    /// <summary>
+    /// A rendering the cache refused to keep is not a prepared one: the first
+    /// view would ask Box again. It is the version's failure, set aside for a
+    /// day, and the next run reaches the next file.
+    /// </summary>
+    [Fact]
+    public async Task ARenderingTheCacheCouldNotKeepIsAFailureAndNotPrepared()
+    {
+        var estate = await Estate.CreateDocumentAsync(
+            "a Word letter as filed"u8.ToArray(), IntakeUploadFilePolicy.DocxMediaType);
+        await using (estate)
+        {
+            await SeedWordOccurrenceAsync(estate);
+            var box = WordRepresentationBox();
+            await using var scope = estate.Database.CreateAsyncScope();
+            var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            var reader = new CaseDocumentPdfRenditionReader(
+                PdfRepresentationStore(estate, factory, box),
+                new DocumentThumbnailCache(factory, new CacheContainer(estate.Blob), estate.Clock));
+            var sweep = new PrepareWordPreviews(new EfDocumentThumbnailCandidates(factory, estate.Clock), reader);
+
+            estate.Blob.FailUploads = true;
+            Assert.Equal(
+                new PrepareWordPreviewsResult(1, 0, 0, 0, 1, nameof(IOException)),
+                await sweep.ExecuteAsync());
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                Assert.Empty(await db.Set<DocumentContentCacheEntryEntity>().ToArrayAsync());
+            }
+            Assert.Equal(new PrepareWordPreviewsResult(0, 0, 0, 0, 0, null), await sweep.ExecuteAsync());
+        }
+    }
+
+    /// <summary>
+    /// A version that gave up its place (its attempt ended with the run's
+    /// budget, or it was set aside) no longer comes first: the next run lists
+    /// the next Word file.
+    /// </summary>
+    [Fact]
+    public async Task ASetAsideRetryLeavesTheNextWordFileFirst()
+    {
+        var estate = await Estate.CreateDocumentAsync(
+            "a Word letter as filed"u8.ToArray(), IntakeUploadFilePolicy.DocxMediaType);
+        await using (estate)
+        {
+            var newest = estate.Request.VersionId!.Value;
+            await SeedWordOccurrenceAsync(estate);
+            var older = await AddWordVersionAsync(estate);
+            await using var scope = estate.Database.CreateAsyncScope();
+            var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            var candidates = new EfDocumentThumbnailCandidates(factory, estate.Clock);
+
+            Assert.Equal(newest, (await candidates.ListWordAsync(CancellationToken.None))!.VersionId);
+            candidates.RetryWord(newest);
+            var retried = (await candidates.ListWordAsync(CancellationToken.None))!;
+            Assert.Equal(newest, retried.VersionId);
+            Assert.True(retried.IsRetry);
+
+            candidates.Defer(newest);
+            var next = (await candidates.ListWordAsync(CancellationToken.None))!;
+            Assert.Equal(older, next.VersionId);
+            Assert.False(next.IsRetry);
+        }
+    }
+
+    /// <summary>
+    /// Only a confirmed, current, unremoved Word version held in Box, within
+    /// the admitted length and the cache's lifetime, is a candidate: Word by
+    /// its media type, or by its name where it arrived as octet-stream.
+    /// </summary>
+    [Theory]
+    [InlineData("word-media-type", "w.bin", "application/msword", true, null)]
+    [InlineData("octet-stream-docx-name", "w.docx", "application/octet-stream", true, null)]
+    [InlineData("octet-stream-doc-name", "w.doc", "application/octet-stream", true, null)]
+    [InlineData("octet-stream-other-name", "w.bin", "application/octet-stream", false, null)]
+    [InlineData("pdf", "w.docx", "application/pdf", false, null)]
+    [InlineData("image", "w.docx", "image/png", false, null)]
+    [InlineData("not-current", "w.docx", "application/msword", false, "current")]
+    [InlineData("removed", "w.docx", "application/msword", false, "removed")]
+    [InlineData("pending-custody", "w.docx", "application/msword", false, "pending")]
+    [InlineData("no-box-file", "w.docx", "application/msword", false, "boxfile")]
+    [InlineData("no-box-version", "w.docx", "application/msword", false, "boxversion")]
+    [InlineData("empty", "w.docx", "application/msword", false, "empty")]
+    [InlineData("too-long", "w.docx", "application/msword", false, "long")]
+    [InlineData("filed-long-ago", "w.docx", "application/msword", false, "old")]
+    [InlineData("live-rendering", "w.docx", "application/msword", false, "rendered")]
+    public async Task OnlyAWordVersionWithNoLiveRenderingIsACandidate(
+        string row, string fileName, string mediaType, bool listed, string? change)
+    {
+        _ = row;
+        var estate = await Estate.CreateDocumentAsync("word document"u8.ToArray(), mediaType);
+        await using (estate)
+        {
+            await SeedWordOccurrenceAsync(estate);
+            await using var scope = estate.Database.CreateAsyncScope();
+            var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var version = await db.Set<DocumentVersionEntity>().SingleAsync();
+                version.FileName = fileName;
+                switch (change)
+                {
+                    case "current": version.IsCurrent = false; break;
+                    case "removed": version.IsLogicallyRemoved = true; break;
+                    case "pending": version.CustodyStatus = DocumentCustodyStatus.Pending; break;
+                    case "boxfile": version.BoxFileId = null; break;
+                    case "boxversion": version.BoxVersionId = null; break;
+                    case "empty": version.ContentLength = 0; break;
+                    case "long": version.ContentLength = IntakeEnvelopeLimits.MaximumContentLength + 1L; break;
+                    case "old": version.CreatedAtUtc = estate.Clock.GetUtcNow().AddDays(-31); break;
+                }
+                await db.SaveChangesAsync();
+            }
+            if (change == "rendered")
+            {
+                var cache = new DocumentThumbnailCache(factory, new CacheContainer(estate.Blob), estate.Clock);
+                await cache.WriteAsync(
+                    estate.Request.VersionId!.Value,
+                    CaseDocumentPreviews.RenditionVariant,
+                    "pdf"u8.ToArray(),
+                    CancellationToken.None);
+            }
+
+            var candidate = await new EfDocumentThumbnailCandidates(factory, estate.Clock)
+                .ListWordAsync(CancellationToken.None);
+
+            Assert.Equal(listed, candidate is not null);
+            if (candidate is not null)
+            {
+                Assert.Equal(estate.Request.VersionId, candidate.VersionId);
+                Assert.Equal(estate.Request.DocumentId, candidate.DocumentId);
+                Assert.Equal(estate.Request.CaseId, candidate.CaseId);
+                Assert.False(candidate.IsRetry);
+            }
+        }
+    }
+
+    private static async Task SeedWordOccurrenceAsync(Estate estate)
+    {
+        await using var db = await estate.Database.CreateContextAsync();
+        (await db.Set<DocumentVersionEntity>().SingleAsync()).CreatedAtUtc =
+            estate.Clock.GetUtcNow().AddHours(-1);
+        db.Add(new DocumentOccurrenceEntity
+        {
+            Id = Guid.NewGuid(), CaseId = estate.Request.CaseId!.Value,
+            DocumentId = estate.Request.DocumentId!.Value, VersionId = estate.Request.VersionId!.Value,
+            Ordinal = 1, SourceOccurrenceIdentity = "word-sweep", OperationKey = "word-sweep",
+            SemanticRole = DocumentSemanticRole.Instruction, Source = DocumentSource.StaffUpload,
+            RecordedAtUtc = estate.Clock.GetUtcNow().AddHours(-1)
+        });
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>A second, older Word version in the estate's Case, filed in Box under its own ids.</summary>
+    private static async Task<Guid> AddWordVersionAsync(Estate estate)
+    {
+        var documentId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        await using var db = await estate.Database.CreateContextAsync();
+        db.Add(new CaseDocumentEntity
+        {
+            Id = documentId, CaseId = estate.Request.CaseId!.Value, Ordinal = 2,
+            SourceOccurrenceIdentity = "document-cache-older"
+        });
+        db.Add(new DocumentVersionEntity
+        {
+            Id = versionId, DocumentId = documentId, Version = 1, FileName = "older.docx",
+            MediaType = IntakeUploadFilePolicy.DocxMediaType, ContentLength = estate.Request.ExpectedContentLength,
+            Sha256 = estate.Request.ExpectedSha256, BoxFileId = "box-file-2", BoxVersionId = "box-version-2",
+            CustodyStatus = DocumentCustodyStatus.Confirmed, CreatedAtUtc = estate.Clock.GetUtcNow().AddHours(-2),
+            CreatedBy = "test", IsCurrent = true
+        });
+        db.Add(new DocumentOccurrenceEntity
+        {
+            Id = Guid.NewGuid(), CaseId = estate.Request.CaseId!.Value, DocumentId = documentId,
+            VersionId = versionId, Ordinal = 1, SourceOccurrenceIdentity = "word-sweep-older",
+            OperationKey = "word-sweep-older", SemanticRole = DocumentSemanticRole.Instruction,
+            Source = DocumentSource.StaffUpload, RecordedAtUtc = estate.Clock.GetUtcNow().AddHours(-2)
+        });
+        await db.SaveChangesAsync();
+        return versionId;
     }
 
     /// <summary>
@@ -2735,11 +3520,12 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The thumbnail sweep's candidate read is one statement on a tick: with
-    /// nothing to make, with a plain and a saved candidate (the saved
-    /// rotations and the cached variants ride the one statement), and after
-    /// an edit to a photograph whose variant the sweep already made, which is
-    /// left to the page's redraw and does not fill a page that asks for more.
+    /// The thumbnail sweep's candidate read is one statement on a tick with
+    /// nothing to make, and after an edit to a photograph whose variant the
+    /// sweep already made, which is left to the page's redraw and does not
+    /// fill a page that asks for more. A tick with a plain and a saved
+    /// candidate adds the reads of that page's versions alone: their Case and
+    /// content, the saved rotations and the cached variants (#2860).
     /// </summary>
     [Fact]
     public async Task TheThumbnailCandidateReadIsOneStatementOnATick()
@@ -2803,7 +3589,7 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
             }
             commands.Reset();
             Assert.Equal(2, (await candidates.ListAsync(5, CancellationToken.None)).Count);
-            Assert.Equal(1, commands.Count);
+            Assert.True(commands.Count <= 4, commands.Describe());
 
             // Both thumbnails made, then the photograph is edited: the redraw
             // renders the new variant, and the sweep neither lists it nor
@@ -2834,6 +3620,173 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
             Assert.Equal(1, commands.Count);
         }
     }
+
+    /// <summary>
+    /// A tick with nothing to make costs one statement that returns no row,
+    /// however many photographs were filed within the plain thumbnail's
+    /// lifetime and however large the run: every one of them has its plain
+    /// thumbnail, and the recent ones with a saved rotation already have its
+    /// thumbnail too. Nothing is read for them one by one.
+    /// </summary>
+    [Fact]
+    public async Task ATickWithEveryThumbnailMadeIsOneStatementThatReturnsNoRow()
+    {
+        var image = TransparentPng(width: 960, height: 480);
+        var estate = await Estate.CreateDocumentAsync(image, "image/png");
+        await using (estate)
+        {
+            var now = estate.Clock.GetUtcNow();
+            var rotated = CaseDocumentThumbnails.VariantToken(CaseAssetRotation.Clockwise90, null);
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).CreatedAtUtc = now.AddHours(-1);
+                db.Add(LiveThumbnail(estate, estate.Request.VersionId!.Value, DocumentThumbnailCache.Variant));
+                await db.SaveChangesAsync();
+            }
+            for (var ordinal = 10; ordinal < 50; ordinal++)
+            {
+                // Spread over the 30 days, the first two within the last day.
+                var versionId = await AddImageVersionAsync(
+                    estate, ordinal, now.AddHours(-1 - ((ordinal - 10) * 17)), withPlainThumbnail: true);
+                if (ordinal < 12)
+                {
+                    await using var db = await estate.Database.CreateContextAsync();
+                    db.Add(new DocumentOccurrenceEntity
+                    {
+                        Id = Guid.NewGuid(), CaseId = estate.Request.CaseId!.Value,
+                        DocumentId = await db.Set<DocumentVersionEntity>()
+                            .Where(version => version.Id == versionId)
+                            .Select(version => version.DocumentId)
+                            .SingleAsync(),
+                        VersionId = versionId, Ordinal = 1,
+                        SourceOccurrenceIdentity = $"made-{ordinal}", OperationKey = $"made-{ordinal}",
+                        SemanticRole = DocumentSemanticRole.Image, Source = DocumentSource.StaffUpload,
+                        RecordedAtUtc = now.AddHours(-1), PreparedAtUtc = now.AddHours(-1),
+                        RotationDegrees = 90
+                    });
+                    db.Add(LiveThumbnail(estate, versionId, rotated));
+                    await db.SaveChangesAsync();
+                }
+            }
+            var commands = new SqlStatementCounter();
+            var candidates = new EfDocumentThumbnailCandidates(
+                new PooledDbContextFactory<PegasusDbContext>(
+                    new DbContextOptionsBuilder<PegasusDbContext>()
+                        .UseSqlServer(estate.Database.ConnectionString)
+                        .AddInterceptors(commands)
+                        .Options),
+                estate.Clock);
+
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+            Assert.True(commands.Count <= 1, commands.Describe());
+            Assert.All(commands.Reads, read => Assert.Equal(0, read.Rows));
+
+            commands.Reset();
+            Assert.Empty(await candidates.ListAsync(50, CancellationToken.None));
+            Assert.True(commands.Count <= 1, commands.Describe());
+        }
+    }
+
+    /// <summary>
+    /// The versions with no plain thumbnail come first, newest first, and two
+    /// filed at the same moment in SQL Server's order of their identities;
+    /// then a newer version that has its plain thumbnail and a saved rotation
+    /// still to make. A deferred version gives its place to the next ones.
+    /// </summary>
+    [Fact]
+    public async Task VersionsWithNoPlainThumbnailComeNewestFirstAheadOfASavedVariant()
+    {
+        var image = TransparentPng(width: 960, height: 480);
+        var estate = await Estate.CreateDocumentAsync(image, "image/png");
+        await using (estate)
+        {
+            var now = estate.Clock.GetUtcNow();
+            var saved = estate.Request.VersionId!.Value;
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).CreatedAtUtc = now.AddHours(-1);
+                db.Add(LiveThumbnail(estate, saved, DocumentThumbnailCache.Variant));
+                db.Add(new DocumentOccurrenceEntity
+                {
+                    Id = Guid.NewGuid(), CaseId = estate.Request.CaseId!.Value,
+                    DocumentId = estate.Request.DocumentId!.Value, VersionId = saved,
+                    Ordinal = 1, SourceOccurrenceIdentity = "saved-order", OperationKey = "saved-order",
+                    SemanticRole = DocumentSemanticRole.Image, Source = DocumentSource.StaffUpload,
+                    RecordedAtUtc = now.AddHours(-1), PreparedAtUtc = now.AddHours(-1),
+                    RotationDegrees = 90
+                });
+                await db.SaveChangesAsync();
+            }
+            var newest = await AddImageVersionAsync(estate, 10, now.AddHours(-3), withPlainThumbnail: false);
+            var sameMomentA = await AddImageVersionAsync(estate, 11, now.AddHours(-5), withPlainThumbnail: false);
+            var sameMomentB = await AddImageVersionAsync(estate, 12, now.AddHours(-5), withPlainThumbnail: false);
+            var oldest = await AddImageVersionAsync(estate, 13, now.AddDays(-2), withPlainThumbnail: false);
+            var (first, second) = new SqlGuid(sameMomentA).CompareTo(new SqlGuid(sameMomentB)) < 0
+                ? (sameMomentA, sameMomentB)
+                : (sameMomentB, sameMomentA);
+            await using var scope = estate.Database.CreateAsyncScope();
+            var candidates = new EfDocumentThumbnailCandidates(
+                scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                estate.Clock);
+
+            var listed = await candidates.ListAsync(10, CancellationToken.None);
+
+            Assert.Equal([newest, first, second, oldest, saved], listed.Select(candidate => candidate.VersionId));
+            Assert.Equal(
+                [CaseAssetRotation.None, CaseAssetRotation.None, CaseAssetRotation.None,
+                    CaseAssetRotation.None, CaseAssetRotation.Clockwise90],
+                listed.Select(candidate => candidate.Rotation));
+            Assert.Equal(
+                [newest, first],
+                (await candidates.ListAsync(2, CancellationToken.None)).Select(candidate => candidate.VersionId));
+
+            candidates.Defer(newest);
+            Assert.Equal(
+                [first, second, oldest, saved],
+                (await candidates.ListAsync(4, CancellationToken.None)).Select(candidate => candidate.VersionId));
+        }
+    }
+
+    /// <summary>
+    /// Adds a confirmed image version, in a document of its own, to the
+    /// estate's Case, filed at the given time, with a live plain thumbnail when
+    /// asked.
+    /// </summary>
+    private static async Task<Guid> AddImageVersionAsync(
+        Estate estate, int ordinal, DateTimeOffset filedAtUtc, bool withPlainThumbnail)
+    {
+        var documentId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        await using var db = await estate.Database.CreateContextAsync();
+        db.Add(new CaseDocumentEntity
+        {
+            Id = documentId, CaseId = estate.Request.CaseId!.Value, Ordinal = ordinal,
+            SourceOccurrenceIdentity = $"thumbnail-candidate-{ordinal}"
+        });
+        db.Add(new DocumentVersionEntity
+        {
+            Id = versionId, DocumentId = documentId, Version = 1, FileName = $"photo-{ordinal}.png",
+            MediaType = "image/png", ContentLength = estate.Request.ExpectedContentLength,
+            Sha256 = estate.Request.ExpectedSha256, BoxFileId = $"box-file-{ordinal}",
+            BoxVersionId = $"box-version-{ordinal}", CustodyStatus = DocumentCustodyStatus.Confirmed,
+            CreatedAtUtc = filedAtUtc, CreatedBy = "test", IsCurrent = true
+        });
+        if (withPlainThumbnail)
+        {
+            db.Add(LiveThumbnail(estate, versionId, DocumentThumbnailCache.Variant));
+        }
+        await db.SaveChangesAsync();
+        return versionId;
+    }
+
+    /// <summary>A thumbnail of the version under the given variant, live for a day from now.</summary>
+    private static DocumentContentCacheEntryEntity LiveThumbnail(Estate estate, Guid versionId, string variant) => new()
+    {
+        Id = Guid.NewGuid(), DocumentVersionId = versionId, Variant = variant,
+        BlobIdentity = $"made-{Guid.NewGuid():N}", VerifiedSha256 = estate.Request.ExpectedSha256,
+        VerifiedSize = 64, ExpiresAtUtc = estate.Clock.GetUtcNow().AddHours(24),
+        ConcurrencyToken = Guid.NewGuid()
+    };
 
     /// <summary>
     /// The Worker's estimate sweep reads a filed PDF once, as the system

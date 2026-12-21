@@ -16,9 +16,8 @@ public enum CaseFilingTargetDisposition
 /// <param name="Workflow">The Case's workflow, or null for a Triage Case.</param>
 /// <param name="HasTriage">Whether a Case with no workflow has its Triage record.</param>
 /// <param name="FollowsRecordMerge">
-/// Whether the pipeline's association follows a record's merge into the Case:
-/// a photo link's kept paperwork and video linked where its Vehicle images
-/// record merged (<see cref="PhotoCapture.PhotoCaptureIntakeRules.ReachActorId"/>).
+/// Whether this association follows a record to its chosen Case. This
+/// covers a photo link's kept files and an Unidentified WhatsApp burst.
 /// </param>
 public sealed record CaseFilingTargetFacts(
     bool IsStaffAssociation,
@@ -41,10 +40,8 @@ public sealed record CaseFilingWorkflowFacts(
 /// pipeline's own association files only while the Case is in a state
 /// automatic association accepts and no report has been sent
 /// (<see cref="CaseAssociationEligibility.IsFormalCaseEligible"/>), and
-/// never on a Triage Case, except where it follows a record's merge: a photo
-/// link's kept paperwork and video file wherever its record merged, as a
-/// member of staff's association does, a Triage Case or a report-sent Case
-/// included. An archived Case never files. No filing waits for
+/// never on a Triage Case, except where it follows a record's merge.
+/// Those files follow the choice even on a Triage or report-sent Case. An archived Case never files. No filing waits for
 /// a Case edit lease, whoever holds it: it moves the Case version under the
 /// lease like other system work.
 /// </summary>
@@ -55,6 +52,10 @@ public sealed record CaseFilingWorkflowFacts(
 /// </remarks>
 public static class CaseFilingTargetRule
 {
+    /// <summary>System links that follow a record to its declared Case.</summary>
+    public static IReadOnlyList<string> RecordLinkActors { get; } =
+        [PhotoCapture.PhotoCaptureIntakeRules.ReachActorId, WhatsApp.WhatsAppCaseAssociationPolicy.SystemActorId];
+
     /// <summary>The Case states the pipeline's own association files into while no report has been sent.</summary>
     public static IReadOnlyList<CaseLifecycleState> AutomaticFilingStates { get; } =
         Enum.GetValues<CaseLifecycleState>()

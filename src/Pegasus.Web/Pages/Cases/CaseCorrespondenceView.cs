@@ -16,4 +16,8 @@ public sealed record CaseCorrespondenceView(
     /// not yet sent).
     /// </summary>
     public Guid? OpenQueryCaseId { get; init; }
+
+    public string EmptyMessage { get; init; } = Presentation.CaseWorkspaceLabels.Files.NoCorrespondence;
+    public Guid? ImageIntakeId { get; init; }
+    public Guid? UnidentifiedItemId { get; init; }
 }

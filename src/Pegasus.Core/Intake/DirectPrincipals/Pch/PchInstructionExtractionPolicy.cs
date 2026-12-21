@@ -45,7 +45,7 @@ public sealed partial class PchInstructionExtractionPolicy
     /// </summary>
     public const string DocumentProfileKeyValue = "pch_instruction_document";
 
-    public const int DocumentProfileVersionValue = 4;
+    public const int DocumentProfileVersionValue = 5;
 
     public string DocumentProfileKey => DocumentProfileKeyValue;
 
@@ -72,6 +72,15 @@ public sealed partial class PchInstructionExtractionPolicy
         ["Connexus Vehicle Assessors", "Exclusive Vehicle Assessors"]);
 
     public InstructionDocumentSignature Signature => DocumentSignature;
+
+    internal static bool HasUrgentNewInstructionHeading(string line)
+    {
+        const string prefix = "URGENT NEW INSTRUCTION (";
+        var trimmed = line.Trim();
+        return trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && trimmed.EndsWith(')')
+            && !string.IsNullOrWhiteSpace(trimmed[prefix.Length..^1]);
+    }
 
     public const string PerformanceVariantKey = "collision-profile-pch-performance";
 

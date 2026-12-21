@@ -238,7 +238,17 @@ public sealed class AutomationImageIntakeIngressTests
             Assert.Equal("The images belong to no instruction.", detail.GetProperty("closureReason").GetString());
         }
 
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(15, "pegasus_edit_end", new
+        using (var renewal = await PostMcpAsync(client, token, ToolCallPayload(15, "pegasus_edit_renew", new
+        {
+            recordKind = "ImageIntake",
+            recordId = imageIntakeId,
+            editLeaseToken = leaseToken,
+            operationKey = "mcp:image-renew-after-close"
+        })))
+        {
+            _ = await ReadErrorTextAsync(renewal);
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(16, "pegasus_edit_end", new
         {
             recordKind = "ImageIntake",
             recordId = imageIntakeId,
@@ -249,6 +259,134 @@ public sealed class AutomationImageIntakeIngressTests
             Assert.Equal("ImageIntake", (await ReadStructuredContentAsync(response)).GetProperty("recordKind").GetString());
         }
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnOutcomeEndsStaffAndAutomationWritesToVehicleImages(bool merged)
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var host = WithAutomationMcp(factory);
+        using var staff = IntakeWebDriver.CreateClient(host);
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, "automation.intake");
+        var (imageIntakeId, version) = await RegisterRecordAsync(host, client, token, "outcome");
+        var address = $"/VehicleImages/{imageIntakeId:D}";
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var queries = services.GetRequiredService<IImageIntakeQueries>();
+        var none = CancellationToken.None;
+        var record = (await queries.GetAsync(imageIntakeId, none))!;
+        var receipt = (await services.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(record.Record.Origin.ReceiptId, none))!;
+        var assetId = IntakeFileIdentity.SourceAsset(receipt)!.Id;
+        var actor = ActionActor.Staff(Pegasus.Web.Authentication.DevelopmentOfflineIdentity.AdministratorId,
+            [StaffRole.Administrator]);
+        await services.GetRequiredService<AddIntakeRecordNote>().ExecuteAsync(
+            new(IntakeRecord.VehicleImages(imageIntakeId), actor, "early", "Before the outcome."), none);
+        // A malformed token after closure and a real staff token left open
+        // across a system merge must both give the ordinary refusal.
+        var staleToken = Guid.NewGuid().ToString("N");
+        if (merged)
+        {
+            staleToken = (await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
+                new(EditScopeKind.ImageIntake, imageIntakeId, version, actor, "edit-before-merge"), none)).Token;
+            var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(host, staff, "XY34 ZZZ", "MCP-OUTCOME");
+            var lease = await ImageIntakePersistenceTests.ClaimLeaseAsync(services, caseId, actor, "outcome-lease");
+            await services.GetRequiredService<ILinkIntake>().ExecuteAsync(new(
+                receipt.Id, caseId, receipt.Version, lease.Version, lease.Token, actor,
+                "outcome-link", "Staff confirmed the destination."), none);
+        }
+        else
+        {
+            using var closed = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_image_intake_action", new
+            {
+                imageIntakeId, action = "close", expectedVersion = version, reason = "No instruction.",
+                operationKey = "mcp:outcome-close"
+            }));
+            Assert.Equal("StaffClosed", (await ReadStructuredContentAsync(closed)).GetProperty("state").GetString());
+        }
+
+        var final = (await queries.GetAsync(imageIntakeId, none))!;
+        Assert.Equal(merged ? ImageInitiatedCaseState.MergedIntoInstructionCase : ImageInitiatedCaseState.StaffClosed, final.State);
+        var expectedVersion = final.LifecycleVersion;
+        var principalId = (await SeededPrincipals.QdosAsync(services)).Id;
+        var read = await IntakeWebDriver.GetHtmlAsync(staff, address);
+        Assert.Contains("Before the outcome.", read, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-record-note-form", read, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-image-edit-enter", read, StringComparison.Ordinal);
+        var antiforgery = await IntakeWebDriver.GetAntiforgeryTokenAsync(staff);
+        foreach (var (handler, status) in OutcomeWrites)
+        {
+            using var post = new HttpRequestMessage(HttpMethod.Post, $"{address}?handler={handler}")
+            {
+                Content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["__RequestVerificationToken"] = antiforgery,
+                    ["operationKey"] = Guid.NewGuid().ToString("N"),
+                    ["principalId"] = principalId.ToString("D"),
+                    ["editLeaseToken"] = staleToken,
+                    ["expectedVersion"] = expectedVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    ["registration"] = "AB12CDE",
+                    ["reason"] = "Not ours.",
+                    ["note"] = "Too late.",
+                    ["requestId"] = Guid.NewGuid().ToString("D"),
+                    ["answer"] = "accept"
+                })
+            };
+            post.Headers.Add("X-Requested-With", "fetch");
+            using var refused = await staff.SendAsync(post);
+            Assert.Equal((handler, status), (handler, refused.StatusCode));
+            var response = await refused.Content.ReadAsStringAsync();
+            if (handler == "RequestEdit")
+            {
+                Assert.Contains("refused", response, StringComparison.Ordinal);
+            }
+            Assert.DoesNotContain("data-image-registration-form", response, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-record-note-form", response, StringComparison.Ordinal);
+        }
+        await PreCaseImagePreparationWebTests.AssertReadOnlyAsync(factory, staff, address, assetId);
+        using var change = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_image_intake_action", new
+        {
+            imageIntakeId, action = "set_principal", expectedVersion, principalId, operationKey = "mcp:late-principal"
+        }));
+        _ = await ReadErrorTextAsync(change);
+        using var close = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_image_intake_action", new
+        {
+            imageIntakeId, action = "close", expectedVersion, reason = "Too late.", operationKey = "mcp:late-close"
+        }));
+        _ = await ReadErrorTextAsync(close);
+        using var enter = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_edit_begin", new
+        {
+            recordKind = "ImageIntake", recordId = imageIntakeId, expectedVersion, operationKey = "mcp:late-edit"
+        }));
+        _ = await ReadErrorTextAsync(enter);
+        var after = (await queries.GetAsync(imageIntakeId, none))!;
+        Assert.Equal(final.LifecycleVersion, after.LifecycleVersion);
+        Assert.Equal(final.Record.PrincipalId, after.Record.PrincipalId);
+        Assert.Equal(final.Record.NormalizedVehicleRegistration, after.Record.NormalizedVehicleRegistration);
+        var notes = await services.GetRequiredService<IIntakeRecordTimelineStore>()
+            .ListNotesAsync(IntakeRecord.VehicleImages(imageIntakeId), 1, none);
+        Assert.Equal("Before the outcome.", Assert.Single(notes.Items).Reason);
+    }
+
+    // Refused writes redraw the read-only page. The remaining handlers
+    // finish the stale edit session or report that no scope can be taken.
+    private static readonly (string Handler, HttpStatusCode Status)[] OutcomeWrites =
+    [
+        ("Edit", HttpStatusCode.OK),
+        ("Principal", HttpStatusCode.OK),
+        ("CorrectRegistration", HttpStatusCode.OK),
+        ("Close", HttpStatusCode.OK),
+        ("AddNote", HttpStatusCode.OK),
+        ("RequestEdit", HttpStatusCode.OK),
+        ("AnswerEditRequest", HttpStatusCode.Conflict),
+        ("WatchEditRequest", HttpStatusCode.OK),
+        ("HeartbeatEdit", HttpStatusCode.Conflict),
+        ("CancelEdit", HttpStatusCode.Redirect),
+        ("ReleaseScopeBeacon", HttpStatusCode.NoContent)
+    ];
 
     [Fact]
     public async Task TheActorRegistersAReceivedItemsImagesAsItsMessageDoes()
@@ -394,6 +532,154 @@ public sealed class AutomationImageIntakeIngressTests
         await after.ServiceProvider.GetRequiredService<IEditScopeLeases>().HeartbeatAsync(
             new(EditScopeKind.ImageIntake, imageIntakeId, staff, held.Token),
             CancellationToken.None);
+    }
+
+    /// <summary>
+    /// A Vehicle images record is found by its exact reference or by its registration in every state,
+    /// as the Cases page's Search finds it (Awaiting instruction, Merged, Staff-closed, each with its
+    /// associated Case), and a registration shared by several records pages on a cursor tied to the
+    /// lookup. The unfiltered list stays the awaiting-instruction queue.
+    /// </summary>
+    [Fact]
+    public async Task AVehicleImagesRecordIsFoundByItsReferenceOrItsRegistrationInEveryState()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var host = WithAutomationMcp(factory);
+        using var staff = IntakeWebDriver.CreateClient(host);
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, "automation.intake");
+        var (awaitingId, _) = await RegisterRecordAsync(host, client, token, "find-awaiting");
+        var (closedId, closedVersion) = await RegisterRecordAsync(host, client, token, "find-closed");
+        var (mergedId, _) = await RegisterRecordAsync(host, client, token, "find-merged");
+
+        using (var closed = await PostMcpAsync(client, token, ToolCallPayload(10, "pegasus_image_intake_action", new
+        {
+            imageIntakeId = closedId, action = "close", expectedVersion = closedVersion, reason = "No instruction.",
+            operationKey = "mcp:find-close"
+        })))
+        {
+            Assert.Equal("StaffClosed", (await ReadStructuredContentAsync(closed)).GetProperty("state").GetString());
+        }
+
+        Guid caseId;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var services = scope.ServiceProvider;
+            var none = CancellationToken.None;
+            var record = (await services.GetRequiredService<IImageIntakeQueries>().GetAsync(mergedId, none))!;
+            var receipt = (await services.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(record.Record.Origin.ReceiptId, none))!;
+            var actor = ActionActor.Staff(Pegasus.Web.Authentication.DevelopmentOfflineIdentity.AdministratorId,
+                [StaffRole.Administrator]);
+            caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(host, staff, "XY34 ZZZ", "MCP-FIND");
+            var lease = await ImageIntakePersistenceTests.ClaimLeaseAsync(services, caseId, actor, "find-lease");
+            await services.GetRequiredService<ILinkIntake>().ExecuteAsync(new(
+                receipt.Id, caseId, receipt.Version, lease.Version, lease.Token, actor,
+                "find-link", "Staff confirmed the destination."), none);
+        }
+
+        // Registration, one record at a time: every record is reached once, in every state, and the
+        // cursor ends.
+        var found = new Dictionary<Guid, JsonElement>();
+        string? cursor = null;
+        for (var rpcId = 20; rpcId < 26; rpcId++)
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_image_intake_list", new
+            {
+                registration = "ef56 ghi", limit = 1, cursor
+            }));
+            var page = await ReadStructuredContentAsync(response);
+            var item = Assert.Single(page.GetProperty("items").EnumerateArray());
+            Assert.True(found.TryAdd(item.GetProperty("id").GetGuid(), item.Clone()));
+            cursor = page.TryGetProperty("nextCursor", out var next) && next.ValueKind == JsonValueKind.String
+                ? next.GetString()
+                : null;
+            if (cursor is null)
+            {
+                break;
+            }
+        }
+
+        Assert.Equal(new[] { awaitingId, closedId, mergedId }.Order(), found.Keys.Order());
+        Assert.Equal("AwaitingInstruction", found[awaitingId].GetProperty("state").GetString());
+        Assert.Equal("StaffClosed", found[closedId].GetProperty("state").GetString());
+        Assert.Equal("No instruction.", found[closedId].GetProperty("closureReason").GetString());
+        Assert.Equal("MergedIntoInstructionCase", found[mergedId].GetProperty("state").GetString());
+        Assert.Equal(caseId, found[mergedId].GetProperty("associatedCaseId").GetGuid());
+        Assert.False(string.IsNullOrWhiteSpace(found[mergedId].GetProperty("associatedCaseReference").GetString()));
+
+        // An exact reference finds a closed and a merged record, which the awaiting queue omits.
+        foreach (var (rpcId, id) in new[] { (30, closedId), (31, mergedId) })
+        {
+            var reference = found[id].GetProperty("reference").GetString();
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_image_intake_list", new
+            {
+                reference = reference!.ToLowerInvariant() + " "
+            }));
+            Assert.Equal(
+                id,
+                Assert.Single((await ReadStructuredContentAsync(response)).GetProperty("items").EnumerateArray())
+                    .GetProperty("id").GetGuid());
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(32, "pegasus_image_intake_list", new { })))
+        {
+            var queue = await ReadStructuredContentAsync(response);
+            var ids = queue.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("id").GetGuid()).ToArray();
+            Assert.Contains(awaitingId, ids);
+            Assert.DoesNotContain(closedId, ids);
+            Assert.DoesNotContain(mergedId, ids);
+        }
+
+        using (var response = await PostMcpAsync(client, token,
+            ToolCallPayload(33, "pegasus_image_intake_list", new { reference = "ZZ99ZZZ-01" })))
+        {
+            Assert.Empty((await ReadStructuredContentAsync(response)).GetProperty("items").EnumerateArray());
+        }
+        // Both together list what either one finds, each record once.
+        var closedReference = found[closedId].GetProperty("reference").GetString();
+        foreach (var (rpcId, registration, expected) in new[]
+        {
+            (34, "ef56 ghi", new[] { awaitingId, closedId, mergedId }),
+            (39, "zz99 zzz", new[] { closedId }),
+        })
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_image_intake_list", new
+            {
+                reference = closedReference, registration
+            }));
+            Assert.Equal(
+                expected.Order(),
+                (await ReadStructuredContentAsync(response)).GetProperty("items").EnumerateArray()
+                    .Select(item => item.GetProperty("id").GetGuid()).Order());
+        }
+
+        // A cursor belongs to its lookup: another registration, a reference, or the plain queue refuse it.
+        string? firstCursor;
+        using (var response = await PostMcpAsync(client, token,
+            ToolCallPayload(35, "pegasus_image_intake_list", new { registration = "ef56 ghi", limit = 1 })))
+        {
+            firstCursor = (await ReadStructuredContentAsync(response)).GetProperty("nextCursor").GetString();
+        }
+        Assert.NotNull(firstCursor);
+        foreach (var (rpcId, arguments) in new (int, object)[]
+        {
+            (36, new { registration = "ab12 cde", cursor = firstCursor }),
+            (37, new { reference = "EF56GHI-01", cursor = firstCursor }),
+            (38, new { cursor = firstCursor }),
+        })
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_image_intake_list", arguments));
+            _ = await ReadErrorTextAsync(response);
+        }
+
+        // An id from a lookup opens in the getter whatever its state.
+        using (var response = await PostMcpAsync(client, token,
+            ToolCallPayload(39, "pegasus_image_intake_get", new { imageIntakeId = closedId })))
+        {
+            Assert.Equal("StaffClosed", (await ReadStructuredContentAsync(response)).GetProperty("state").GetString());
+        }
     }
 
     private static string AskPayload(int rpcId, Guid imageIntakeId, long version, string operationKey) =>

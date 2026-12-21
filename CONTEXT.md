@@ -197,11 +197,14 @@ reaches this stage on the Inspection report's send. The Case stays editable.
 _Avoid_: Completed, Complete, Post-report, Closed
 
 **Query**:
-A record on a Case, opened once the report is sent: a linked e-mail, or a
-query staff logged with its channel and details. While any query is open the
-Case reads Query, whatever its stored state. A dispute (a challenge to a
-delivered report or finding) and an amendment request are queries; there is
-no separate dispute type.
+A record on a Case, opened once the report is sent: a linked e-mail, a linked
+WhatsApp message, or a query staff logged with its channel and details. Every
+query carries a required category type: **TPI Query** (PAV, Salvage, Repair
+Costs or Consistency), **Client Query** (the claimant's query, not the
+Principal's: PAV, Salvage or Repair Costs), or **Miscellaneous** (no
+sub-category). While any query is open the Case reads Query, whatever its
+stored state. A dispute (a challenge to a delivered report or finding) and an
+amendment request are queries; there is no separate dispute type.
 _Avoid_: Query state, Dispute as its own category
 
 **Repair spec**:
@@ -316,6 +319,14 @@ The inspection type of every Case, and the exact report value recorded at
 Inspect at instead of a physical inspection address; always written out in
 full in staff-facing surfaces and documents.
 _Avoid_: IBA, image-based mode, desktop assessment value
+
+**Salvage matrix**:
+A Principal's table of pre-accident value (PAV) bands and the percentage of
+that value paid, for each salvage category (A, B, S, N). It fills a Total
+loss's salvage value, tagged Matrix, until someone sets their own
+([findings-and-settlement](docs/product/findings-and-settlement.md#settlement)).
+The PAV it bands is the Engineer's Value.
+_Avoid_: Salvage table, salvage rates
 
 **Report sending rules**:
 A Principal's standing instructions for sending a Case's report: where it

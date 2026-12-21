@@ -20,6 +20,32 @@ internal sealed class WhatsAppBurstClaimEntity
     public Guid ChatId { get; set; }
     public required string SubmissionToken { get; set; }
     public Guid? DeclaredCaseId { get; set; }
+    public bool StaffChosen { get; set; }
+
+    /// <summary>The registration the sender typed for an automatic set; null for any other.</summary>
+    public string? TypedRegistration { get; set; }
+
+    /// <summary>
+    /// The registration the plates of the larger run of one vehicle read, kept
+    /// on each claim a byte budget cut that run into; null for any other claim.
+    /// </summary>
+    public string? InheritedPlateRegistration { get; set; }
+
+    /// <summary>
+    /// True for each claim made from a run that was cut by size when a plate read
+    /// of the run failed: the vehicles of the run were not resolved, so every
+    /// part goes to staff to check.
+    /// </summary>
+    public bool RunUnresolved { get; set; }
+
+    /// <summary>
+    /// Names the run (its first message) for each claim that is one part of a run
+    /// cut by size; null for a claim that is a whole run. A link decides a
+    /// destination only when it stands on every picture of the whole run, so the
+    /// parts are judged together on the links of all their pictures.
+    /// </summary>
+    public Guid? RunKey { get; set; }
+
     public DateTimeOffset FirstTimestampUtc { get; set; }
     public required string State { get; set; }
     public DateTimeOffset ClaimedAtUtc { get; set; }
@@ -213,6 +239,16 @@ internal sealed class RetainedWhatsAppMessageEntity
     public DateTimeOffset? RevokedAtUtc { get; set; }
     public DateTimeOffset? LatestEditTimestampUtc { get; set; }
     public string? MediaBurstKey { get; set; }
+    public string? PreClaimPlateBlobKey { get; set; }
+    public double? PreClaimPlateConfidence { get; set; }
+    public string? PreClaimPlateEngineKey { get; set; }
+    public string? PreClaimPlateEngineVersion { get; set; }
+    public string? PreClaimPlateFailureCode { get; set; }
+    public string? PreClaimPlateFailureReason { get; set; }
+    public string? PreClaimPlateModelHashes { get; set; }
+    public string? PreClaimPlateOutcome { get; set; }
+    public string? PreClaimPlateRegistration { get; set; }
+    public string? PreClaimPlateSha256 { get; set; }
     public Guid? IntakeReceiptId { get; set; }
     public required string TriageDisposition { get; set; }
     public string? TriageDecidedByActor { get; set; }
@@ -377,6 +413,15 @@ internal static class WhatsAppModelConfiguration
             entity.Property(item => item.FreshRegistrationsJson).HasMaxLength(500);
             entity.Property(item => item.QuotedRegistrationsJson).HasMaxLength(500);
             entity.Property(item => item.MediaBurstKey).HasMaxLength(200);
+            entity.Property(item => item.PreClaimPlateBlobKey).HasMaxLength(400);
+            entity.Property(item => item.PreClaimPlateEngineKey).HasMaxLength(100);
+            entity.Property(item => item.PreClaimPlateEngineVersion).HasMaxLength(40);
+            entity.Property(item => item.PreClaimPlateFailureCode).HasMaxLength(100);
+            entity.Property(item => item.PreClaimPlateFailureReason).HasMaxLength(500);
+            entity.Property(item => item.PreClaimPlateModelHashes).HasMaxLength(500);
+            entity.Property(item => item.PreClaimPlateOutcome).HasMaxLength(40);
+            entity.Property(item => item.PreClaimPlateRegistration).HasMaxLength(20);
+            entity.Property(item => item.PreClaimPlateSha256).HasMaxLength(64).IsFixedLength();
             entity.Property(item => item.TriageDisposition).HasMaxLength(32).IsRequired();
             entity.Property(item => item.TriageDecidedByActor).HasMaxLength(200);
             entity.HasIndex(item => item.ProviderMessageId).IsUnique();
@@ -490,6 +535,10 @@ internal static class WhatsAppModelConfiguration
             entity.Property(item => item.FirstMessageId).ValueGeneratedNever();
             entity.Property(item => item.SubmissionToken).HasMaxLength(200).UseCollation(BinaryCollation).IsRequired();
             entity.Property(item => item.State).HasMaxLength(20).IsRequired();
+            entity.Property(item => item.StaffChosen).HasDefaultValue(false);
+            entity.Property(item => item.TypedRegistration).HasMaxLength(20);
+            entity.Property(item => item.InheritedPlateRegistration).HasMaxLength(20);
+            entity.Property(item => item.RunUnresolved).HasDefaultValue(false);
             entity.HasIndex(item => item.SubmissionToken).IsUnique();
             entity.HasIndex(item => new { item.LastAttemptedAtUtc, item.ClaimedAtUtc, item.FirstMessageId })
                 .HasFilter("[State] = N'Pending'");

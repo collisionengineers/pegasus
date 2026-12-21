@@ -128,6 +128,12 @@ public sealed partial class OrganizationAdministrationWebTests
             ["InvoicePaymentTerms"] = "30 days",
             ["AuditReportNameFirst"] = "{REG}_{CASE REF}_AUDIT",
             ["AuditReportNameInitial"] = "{REG}_{CASE REF}_INITIAL",
+            ["InspectionAndAuditInspectionReportNameFirst"] = "{REG}_IA_INSP",
+            ["InspectionAndAuditInspectionReportNameResend"] = "{REG}_IA_INSP.",
+            ["InspectionAndAuditAuditReportNameFirst"] = "{REG}_IA_AUDIT",
+            ["InspectionAndAuditAuditReportNameResend"] = "{REG}_IA_AUDIT.",
+            ["AuditWithSecondAuditReportNameFirst"] = "{REG}_PAIRED_AUDIT",
+            ["AuditWithSecondAuditReportNameResend"] = "{REG}_PAIRED_AUDIT.",
             ["SecondAuditReportNameFirst"] = "{REG}_{CASE REF}_SECOND",
             ["SecondAuditReportNameResend"] = "{REG}_{CASE REF}_SECOND."
         };
@@ -160,11 +166,34 @@ public sealed partial class OrganizationAdministrationWebTests
             "<input id=\"principal-fee-note-vat-number\" name=\"FeeNoteVatNumber\"(?: value=\"\")? maxlength=\"20\" placeholder=\"262 0937 10\"",
             reportSettingsHtml);
         Assert.Contains("Empty: the standard number.", reportSettingsHtml, StringComparison.Ordinal);
-        // Each report name greys the standard name it stands for and offers its tokens.
+        // The bank details tick follows the VAT number, on for a new Principal.
+        Assert.Contains(
+            $"<input type=\"checkbox\" name=\"FeeNoteBankDetails\" value=\"true\" checked=\"checked\" /> <span>{OperatorLabels.PrincipalAdministration.FeeNoteBankDetails}</span>",
+            reportSettingsHtml,
+            StringComparison.Ordinal);
+        Assert.True(
+            reportSettingsHtml.IndexOf("id=\"principal-fee-note-vat-number\"", StringComparison.Ordinal)
+                < reportSettingsHtml.IndexOf("name=\"FeeNoteBankDetails\"", StringComparison.Ordinal)
+                && reportSettingsHtml.IndexOf("name=\"FeeNoteBankDetails\"", StringComparison.Ordinal)
+                    < reportSettingsHtml.IndexOf("id=\"principal-audit-workflow\"", StringComparison.Ordinal),
+            "The bank details tick follows the VAT number and precedes the Audit workflow.");
+        // Each of the six report-name groups shows its approved heading,
+        // greys the standard name, and scopes tokens to its own boxes (#2630).
+        var decodedReportSettingsHtml = WebUtility.HtmlDecode(reportSettingsHtml);
+        Assert.Contains(">Inspection only: Inspection report name</legend>", decodedReportSettingsHtml, StringComparison.Ordinal);
+        Assert.Contains(">Audit only: Audit report name</legend>", decodedReportSettingsHtml, StringComparison.Ordinal);
+        Assert.Contains(">Inspection + Audit: Inspection report name</legend>", decodedReportSettingsHtml, StringComparison.Ordinal);
+        Assert.Contains(">Inspection + Audit: Audit report name</legend>", decodedReportSettingsHtml, StringComparison.Ordinal);
+        Assert.Contains(">Audit with second Audit: Audit report name</legend>", decodedReportSettingsHtml, StringComparison.Ordinal);
+        Assert.Contains(">Audit with second Audit: Second Audit report name</legend>", decodedReportSettingsHtml, StringComparison.Ordinal);
         Assert.Contains("placeholder=\"{CASE REF} {REG} {OUTCOME} report\"", reportSettingsHtml, StringComparison.Ordinal);
-        Assert.Contains("data-insert-placeholder=\"{CASE REF}\" data-insert-target=\"report-name-audit-first report-name-audit-resend report-name-audit-initial\"", reportSettingsHtml, StringComparison.Ordinal);
         Assert.Contains("data-insert-placeholder=\"{CASE REF}\" data-insert-target=\"report-name-inspection-first report-name-inspection-resend\"", reportSettingsHtml, StringComparison.Ordinal);
-        // The Audit report alone names its initial report, after Re-send.
+        Assert.Contains("data-insert-placeholder=\"{CASE REF}\" data-insert-target=\"report-name-audit-first report-name-audit-resend report-name-audit-initial\"", reportSettingsHtml, StringComparison.Ordinal);
+        Assert.Contains("data-insert-placeholder=\"{CASE REF}\" data-insert-target=\"report-name-inspection-audit-inspection-first report-name-inspection-audit-inspection-resend\"", reportSettingsHtml, StringComparison.Ordinal);
+        Assert.Contains("data-insert-placeholder=\"{CASE REF}\" data-insert-target=\"report-name-inspection-audit-audit-first report-name-inspection-audit-audit-resend\"", reportSettingsHtml, StringComparison.Ordinal);
+        Assert.Contains("data-insert-placeholder=\"{CASE REF}\" data-insert-target=\"report-name-audit-second-first-first report-name-audit-second-first-resend\"", reportSettingsHtml, StringComparison.Ordinal);
+        Assert.Contains("data-insert-placeholder=\"{CASE REF}\" data-insert-target=\"report-name-second-audit-first report-name-second-audit-resend\"", reportSettingsHtml, StringComparison.Ordinal);
+        // Only Audit only names its initial report, after Re-send.
         Assert.Contains(
             ">Initial</label><input id=\"report-name-audit-initial\" name=\"AuditReportNameInitial\"",
             reportSettingsHtml,
@@ -175,12 +204,11 @@ public sealed partial class OrganizationAdministrationWebTests
                 < reportSettingsHtml.IndexOf("id=\"report-name-audit-initial\"", StringComparison.Ordinal),
             "Initial follows Re-send.");
         Assert.DoesNotContain("report-name-inspection-initial", reportSettingsHtml, StringComparison.Ordinal);
-        // The second Audit's report names its First send and Re-send, after the
-        // Audit's group, with the same tokens and no Initial box (#2567).
-        Assert.Contains(
-            ">Second Audit report name</legend>",
-            reportSettingsHtml,
-            StringComparison.Ordinal);
+        Assert.DoesNotContain("report-name-inspection-audit-inspection-initial", reportSettingsHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("report-name-inspection-audit-audit-initial", reportSettingsHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("report-name-audit-second-first-initial", reportSettingsHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("report-name-second-audit-initial", reportSettingsHtml, StringComparison.Ordinal);
+        // The Second Audit group is the sixth group, following Audit with second Audit: Audit report name (#2567, #2630).
         Assert.Contains(
             ">First send</label><input id=\"report-name-second-audit-first\" name=\"SecondAuditReportNameFirst\"",
             reportSettingsHtml,
@@ -189,12 +217,10 @@ public sealed partial class OrganizationAdministrationWebTests
             ">Re-send</label><input id=\"report-name-second-audit-resend\" name=\"SecondAuditReportNameResend\"",
             reportSettingsHtml,
             StringComparison.Ordinal);
-        Assert.Contains("data-insert-placeholder=\"{CASE REF}\" data-insert-target=\"report-name-second-audit-first report-name-second-audit-resend\"", reportSettingsHtml, StringComparison.Ordinal);
         Assert.True(
-            reportSettingsHtml.IndexOf("id=\"report-name-audit-initial\"", StringComparison.Ordinal)
+            reportSettingsHtml.IndexOf("id=\"report-name-audit-second-first-resend\"", StringComparison.Ordinal)
                 < reportSettingsHtml.IndexOf("id=\"report-name-second-audit-first\"", StringComparison.Ordinal),
-            "The Second Audit group follows the Audit group.");
-        Assert.DoesNotContain("report-name-second-audit-initial", reportSettingsHtml, StringComparison.Ordinal);
+            "The Second Audit group follows the Audit with second Audit group.");
         using var reportSettingsPost = await client.PostAsync(
             $"{reportSettingsPath}?handler=UpdateReportSettings",
             new FormUrlEncodedContent(reportSettingsForm));
@@ -225,10 +251,13 @@ public sealed partial class OrganizationAdministrationWebTests
             await EditContactAsync(client, reportSettingsPath, "report-generation"),
             StringComparison.Ordinal);
         Assert.Equal(
-            "{REG}_{CASE REF}_SECOND|{REG}_{CASE REF}_SECOND.",
+            "{REG}_IA_INSP|{REG}_IA_INSP.|{REG}_IA_AUDIT|{REG}_IA_AUDIT.|{REG}_PAIRED_AUDIT|{REG}_PAIRED_AUDIT.|{REG}_{CASE REF}_SECOND|{REG}_{CASE REF}_SECOND.",
             await (await factory.DatabaseAsync).ScalarAsync<string>(
-                $"SELECT SecondAuditReportNameFirst + '|' + SecondAuditReportNameResend FROM Principals WHERE Id = '{principalId:D}';"));
+                $"SELECT InspectionAndAuditInspectionReportNameFirst + '|' + InspectionAndAuditInspectionReportNameResend + '|' + InspectionAndAuditAuditReportNameFirst + '|' + InspectionAndAuditAuditReportNameResend + '|' + AuditWithSecondAuditReportNameFirst + '|' + AuditWithSecondAuditReportNameResend + '|' + SecondAuditReportNameFirst + '|' + SecondAuditReportNameResend FROM Principals WHERE Id = '{principalId:D}';"));
         var savedSecondAuditHtml = await EditContactAsync(client, reportSettingsPath, "report-generation");
+        Assert.Contains("name=\"InspectionAndAuditInspectionReportNameFirst\" value=\"{REG}_IA_INSP\"", savedSecondAuditHtml, StringComparison.Ordinal);
+        Assert.Contains("name=\"InspectionAndAuditAuditReportNameResend\" value=\"{REG}_IA_AUDIT.\"", savedSecondAuditHtml, StringComparison.Ordinal);
+        Assert.Contains("name=\"AuditWithSecondAuditReportNameFirst\" value=\"{REG}_PAIRED_AUDIT\"", savedSecondAuditHtml, StringComparison.Ordinal);
         Assert.Contains("name=\"SecondAuditReportNameFirst\" value=\"{REG}_{CASE REF}_SECOND\"", savedSecondAuditHtml, StringComparison.Ordinal);
         Assert.Contains("name=\"SecondAuditReportNameResend\" value=\"{REG}_{CASE REF}_SECOND.\"", savedSecondAuditHtml, StringComparison.Ordinal);
         Assert.Equal(
@@ -239,6 +268,15 @@ public sealed partial class OrganizationAdministrationWebTests
             "name=\"FeeNoteVatNumber\" value=\"GB 123 4567 89\"",
             await EditContactAsync(client, reportSettingsPath, "report-generation"),
             StringComparison.Ordinal);
+        // The bank details tick was left clear, so this Principal's fee notes
+        // print no Payment Details grid, and the page shows it clear.
+        Assert.Equal(
+            1,
+            await (await factory.DatabaseAsync).ScalarAsync<int>(
+                $"SELECT CASE WHEN FeeNoteBankDetails = 0 THEN 1 ELSE 0 END FROM Principals WHERE Id = '{principalId:D}';"));
+        Assert.DoesNotMatch(
+            "name=\"FeeNoteBankDetails\"[^>]*checked",
+            await EditContactAsync(client, reportSettingsPath, "report-generation"));
         Assert.Equal(
             "garage_authorisation_and_invoice|ula_invoice|GB 987 6543 21|30 days",
             await (await factory.DatabaseAsync).ScalarAsync<string>(
@@ -266,10 +304,10 @@ public sealed partial class OrganizationAdministrationWebTests
             }));
         Assert.Equal(HttpStatusCode.OK, refusedPost.StatusCode);
         var refusedBody = WebUtility.HtmlDecode(await refusedPost.Content.ReadAsStringAsync());
-        Assert.Contains("Inspection report name: use only {REG}, {CASE REF} and {OUTCOME}.", refusedBody, StringComparison.Ordinal);
+        Assert.Contains("Inspection only: Inspection report name: use only {REG}, {CASE REF} and {OUTCOME}.", refusedBody, StringComparison.Ordinal);
         Assert.Contains("value=\"{VRM} Initial\"", refusedBody, StringComparison.Ordinal);
 
-        // A Second Audit name is refused naming its own report.
+        // An independent group name is refused naming its own group and preserves the invalid draft.
         var secondRefusedHtml = await EditContactAsync(client, reportSettingsPath, "report-generation");
         using var secondRefusedPost = await client.PostAsync(
             $"{reportSettingsPath}?handler=UpdateReportSettings",
@@ -279,12 +317,31 @@ public sealed partial class OrganizationAdministrationWebTests
                 ["ReportSettingsOperationKey"] = InputValue(secondRefusedHtml, "ReportSettingsOperationKey"),
                 ["PrincipalExpectedVersion"] = InputValue(secondRefusedHtml, "PrincipalExpectedVersion"),
                 ["ExpectedVersion"] = InputValue(secondRefusedHtml, "ExpectedVersion"),
-                ["SecondAuditReportNameResend"] = "{VRM} second"
+                ["AuditWithSecondAuditReportNameFirst"] = "{VRM} paired",
+                ["SecondAuditReportNameResend"] = "{REG} second"
             }));
         Assert.Equal(HttpStatusCode.OK, secondRefusedPost.StatusCode);
         var secondRefusedBody = WebUtility.HtmlDecode(await secondRefusedPost.Content.ReadAsStringAsync());
-        Assert.Contains("Second Audit report name: use only {REG}, {CASE REF} and {OUTCOME}.", secondRefusedBody, StringComparison.Ordinal);
-        Assert.Contains("value=\"{VRM} second\"", secondRefusedBody, StringComparison.Ordinal);
+        Assert.Contains("Audit with second Audit: Audit report name: use only {REG}, {CASE REF} and {OUTCOME}.", secondRefusedBody, StringComparison.Ordinal);
+        Assert.Contains("value=\"{VRM} paired\"", secondRefusedBody, StringComparison.Ordinal);
+        Assert.Contains("value=\"{REG} second\"", secondRefusedBody, StringComparison.Ordinal);
+
+        // A Second Audit name is refused naming its own report.
+        var thirdRefusedHtml = await EditContactAsync(client, reportSettingsPath, "report-generation");
+        using var thirdRefusedPost = await client.PostAsync(
+            $"{reportSettingsPath}?handler=UpdateReportSettings",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = InputValue(thirdRefusedHtml, "__RequestVerificationToken"),
+                ["ReportSettingsOperationKey"] = InputValue(thirdRefusedHtml, "ReportSettingsOperationKey"),
+                ["PrincipalExpectedVersion"] = InputValue(thirdRefusedHtml, "PrincipalExpectedVersion"),
+                ["ExpectedVersion"] = InputValue(thirdRefusedHtml, "ExpectedVersion"),
+                ["SecondAuditReportNameResend"] = "{VRM} second"
+            }));
+        Assert.Equal(HttpStatusCode.OK, thirdRefusedPost.StatusCode);
+        var thirdRefusedBody = WebUtility.HtmlDecode(await thirdRefusedPost.Content.ReadAsStringAsync());
+        Assert.Contains("Audit with second Audit: Second Audit report name: use only {REG}, {CASE REF} and {OUTCOME}.", thirdRefusedBody, StringComparison.Ordinal);
+        Assert.Contains("value=\"{VRM} second\"", thirdRefusedBody, StringComparison.Ordinal);
 
         await AssertCredentialControlsAsync(factory, client, principalId, reportSettingsPath);
 
@@ -326,13 +383,78 @@ public sealed partial class OrganizationAdministrationWebTests
     }
 
     /// <summary>
+    /// The Principal's salvage matrix (15 December 2026): one table per
+    /// category, each with a spare row; a refused save names the category and
+    /// the rule and keeps what was typed; blank rows clear the matrix.
+    /// </summary>
+    [Fact]
+    public async Task ASalvageMatrixSavesFromTheContactAndARefusalKeepsTheTypedRows()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var principalId = await (await factory.DatabaseAsync).ScalarAsync<Guid>(
+            "SELECT Id FROM Principals WHERE Code = 'QDOS';");
+        var contactId = await (await factory.DatabaseAsync).ScalarAsync<Guid>(
+            $"SELECT OrganizationId FROM Principals WHERE Id = '{principalId:D}';");
+        var path = $"/Administration/Contacts/Edit/{contactId:D}";
+        var noMatrix = $"SELECT COUNT(*) FROM Principals WHERE Id = '{principalId:D}' AND SalvageMatrixJson IS NULL;";
+
+        var html = await EditContactAsync(client, path, "salvage-matrix");
+        Assert.Contains("Salvage matrix", html, StringComparison.Ordinal);
+        foreach (var category in new[] { "A", "B", "S", "N" })
+        {
+            Assert.Contains($"data-salvage-bands=\"{category}\"", html, StringComparison.Ordinal);
+        }
+        Assert.Equal(4, Regex.Count(html, "name=\"SalvageBandFrom\""));
+
+        using var refused = await client.PostAsync(
+            $"{path}?handler=UpdateSalvageMatrix",
+            SalvageForm(html, [("S", "1000.01", "2500", "2"), ("S", "2000", "5000", "4")]));
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        var refusedHtml = await refused.Content.ReadAsStringAsync();
+        Assert.Contains(
+            "Cat S: bands overlap (1,000.01 to 2,500.00 and 2,000.00 to 5,000.00).",
+            WebUtility.HtmlDecode(refusedHtml),
+            StringComparison.Ordinal);
+        Assert.Contains("value=\"2000\"", refusedHtml, StringComparison.Ordinal);
+        // The refusal shows at the top of the panel that refused.
+        AssertInsidePanel(refusedHtml, "principal-salvage-title", "Cat S: bands overlap");
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(noMatrix));
+
+        html = await EditContactAsync(client, path, "salvage-matrix");
+        using var saved = await client.PostAsync(
+            $"{path}?handler=UpdateSalvageMatrix",
+            SalvageForm(html, [("S", "0.01", "1000", "0"), ("S", "1000.01", "9999999.99", "2"), ("N", "", "", "")]));
+        Assert.True(
+            saved.StatusCode == HttpStatusCode.Redirect,
+            $"Expected a redirect but got {saved.StatusCode}. Validation errors: {await DescribeValidationErrorsAsync(saved)}");
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(noMatrix));
+        // The save comes back to its panel, with the notice inside it.
+        Assert.Equal($"{path}?tab=salvage-matrix", saved.Headers.Location?.OriginalString);
+        var reloaded = await EditContactAsync(client, path, "salvage-matrix");
+        Assert.Contains(
+            "The principal's salvage matrix was updated.",
+            WebUtility.HtmlDecode(reloaded),
+            StringComparison.Ordinal);
+        AssertInsidePanel(reloaded, "principal-salvage-title", "salvage matrix was updated.");
+        Assert.Contains("value=\"1000.01\"", reloaded, StringComparison.Ordinal);
+        Assert.Contains("value=\"9999999.99\"", reloaded, StringComparison.Ordinal);
+
+        using var cleared = await client.PostAsync(
+            $"{path}?handler=UpdateSalvageMatrix",
+            SalvageForm(reloaded, [("S", "", "", "")]));
+        Assert.Equal(HttpStatusCode.Redirect, cleared.StatusCode);
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(noMatrix));
+    }
+
+    /// <summary>
     /// An active Principal's tabs (operator, 25 November 2026; v55 item A):
-    /// Contact, Report generation, Sending rules and Principal API, then Photo
-    /// links while capture is on. There is no Default inspection location tab;
+    /// Contact, Report generation, Sending rules, Salvage matrix (15 December
+    /// 2026) and Principal API, then Photo links while capture is on. There is no Default inspection location tab;
     /// Sending rules keeps the Report sending tab's address.
     /// </summary>
     [Fact]
-    public async Task AnActivePrincipalHasTheFiveTabsInOrder()
+    public async Task AnActivePrincipalHasTheSixTabsInOrder()
     {
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
@@ -342,9 +464,9 @@ public sealed partial class OrganizationAdministrationWebTests
         var labels = Regex.Matches(html, "<a class=\"tab\"[^>]*>(?<label>[^<]+)</a>")
             .Select(match => WebUtility.HtmlDecode(match.Groups["label"].Value))
             .ToArray();
-        Assert.True(labels.Length >= 4, string.Join(", ", labels));
-        Assert.Equal(["Contact", "Report generation", "Report sending", "Principal API"], labels[..4]);
-        Assert.True(labels.Length == 4 || labels[4..] is ["Photo links"], string.Join(", ", labels));
+        Assert.True(labels.Length >= 5, string.Join(", ", labels));
+        Assert.Equal(["Contact", "Report generation", "Report sending", "Salvage matrix", "Principal API"], labels[..5]);
+        Assert.True(labels.Length == 5 || labels[5..] is ["Photo links"], string.Join(", ", labels));
         Assert.Matches(
             $"<a class=\"tab\"(?=[^>]*href=\"{Regex.Escape(path + "?tab=report-sending")}\")[^>]*>Report sending</a>",
             html);
@@ -934,7 +1056,7 @@ public sealed partial class OrganizationAdministrationWebTests
         Assert.Equal(1, counter.CountMentioning("PrincipalApiCredentials"));
         Assert.Equal("1", InputValue(apiTab, "CredentialVersion"));
 
-        foreach (var tab in new string?[] { null, "report-generation", "report-sending" })
+        foreach (var tab in new string?[] { null, "report-generation", "report-sending", "salvage-matrix" })
         {
             counter.Reset();
             _ = await EditContactAsync(client, path, tab);
@@ -995,7 +1117,7 @@ public sealed partial class OrganizationAdministrationWebTests
             counter.CountMentioning("ApprovedMailboxes") <= withoutSendFrom + 1,
             "The Contact tab read the mailboxes more than once." + Environment.NewLine + counter.Describe());
 
-        foreach (var tab in new string?[] { null, "report-generation", "principal-api" })
+        foreach (var tab in new string?[] { null, "report-generation", "salvage-matrix", "principal-api" })
         {
             counter.Reset();
             _ = await EditContactAsync(client, path, tab);
@@ -1018,6 +1140,27 @@ public sealed partial class OrganizationAdministrationWebTests
         ["CredentialOperationKey"] = InputValue(html, "CredentialOperationKey"),
         ["CredentialVersion"] = InputValue(html, "CredentialVersion")
     };
+
+    private static FormUrlEncodedContent SalvageForm(
+        string html,
+        IEnumerable<(string Category, string From, string To, string Percentage)> rows)
+    {
+        var fields = new List<KeyValuePair<string, string>>
+        {
+            new("__RequestVerificationToken", InputValue(html, "__RequestVerificationToken")),
+            new("SalvageMatrixOperationKey", InputValue(html, "SalvageMatrixOperationKey")),
+            new("PrincipalExpectedVersion", InputValue(html, "PrincipalExpectedVersion")),
+            new("ExpectedVersion", InputValue(html, "ExpectedVersion"))
+        };
+        foreach (var row in rows)
+        {
+            fields.Add(new("SalvageBandCategory", row.Category));
+            fields.Add(new("SalvageBandFrom", row.From));
+            fields.Add(new("SalvageBandTo", row.To));
+            fields.Add(new("SalvageBandPercentage", row.Percentage));
+        }
+        return new FormUrlEncodedContent(fields);
+    }
 
     private static FormUrlEncodedContent SendingForm(
         string html,
@@ -1090,6 +1233,19 @@ public sealed partial class OrganizationAdministrationWebTests
 
     private static Task<string> EditContactAsync(HttpClient client, string path, string? tab = null) =>
         IntakeWebDriver.GetHtmlAsync(client, tab is null ? path : $"{path}?tab={tab}");
+
+    private static void AssertInsidePanel(string html, string titleId, string text)
+    {
+        var decoded = WebUtility.HtmlDecode(html);
+        var title = decoded.IndexOf($"id=\"{titleId}\"", StringComparison.Ordinal);
+        var at = decoded.IndexOf(text, StringComparison.Ordinal);
+        Assert.True(title >= 0 && at > title, $"'{text}' must show inside the panel '{titleId}'.");
+        var firstField = FirstFieldRegex().Match(decoded, title);
+        Assert.True(firstField.Success && firstField.Index > at, $"'{text}' must show at the top of the panel '{titleId}'.");
+    }
+
+    [GeneratedRegex("<(?:input\\b(?![^>]*\\btype=\"hidden\")|select\\b|textarea\\b)", RegexOptions.CultureInvariant)]
+    private static partial Regex FirstFieldRegex();
 
     private static string InputValue(string html, string name)
     {

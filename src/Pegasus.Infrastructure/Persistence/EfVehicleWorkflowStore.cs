@@ -229,7 +229,7 @@ internal sealed class EfVehicleWorkflowStore(
         return now.Offset == TimeSpan.Zero ? now : now.ToUniversalTime();
     }
 
-    private static async Task<bool> OperationKeyExistsAsync(
+    internal static async Task<bool> OperationKeyExistsAsync(
         PegasusDbContext context,
         Guid caseId,
         string operationKey,
@@ -689,7 +689,7 @@ internal sealed class EfVehicleWorkflowStore(
         }
     }
 
-    private static void RequireVehicleDataWritable(CaseWorkflowEntity workflow)
+    internal static void RequireVehicleDataWritable(CaseWorkflowEntity workflow)
     {
         if (!Enum.TryParse<CaseLifecycleState>(workflow.State, ignoreCase: false, out var state)
             || !AssessmentPolicy.IsWritableState(state))
@@ -756,7 +756,7 @@ internal sealed class EfVehicleWorkflowStore(
             PolicyVersion = $"{VehicleLookupFillPolicy.PolicyKey}/v{VehicleLookupFillPolicy.PolicyVersion}"
         });
 
-    private static string RolesJson(ActionActor actor) =>
+    internal static string RolesJson(ActionActor actor) =>
         JsonSerializer.Serialize(
             actor.Roles.OrderBy(role => role).Select(role => role.ToString()).ToArray(),
             JsonOptions);

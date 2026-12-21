@@ -25,6 +25,7 @@ public sealed class EfIdentityAuditStore(IDbContextFactory<PegasusDbContext> con
         ValidateUtc(securityEvent.OccurredAtUtc, nameof(securityEvent.OccurredAtUtc));
         ValidateRequired(securityEvent.CorrelationId, 100, nameof(securityEvent.CorrelationId));
         ValidateOptional(securityEvent.ReasonCode, 100, nameof(securityEvent.ReasonCode));
+        ValidateOptional(securityEvent.ClientAddress, 45, nameof(securityEvent.ClientAddress));
         ValidateActor(securityEvent);
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -38,7 +39,8 @@ public sealed class EfIdentityAuditStore(IDbContextFactory<PegasusDbContext> con
             CorrelationId = securityEvent.CorrelationId,
             ReasonCode = securityEvent.ReasonCode,
             ActorKind = securityEvent.ActorKind?.ToString(),
-            ActorSubjectId = securityEvent.ActorSubjectId
+            ActorSubjectId = securityEvent.ActorSubjectId,
+            ClientAddress = securityEvent.ClientAddress
         });
         await context.SaveChangesAsync(cancellationToken);
     }

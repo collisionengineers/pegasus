@@ -30,6 +30,25 @@ public sealed record DvlaDvsaProductionOptions(
         Require(values, "Dvsa:ApiKey"),
         Require(values, "Dvsa:Scope"));
 
+    private static readonly string[] SettingKeys =
+    [
+        "Dvla:BaseUri",
+        "Dvla:ApiKey",
+        "Dvsa:BaseUri",
+        "Dvsa:TokenUri",
+        "Dvsa:ClientId",
+        "Dvsa:ClientSecret",
+        "Dvsa:ApiKey",
+        "Dvsa:Scope",
+    ];
+
+    /// <summary>A host's <c>Dvla:</c> and <c>Dvsa:</c> settings, read by key.</summary>
+    public static DvlaDvsaProductionOptions Create(Func<string, string?> read)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        return Create(SettingKeys.ToDictionary(key => key, read, StringComparer.Ordinal));
+    }
+
     private static string Require(IReadOnlyDictionary<string, string?> values, string key)
     {
         if (!values.TryGetValue(key, out var value) || string.IsNullOrWhiteSpace(value) || value.Any(char.IsControl))

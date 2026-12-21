@@ -115,6 +115,16 @@ public sealed class EstablishedIntakeRepairerTests
             [], [ProPaint, Quayside], "AX", "Towed from Quayside Motors to Pro Paint Bodyshop."));
     }
 
+    /// <summary>An e-mail address that spells a linked Repairer's name names nothing.</summary>
+    [Fact]
+    public void AnAddressThatSpellsARepairerNamesNothing()
+    {
+        var established = EstablishedIntakeRepairer.For(
+            [], [ProPaint, Quayside], "AX", "The vehicle is at Pro Paint Bodyshop. Reply to QuaysideMotors@mail.example.");
+
+        Assert.Same(ProPaint, established?.Repairer);
+    }
+
     [Fact]
     public void ARepairerTheTextNamesThatIsNotLinkedToThePrincipalGivesNone()
     {

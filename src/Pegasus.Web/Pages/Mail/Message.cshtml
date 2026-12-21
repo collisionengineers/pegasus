@@ -30,6 +30,13 @@
                 <span>@OperatorLabels.Upload.BackToCase(Model.ReturnCaseReference ?? string.Empty)</span>
             </a>
         }
+        else if (Model.ReturnRecord is not null)
+        {
+            <a class="btn" asp-page="@Model.ReturnRecordPage" asp-route-id="@Model.ReturnRecordId" asp-fragment="@Model.ReturnRecordFragment">
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-arrow-right")" /></svg>
+                <span>@(Model.ReturnRecord.ImageIntakeId.HasValue ? OperatorLabels.PhotoCapture.VehicleImages : "Unidentified")</span>
+            </a>
+        }
         else
         {
             @* Back pins the message it leaves, so the list returns to it. *@

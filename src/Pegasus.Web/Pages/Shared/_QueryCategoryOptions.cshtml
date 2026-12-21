@@ -1,0 +1,21 @@
+@model string?
+@using Pegasus.Core.Lifecycle
+@using Pegasus.Core.Workflow
+@using QueryLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Queries
+@{
+    var selected = Model;
+    CaseQueryCategoryType[] groupedTypes = [CaseQueryCategoryType.TpiQuery, CaseQueryCategoryType.ClientQuery];
+    var miscValue = QueryLabels.CategorySelectionValue(CaseQueryCategoryType.Miscellaneous, null);
+}
+<option value=""></option>
+@foreach (var type in groupedTypes)
+{
+    <optgroup label="@QueryLabels.CategoryType(type)">
+        @foreach (var category in CaseQueryRules.AllowedCategories(type))
+        {
+            var optionValue = QueryLabels.CategorySelectionValue(type, category);
+            <option value="@optionValue" selected="@string.Equals(selected, optionValue, StringComparison.Ordinal)">@QueryLabels.CategorySummary(type, category)</option>
+        }
+    </optgroup>
+}
+<option value="@miscValue" selected="@string.Equals(selected, miscValue, StringComparison.Ordinal)">@QueryLabels.CategoryType(CaseQueryCategoryType.Miscellaneous)</option>

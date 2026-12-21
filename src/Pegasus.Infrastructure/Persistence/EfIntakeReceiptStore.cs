@@ -3,6 +3,7 @@ using Pegasus.Core.Intake;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Workflow;
 using Microsoft.EntityFrameworkCore;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -709,6 +710,8 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
             CaseType = decision.CaseType is null ? null : CaseTypeCodes.ToCode(decision.CaseType.Value),
             IsReplyContext = decision.IsReplyContext,
             OpensQuery = decision.OpensQuery,
+            QueryCategoryType = decision.QueryCategoryType?.ToString(),
+            QueryCategory = decision.QueryCategory?.ToString(),
             PredicatesJson = SerializeEnvelope(decision.Predicates),
             Reason = decision.Reason,
             PolicyKey = decision.PolicyKey,
@@ -750,7 +753,9 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
                     AuditAssessmentCode.Parse(entity.StandaloneAuditReportAssessment!))
                 : null,
             entity.IsReplyContext,
-            entity.OpensQuery);
+            entity.OpensQuery,
+            entity.QueryCategoryType is null ? null : Enum.Parse<CaseQueryCategoryType>(entity.QueryCategoryType),
+            entity.QueryCategory is null ? null : Enum.Parse<CaseQueryCategory>(entity.QueryCategory));
     }
 
     internal static void ApplyMailClassificationDecision(
@@ -793,6 +798,8 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         entity.CaseType = replacement.CaseType;
         entity.IsReplyContext = replacement.IsReplyContext;
         entity.OpensQuery = replacement.OpensQuery;
+        entity.QueryCategoryType = replacement.QueryCategoryType;
+        entity.QueryCategory = replacement.QueryCategory;
         entity.PredicatesJson = replacement.PredicatesJson;
         entity.Reason = replacement.Reason;
         entity.PolicyKey = replacement.PolicyKey;
@@ -1083,9 +1090,12 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         entity.BoundsJson is null ? null : DeserializeEnvelope<IntakeAssetBounds>(entity.BoundsJson),
         entity.WidthPixels,
         entity.HeightPixels,
-        string.IsNullOrWhiteSpace(entity.CustodyStatus)
+        AssetCustody(entity.CustodyStatus));
+
+    internal static IncomingArtifactCustodyState AssetCustody(string? status) =>
+        string.IsNullOrWhiteSpace(status)
             ? IncomingArtifactCustodyState.Unknown
-            : EfIncomingArtifactRetentionStore.ParseCustodyState(entity.CustodyStatus));
+            : EfIncomingArtifactRetentionStore.ParseCustodyState(status);
 
     /// <summary>
     /// The message subject, read back from the recorded evidence.

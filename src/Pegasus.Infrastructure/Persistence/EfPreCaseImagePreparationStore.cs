@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.PhotoCapture;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -56,7 +58,7 @@ internal sealed class EfPreCaseImagePreparationStore(
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await LockImageAsync(context, request.IntakeAssetId, cancellationToken);
+        var owner = await LockPreparationAsync(context, request.IntakeAssetId, cancellationToken);
         if (await FindHistoryAsync(context, operationKey, cancellationToken) is { } replay)
         {
             DocumentActionHistory.RequireExactReplay(replay, AggregateType, assetId, CroppedEventKind, request.Actor, reason: null, afterJson);
@@ -64,7 +66,8 @@ internal sealed class EfPreCaseImagePreparationStore(
             return await ReadAsync(context, request.IntakeAssetId, cancellationToken);
         }
 
-        await RequireImageAsync(context, request.IntakeAssetId, cancellationToken);
+        RequireNamedOwner(request.NamedRecord, owner);
+        owner?.RequireOpen();
         var row = await context.Set<IntakeAssetPreparationEntity>()
             .SingleOrDefaultAsync(item => item.IntakeAssetId == request.IntakeAssetId, cancellationToken);
         if ((row?.Version ?? 0) != request.ExpectedVersion)
@@ -112,7 +115,7 @@ internal sealed class EfPreCaseImagePreparationStore(
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await LockImageAsync(context, request.IntakeAssetId, cancellationToken);
+        var owner = await LockPreparationAsync(context, request.IntakeAssetId, cancellationToken);
         var tag = await context.Set<ImageTagEntity>()
             .SingleOrDefaultAsync(item => item.Id == request.TagId, cancellationToken)
             ?? throw new InvalidOperationException("The image tag is unavailable.");
@@ -124,7 +127,8 @@ internal sealed class EfPreCaseImagePreparationStore(
             return await ReadAsync(context, request.IntakeAssetId, cancellationToken);
         }
 
-        await RequireImageAsync(context, request.IntakeAssetId, cancellationToken);
+        RequireNamedOwner(request.NamedRecord, owner);
+        owner?.RequireOpen();
         var assignment = await context.Set<IntakeAssetTagEntity>()
             .SingleOrDefaultAsync(item => item.IntakeAssetId == request.IntakeAssetId && item.TagId == tag.Id, cancellationToken);
         if (request.Applied)
@@ -304,17 +308,77 @@ internal sealed class EfPreCaseImagePreparationStore(
         }
     }
 
-    private static async Task RequireImageAsync(PegasusDbContext context, Guid intakeAssetId, CancellationToken cancellationToken)
+    /// <summary>
+    /// A caller that names the record it acts on is held to the record that owns
+    /// the photograph now: when Register images has resolved an Unidentified
+    /// item, its Vehicle images record owns the preparation and a fresh change
+    /// in the item's name is refused. Read after the exact-replay probe, so a
+    /// retry of a key answered before the move is still answered. The record
+    /// pages' own posts name no record and are not held.
+    /// </summary>
+    private static void RequireNamedOwner(IntakeRecord? named, LockedIntakeRecord? owner)
     {
-        var mediaType = await context.IntakeAssets.AsNoTracking()
+        if (named is not null && owner is not null && owner.Record != named)
+        {
+            throw new InvalidOperationException("This record no longer holds the photograph's preparation.");
+        }
+    }
+
+    private static async Task<LockedIntakeRecord?> LockPreparationAsync(
+        PegasusDbContext context, Guid intakeAssetId, CancellationToken cancellationToken)
+    {
+        var asset = await context.IntakeAssets.AsNoTracking()
             .Where(item => item.Id == intakeAssetId)
-            .Select(item => item.MediaType)
+            .Select(item => new { item.MediaType, item.IntakeReceiptId })
             .SingleOrDefaultAsync(cancellationToken)
             ?? throw new KeyNotFoundException("The image is unavailable.");
-        if (!mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        if (!asset.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("Only an image can be cropped or tagged.");
         }
+
+        // Discover the owner with plain reads. As in EfImageIntakeStore,
+        // lock the owner by primary key first and only then the asset. Never
+        // hold range locks over the owner search. When registration resolved
+        // an Unidentified item, its Vehicle images record now owns the image.
+        var receiptId = asset.IntakeReceiptId;
+        var groups =
+            from evaluation in context.IntakeEvaluations
+            where evaluation.ProcessedReceiptId == receiptId
+                && !context.IntakeEvaluations.Any(later => later.StagedReceiptId == evaluation.StagedReceiptId
+                    && later.Revision > evaluation.Revision)
+            join member in context.IntakeSubmissionGroupMembers
+                on evaluation.StagedReceiptId equals member.StagedReceiptId
+            select member.GroupId;
+        var imageId = await context.ImageIntakes.AsNoTracking()
+            .Where(item => item.OriginReceiptId == receiptId
+                || (item.SubmissionGroupId.HasValue && groups.Contains(item.SubmissionGroupId.Value)
+                    && context.IntakeMutationHistory.Any(history => history.IntakeReceiptId == receiptId
+                        && history.EventType == "image_intake_registered")))
+            .OrderByDescending(item => item.OriginReceiptId == receiptId)
+            .Select(item => (Guid?)item.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        LockedIntakeRecord? owner = null;
+        if (imageId is { } record)
+        {
+            owner = await LockedIntakeRecord.ReadAsync(context, IntakeRecord.VehicleImages(record), cancellationToken);
+        }
+        else
+        {
+            var itemId = await context.UnidentifiedItems.AsNoTracking()
+                .Where(item => (item.OriginKind == nameof(UnidentifiedOriginKind.Receipt) && item.OriginId == receiptId)
+                    || (item.OriginKind == nameof(UnidentifiedOriginKind.SubmissionGroup) && groups.Contains(item.OriginId)))
+                .OrderByDescending(item => item.State == nameof(UnidentifiedState.Open))
+                .Select(item => (Guid?)item.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (itemId is { } unidentified)
+            {
+                owner = await LockedIntakeRecord.ReadAsync(context, IntakeRecord.Unidentified(unidentified), cancellationToken);
+            }
+        }
+
+        await LockImageAsync(context, intakeAssetId, cancellationToken);
+        return owner;
     }
 
     /// <summary>

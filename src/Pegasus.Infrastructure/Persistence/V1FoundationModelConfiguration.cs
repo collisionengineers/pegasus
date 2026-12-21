@@ -33,6 +33,13 @@ internal static class V1FoundationModelConfiguration
             e.HasIndex(x => new { x.ActorSubjectId, x.MailboxId, x.OperationKey }).IsUnique();
             // Report sends are read by time: the Work Centre's Reports sent and every Management Report (ReportSends).
             e.HasIndex(x => new { x.Purpose, x.State, x.ObservedSentAtUtc });
+            // The Case activity read joins each generation to both possible
+            // report contexts. Keep the observed sends seekable in either direction.
+            e.HasIndex(x => x.ContextId, "IX_StaffMailSendOperations_ReportContext")
+                .IncludeProperties(x => new { x.Purpose, x.State, x.ObservedSentAtUtc, x.ProviderSentAtUtc, x.ActorKind, x.ActorSubjectId });
+            e.HasIndex(x => x.SecondContextId, "IX_StaffMailSendOperations_SecondReportContext")
+                .HasFilter("[SecondContextId] IS NOT NULL")
+                .IncludeProperties(x => new { x.Purpose, x.State, x.ObservedSentAtUtc, x.ProviderSentAtUtc, x.ActorKind, x.ActorSubjectId });
             e.Property(x => x.ActorKind).HasConversion<string>().HasMaxLength(40);
             e.HasIndex(x => new { x.Purpose, x.State }).HasFilter("[InstructionMoveState] IS NULL");
             e.Property(x => x.InstructionMoveState).HasMaxLength(20);
@@ -130,6 +137,8 @@ internal static class V1FoundationModelConfiguration
             e.HasOne(x => x.Work).WithMany().HasForeignKey(x => x.WorkId).OnDelete(DeleteBehavior.Restrict);
             // A generation record names its work's kind.
             e.Navigation(x => x.Work).AutoInclude();
+            e.HasIndex(x => x.CaseId, "IX_CaseReportGenerations_CaseId_ReportSends")
+                .IncludeProperties(x => new { x.WorkId, x.IsInitial });
             e.Property(x => x.SnapshotHash).HasMaxLength(64).IsFixedLength();
             // The frozen fee stands beside the snapshot, so the activity
             // reads take it from a narrow index on the Id instead of opening
@@ -140,6 +149,30 @@ internal static class V1FoundationModelConfiguration
             e.Property(x => x.FrozenAgreedFee)
                 .HasComputedColumnSql(FrozenReportSnapshot.AgreedFeeColumnSql, stored: false);
             e.HasIndex(x => x.Id).IncludeProperties(x => new { x.FrozenAgreedFee });
+            // The frozen outcome, kept the same way for the Outcomes report
+            // (#2855). It has an index of its own because adding a column to
+            // the fee's index would drop and re-create that index, which is
+            // not an additive migration.
+            e.Property(x => x.FrozenOutcome)
+                .HasComputedColumnSql(FrozenReportSnapshot.OutcomeColumnSql, stored: false);
+            e.HasIndex(x => x.Id, FrozenReportSnapshot.OutcomeIndex).IncludeProperties(x => new { x.FrozenOutcome });
+            // The Principal API figures live in a separate covering index; the
+            // JSON validity flag preserves the malformed-snapshot failure.
+            e.Property(x => x.FrozenIsJson).HasComputedColumnSql("ISJSON([SnapshotJson])", stored: false);
+            e.Property(x => x.FrozenOurReference).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.OurReferencePath), stored: false);
+            e.Property(x => x.FrozenPanelLabour).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedPanelLabourPath), stored: false);
+            e.Property(x => x.FrozenPaintLabour).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedPaintLabourPath), stored: false);
+            e.Property(x => x.FrozenMaterials).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedMaterialsPath), stored: false);
+            e.Property(x => x.FrozenParts).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedPartsPath), stored: false);
+            e.Property(x => x.FrozenSpecialist).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedSpecialistPath), stored: false);
+            e.Property(x => x.FrozenNet).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedNetPath), stored: false);
+            e.Property(x => x.FrozenVat).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedVatPath), stored: false);
+            e.Property(x => x.FrozenGross).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.PrintedGrossPath), stored: false);
+            e.Property(x => x.FrozenEngineerValue).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.EngineerValuePath), stored: false);
+            e.Property(x => x.FrozenSalvageCategory).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.SalvageCategoryPath), stored: false);
+            e.Property(x => x.FrozenSalvageValue).HasComputedColumnSql(FrozenReportSnapshot.ColumnSql(FrozenReportSnapshot.SalvageValuePath), stored: false);
+            e.HasIndex(x => x.Id, "IX_CaseReportGenerations_Id_PrincipalFigures")
+                .IncludeProperties(x => new { x.FrozenIsJson, x.FrozenOutcome, x.FrozenOurReference, x.FrozenPanelLabour, x.FrozenPaintLabour, x.FrozenMaterials, x.FrozenParts, x.FrozenSpecialist, x.FrozenNet, x.FrozenVat, x.FrozenGross, x.FrozenEngineerValue, x.FrozenSalvageCategory, x.FrozenSalvageValue });
         });
         builder.Entity<GeneratedCaseArtifactEntity>(e =>
         {
@@ -175,6 +208,8 @@ internal static class V1FoundationModelConfiguration
             // expiry, so the thumbnail sweep's live-entry probes seek it
             // instead of scanning the table once per image version (#2003).
             e.HasIndex(x => new { x.DocumentVersionId, x.Variant }).IsUnique().IncludeProperties(x => new { x.ExpiresAtUtc }); e.HasIndex(x => new { x.IntakeAssetId, x.Variant }).IsUnique();
+            // The clean-up asks for the oldest expired entries once a minute; without this it reads every entry (#2860).
+            e.HasIndex(x => x.ExpiresAtUtc).IncludeProperties(x => new { x.ReadLeaseExpiresAtUtc });
             e.Property(x => x.Variant).HasMaxLength(64).IsRequired();
             e.Property(x => x.VerifiedSha256).HasMaxLength(64).IsFixedLength(); e.Property(x => x.Version).IsConcurrencyToken();
             e.Property(x => x.ConcurrencyToken).IsConcurrencyToken().ValueGeneratedNever();

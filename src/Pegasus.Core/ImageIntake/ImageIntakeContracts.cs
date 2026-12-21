@@ -177,9 +177,8 @@ public interface IRegisterImageIntake
 }
 
 /// <param name="PhotographsAreCaseImages">
-/// The record's merge has folded into the Case it is associated with, which
-/// filed its photographs as that Case's images. The Case shows them as its
-/// own, so it does not list them again under the record.
+/// The Case whose files are being read has filed the photographs as its own.
+/// It does not list them again under the record, even after a receipt reversal.
 /// </param>
 /// <param name="DeclaredIncidentDate">
 /// The accident date a photo link's sender typed, read from the record's
@@ -202,7 +201,17 @@ public sealed record ImageIntakeSummary(
     Guid? PrincipalId = null,
     int GroupExpectedMemberCount = 1,
     bool PhotographsAreCaseImages = false,
-    DateOnly? DeclaredIncidentDate = null);
+    DateOnly? DeclaredIncidentDate = null)
+{
+    /// <summary>On the destination Case, the record's source survives the fold of its images.</summary>
+    public MergedImageSource? MergedSource { get; init; }
+}
+
+public sealed record MergedImageSource(
+    Guid? SubmissionGroupId,
+    string? OriginalFileName,
+    IncomingArtifactCustodyState OriginalCustody,
+    ImageIntakeSource? Chat);
 
 public sealed record ImageIntakeLifecycleEvent(
     Guid Id,
@@ -479,9 +488,29 @@ public interface IImageIntakeQueries
         Guid intakeReceiptId,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Case Files includes each current association and each record merged
+    /// into this Case once. Reversal ends only the receipt association.
+    /// </summary>
     Task<IReadOnlyList<ImageIntakeSummary>> ListForCaseAsync(
         Guid caseId,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// One keyset page of the records an exact Image Intake Reference, a normalized registration or
+    /// either of the two finds, each once, in every state, newest first (registered instant, then id, descending), strictly
+    /// after <paramref name="after"/>, with the associated Case where there is one. At least one of
+    /// the two filters is given. The store reads at most <paramref name="limit"/> + 1 rows and
+    /// projects only the page. Default: unsupported.
+    /// </summary>
+    Task<KeysetPage<ImageIntakeSummary>> FindPageAsync(
+        string? imageIntakeReference,
+        string? normalizedVehicleRegistration,
+        KeysetPosition? after,
+        int limit,
+        CancellationToken cancellationToken) =>
+        Task.FromException<KeysetPage<ImageIntakeSummary>>(
+            new NotSupportedException("Image intake lookups are not available."));
 
     Task<IReadOnlyList<ImageIntakeSummary>> SearchByRegistrationAsync(
         string normalizedVehicleRegistration,

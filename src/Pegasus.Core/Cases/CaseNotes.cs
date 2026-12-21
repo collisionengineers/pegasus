@@ -43,7 +43,8 @@ public sealed record CasePinnedNote(
 
 public interface IAddCaseNote
 {
-    Task ExecuteAsync(AddCaseNoteRequest request, CancellationToken cancellationToken);
+    /// <summary>Answers the note's history entry: the note a later pin names.</summary>
+    Task<Guid> ExecuteAsync(AddCaseNoteRequest request, CancellationToken cancellationToken);
 }
 
 public interface ICaseNoteStore
@@ -51,11 +52,11 @@ public interface ICaseNoteStore
     /// <summary>Pins or unpins the note; a note already as asked records nothing.</summary>
     Task SetPinnedAsync(
         SetCaseNotePinRequest request,
-        Guid staffId,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken);
 
-    Task AddAsync(
+    /// <summary>Adds the note, or recognises a repeat of it, and answers the note's history entry.</summary>
+    Task<Guid> AddAsync(
         AddCaseNoteRequest request,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken);
@@ -72,7 +73,7 @@ public sealed class AddCaseNote(ICaseNoteStore store, TimeProvider timeProvider)
 
     public const int MaximumLength = 2000;
 
-    public Task ExecuteAsync(AddCaseNoteRequest request, CancellationToken cancellationToken)
+    public Task<Guid> ExecuteAsync(AddCaseNoteRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Actor);
@@ -100,26 +101,31 @@ public sealed class AddCaseNote(ICaseNoteStore store, TimeProvider timeProvider)
         ArgumentException.ThrowIfNullOrWhiteSpace(request.OperationKey);
         if (request.Pin)
         {
-            CaseAlertRequests.RequireStaff(request.Actor, request.CaseId, request.OperationKey);
+            CaseAlertRequests.RequireCasework(request.Actor, request.CaseId, request.OperationKey);
         }
 
-        var note = request.Note?.Trim();
+        return store.AddAsync(
+            request with { Note = Normalize(request.Note, nameof(request)), OperationKey = request.OperationKey.Trim() },
+            timeProvider.GetUtcNow(),
+            cancellationToken);
+    }
+
+    internal static string Normalize(string? text, string parameterName)
+    {
+        var note = text?.Trim();
         if (string.IsNullOrWhiteSpace(note))
         {
-            throw new ArgumentException("A note is required.", nameof(request));
+            throw new ArgumentException("A note is required.", parameterName);
         }
 
         if (note.Length > MaximumLength)
         {
             throw new ArgumentException(
                 $"A note cannot exceed {MaximumLength} characters.",
-                nameof(request));
+                parameterName);
         }
 
-        return store.AddAsync(
-            request with { Note = note, OperationKey = request.OperationKey.Trim() },
-            timeProvider.GetUtcNow(),
-            cancellationToken);
+        return note;
     }
 }
 
@@ -131,10 +137,9 @@ public sealed class SetCaseNotePin(ICaseNoteStore store, TimeProvider timeProvid
     public Task ExecuteAsync(SetCaseNotePinRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var staffId = CaseAlertRequests.RequireStaff(request.Actor, request.CaseId, request.OperationKey);
+        CaseAlertRequests.RequireCasework(request.Actor, request.CaseId, request.OperationKey);
         return store.SetPinnedAsync(
             request with { OperationKey = request.OperationKey.Trim() },
-            staffId,
             timeProvider.GetUtcNow(),
             cancellationToken);
     }

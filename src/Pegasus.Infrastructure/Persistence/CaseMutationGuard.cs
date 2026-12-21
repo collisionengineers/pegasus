@@ -381,7 +381,7 @@ internal sealed class CaseMutationGuard
             workflow.EditLeaseExpiresAtUtc,
             MatchesRetainedHash(workflow.EditLeaseTokenHash, editLeaseToken),
             nowUtc);
-        workflow.LeaseProvenViaConnector = actor.ViaConnector;
+        workflow.LeaseProvenThroughAssistant = actor.ThroughAssistant;
     }
 
     public static void RequireHeartbeat(
@@ -493,11 +493,11 @@ internal sealed class CaseMutationGuard
     {
         ArgumentNullException.ThrowIfNull(workflow);
         if (CaseEditAuthority.WriteEndsLease(
-                RetainedHolderKind(workflow.EditLeaseHolderKind), keepsLease, workflow.LeaseProvenViaConnector))
+                RetainedHolderKind(workflow.EditLeaseHolderKind), keepsLease, workflow.LeaseProvenThroughAssistant))
         {
             ClearLease(workflow);
         }
-        else if (workflow.LeaseProvenViaConnector)
+        else if (workflow.LeaseProvenThroughAssistant)
         {
             workflow.EditLeaseConnectorVersion = workflow.Version;
         }
@@ -731,7 +731,8 @@ internal static class CaseMutationHistory
         string afterJson,
         string policyVersion,
         DateTimeOffset occurredAtUtc,
-        string? noteReason = null)
+        string? noteReason = null,
+        string? resultJson = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(workflow);
@@ -753,6 +754,7 @@ internal static class CaseMutationHistory
             ActorSubjectId = actor.SubjectId,
             ActorRolesJson = rolesJson,
             Reason = timelineReason,
+            ResultJson = resultJson,
             OccurredAtUtc = occurredAtUtc,
             BeforeVersion = beforeVersion,
             AfterVersion = afterVersion

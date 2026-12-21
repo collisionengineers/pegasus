@@ -11,6 +11,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Custody;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.PrincipalApi;
@@ -669,6 +671,40 @@ public sealed class PrincipalApiSubmissionTests
     }
 
     [Fact]
+    public async Task OnlyTheResultNamesAnIdenticalPictureLeftOutOfTheInstruction()
+    {
+        using var factory = new IntakeWebApplicationFactory("Development", true, TimeProvider.System);
+        using var api = WithPrincipalApi(factory);
+        using var client = IntakeWebDriver.CreateClient(api);
+        var secret = await IssueQdosCredentialAsync(api);
+        var picture = MultiFormatFixture.Photograph(1);
+        using var created = await SubmitAsync(client, secret, "images-1",
+            [("first.jpg", picture), ("second.jpg", picture)]);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var receipt = await ReadJsonAsync(created);
+        Assert.False(receipt.TryGetProperty("filesAlreadyHeld", out _));
+        var submissionId = receipt.GetProperty("submissionId").GetGuid();
+        await DrainAsync(api, submissionId);
+        await using var scope = api.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await using var db = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var workId = await db.ExternalWorkItems.Where(item => item.Kind == ExternalWorkKinds.CreateCaseCustody)
+            .Select(item => item.Id).SingleAsync();
+        var custody = services.GetRequiredService<IProcessQueuedCustody>();
+        await custody.ExecuteAsync(workId, CancellationToken.None);
+        await custody.ExecuteAsync(workId, CancellationToken.None);
+
+        using var complete = await SendAsync(client, HttpMethod.Get, $"{Submissions}/{submissionId:D}", secret);
+        var result = await ReadJsonAsync(complete);
+        Assert.Equal("Complete", result.GetProperty("status").GetString());
+        Assert.Equal("second.jpg", Assert.Single(result.GetProperty("filesAlreadyHeld").EnumerateArray()).GetString());
+        Assert.Single(await db.Set<DocumentOccurrenceEntity>().Where(row =>
+            row.SemanticRole == DocumentSemanticRole.Image).ToListAsync());
+        Assert.Single(await db.CaseWorkflowEvents.Where(row =>
+            row.EventType == CaseImageFiling.DuplicateEvent).ToListAsync());
+    }
+
+    [Fact]
     public async Task ADeclaredAuditTakesItsReferencePrefixFromTheDeclaredVerdict()
     {
         using var factory = new IntakeWebApplicationFactory("Development", true, TimeProvider.System);
@@ -798,6 +834,26 @@ public sealed class PrincipalApiSubmissionTests
 
         Assert.Equal(HttpStatusCode.BadRequest, badType.StatusCode);
         Assert.Equal("caseType", (await ReadJsonAsync(badType)).GetProperty("field").GetString());
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM PrincipalSubmissions"));
+    }
+
+    [Fact]
+    public async Task UnrecognisedClaimantVatIsAFieldProblemAndRetainsNothing()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var api = WithPrincipalApi(factory);
+        using var client = IntakeWebDriver.CreateClient(api);
+        var secret = await IssueQdosCredentialAsync(api);
+        using var request = new HttpRequestMessage(HttpMethod.Post, Submissions)
+        {
+            Content = new StringContent("""{"caseType":"inspection","vehicle":{"registration":"AB12CDE"},"vatStatus":"unknown"}""",
+                Encoding.UTF8, "application/json")
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secret);
+        request.Headers.Add("Idempotency-Key", "invalid-claimant-vat");
+        using var response = await client.SendAsync(request);
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest);
+        Assert.Equal("vatStatus", (await ReadJsonAsync(response)).GetProperty("field").GetString());
         Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM PrincipalSubmissions"));
     }
 

@@ -1,4 +1,5 @@
 using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
 
 namespace Pegasus.Core.WhatsApp;
 
@@ -48,7 +49,18 @@ public sealed record WhatsAppCaseChip(
     bool LinkedBySystem,
     Guid? PromotedCaseDocumentId,
     Guid? CaseManualChaseId,
-    Guid? CaseQueryId);
+    Guid? CaseQueryId)
+{
+    /// <summary>
+    /// Whether this Case already holds the message's file by another route
+    /// (for example, a Vehicle images merge) even when this message link was
+    /// not the one that filed it.
+    /// </summary>
+    public bool HeldOnCaseByContent { get; init; }
+
+    /// <summary>Whether the message's file is already on this Case, by direct filing or by another route.</summary>
+    public bool IsFiledOnCase => PromotedCaseDocumentId is not null || HeldOnCaseByContent;
+}
 
 /// <summary>A link of the message to a Case that staff ended.</summary>
 public sealed record WhatsAppEndedLink(
@@ -109,6 +121,10 @@ public sealed record WhatsAppMessageRow(
     string Decision,
     long Version)
 {
+    /// <summary>The feed's record chip. Automation reads the existing message contract.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public AttachmentOutcomeRecord? IntakeRecord { get; init; }
+
     public bool HasThumbnail { get; init; }
 
     /// <summary>The words a shared location carries.</summary>

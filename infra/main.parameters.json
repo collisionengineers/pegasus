@@ -106,6 +106,12 @@
     },
     "anthropicApiKeySecretUri": {
       "value": "${ANTHROPIC_API_KEY_SECRET_URI}"
+    },
+    "whatsAppReaders": {
+      "value": "${PEGASUS_WHATSAPP_READERS=}"
+    },
+    "whatsAppOwnNumbers": {
+      "value": "${PEGASUS_WHATSAPP_OWN_NUMBERS=}"
     }
   }
 }

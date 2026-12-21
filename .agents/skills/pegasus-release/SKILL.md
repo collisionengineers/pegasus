@@ -115,7 +115,8 @@ where provision runs may a candidate drop an unresolved setting or replace its
 `SecretUri`), checks on a deployable candidate that every secret referenced for
 Web, Worker and (when present or `PEGASUS_CLASSIFIER_ACTIVATION` is
 `'approved'`) classifier by the candidate's Bicep templates (including Web's
-OAuth certificate secret URIs)
+OAuth certificate secret URIs and, when `PEGASUS_WHATSAPP_READERS` is set,
+each derived `whatsapp-reader-<id-with-hyphens>-token` secret)
 is enabled on ARM and grants `Key Vault Secrets User` to that app's identity
 at the secret's exact scope (`<vaultId>/secrets/<secretName>`), reads the
 live migration head, prints the route and whether provision is needed, names

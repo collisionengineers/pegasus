@@ -88,7 +88,7 @@ ${footer}
     }
     return `<ul id="global-search-results" class="command-results" role="listbox" aria-label="Search results" data-case-picker-list>
 <li role="none"><a role="option" id="global-search-option-0" class="command-result" tabindex="-1" aria-selected="false" href="/Cases/${encoded}-1"><span class="quick-search-option__text"><strong class="mono">${safe}-1</strong> · AB12CDE · Fixture</span><span class="status status--navy">Review</span></a></li>
-<li role="none"><a role="option" id="global-search-option-1" class="command-result" tabindex="-1" aria-selected="false" href="/VehicleImages/${encoded}-img"><span class="quick-search-option__text"><strong class="mono">${safe}-01</strong> · AB12CDE</span><span class="status status--amber">Awaiting definitive instruction</span></a></li>
+<li role="none"><a role="option" id="global-search-option-1" class="command-result" tabindex="-1" aria-selected="false" href="/VehicleImages/${encoded}-img"><span class="quick-search-option__text"><strong class="mono">${safe}-01</strong> · AB12CDE</span><span class="status status--amber">Awaiting instruction</span></a></li>
 ${footer}
 </ul>`;
 }

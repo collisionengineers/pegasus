@@ -21,6 +21,10 @@ public sealed class AutomationMcpOptionsTests
     }
 
     [Fact]
+    public void WhatsAppClassifierCannotCallWorkCentreList() =>
+        Assert.False(WhatsAppClassifierTools.Allows("pegasus_work_centre_list"));
+
+    [Fact]
     public void RetiredClassifierTokenRemainsRestrictedWhenClientConfigurationChanges()
     {
         var values = ProductionConfiguration();

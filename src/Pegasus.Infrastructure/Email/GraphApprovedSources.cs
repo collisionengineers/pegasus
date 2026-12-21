@@ -428,6 +428,56 @@ internal sealed class GraphMailClient(
             $"users/{Uri.EscapeDataString(mailboxId)}/mailFolders/{Uri.EscapeDataString(folderId)}" +
             $"/messages?$select=id,parentFolderId,receivedDateTime,conversationId,internetMessageId,isRead&$orderby=receivedDateTime%20desc&$top={maximumItems}");
 
+    public Uri InitialSentCheckUri(string mailboxId, string folderId, DateTimeOffset fromUtc, DateTimeOffset toUtc)
+    {
+        var from = fromUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        var to = toUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        var filter = Uri.EscapeDataString($"sentDateTime ge {from} and sentDateTime le {to}");
+        return new(baseUri, $"users/{Uri.EscapeDataString(mailboxId)}/mailFolders/{Uri.EscapeDataString(folderId)}" +
+            $"/messages?$select=id,parentFolderId,sentDateTime,conversationId,internetMessageId,internetMessageHeaders&$filter={filter}&$top=25");
+    }
+
+    public async Task<GraphSentCheckPage> ReadSentCheckPageAsync(Uri uri, string mailboxId, string folderId,
+        DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken)
+    {
+        ValidateFolderMessagesUri(uri, mailboxId, folderId);
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.TryAddWithoutValidation("Prefer", "IdType=\"ImmutableId\"");
+        using var response = await SendAsync(request, cancellationToken);
+        await ThrowForFailureAsync(response, cancellationToken);
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("value", out var values)
+            || values.ValueKind != JsonValueKind.Array) throw new InvalidDataException("Invalid Sent Items page.");
+        if (values.GetArrayLength() > 25) throw new InvalidDataException("Sent Items page exceeded its bound.");
+        var items = new List<GraphSentCheckItem>();
+        foreach (var value in values.EnumerateArray())
+        {
+            var item = ParseItem(value);
+            if (item.Removed || item.ParentFolderId != folderId || item.SentAtUtc is null
+                || item.SentAtUtc < fromUtc || item.SentAtUtc > toUtc)
+                throw new InvalidDataException("A Sent Items check escaped its approved scope.");
+            var markers = new List<string>();
+            if (value.TryGetProperty("internetMessageHeaders", out var headers))
+            {
+                if (headers.ValueKind != JsonValueKind.Array) throw new InvalidDataException("Invalid Sent headers.");
+                foreach (var header in headers.EnumerateArray())
+                    if (string.Equals(OptionalString(header, "name"), StaffMailCorrelationHeaders.OperationId, StringComparison.OrdinalIgnoreCase))
+                        markers.Add(RequiredString(header, "value"));
+            }
+            items.Add(new(item, markers));
+        }
+        Uri? next = null;
+        if (root.TryGetProperty("@odata.nextLink", out var nextValue))
+        {
+            if (nextValue.ValueKind != JsonValueKind.String || !Uri.TryCreate(nextValue.GetString(), UriKind.Absolute, out next))
+                throw new InvalidDataException("Invalid Sent Items next link.");
+            ValidateFolderMessagesUri(next, mailboxId, folderId);
+        }
+        return new(items, next);
+    }
+
     public async Task<GraphFolderPage> ReadFolderMessagesAsync(
         Uri uri,
         string mailboxId,
@@ -494,9 +544,10 @@ internal sealed class GraphMailClient(
 
     internal async Task<HttpResponseMessage> SendStaffAsync(
         HttpRequestMessage request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task>? beforeSend = null)
     {
-        var response = await SendAsync(request, cancellationToken);
+        var response = await SendAsync(request, cancellationToken, beforeSend);
         if ((int)response.StatusCode is >= 400 and < 500
             && response.StatusCode is not HttpStatusCode.RequestTimeout
             and not HttpStatusCode.TooManyRequests)
@@ -505,13 +556,41 @@ internal sealed class GraphMailClient(
             throw new StaffMailTransportRejectedException(
                 $"graph_rejected_{(int)response.StatusCode}");
         }
-        await ThrowForFailureAsync(response, cancellationToken);
+        // A refused request was not carried out; it names the wait Microsoft
+        // asked for, or none, and the shared 30-second fallback is not applied
+        // to a staff mail step (the engine decides whether to try again).
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            var retryAfter = RetryAfterOf(response);
+            response.Dispose();
+            throw new StaffMailThrottledException(retryAfter);
+        }
+        try
+        {
+            await ThrowForFailureAsync(response, cancellationToken);
+        }
+        catch (HttpRequestException exception) when (RetryAfterOf(response) is { } retryAfter)
+        {
+            // A 5xx or 408 stays ambiguous; the wait it asked for is kept so
+            // the engine can stop a step that is told to wait too long.
+            throw new GraphServiceFaultException(exception.Message, exception.StatusCode, retryAfter, exception);
+        }
         return response;
+    }
+
+    /// <summary>The wait a response asks for (seconds or a date), or null when it asks for none.</summary>
+    internal static TimeSpan? RetryAfterOf(HttpResponseMessage response)
+    {
+        var header = response.Headers.RetryAfter;
+        var wait = header?.Delta
+            ?? (header?.Date is { } at ? at - DateTimeOffset.UtcNow : (TimeSpan?)null);
+        return wait is { } asked && asked > TimeSpan.Zero ? asked : null;
     }
 
     private async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task>? beforeSend = null)
     {
         if (request.RequestUri is null || !HasConfiguredOrigin(request.RequestUri))
         {
@@ -520,6 +599,8 @@ internal sealed class GraphMailClient(
         }
         var token = await credential.GetTokenAsync(GraphToken.Context, cancellationToken);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+        if (beforeSend is not null)
+            await beforeSend(cancellationToken);
         return await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
     }
 
@@ -977,6 +1058,7 @@ internal sealed partial class GraphApprovedInboxSource(
                         mime.Content,
                         item,
                         inboxFolderId,
+                        lease.MailboxAddress,
                         token);
                 messages[index] = new(
                     item.Id,
@@ -1025,6 +1107,7 @@ internal sealed partial class GraphApprovedInboxSource(
                 mime.Content,
                 item,
                 lease.InboxFolderIdentity,
+                lease.MailboxAddress,
                 cancellationToken);
         return new(
             item.Id,
@@ -1191,6 +1274,7 @@ internal sealed partial class GraphApprovedInboxSource(
         byte[] mime,
         GraphDeltaItem item,
         string inboxFolderId,
+        string? arrivedInMailbox,
         CancellationToken cancellationToken)
     {
         MimeMessage message;
@@ -1204,7 +1288,7 @@ internal sealed partial class GraphApprovedInboxSource(
             return GraphFactsOnly(item, inboxFolderId);
         }
 
-        return ReadRetainedMetadata(message, item, inboxFolderId);
+        return ReadRetainedMetadata(message, item, inboxFolderId, arrivedInMailbox);
     }
 
     /// <summary>
@@ -1214,11 +1298,14 @@ internal sealed partial class GraphApprovedInboxSource(
     internal static RetainedMailboxMessageMetadata ReadRetainedMetadata(
         MimeMessage message,
         GraphDeltaItem item,
-        string inboxFolderId)
+        string inboxFolderId,
+        string? arrivedInMailbox = null)
     {
         try
         {
-            var display = Pegasus.Infrastructure.Intake.LocalEmailDisplayReader.Read(message);
+            var display = Pegasus.Infrastructure.Intake.LocalEmailDisplayReader.Read(
+                message,
+                arrivedInMailbox: arrivedInMailbox);
             return new(
                 inboxFolderId,
                 item.ConversationId ?? display.ThreadIdentity,
@@ -1293,9 +1380,40 @@ internal sealed partial class GraphApprovedInboxSource(
 internal sealed partial class GraphApprovedSentSource(
     GraphMailClient client,
     IIntakeArtifactStore artifacts,
-    ILogger<GraphApprovedSentSource>? logger = null) : IApprovedSentSource
+    ILogger<GraphApprovedSentSource>? logger = null) : IApprovedSentSource, IApprovedSentCheckSource
 {
     private readonly ILogger log = (ILogger?)logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+    public async Task<ApprovedSentItem?> FindExactAsync(ApprovedSentPollLease lease, Guid operationId,
+        DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken)
+    {
+        ValidateLease(lease);
+        fromUtc = DateTimeOffset.FromUnixTimeSeconds(fromUtc.ToUnixTimeSeconds());
+        var ceiling = DateTimeOffset.FromUnixTimeSeconds(toUtc.ToUnixTimeSeconds());
+        toUtc = ceiling < toUtc ? ceiling.AddSeconds(1) : ceiling;
+        var candidates = new Dictionary<string, GraphDeltaItem>(StringComparer.Ordinal);
+        var next = client.InitialSentCheckUri(lease.MailboxId, lease.SentFolderIdentity, fromUtc, toUtc);
+        for (var pageNumber = 0; pageNumber < 2 && next is not null; pageNumber++)
+        {
+            var pageUri = next;
+            var page = await client.ReadWithinMailboxBoundAsync(lease.MailboxId,
+                token => client.ReadSentCheckPageAsync(pageUri, lease.MailboxId, lease.SentFolderIdentity,
+                    fromUtc, toUtc, token), cancellationToken);
+            foreach (var candidate in page.Items)
+            {
+                var fromMessageId = StaffMailCorrelationHeaders.TryReadOperationId(candidate.Item.InternetMessageId);
+                var ids = candidate.OperationMarkers.Select(marker => Guid.TryParse(marker, out var id) ? (Guid?)id : null).ToArray();
+                var matches = fromMessageId == operationId || ids.Contains(operationId);
+                if (!matches) continue;
+                if (ids.Length > 1 || ids.Any(id => id != operationId)
+                    || (fromMessageId is not null && fromMessageId != operationId)) return null;
+                candidates[candidate.Item.Id] = candidate.Item;
+            }
+            next = page.Next;
+        }
+        if (next is not null || candidates.Count != 1) return null;
+        return await DiscoveredItemAsync(lease, candidates.Values.Single(), $"check:{operationId:D}", cancellationToken);
+    }
 
     public async Task<ApprovedSentPage> ReadAsync(
         ApprovedSentPollLease lease,
@@ -1635,6 +1753,9 @@ internal sealed record GraphDeltaItem(
     bool Removed,
     bool ReceivedDateTimePresent);
 
+internal sealed record GraphSentCheckItem(GraphDeltaItem Item, IReadOnlyList<string> OperationMarkers);
+internal sealed record GraphSentCheckPage(IReadOnlyList<GraphSentCheckItem> Items, Uri? Next);
+
 internal sealed record GraphCursor(int Version, Uri PageUri, int SkipCount)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -1662,4 +1783,16 @@ internal sealed record GraphCursor(int Version, Uri PageUri, int SkipCount)
 
     public static string Serialize(Uri pageUri, int skipCount) =>
         JsonSerializer.Serialize(new GraphCursor(1, pageUri, skipCount), JsonOptions);
+}
+
+/// <summary>
+/// A server error or timeout answer from a staff mail request that named a
+/// wait (Retry-After). It is as ambiguous as the same answer without one; the
+/// wait is only what the engine weighs against its 10-second limit.
+/// </summary>
+internal sealed class GraphServiceFaultException(
+    string message, HttpStatusCode? statusCode, TimeSpan? retryAfter, Exception? inner = null)
+    : HttpRequestException(message, inner, statusCode)
+{
+    public TimeSpan? RetryAfter { get; } = retryAfter;
 }

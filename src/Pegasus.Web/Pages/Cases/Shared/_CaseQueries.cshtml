@@ -1,16 +1,19 @@
 @*
     Queries: every query raised on the Case, open ones first, then the Done
-    ones. A mail query's Subject opens the Inbox's own e-mail dialog over the
-    Case, and its Reply opens it on the composer; Previous and Next walk the
-    mail queries' rows. Assigned to is the compact
-    assignee control; Take assigns the viewer. Row actions are Reply and Mark
-    done, Mark done, or Reopen. No edit lease.
+    ones. Each row shows its state (with completion time and person once Done),
+    its category (editable on any non-archived Case), what raised it (for an
+    e-mail: sender, received time, subject opening the Inbox e-mail dialog and
+    the opening excerpt; for a WhatsApp message: chat, sender, time, message
+    text and a link to that message in /WhatsApp; for a logged query: its
+    channel and details), when and by whom it was raised, who it is assigned to,
+    and its actions (Reply and Mark done, Mark done, or Reopen). No edit lease.
 *@
 @model Pegasus.Web.Pages.Cases.DetailsModel
-@using Pegasus.Core.Notifications
+@using Pegasus.Core.Lifecycle
 @using Pegasus.Core.Workflow
 @using Pegasus.Web.Presentation
 @using QueryLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Queries
+@using WaLabels = Pegasus.Web.Presentation.OperatorLabels.WhatsApp
 @{
     var section = Model.QueriesSection;
     var workflow = section?.Frame.Workflow ?? Model.Case!.Workflow;
@@ -21,6 +24,7 @@
     var done = queries.Where(query => !query.IsOpen).ToArray();
     var viewer = Model.AssignEngineerChoices?.ViewerStaffId;
     var assignees = Model.AssignEngineerChoices;
+    var canChangeCategory = CaseQueryRules.CanChangeCategory(isNotWithdrawn: true, workflow.Archive is not null);
 }
 
 <section class="record-section panel @Model.CollapsedClass("case.queries")" id="section-queries" data-section="queries" data-collapse="case.queries" aria-labelledby="section-queries-title">
@@ -38,44 +42,106 @@
         @if (queries.Count > 0)
         {
             <div class="table-wrap">
-                <table class="table table--compact" data-mail-list="queries" data-queries-table>
+                <table class="table table--compact queries-table" data-mail-list="queries" data-queries-table>
                     <thead>
                         <tr>
-                            <th>@QueryLabels.State</th>
-                            <th>@QueryLabels.Raised</th>
-                            <th>@QueryLabels.RaisedBy</th>
-                            <th>@CaseWorkspaceLabels.Frame.Channel</th>
-                            <th>@QueryLabels.Message</th>
-                            <th>@QueryLabels.AssignedTo</th>
-                            <th>@QueryLabels.Done</th>
-                            <th><span class="sr-only">Action</span></th>
+                            <th class="queries-col-state">@QueryLabels.State</th>
+                            <th class="queries-col-category">@QueryLabels.Category</th>
+                            <th class="queries-col-message">@QueryLabels.Message</th>
+                            <th class="queries-col-raised">@QueryLabels.Raised</th>
+                            <th class="queries-col-assigned">@QueryLabels.AssignedTo</th>
+                            <th class="queries-col-actions"><span class="sr-only">Action</span></th>
                         </tr>
                     </thead>
                     <tbody>
                         @foreach (var query in open.Concat(done))
                         {
                             var currentAssignee = query.AssigneeStaffId?.ToString("D") ?? "unassigned";
+                            var categoryLabel = QueryLabels.CategorySummary(query.CategoryType, query.Category);
+                            var categoryValue = QueryLabels.CategorySelectionValue(query.CategoryType, query.Category);
                             @* A logged query has no message, so its row is not one the dialog walks. Razor keeps a data- attribute whose value is null, so the attribute is written whole or not at all. *@
                             <tr data-case-query="@query.Id" data-case-query-open="@(query.IsOpen ? "true" : "false")" @(query.Message?.RetainedMessageId is { } mailRowId ? Html.Raw($"data-mail-row=\"{mailRowId:D}\"") : null)>
-                                <td><partial name="Shared/_StatusChip" model="@(query.IsOpen ? QueryLabels.Open : QueryLabels.Done)" /></td>
-                                <td><time datetime="@query.RaisedAtUtc.ToString("O")">@OperatorLabels.OfficeTime(query.RaisedAtUtc)</time></td>
-                                <td>@query.RaisedByDisplayName</td>
-                                <td>@(query.Source == CaseQuerySource.Mail
-                                    ? CaseWorkspaceLabels.Queries.Channel(CaseQueryChannel.Email)
-                                    : query.Channel is { } channel ? CaseWorkspaceLabels.Queries.Channel(channel) : OperatorLabels.CaseWorkspace.AbsentValue)</td>
-                                <td class="wrap">
-                                    @if (query.Message is { } message)
+                                <td class="queries-cell-state">
+                                    <partial name="Shared/_StatusChip" model="@(query.IsOpen ? QueryLabels.Open : QueryLabels.Done)" />
+                                    @if (query.ClosedAtUtc is { } closedAt)
                                     {
-                                        <a class="query-subject-link" asp-page="/Mail/Message" asp-route-id="@message.RetainedMessageId" data-mail-open>@(string.IsNullOrWhiteSpace(message.Subject) ? OperatorLabels.CaseWorkspace.AbsentValue : message.Subject)</a>
-                                        <br />
-                                        <span>@(message.EffectiveSenderAddress ?? message.SenderDisplayName ?? message.SenderAddress)</span>
+                                        <div class="query-meta" data-query-done-meta>
+                                            <time datetime="@closedAt.ToString("O")">@OperatorLabels.OfficeTime(closedAt)</time>
+                                            <span>@query.ClosedByDisplayName</span>
+                                        </div>
+                                    }
+                                </td>
+                                <td class="queries-cell-category" data-query-category="@categoryValue">
+                                    @if (canChangeCategory)
+                                    {
+                                        <button type="button" class="btn btn--small query-category-btn"
+                                                data-dialog-open="case-query-category-dialog"
+                                                data-query-category-edit="@query.Id"
+                                                data-query-category-current="@categoryValue">
+                                            <span>@categoryLabel</span>
+                                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-down")" /></svg>
+                                        </button>
                                     }
                                     else
                                     {
-                                        @(string.IsNullOrWhiteSpace(query.Details) ? OperatorLabels.CaseWorkspace.AbsentValue : query.Details)
+                                        <span class="query-category-text">@categoryLabel</span>
                                     }
                                 </td>
-                                <td>
+                                <td class="queries-cell-message wrap">
+                                    @if (query.Message is { } message)
+                                    {
+                                        <div class="query-source">
+                                            <div class="query-source-line">
+                                                <span class="src-tag">@QueryLabels.Channel(CaseQueryChannel.Email)</span>
+                                                <span class="query-source-sender">@(message.EffectiveSenderAddress ?? message.SenderDisplayName ?? message.SenderAddress)</span>
+                                                <time class="query-source-time" datetime="@message.ReceivedAtUtc.ToString("O")">@OperatorLabels.OfficeTime(message.ReceivedAtUtc)</time>
+                                            </div>
+                                            <a asp-page="/Mail/Message" asp-route-id="@message.RetainedMessageId" data-mail-open>@(string.IsNullOrWhiteSpace(message.Subject) ? OperatorLabels.CaseWorkspace.AbsentValue : message.Subject)</a>
+                                            @if (!string.IsNullOrWhiteSpace(message.BodyExcerpt))
+                                            {
+                                                <p class="query-excerpt" data-query-excerpt>@message.BodyExcerpt</p>
+                                            }
+                                        </div>
+                                    }
+                                    else if (query.WhatsAppMessage is { } wa)
+                                    {
+                                        var waSender = WaLabels.SenderDisplayName(wa.FromMe, wa.IsCollisionEngineersSender, wa.SenderName, wa.SenderPhone, wa.ChatName);
+                                        var waText = WaLabels.MessageText(wa.Revoked, wa.Body, wa.Caption, wa.FileName, wa.MessageType);
+                                        <div class="query-source" data-query-whatsapp="@wa.MessageId">
+                                            <div class="query-source-line">
+                                                <span class="src-tag">@QueryLabels.Channel(CaseQueryChannel.WhatsApp)</span>
+                                                <span class="query-source-chat">@wa.ChatName</span>
+                                                <span class="query-source-sender">@waSender</span>
+                                                <time class="query-source-time" datetime="@wa.TimestampUtc.ToString("O")">@OperatorLabels.OfficeTime(wa.TimestampUtc)</time>
+                                            </div>
+                                            <p class="query-excerpt" data-query-wa-text>@waText</p>
+                                            @if (!string.IsNullOrWhiteSpace(query.Details))
+                                            {
+                                                <p class="query-details" data-query-details>@query.Details</p>
+                                            }
+                                            <a class="btn btn--small" asp-page="/WhatsApp/Index" asp-route-chatId="@wa.ChatId" asp-route-messageId="@wa.MessageId" asp-fragment="wa-msg-@wa.MessageId" data-query-wa-open="@wa.MessageId">
+                                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-message-square")" /></svg>
+                                                <span>@WaLabels.OpenInWhatsApp</span>
+                                            </a>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <div class="query-source">
+                                            <div class="query-source-line">
+                                                <span class="src-tag">@(query.Channel is { } channel ? QueryLabels.Channel(channel) : OperatorLabels.CaseWorkspace.AbsentValue)</span>
+                                            </div>
+                                            <p class="query-details" data-query-details>@(string.IsNullOrWhiteSpace(query.Details) ? OperatorLabels.CaseWorkspace.AbsentValue : query.Details)</p>
+                                        </div>
+                                    }
+                                </td>
+                                <td class="queries-cell-raised">
+                                    <div class="query-meta">
+                                        <time datetime="@query.RaisedAtUtc.ToString("O")">@OperatorLabels.OfficeTime(query.RaisedAtUtc)</time>
+                                        <span>@query.RaisedByDisplayName</span>
+                                    </div>
+                                </td>
+                                <td class="queries-cell-assigned">
                                     @if (query.IsOpen && assignees is not null)
                                     {
                                         <span class="query-assignee-control">
@@ -99,19 +165,7 @@
                                         @(query.AssignedTo ?? QueryLabels.Unassigned)
                                     }
                                 </td>
-                                <td>
-                                    @if (query.ClosedAtUtc is { } closedAt)
-                                    {
-                                        <time datetime="@closedAt.ToString("O")">@OperatorLabels.OfficeTime(closedAt)</time>
-                                        <br />
-                                        <span>@query.ClosedByDisplayName</span>
-                                    }
-                                    else
-                                    {
-                                        @OperatorLabels.CaseWorkspace.AbsentValue
-                                    }
-                                </td>
-                                <td class="row-actions">
+                                <td class="row-actions queries-cell-actions">
                                     <span class="cluster">
                                         @if (query.IsOpen && query.Message is { } row && Model.StaffMailAvailable)
                                         {
@@ -125,7 +179,7 @@
                                                 <button class="btn btn--small" type="submit" data-busy-label="@OperatorLabels.Busy.Saving">@QueryLabels.MarkDone</button>
                                             </form>
                                         }
-                                        else if (query.ClosedAs == CaseQueryClosure.Resolved && workflow.Archive is null && !Pegasus.Core.Lifecycle.CaseLifecycleRules.IsTerminal(workflow.State))
+                                        else if (query.ClosedAs == CaseQueryClosure.Resolved && workflow.Archive is null && !CaseLifecycleRules.IsTerminal(workflow.State))
                                         {
                                             <form method="post" asp-page="/Cases/Details" asp-route-id="@caseId" asp-page-handler="ReopenQuery" class="inline-form" data-reopen-query="@query.Id">
                                                 <input type="hidden" name="queryId" value="@query.Id" />

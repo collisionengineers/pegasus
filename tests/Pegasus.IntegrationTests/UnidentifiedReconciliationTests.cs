@@ -1,6 +1,7 @@
 ﻿using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -119,12 +120,27 @@ public sealed class UnidentifiedReconciliationTests
         var caseB = await SeedCaseAsync(factory.Services, receiptId, "RECON26002");
         var actor = StaffActor();
 
-        await LinkAsync(factory.Services, receiptId, caseA, actor, "recon-link-a");
-
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var store = services.GetRequiredService<IUnidentifiedStore>();
         var reconciler = services.GetRequiredService<ReconcileUnidentifiedDestinations>();
+        var caseNotes = services.GetRequiredService<ICaseQueryStore>();
+        var item = await store.GetByOriginAsync(UnidentifiedOrigin.Receipt(receiptId));
+        Assert.NotNull(item);
+        var source = IntakeRecord.Unidentified(item.Id);
+        var notes = services.GetRequiredService<IIntakeRecordTimelineStore>();
+        var token = CancellationToken.None;
+        await notes.AddAsync(new(source, actor, "before-link", "The customer has called."),
+            IntakeWebApplicationFactory.FixedUtcNow, token);
+        var original = Assert.Single((await notes.ListNotesAsync(source, 1, token)).Items);
+
+        await LinkAsync(factory.Services, receiptId, caseA, actor, "recon-link-a");
+        var linkedNote = Assert.Single((await caseNotes.ListTimelineAsync(caseA, 1, 1, token)).Notes.Items);
+        Assert.Equal(original.EntryId, linkedNote.EntryId);
+        Assert.Equal(item.Reference, linkedNote.UnidentifiedReference);
+        Assert.Equal(item.Id, linkedNote.UnidentifiedItemId);
+        Assert.Equal(actor.SubjectId, linkedNote.Actor);
+        Assert.Equal(original.OccurredAtUtc, linkedNote.OccurredAtUtc);
 
         // Forward direction: the staff link on a still-NeedsSorting receipt
         // resolved the item itself. The sweep
@@ -146,6 +162,8 @@ public sealed class UnidentifiedReconciliationTests
 
         // Inverse direction: the association is reversed under a real lease.
         await ReverseAsync(factory.Services, receiptId, caseA, actor, "recon-unlink-a");
+        Assert.Empty((await caseNotes.ListTimelineAsync(caseA, 1, 1, token)).Notes.Items);
+        Assert.Equal(original.EntryId, Assert.Single((await notes.ListNotesAsync(source, 1, token)).Items).EntryId);
 
         // Statement 16/17's predicate exercised against the REAL query.
         Assert.Single(await store.ListResolutionsToRecheckAsync(50));
@@ -169,6 +187,8 @@ public sealed class UnidentifiedReconciliationTests
         // Relink to a different case: the open item follows it, again in the
         // link itself; the sweep only rechecks the moved association.
         await LinkAsync(factory.Services, receiptId, caseB, actor, "recon-link-b");
+        Assert.Equal(original.EntryId, Assert.Single((await caseNotes.ListTimelineAsync(caseB, 1, 1, token)).Notes.Items).EntryId);
+        Assert.Empty((await caseNotes.ListTimelineAsync(caseA, 1, 1, token)).Notes.Items);
         var resolvedToB = await store.GetByOriginAsync(UnidentifiedOrigin.Receipt(receiptId));
         Assert.Equal(UnidentifiedState.Resolved, resolvedToB!.State);
         Assert.Equal(caseB.ToString("N"), resolvedToB.ResolutionTargetId);
@@ -288,7 +308,7 @@ public sealed class UnidentifiedReconciliationTests
             true,
             recognitionEngine: new FakeVrmRecognitionEngine());
         var actor = StaffActor();
-        var (groupId, receiptIds, caseId) = await UploadAGroupLinkedToOneCaseAsync(factory);
+        var (groupId, receiptIds, caseId) = await UploadAGroupLinkedToOneCaseAsync(factory, addNote: true);
 
         await using var scope = factory.Services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>();
@@ -297,6 +317,10 @@ public sealed class UnidentifiedReconciliationTests
         // The last member's link resolved the group-owned item in its own
         // request (LinkIntake), so a repeated synchronization has nothing left.
         var resolved = await store.GetByOriginAsync(UnidentifiedOrigin.SubmissionGroup(groupId));
+        var caseNotes = scope.ServiceProvider.GetRequiredService<ICaseQueryStore>();
+        var groupNote = Assert.Single((await caseNotes.ListTimelineAsync(caseId, 1, 1, CancellationToken.None)).Notes.Items);
+        Assert.Equal("The same vehicle appears in both.", groupNote.Reason);
+        Assert.Equal(resolved!.Id, groupNote.UnidentifiedItemId);
         Assert.Equal(UnidentifiedState.Resolved, resolved!.State);
         Assert.False(await reconciler.SynchronizeForSubmissionGroupAsync(groupId, CancellationToken.None));
 
@@ -319,6 +343,7 @@ public sealed class UnidentifiedReconciliationTests
             new ReconcileUnidentifiedDestinationsResult(1, 0, 1, 0),
             await reconciler.ExecuteAsync(50));
         var reopened = await store.GetByOriginAsync(UnidentifiedOrigin.SubmissionGroup(groupId));
+        Assert.Empty((await caseNotes.ListTimelineAsync(caseId, 1, 1, CancellationToken.None)).Notes.Items);
         Assert.Equal(UnidentifiedState.Open, reopened!.State);
 
         await LinkAsync(factory.Services, receiptIds[0], caseId, actor, "group-recheck-relink");
@@ -386,7 +411,7 @@ public sealed class UnidentifiedReconciliationTests
     /// last link resolves the item.
     /// </summary>
     private static async Task<(Guid GroupId, Guid[] ReceiptIds, Guid CaseId)> UploadAGroupLinkedToOneCaseAsync(
-        IntakeWebApplicationFactory factory)
+        IntakeWebApplicationFactory factory, bool addNote = false)
     {
         using var client = IntakeWebDriver.CreateClient(factory);
         var form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
@@ -412,6 +437,15 @@ public sealed class UnidentifiedReconciliationTests
             var group = await services.GetRequiredService<IIntakeSubmissionGroupStore>()
                 .GetAsync(groupId)
                 ?? throw new InvalidOperationException("The submission group was not persisted.");
+            if (addNote)
+            {
+                var item = await services.GetRequiredService<IUnidentifiedStore>()
+                    .GetByOriginAsync(UnidentifiedOrigin.SubmissionGroup(groupId));
+                Assert.NotNull(item);
+                await services.GetRequiredService<IIntakeRecordTimelineStore>().AddAsync(
+                    new(IntakeRecord.Unidentified(item.Id), StaffActor(), "before-group", "The same vehicle appears in both."),
+                    IntakeWebApplicationFactory.FixedUtcNow, CancellationToken.None);
+            }
             var statuses = services.GetRequiredService<IQueuedIntakeStatusQueries>();
             receiptIds = (await Task.WhenAll(group.Members
                 .OrderBy(member => member.Ordinal)

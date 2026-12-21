@@ -405,7 +405,8 @@ public sealed record PhotoCaptureItemFiling(
     PhotoCaptureItemLink? Link,
     bool FilingStarted,
     bool Filed,
-    DateTimeOffset? FilingExhaustedAtUtc);
+    DateTimeOffset? FilingExhaustedAtUtc,
+    bool AlreadyHeld = false);
 
 /// <summary>Where one received item of a batch stands (<see cref="PhotoCaptureFiling.StateOf"/>).</summary>
 public enum PhotoCaptureFilingState
@@ -435,7 +436,10 @@ public enum PhotoCaptureFilingState
     Ended,
 
     /// <summary>Its association was withdrawn or is to another Case.</summary>
-    Elsewhere
+    Elsewhere,
+
+    /// <summary>Settled without filing a second picture.</summary>
+    AlreadyHeld
 }
 
 /// <summary>

@@ -96,14 +96,9 @@ internal sealed partial class EfVehicleCaptureFill(
             CaseMutationGuard.Advance(workflow);
             // Any of them can be the last item the Case waits for, or the last
             // its instruction lacks in any state.
-            if (facts.Count > 0 && workId == caseId)
+            if (facts.Count > 0)
             {
-                var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
-                    .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
-                if (snapshot is not null)
-                {
-                    await CaseInstructionCompleteness.ApplyReadinessAsync(context, workflow, snapshot, now, cancellationToken);
-                }
+                await CaseInstructionCompleteness.RecheckAfterFillAsync(context, workflow, workId, now, cancellationToken);
             }
             // The work showed no VIN before the fill, whatever blank row it held.
             var filled = new Dictionary<string, string?>(StringComparer.Ordinal);

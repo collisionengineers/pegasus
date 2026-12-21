@@ -29,6 +29,18 @@ public sealed class LinkAndFileReadyMediaTests
     private static ActionActor Staff() => ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
 
     [Fact]
+    public async Task APhotoAlreadyHeldByContentProducesNoFilingNotice()
+    {
+        var h = new Harness(versionAfterFirstWrite: 8);
+        h.Hold(Photo, "image/jpeg", "blob-photo");
+        h.Add.AlreadyHeld = true;
+        var result = await h.UseCase.ExecuteAsync(
+            new(Staff(), CaseId, [Photo], null, "link-held", 7, Token), default);
+        Assert.Empty(result.Files);
+        Assert.Empty(h.Links.FiledKeys);
+    }
+
+    [Fact]
     public void TheFilingKeyIsTheSameOnEveryRetryAndDiffersForTheSameMessageOnAnotherCase()
     {
         var key = LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(CaseId, Pdf);
@@ -388,6 +400,7 @@ public sealed class LinkAndFileReadyMediaTests
 
     private sealed class FakeAdd : IAddCaseDocument
     {
+        public bool AlreadyHeld { get; set; }
         public int Calls { get; private set; }
 
         /// <summary>What the add throws on a call, by the call's number from one.</summary>
@@ -408,6 +421,10 @@ public sealed class LinkAndFileReadyMediaTests
             }
 
             Commands.Add(command);
+            if (AlreadyHeld)
+            {
+                return Task.FromResult(new AddCaseDocumentResult(null, null, false));
+            }
             var version = new DocumentVersion(
                 Guid.NewGuid(), Guid.NewGuid(), 1, command.FileName, command.MediaType, command.Content.Length,
                 new string('A', 64), DocumentCustodyStatus.Confirmed, At, "staff", true, false, null);
@@ -455,6 +472,10 @@ public sealed class LinkAndFileReadyMediaTests
 
         public Task<IReadOnlyList<WhatsAppAssociationPosition>> ListUnlinkedAsync(
             WhatsAppAssociationPosition? after, int maximum, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<WhatsAppMergePass> LinkMergedCorrespondenceAsync(
+            IReadOnlyList<WhatsAppAssociationPosition> positions, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            Task.FromResult(new WhatsAppMergePass(new HashSet<Guid>(), 0));
 
         public Task<WhatsAppAssociationEvidence?> ReadEvidenceAsync(Guid messageId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();

@@ -158,7 +158,7 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
             cancellationToken);
 
         // Whether a write ends the writer's lease is the one rule's to say; the writer is the retained holder.
-        var leaseEnds = CaseEditAuthority.WriteEndsLease(request.Actor.Kind, keepsLease: false, request.Actor.ViaConnector);
+        var leaseEnds = CaseEditAuthority.WriteEndsLease(request.Actor.Kind, keepsLease: false, request.Actor.ThroughAssistant);
         var files = new List<WhatsAppReadyFileOutcome>(messageIds.Count);
         var stop = WhatsAppFilingStop.None;
         var version = request.ExpectedCaseVersion;
@@ -252,6 +252,11 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
                         version,
                         token),
                     cancellationToken);
+                if (filing.DocumentOccurrenceId is null)
+                {
+                    // Held by content. No message was filed and no notice is due.
+                    continue;
+                }
                 files.Add(filing.AlreadyFiled
                     ? new(messageId, WhatsAppReadyFileState.AlreadyFiled, target, filing.DocumentOccurrenceId, null, message.FileName)
                     : new(messageId, WhatsAppReadyFileState.Filed, target, filing.DocumentOccurrenceId, null, message.FileName));

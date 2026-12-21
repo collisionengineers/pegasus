@@ -792,7 +792,8 @@ public sealed class WhatsAppIngestPersistenceTests
                 });
                 await context.SaveChangesAsync();
             }
-            await bursts.AbandonClaimAsSkippedAsync(messageId, At, CancellationToken.None);
+            await bursts.AbandonClaimAsSkippedAsync(messageId, At,
+                Assert.Single(await bursts.ListPendingClaimsAsync(100, null, CancellationToken.None), claim => claim.FirstMessageId == messageId), CancellationToken.None);
             Assert.Equal(memberToken, await database.ScalarAsync<string>(
                 "SELECT MediaBurstKey FROM RetainedWhatsAppMessages WHERE Id = '" + messageId.ToString("D") + "'"));
         }

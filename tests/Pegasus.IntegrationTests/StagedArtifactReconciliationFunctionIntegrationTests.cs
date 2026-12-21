@@ -92,9 +92,12 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             NoWhatsAppSuggestions(),
             new WhatsAppLinkSuggestionSchedule(TimeProvider.System),
             NoWhatsAppAssociation(),
+            new(new EmptyWhatsAppBursts(), new EmptyWhatsAppBursts()),
             NoWhatsAppBursts(),
             NoWhatsAppPartyFill(),
             new PrepareDocumentThumbnails(thumbnailCandidates, new UnreachableDocumentThumbnails()),
+            new PrepareReportPrintPictures(new NoReportPrintPictureCandidates(), new Pegasus.Infrastructure.Reports.ReportPrintPictureKeeper(new UnreachableDocumentReads())),
+            new PrepareWordPreviews(thumbnailCandidates, new UnreachableDocumentPdfRenderer()),
             new RecogniseFiledEstimates(estimateCandidates, new UnreachableDocumentReads(), []),
             new ReadMarkedOriginalReports(unreadReports, new UnreachableDocumentReads(), new UnreachableReportReads()),
             NoDeferredOriginalReports(),
@@ -109,6 +112,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
         Assert.Equal(50, settlement.MaximumItems);
         // The Case-filing replay asks for a page of 50; with none due it logs nothing.
         Assert.Equal(50, caseFilings.MaximumItems);
+        Assert.Equal(50, caseFilings.PageSizeBeforeImageChecks);
         Assert.Equal(50, pairing.MaximumItems);
         Assert.Equal(50, triagePairing.MaximumItems);
         // The thumbnail sweep asks for a dozen each run; with none to make it
@@ -261,6 +265,110 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
     }
 
     /// <summary>
+    /// The Word attempt runs beside the photograph loop inside the one budget:
+    /// both are in flight at once, neither waits for the other, and a Word
+    /// file Box is still making leaves the photograph made.
+    /// </summary>
+    [Fact]
+    public async Task PendingWordDoesNotBlockImages()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await using var scope = database.CreateAsyncScope();
+        var contextFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var image = new DocumentThumbnailCandidate(
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), new string('a', 64), 10, "image/jpeg");
+        var word = new DocumentWordCandidate(
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Letter.docx",
+            IntakeUploadFilePolicy.DocxMediaType, new string('b', 64), 2048, IsRetry: false);
+        var candidates = new SweepCandidates(image, word);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thumbnails = new HeldThumbnails(release.Task);
+        var renderer = new HeldPendingRenderer(release.Task);
+
+        var run = RunPairingTimerAsync(
+            new RecordingPairing(),
+            contextFactory,
+            thumbnailCandidates: candidates,
+            thumbnails: thumbnails,
+            wordRenderer: renderer);
+        await Task.WhenAll(thumbnails.Entered, renderer.Entered).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.False(run.IsCompleted);
+
+        release.SetResult();
+        await run.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(image.VersionId, Assert.Single(thumbnails.Made));
+        Assert.Equal(word.VersionId, Assert.Single(candidates.Retried));
+        Assert.Empty(candidates.Deferred);
+    }
+
+    private sealed class SweepCandidates(DocumentThumbnailCandidate image, DocumentWordCandidate word)
+        : IListDocumentThumbnailCandidates
+    {
+        public List<Guid> Retried { get; } = [];
+
+        public List<Guid> Deferred { get; } = [];
+
+        public Task<IReadOnlyList<DocumentThumbnailCandidate>> ListAsync(
+            int maximumItems,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<DocumentThumbnailCandidate>>([image]);
+
+        public Task<DocumentWordCandidate?> ListWordAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<DocumentWordCandidate?>(word);
+
+        public void RetryWord(Guid versionId) => Retried.Add(versionId);
+
+        public void Defer(Guid versionId) => Deferred.Add(versionId);
+    }
+
+    private sealed class HeldThumbnails(Task release) : IReadCaseDocumentThumbnail
+    {
+        private readonly TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Entered => entered.Task;
+
+        public List<Guid> Made { get; } = [];
+
+        public async Task<CaseDocumentThumbnail?> OpenAsync(
+            CaseDocumentThumbnailRequest request,
+            CancellationToken cancellationToken)
+        {
+            entered.TrySetResult();
+            await release.WaitAsync(cancellationToken);
+            Made.Add(request.VersionId);
+            return new CaseDocumentThumbnail(
+                new MemoryStream([1, 2, 3], writable: false),
+                CaseDocumentThumbnails.MediaType,
+                3,
+                request.Sha256);
+        }
+    }
+
+    private sealed class HeldPendingRenderer(Task release) : IRenderDocumentAsPdf
+    {
+        private readonly TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Entered => entered.Task;
+
+        public async Task<byte[]?> RenderAsync(
+            ActionActor actor,
+            CaseDocumentPreview preview,
+            CancellationToken cancellationToken)
+        {
+            entered.TrySetResult();
+            await release.WaitAsync(cancellationToken);
+            throw new PdfRenderingPendingException();
+        }
+
+        public Task<byte[]?> RenderIntakeAssetAsync(
+            ActionActor actor,
+            IntakeAssetPreview asset,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>
     /// A step that throws is logged by name and the later steps still run; the
     /// tick then fails with the original exception so the failed request reaches
     /// the exception alert.
@@ -398,6 +506,8 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
         IEstimateRecognitionCandidates? estimateCandidates = null,
         IDocumentUploadStaging? uploads = null,
         DocumentUploadSweepSchedule? uploadSchedule = null,
+        IReadCaseDocumentThumbnail? thumbnails = null,
+        IRenderDocumentAsPdf? wordRenderer = null,
         CancellationToken cancellationToken = default)
     {
         workStore ??= new ReconciliationWorkStore(0);
@@ -434,10 +544,16 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             NoWhatsAppSuggestions(),
             new WhatsAppLinkSuggestionSchedule(TimeProvider.System),
             NoWhatsAppAssociation(),
+            new(new EmptyWhatsAppBursts(), new EmptyWhatsAppBursts()),
             NoWhatsAppBursts(),
             NoWhatsAppPartyFill(),
             new PrepareDocumentThumbnails(
-                thumbnailCandidates ?? new NoDocumentThumbnailCandidates(), new UnreachableDocumentThumbnails()),
+                thumbnailCandidates ?? new NoDocumentThumbnailCandidates(),
+                thumbnails ?? new UnreachableDocumentThumbnails()),
+            new PrepareReportPrintPictures(new NoReportPrintPictureCandidates(), new Pegasus.Infrastructure.Reports.ReportPrintPictureKeeper(new UnreachableDocumentReads())),
+            new PrepareWordPreviews(
+                thumbnailCandidates ?? new NoDocumentThumbnailCandidates(),
+                wordRenderer ?? new UnreachableDocumentPdfRenderer()),
             new RecogniseFiledEstimates(
                 estimateCandidates ?? new RecordingEstimateCandidates(), new UnreachableDocumentReads(), []),
             new ReadMarkedOriginalReports(
@@ -497,8 +613,18 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
     private static Pegasus.Core.WhatsApp.SettleWhatsAppMediaBursts NoWhatsAppBursts() =>
         new(new EmptyWhatsAppBursts(), new UnreachableWhatsAppStaging(), new UnreachableGroupedSubmission(), TimeProvider.System);
 
-    private sealed class EmptyWhatsAppBursts : Pegasus.Core.WhatsApp.IWhatsAppBurstStore
+    private sealed class EmptyWhatsAppBursts : Pegasus.Core.WhatsApp.IWhatsAppBurstStore,
+        Pegasus.Core.WhatsApp.ILinkedWhatsAppBurstStore, Pegasus.Core.Custody.ICommittedExternalWorkPublisher
     {
+        public Task<IReadOnlyList<Pegasus.Core.WhatsApp.LinkedWhatsAppBurst>> ListLinkedBurstsAsync(
+            int maximumItems, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Pegasus.Core.WhatsApp.LinkedWhatsAppBurst>>([]);
+
+        public Task<Guid?> LinkBurstAsync(Pegasus.Core.WhatsApp.LinkedWhatsAppBurst burst,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task PublishAsync(Guid workItemId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public Task<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurstClaim>> ListPendingClaimsAsync(
             int maximumClaims,
             Pegasus.Core.WhatsApp.WhatsAppBurstClaimPosition? after,
@@ -509,24 +635,40 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             DateTimeOffset nowUtc, int maximumBursts, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurst>>([]);
 
-        public Task<Pegasus.Core.WhatsApp.WhatsAppBurstClaim?> ClaimAsync(
-            Pegasus.Core.WhatsApp.WhatsAppBurstClaim claim, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        public Task<bool> RecordPlateReadAsync(
+            Guid messageId, Pegasus.Core.WhatsApp.WhatsAppStoredPlateRead read, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException();
+
+        public Task<IReadOnlySet<string>> FindHeldHashesAsync(
+            IReadOnlyCollection<string> sha256s, Guid? declaredCaseId, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException();
+
+        public Task<bool> MarkAlreadyHeldAsync(
+            Pegasus.Core.WhatsApp.WhatsAppAlreadyHeldSet held, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException();
+
+        public Task<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurstClaim>?> ClaimAllAsync(
+            IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurstClaim> claims, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
             throw new InvalidOperationException();
 
         public Task CompleteClaimAsync(
-            Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            Guid firstMessageId, DateTimeOffset nowUtc, Pegasus.Core.WhatsApp.WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken) =>
             throw new InvalidOperationException();
 
         public Task<bool> TryCompleteCommittedClaimAsync(
-            Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            Guid firstMessageId, DateTimeOffset nowUtc, Pegasus.Core.WhatsApp.WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken) =>
             Task.FromResult(false);
 
         public Task DeferPendingClaimAsync(
             Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
             Task.CompletedTask;
 
+        public Task<Pegasus.Core.WhatsApp.WhatsAppBurstClaimRelease> ReleaseUnheldMembersAsync(
+            Pegasus.Core.WhatsApp.WhatsAppBurstClaim claim, IReadOnlyCollection<Guid> unheldMessageIds,
+            DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new InvalidOperationException();
+
         public Task AbandonClaimAsSkippedAsync(
-            Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            Guid firstMessageId, DateTimeOffset nowUtc, Pegasus.Core.WhatsApp.WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken) =>
             throw new InvalidOperationException();
 
         public Task MarkSubmittedAsync(
@@ -588,6 +730,10 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
         public Task<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppAssociationPosition>> ListRetainedSinceAsync(
             DateTimeOffset? sinceUtc, int maximum, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppAssociationPosition>>([]);
+
+        public Task<Pegasus.Core.WhatsApp.WhatsAppMergePass> LinkMergedCorrespondenceAsync(
+            IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppAssociationPosition> positions, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException();
 
         public Task<Pegasus.Core.WhatsApp.WhatsAppAssociationEvidence?> ReadEvidenceAsync(
             Guid messageId, CancellationToken cancellationToken) => throw new InvalidOperationException();
@@ -701,6 +847,18 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
 
     private sealed class EmptyCaseFilingReplayStore : ICaseFilingReplayStore
     {
+        public int PageSizeBeforeImageChecks { get; private set; }
+
+        public Task ResolveFailedImageMovesAsync(DateTimeOffset now, int maximumItems, Action<Guid, Exception> onFailure,
+            CancellationToken cancellationToken)
+        {
+            PageSizeBeforeImageChecks = MaximumItems;
+            return Task.CompletedTask;
+        }
+
+        public Task ReleaseExpiredImagesAsync(DateTimeOffset cutoff, DateTimeOffset now, int maximumItems,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+
         public int MaximumItems { get; private set; }
 
         public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListFailedForStagedReceiptAsync(
@@ -862,6 +1020,12 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             return Task.FromResult<IReadOnlyList<DocumentThumbnailCandidate>>([]);
         }
 
+        public Task<DocumentWordCandidate?> ListWordAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<DocumentWordCandidate?>(null);
+
+        public void RetryWord(Guid versionId) =>
+            throw new InvalidOperationException("Nothing is retried without a candidate.");
+
         public void Defer(Guid versionId) =>
             throw new InvalidOperationException("Nothing is deferred without a candidate.");
     }
@@ -946,6 +1110,21 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             CaseDocumentThumbnailRequest request,
             CancellationToken cancellationToken) =>
             throw new InvalidOperationException("No thumbnail is made without a candidate.");
+    }
+
+    private sealed class UnreachableDocumentPdfRenderer : IRenderDocumentAsPdf
+    {
+        public Task<byte[]?> RenderAsync(
+            ActionActor actor,
+            CaseDocumentPreview preview,
+            CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("No rendering is made without a candidate.");
+
+        public Task<byte[]?> RenderIntakeAssetAsync(
+            ActionActor actor,
+            IntakeAssetPreview asset,
+            CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("No rendering is made without a candidate.");
     }
 
     /// <summary>An upload staging with nothing staged, counting its listings.</summary>
@@ -1063,6 +1242,10 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             Guid id,
             CancellationToken cancellationToken) =>
             throw UnexpectedCall();
+
+        public Task<IReadOnlyList<string>> FilesAlreadyHeldAsync(
+            Guid receiptId, Guid principalId, string caseReference, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
 
         public Task<Guid?> GetCasePrincipalIdAsync(
             Guid caseId,
@@ -1231,7 +1414,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             string actor,
             DateTimeOffset receivedAtUtc,
             Guid? parentReceiptId,
-            CancellationToken cancellationToken = default) =>
+            DateTimeOffset? expectedClaimedAtUtc = null, CancellationToken cancellationToken = default) =>
             throw UnexpectedCall();
 
         public Task<IntakeSubmissionGroupMember> AddMemberAsync(

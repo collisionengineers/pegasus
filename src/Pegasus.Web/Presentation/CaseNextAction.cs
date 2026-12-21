@@ -73,7 +73,7 @@ public static class CaseNextAction
     /// <param name="firstRequirement">The first outstanding requirement's words, if any; read in Not ready only.</param>
     /// <param name="reportBlockers">The report readiness items; empty when the report is ready or its readiness was not read.</param>
     /// <param name="blockerSection">The section that clears a blocker on this Case, or null.</param>
-    /// <param name="reportSent">Whether a send of the current work's report was accepted: Pegasus's own send record, which the Sent evidence follows.</param>
+    /// <param name="reportSent">Whether a send was accepted since this work last returned to the engineer or its report-sent mark still stands.</param>
     /// <param name="hasOpenTasks">Whether the Case has an open task; read once the report is sent.</param>
     /// <param name="takeoverTask">The open task that stands in for the computed step, where the Case has one (<see cref="CaseTaskSchedule.CanReplaceNextAction"/>); it is the step, whatever the Case's stage.</param>
     /// <param name="auditLimit">The rule of the Case's Claim Source, when it has one: where it withholds the Audit, Create audit is not the step and the step carries the rule's line.</param>
@@ -294,21 +294,9 @@ public static class CaseNextAction
         {
             return new(generate, "report");
         }
-        // A report that is not stored cannot be delivered. One on its way to
-        // Box is waited for; one never drawn, failed or not confirmed is
-        // generated again.
-        var reportFiling = report.Artifacts
-            .FirstOrDefault(artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport)
-            ?.Filing;
-        if (reportFiling != CaseReportArtifactFiling.Stored)
-        {
-            return new(
-                reportFiling == CaseReportArtifactFiling.BeingStored
-                    ? CaseWorkspaceLabels.ReportDelivery.WaitingForStorage
-                    : generate,
-                "report");
-        }
-        return null;
+        // A report in Box, or recorded on its way there, is delivered; one
+        // never drawn, failed or not confirmed is generated again.
+        return CaseReportDeliveryPolicy.IsDeliverable(report) ? null : new CaseNextActionStep(generate, "report");
     }
 
     // Send report, or Send initial report while the stored report is one.

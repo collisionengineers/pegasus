@@ -101,6 +101,7 @@ public sealed class SignInModel(
                 subjectId,
                 timeProvider.GetUtcNow(),
                 HttpContext.TraceIdentifier,
-                reasonCode),
+                reasonCode,
+                ClientAddress: Pegasus.Web.Authentication.SignInClientAddress.From(HttpContext)),
             cancellationToken);
 }

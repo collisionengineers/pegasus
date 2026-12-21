@@ -132,6 +132,7 @@ public sealed class OpenCaseTasksPersistenceTests
                     Source = "Staff",
                     Channel = "Phone",
                     Details = "Claimant asked when the inspection is.",
+                    CategoryType = "Miscellaneous",
                     RaisedAtUtc = StartUtc,
                     RaisedByKind = nameof(ActorKind.Staff),
                     RaisedBySubjectId = creatorId.ToString("D"),

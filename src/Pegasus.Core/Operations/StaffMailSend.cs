@@ -73,8 +73,8 @@ public static class StaffMailCorrelationHeaders
 /// accepts completes that job, as **Use repair spec** completes an Estimate
 /// job. It is left out of the payload hash while absent, for the same reason.
 /// <paramref name="TidiesCaseCorrespondence"/> is the **Delete case
-/// correspondence** tick of Send report, a query reply and the Triage
-/// outcome reply: once
+/// correspondence** tick of Send report, a rejection reply, a query reply
+/// and the Triage outcome reply: once
 /// the Sent item is observed, the Worker moves the Case's received e-mails to
 /// Deleted Items. It is left out of the payload hash while false, for the
 /// same reason.
@@ -116,6 +116,14 @@ public sealed record StaffMailSendCommand(
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ReportDispatchRecord? ReportDispatch { get; init; }
+
+    [JsonIgnore]
+    public Guid? ScheduleId { get; internal init; }
+
+    [JsonIgnore]
+    public long? ScheduleVersion { get; internal init; }
+
+    internal Func<CancellationToken, Task>? CheckSchedule { get; init; }
 }
 
 /// <summary>
@@ -156,6 +164,20 @@ public sealed record StaffMailOperation(
     /// for every other send.
     /// </summary>
     public IReadOnlyList<string>? AttachmentFileNames { get; init; }
+}
+
+/// <summary>
+/// Whether a send made for a record is still in flight, so the record's
+/// composer waits for it: neither Sent, Failed, Cancelled nor Unknown.
+/// </summary>
+public static class StaffMailOperations
+{
+    public static bool IsActive(StaffMailOperation? operation) =>
+        operation is not null
+            && operation.State is not StaffMailState.Sent
+                and not StaffMailState.Failed
+                and not StaffMailState.Cancelled
+                and not StaffMailState.Unknown;
 }
 
 public interface IStaffMailSend

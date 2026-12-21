@@ -82,7 +82,11 @@ public sealed record ReportDispatchFacts(
     /// </summary>
     public bool InitialReport { get; init; }
 
-    /// <summary>The kinds the viewed generation has Confirmed.</summary>
+    /// <summary>
+    /// The kinds of the viewed generation's documents a send may attach: in
+    /// Box or recorded on the way there
+    /// (<see cref="CaseReportDeliveryPolicy.IsDeliverable(CaseReportArtifactRecord)"/>).
+    /// </summary>
     public IReadOnlyList<CaseReportArtifactKind> ConfirmedArtifacts { get; init; } = [];
 
     public CaseReportSendHistory History { get; init; } = CaseReportSendHistory.None;
@@ -96,6 +100,9 @@ public sealed record ReportDispatchFacts(
 
     /// <summary>The Case's type, which "Case type" conditions compare.</summary>
     public CaseType? CaseType { get; init; }
+
+    /// <summary>Whether the Case has an Audit work alongside its primary work.</summary>
+    public bool HasAuditWork { get; init; }
 
     /// <summary>What the Principal's reports are called; not part of <see cref="Fingerprint"/>, since no rule reads it.</summary>
     public PrincipalReportNames ReportNames { get; init; } = PrincipalReportNames.None;

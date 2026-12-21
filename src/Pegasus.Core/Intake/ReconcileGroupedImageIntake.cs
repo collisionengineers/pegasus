@@ -99,7 +99,7 @@ public sealed class ReconcileGroupedImageIntake(
                         && await unidentifiedGroups.ExecuteAsync(
                             reading.Group.Channel,
                             ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(
-                                reading.Group, "group_processing_incomplete"),
+                                reading.Group, ImageIntakeGroupRoutingPolicy.ProcessingIncomplete),
                             members,
                             cancellationToken))
                     {

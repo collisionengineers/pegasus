@@ -211,7 +211,7 @@ public sealed class CaseClosureWebTests
             "data-dialog-open=\"case-log-query-dialog\" data-log-query",
             RecordBar(html),
             StringComparison.Ordinal);
-        var dialog = Section(html, "case-log-query-dialog-title");
+        var dialog = System.Net.WebUtility.HtmlDecode(Section(html, "case-log-query-dialog-title"));
         Assert.Contains($"/Cases/{store.CaseId:D}?handler=LogQuery", dialog, StringComparison.OrdinalIgnoreCase);
         Assert.Matches("<select[^>]*name=\"channel\"", dialog);
         foreach (var channel in Enum.GetValues<CaseQueryChannel>())
@@ -221,21 +221,81 @@ public sealed class CaseClosureWebTests
                 dialog,
                 StringComparison.Ordinal);
         }
+        Assert.Matches("<select[^>]*name=\"queryCategory\"[^>]*required", dialog);
+        Assert.Contains("TPI Query · Repair Costs", dialog, StringComparison.Ordinal);
+        Assert.Contains("Client Query · PAV", dialog, StringComparison.Ordinal);
+        Assert.Contains(">Miscellaneous<", dialog, StringComparison.Ordinal);
         Assert.Matches("<textarea[^>]*name=\"details\"", dialog);
         Assert.DoesNotContain("editLeaseToken", dialog, StringComparison.Ordinal);
 
         var operationKey = Guid.NewGuid().ToString("N");
         using var logged = await workspace.Client.PostAsync(
             $"/Cases/{store.CaseId:D}?handler=LogQuery",
-            workspace.MutationForm(operationKey, string.Empty, ("channel", "Phone"), ("details", details)));
+            workspace.MutationForm(
+                operationKey,
+                string.Empty,
+                ("channel", "Phone"),
+                ("queryCategory", "TpiQuery:RepairCosts"),
+                ("details", details)));
 
         AssertPrg(logged, store.CaseId);
         var raised = Assert.Single(store.QueryOpens);
         Assert.Equal(store.CaseId, raised.CaseId);
         Assert.Equal(operationKey, raised.OperationKey);
         Assert.Equal(CaseQueryChannel.Phone, raised.Channel);
+        Assert.Equal(CaseQueryCategoryType.TpiQuery, raised.CategoryType);
+        Assert.Equal(CaseQueryCategory.RepairCosts, raised.Category);
         Assert.Equal(details, raised.Details);
         Assert.Null(raised.RetainedMessageId);
+    }
+
+    [Fact]
+    public async Task OpenQueryOnMessageAndChangeQueryCategoryRequireAndForwardTheCategory()
+    {
+        var messageId = Guid.NewGuid();
+        var queryId = Guid.NewGuid();
+        var store = new RecordingCaseDetailsStore { State = CaseLifecycleState.ReportSent };
+        using var workspace = await EnterEditModeAsync(store, services =>
+        {
+            Substitute<IOpenCaseQuery>(services, store);
+            Substitute<IChangeCaseQueryCategory>(services, store);
+        });
+
+        var missingOp = Guid.NewGuid().ToString("N");
+        using var missingOpen = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=OpenQuery",
+            workspace.MutationForm(missingOp, string.Empty, ("retainedMessageId", messageId.ToString("D")), ("section", "files")));
+        AssertPrg(missingOpen, store.CaseId);
+        Assert.Empty(store.QueryOpens);
+
+        var openOp = Guid.NewGuid().ToString("N");
+        using var opened = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=OpenQuery",
+            workspace.MutationForm(
+                openOp,
+                string.Empty,
+                ("retainedMessageId", messageId.ToString("D")),
+                ("section", "files"),
+                ("queryCategory", "ClientQuery:Pav")));
+        AssertPrg(opened, store.CaseId);
+        var openReq = Assert.Single(store.QueryOpens);
+        Assert.Equal(messageId, openReq.RetainedMessageId);
+        Assert.Equal(CaseQueryCategoryType.ClientQuery, openReq.CategoryType);
+        Assert.Equal(CaseQueryCategory.Pav, openReq.Category);
+
+        var changeOp = Guid.NewGuid().ToString("N");
+        using var changed = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=ChangeQueryCategory",
+            workspace.MutationForm(
+                changeOp,
+                string.Empty,
+                ("queryId", queryId.ToString("D")),
+                ("queryCategory", "TpiQuery:Consistency")));
+        AssertPrg(changed, store.CaseId);
+        var changeReq = Assert.Single(store.QueryCategoryChanges);
+        Assert.Equal(queryId, changeReq.QueryId);
+        Assert.Equal(CaseQueryCategoryType.TpiQuery, changeReq.CategoryType);
+        Assert.Equal(CaseQueryCategory.Consistency, changeReq.Category);
     }
 
     /// <summary>

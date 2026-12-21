@@ -21,6 +21,7 @@ public sealed partial class EfCaseWorkflowStore(
     TimeProvider timeProvider) : ICaseWorkflowStore, IAutoLinkReportEvidenceStore, ICaseDueWorkStore, ICaseArchiveStore,
     ICaseClosureReasonQueries
 {
+    internal const string ReturnedToEngineerEvent = "case_returned_to_engineer";
     internal const string ClaimLeaseOperationKind = "claim";
     internal const string ReleaseLeaseOperationKind = "release";
 
@@ -1020,12 +1021,17 @@ public sealed partial class EfCaseWorkflowStore(
             var workId = pastWork?.Id
                 ?? selectedCurrentWorkId
                 ?? await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+            // A document still on its way to Box carries its hash on its
+            // version until the settle pass writes it on the artifact row.
             if (await (
                     from artifact in context.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
                     join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
                         on artifact.GenerationId equals generation.Id
+                    join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                        on artifact.VersionId equals version.Id into versions
+                    from version in versions.DefaultIfEmpty()
                     where generation.CaseId == workflow.CaseId
-                        && artifact.Sha256 == approvedSha256
+                        && (artifact.Sha256 ?? version.Sha256) == approvedSha256
                         && generation.WorkId != workId
                     select artifact.Id)
                 .AnyAsync(cancellationToken))
@@ -1382,7 +1388,9 @@ public sealed partial class EfCaseWorkflowStore(
         Guid generationId,
         CancellationToken cancellationToken)
     {
-        var latestConfirmedGenerationId = await (
+        // The report is marked as it is sent: in Box, or recorded on its way
+        // there with Pegasus's own copy (CaseReportDeliveryPolicy.IsDeliverable).
+        var deliverableGenerationId = await (
                 from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
                 join artifact in context.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
                     on generation.Id equals artifact.GenerationId
@@ -1391,17 +1399,21 @@ public sealed partial class EfCaseWorkflowStore(
                 where generation.Id == generationId
                     && generation.CaseId == caseId
                     && generation.WorkId == workId
-                    && generation.State == nameof(CaseReportGenerationState.Confirmed)
+                    && generation.State != nameof(CaseReportGenerationState.Stale)
                     && generation.SupersededById == null
                     && !generation.IsInitial
                     && artifact.Kind == nameof(CaseReportArtifactKind.AssessmentReport)
-                    && artifact.State == nameof(CaseReportArtifactStatus.Confirmed)
-                    && artifact.Sha256 == version.Sha256
-                    && version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                    && ((artifact.State == nameof(CaseReportArtifactStatus.Confirmed)
+                            && artifact.Sha256 == version.Sha256
+                            && version.CustodyStatus == DocumentCustodyStatus.Confirmed)
+                        || (artifact.State == nameof(CaseReportArtifactStatus.Pending)
+                            && (version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                                || (version.CustodyStatus == DocumentCustodyStatus.Pending
+                                    && version.PendingContentStorageKey != null))))
                 orderby generation.GeneratedAtUtc descending, generation.Id descending
                 select generation.Id)
             .FirstOrDefaultAsync(cancellationToken);
-        if (latestConfirmedGenerationId != generationId)
+        if (deliverableGenerationId != generationId)
         {
             throw new InvalidOperationException("Generate and confirm the report before marking it sent.");
         }
@@ -1590,7 +1602,7 @@ public sealed partial class EfCaseWorkflowStore(
         StaffAuthorization.Require(request.Actor, StaffAccessRight.ExecuteSystemWork);
         if (request.Actor.Kind != ActorKind.SystemWorker
             || request.Actor.SubjectId is not ("sent-evidence-poll" or "approved-sent-notification")
-            || !request.OperationKey.StartsWith("report-auto-link:", StringComparison.Ordinal))
+            || !request.OperationKey.StartsWith(PollSentEvidence.AutoLinkOperationKeyPrefix, StringComparison.Ordinal))
         {
             throw new UnauthorizedAccessException("Report link recovery requires the Sent poll actor and operation.");
         }
@@ -1690,53 +1702,11 @@ public sealed partial class EfCaseWorkflowStore(
             }
             else
             {
-                if (workflow.ReportSentEvidenceId != request.EvidenceId
-                    || workflow.ReportSentEvidence is not { } evidence
-                    || evidence.CaseId != workflow.CaseId)
-                {
-                    throw new InvalidOperationException(
-                        "The selected report-Sent evidence is not the case's current association.");
-                }
-
-                // The Sent item of a send that carried both reports also proves
-                // the Inspection's: unlinking the current work's leaves that link,
-                // and the evidence stays the Case's while it holds.
-                if (!await context.ActiveCaseWorks.AnyAsync(
-                        work => work.CaseId == workflow.CaseId && work.ReportSentEvidenceId == evidence.Id,
-                        cancellationToken))
-                {
-                    evidence.CaseId = null;
-                    evidence.LinkedAtUtc = null;
-                    evidence.LinkedByKind = null;
-                    evidence.LinkedBySubjectId = null;
-                    evidence.LinkedByRolesJson = null;
-                }
-                workflow.ReportSentEvidenceId = null;
-                workflow.ReportSentEvidence = null;
+                await DetachSentEvidenceAsync(context, workflow, request.EvidenceId, cancellationToken);
                 workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
                 unlinkedWorkId = workId;
             }
-            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
-                .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
-            if (snapshot is not null)
-            {
-                var candidateIds = await context.WorkMileageCandidates.AsNoTracking().Where(item => item.WorkId == workId)
-                    .Select(item => item.Id).ToArrayAsync(cancellationToken);
-                var history = await context.WorkMileageDecisions.AsNoTracking().Where(item => candidateIds.Contains(item.CandidateId))
-                    .ToListAsync(cancellationToken);
-                var reconsider = candidateIds.Where(id => history.Where(item => item.CandidateId == id)
-                    .OrderByDescending(item => item.Sequence).FirstOrDefault()?.Decision == "RecordedAfterReportSent").ToArray();
-                if (await WorkMileageWriter.ReconsiderAsync(context, workflow.CaseId, workId, snapshot.Fields, reconsider, now, cancellationToken))
-                {
-                    await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, workflow.CaseId, workId,
-                        CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
-                    // The instruction is the Case's own work's, never its Audit's.
-                    if (workId == workflow.CaseId)
-                    {
-                        CaseInstructionCompleteness.CompleteIfPresent(snapshot);
-                    }
-                }
-            }
+            await ReconsiderMileageAsync(context, workflow, workId, now, cancellationToken);
         },
         cancellationToken,
         refuse: workflow =>
@@ -1754,6 +1724,66 @@ public sealed partial class EfCaseWorkflowStore(
                 EvidenceId = (Guid?)null
             })
             : afterJson);
+    }
+
+    private static async Task DetachSentEvidenceAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        Guid evidenceId,
+        CancellationToken cancellationToken)
+    {
+        if (workflow.ReportSentEvidenceId != evidenceId
+            || workflow.ReportSentEvidence is not { } evidence
+            || evidence.CaseId != workflow.CaseId)
+        {
+            throw new InvalidOperationException(
+                "The selected report-Sent evidence is not the case's current association.");
+        }
+        // The Sent item of a send that carried both reports also proves
+        // the Inspection's: unlinking the current work's leaves that link,
+        // and the evidence stays the Case's while it holds.
+        if (!await context.ActiveCaseWorks.AnyAsync(
+                work => work.CaseId == workflow.CaseId && work.ReportSentEvidenceId == evidence.Id,
+                cancellationToken))
+        {
+            evidence.CaseId = null;
+            evidence.LinkedAtUtc = null;
+            evidence.LinkedByKind = null;
+            evidence.LinkedBySubjectId = null;
+            evidence.LinkedByRolesJson = null;
+        }
+        workflow.ReportSentEvidenceId = null;
+        workflow.ReportSentEvidence = null;
+    }
+
+    private static async Task ReconsiderMileageAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        Guid workId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+            .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
+        if (snapshot is not null)
+        {
+            var candidateIds = await context.WorkMileageCandidates.AsNoTracking().Where(item => item.WorkId == workId)
+                .Select(item => item.Id).ToArrayAsync(cancellationToken);
+            var history = await context.WorkMileageDecisions.AsNoTracking().Where(item => candidateIds.Contains(item.CandidateId))
+                .ToListAsync(cancellationToken);
+            var reconsider = candidateIds.Where(id => history.Where(item => item.CandidateId == id)
+                .OrderByDescending(item => item.Sequence).FirstOrDefault()?.Decision == "RecordedAfterReportSent").ToArray();
+            if (await WorkMileageWriter.ReconsiderAsync(context, workflow.CaseId, workId, snapshot.Fields, reconsider, now, cancellationToken))
+            {
+                await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, workflow.CaseId, workId,
+                    CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
+                // The instruction is the Case's own work's, never its Audit's.
+                if (workId == workflow.CaseId)
+                {
+                    CaseInstructionCompleteness.CompleteIfPresent(snapshot);
+                }
+            }
+        }
     }
 
     public Task<CaseWorkflowRecord> CloseAsync(
@@ -1794,12 +1824,19 @@ public sealed partial class EfCaseWorkflowStore(
     public Task<CaseWorkflowRecord> ReturnToEngineerAsync(
         ReturnCaseToEngineerRequest request,
         CancellationToken cancellationToken) =>
-        MutateAsync(request, "case_returned_to_engineer", (context, workflow, now) =>
+        MutateAsync(request, ReturnedToEngineerEvent, async (context, workflow, now) =>
         {
             workflow.State = nameof(CaseLifecycleState.ReportPreparation);
             workflow.ClosureOutcome = null;
             CaseChaseState.Stop(workflow);
-            return Task.CompletedTask;
+            // A mark stays until staff remove it. Only a linked Sent item
+            // gives way to the next send on Return to Engineer.
+            if (workflow.ReportSentEvidenceId is { } evidenceId)
+            {
+                await DetachSentEvidenceAsync(context, workflow, evidenceId, cancellationToken);
+                var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+                await ReconsiderMileageAsync(context, workflow, workId, now, cancellationToken);
+            }
         },
         cancellationToken,
         refuse: workflow => CaseLifecycleRules.RequireCanReturnToEngineer(StateOf(workflow)),
@@ -1807,11 +1844,15 @@ public sealed partial class EfCaseWorkflowStore(
         // (operator, 15 October 2026, #1213 ruling 3).
         refuseAsync: RequireAssignedEngineerEligibleAsync);
 
-    public async Task<Guid> OpenQueryAsync(OpenCaseQueryRequest request, CancellationToken cancellationToken)
+    public Task<Guid> OpenQueryAsync(OpenCaseQueryRequest request, CancellationToken cancellationToken) =>
+        StoreConcurrencyRetry.ExecuteAsync(token => OpenQueryOnceAsync(request, token), cancellationToken);
+
+    private async Task<Guid> OpenQueryOnceAsync(OpenCaseQueryRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        var source = await EfWhatsAppCaseActionLocks.LockSourceAsync(context, request.WhatsAppMessageId, cancellationToken);
         await AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken);
         var operationKey = request.OperationKey.Trim();
         var hash = Hash($"{request.GetType().FullName}|{JsonSerializer.Serialize(request)}");
@@ -1829,10 +1870,10 @@ public sealed partial class EfCaseWorkflowStore(
             ReportIsSent(workflow),
             workflow.ArchivedAtUtc is not null);
         WhatsAppMessageCaseLinkEntity? whatsAppLink = null;
-        if (request.WhatsAppMessageId is { } whatsAppMessageId)
+        if (request.WhatsAppMessageId.HasValue)
         {
             whatsAppLink = await EfWhatsAppCaseActionLocks.LockStandingAsync(
-                context, request.CaseId, whatsAppMessageId, outbound: false, cancellationToken);
+                context, request.CaseId, source, outbound: false, cancellationToken);
             if (whatsAppLink.CaseQueryId is not null)
             {
                 throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
@@ -1847,7 +1888,7 @@ public sealed partial class EfCaseWorkflowStore(
         if (request.RetainedMessageId is { } messageId)
         {
             queryId = await CaseQueryLedger.OpenForMessageAsync(
-                context, workflow, messageId, request.Actor, operationKey, now, cancellationToken);
+                context, workflow, messageId, request.Actor, operationKey, request.CategoryType, request.Category, now, cancellationToken);
             eventType = CaseQueryLedger.QueryReceivedEvent;
             CaseQueryLedger.NotifyQueryReceived(context, workflow, request.Actor, now);
         }
@@ -1921,6 +1962,24 @@ public sealed partial class EfCaseWorkflowStore(
                 CaseQueryRules.RequireCanMarkDone(query.ClosedAtUtc is null, workflow.ArchivedAtUtc is not null);
                 return await CaseQueryLedger.AssignAsync(
                     context, workflow, query, request.Actor, request.AssigneeStaffId, now, cancellationToken);
+            },
+            cancellationToken);
+
+    public Task<CaseWorkflowRecord> ChangeQueryCategoryAsync(
+        ChangeCaseQueryCategoryRequest request,
+        CancellationToken cancellationToken) =>
+        ActOnQueryAsync(
+            request.QueryId,
+            request.Actor,
+            request.OperationKey,
+            request,
+            CaseQueryLedger.QueryCategoryChangedEvent,
+            (context, workflow, query, now) =>
+            {
+                var notWithdrawn = query.ClosedAs != nameof(CaseQueryClosure.Withdrawn);
+                CaseQueryRules.RequireCanChangeCategory(notWithdrawn, workflow.ArchivedAtUtc is not null);
+                return Task.FromResult<string?>(
+                    CaseQueryLedger.ChangeCategory(query, request.CategoryType, request.Category));
             },
             cancellationToken);
 
@@ -2002,16 +2061,18 @@ public sealed partial class EfCaseWorkflowStore(
             CaseLifecycleRules.RequireCanBeArchived(StateOf(workflow));
         });
 
-    public async Task<CaseDueWork> RecordManualChaseAsync(
+    public Task<CaseDueWork> RecordManualChaseAsync(ManualChaseRecord request, CancellationToken cancellationToken) =>
+        StoreConcurrencyRetry.ExecuteAsync(token => RecordManualChaseOnceAsync(request, token), cancellationToken);
+
+    private async Task<CaseDueWork> RecordManualChaseOnceAsync(
         ManualChaseRecord request,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(request);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await AcquireWorkflowMutationLockAsync(
-            context,
-            request.CaseId,
-            cancellationToken);
+        var source = await EfWhatsAppCaseActionLocks.LockSourceAsync(context, request.WhatsAppMessageId, cancellationToken);
+        await AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken);
         if (await context.CaseEditLeaseOperations.AsNoTracking().AnyAsync(
                 item => item.CaseId == request.CaseId
                     && item.OperationKey == request.OperationKey.Trim(),
@@ -2053,16 +2114,13 @@ public sealed partial class EfCaseWorkflowStore(
         {
             throw new InvalidOperationException(RecordManualCaseChase.NotScheduledRefusal);
         }
-        // A chase made from a WhatsApp message is kept on the message's link
-        // in this same transaction. The message and its standing link are
-        // locked after the workflow, in the order the query from a message
-        // takes, and must be an unrevoked outbound message with no chase kept
-        // yet; refused, nothing is saved, and the link is held to the commit.
+        // Keep the chase on the locked message's standing link in the
+        // same transaction. Only one chase may use an outbound message.
         WhatsAppMessageCaseLinkEntity? whatsAppLink = null;
-        if (request.WhatsAppMessageId is { } messageId)
+        if (request.WhatsAppMessageId.HasValue)
         {
             whatsAppLink = await EfWhatsAppCaseActionLocks.LockStandingAsync(
-                context, request.CaseId, messageId, outbound: true, cancellationToken);
+                context, request.CaseId, source, outbound: true, cancellationToken);
             if (whatsAppLink.CaseManualChaseId is not null)
             {
                 throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
@@ -3107,7 +3165,7 @@ public sealed partial class EfCaseWorkflowStore(
             .SingleAsync(cancellationToken);
     }
 
-    private static async Task<CaseArchiveReadiness> LoadArchiveReadinessAsync(
+    internal static async Task<CaseArchiveReadiness> LoadArchiveReadinessAsync(
         PegasusDbContext context,
         CaseEntity caseEntity,
         CancellationToken cancellationToken)
@@ -3124,10 +3182,12 @@ public sealed partial class EfCaseWorkflowStore(
             && (!hasAuditWork
                 || (!string.IsNullOrWhiteSpace(caseEntity.AuditCustodyRemoteId)
                     && caseEntity.AuditCustodyConfirmedAtUtc is not null));
+        var holdKey = EfCaseFolderHold.OperationKey(caseEntity.Id);
         var hasBlockingExternalWork = await context.ExternalWorkItems
             .AsNoTracking()
             .AnyAsync(
-                item => item.CaseId == caseEntity.Id
+                item => (item.OperationKey == holdKey && item.State != "completed")
+                    || (item.CaseId == caseEntity.Id
                     && ((item.Kind == ExternalWorkKinds.CreateCaseCustody
                             && item.State != "completed")
                         || (item.Kind == ExternalWorkKinds.CreateAuditReferenceCustody
@@ -3141,7 +3201,7 @@ public sealed partial class EfCaseWorkflowStore(
                             && item.Kind != ExternalWorkKinds.CreateAuditReferenceCustody
                             && item.Kind != ExternalWorkKinds.VehicleLookup
                             && item.Kind != ExternalWorkKinds.DashboardPhoto
-                            && !EfAutomaticRequestStore.WorkKinds.Contains(item.Kind))),
+                            && !EfAutomaticRequestStore.WorkKinds.Contains(item.Kind)))),
                 cancellationToken);
         return new(isCustodyConfirmed, hasBlockingExternalWork);
     }

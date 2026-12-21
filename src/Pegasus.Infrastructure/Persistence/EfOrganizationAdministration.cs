@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Reports;
@@ -17,6 +18,7 @@ public sealed class EfOrganizationAdministration(
       IOrganizationAdministrationQueries
 {
     private const string UpdatePrincipalReportSettingsKind = "update_principal_report_settings";
+    private const string UpdatePrincipalSalvageMatrixKind = "update_principal_salvage_matrix";
     private const string UpdatePrincipalReportSendingKind = "update_principal_report_sending";
     private const string ReplacePrincipalKind = "replace_principal";
     private const string PolicyVersion = "organization-principal-administration/v1";
@@ -61,6 +63,13 @@ public sealed class EfOrganizationAdministration(
             token => UpdatePrincipalReportSettingsOnceAsync(request, token),
             cancellationToken);
 
+    public Task<Principal> UpdatePrincipalSalvageMatrixAsync(
+        UpdatePrincipalSalvageMatrixRequest request,
+        CancellationToken cancellationToken) =>
+        ExecuteWithConcurrencyRetryAsync(
+            token => UpdatePrincipalSalvageMatrixOnceAsync(request, token),
+            cancellationToken);
+
     public Task<Principal> UpdatePrincipalReportSendingAsync(
         UpdatePrincipalReportSendingRequest request,
         CancellationToken cancellationToken) =>
@@ -70,7 +79,8 @@ public sealed class EfOrganizationAdministration(
 
     /// <summary>
     /// Changes a principal's report settings: Report images, its report names,
-    /// its fee note VAT number, its Audit workflow and its own invoice.
+    /// its fee note VAT number and bank details, its Audit workflow and its own
+    /// invoice.
     ///
     /// The only principal attribute that changes in place. Everything else
     /// about a principal is immutable once work has been allocated against it,
@@ -102,7 +112,8 @@ public sealed class EfOrganizationAdministration(
             request.AuditWorkflow,
             request.PrincipalInvoice,
             request.InvoiceVatNumber,
-            request.InvoicePaymentTerms
+            request.InvoicePaymentTerms,
+            request.FeeNoteBankDetails
         });
 
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
@@ -133,11 +144,13 @@ public sealed class EfOrganizationAdministration(
             request.AuditWorkflow,
             request.PrincipalInvoice,
             request.InvoiceVatNumber,
-            request.InvoicePaymentTerms);
+            request.InvoicePaymentTerms,
+            feeNoteBankDetails: request.FeeNoteBankDetails);
 
         entity.ReportImages = result.ReportImages;
         WriteReportNames(entity, result.ReportNames);
         entity.FeeNoteVatNumber = result.FeeNoteVatNumber;
+        entity.FeeNoteBankDetails = result.FeeNoteBankDetails;
         entity.AuditWorkflow = PrincipalAuditWorkflowPolicy.ToCode(result.AuditWorkflow);
         entity.PrincipalInvoice = PrincipalInvoicePolicy.ToCode(result.PrincipalInvoice);
         entity.InvoiceVatNumber = result.InvoiceVatNumber;
@@ -170,8 +183,79 @@ public sealed class EfOrganizationAdministration(
     }
 
     /// <summary>
+    /// Replaces a principal's salvage matrix in place, with the same receipt,
+    /// attributed history and contact version the report settings carry.
+    /// </summary>
+    private async Task<Principal> UpdatePrincipalSalvageMatrixOnceAsync(
+        UpdatePrincipalSalvageMatrixRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var requestHash = HashRequest(new
+        {
+            command = UpdatePrincipalSalvageMatrixKind,
+            actor = ActorMaterial(request.Actor),
+            request.PrincipalId,
+            request.ExpectedVersion,
+            request.ExpectedContactVersion,
+            bands = request.SalvageMatrix?.Bands
+        });
+
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        var receipt = await FindReceiptAsync(context, request.OperationKey, cancellationToken);
+        if (receipt is not null)
+        {
+            var replay = ReadReplay<Principal>(
+                receipt,
+                UpdatePrincipalSalvageMatrixKind,
+                requestHash);
+            await transaction.CommitAsync(cancellationToken);
+            return replay;
+        }
+
+        var entity = await context.Principals
+            .Include(item => item.Organization)
+            .SingleOrDefaultAsync(item => item.Id == request.PrincipalId, cancellationToken)
+            ?? throw Error(OrganizationAdministrationError.PrincipalNotFound);
+        var contact = RequireContactVersion(entity.Organization, request.ExpectedContactVersion);
+        var before = ToPrincipal(entity);
+        var result = OrganizationAdministrationPolicy.PlanPrincipalSalvageMatrixUpdate(
+            before,
+            request.ExpectedVersion,
+            request.SalvageMatrix);
+
+        entity.SalvageMatrixJson = ToSalvageMatrixJson(result.SalvageMatrix);
+        entity.Version = result.Version;
+
+        var now = _timeProvider.GetUtcNow();
+        AddReceipt(
+            context,
+            request.OperationKey,
+            UpdatePrincipalSalvageMatrixKind,
+            requestHash,
+            result,
+            now);
+        AddHistory(
+            context,
+            "principal",
+            entity.Id,
+            "principal_salvage_matrix_updated",
+            request.Actor,
+            request.OperationKey,
+            now,
+            null,
+            before,
+            result);
+        AdvancePrincipalContactVersion(contact);
+        await SaveChangesAsync(context, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return result;
+    }
+
+    /// <summary>
     /// Replaces a principal's report sending rules in place, with the same
-    /// receipt, attributed history and contact version the report settings carry.
+    /// receipt, attributed history and contact version the salvage matrix carries.
     /// </summary>
     private async Task<Principal> UpdatePrincipalReportSendingOnceAsync(
         UpdatePrincipalReportSendingRequest request,
@@ -308,6 +392,7 @@ public sealed class EfOrganizationAdministration(
             SuccessorId = result.SuccessorId,
             IsActive = result.IsActive,
             InspectionMode = PrincipalInspectionModePolicy.ToCode(result.InspectionMode),
+            SalvageMatrixJson = ToSalvageMatrixJson(result.SalvageMatrix),
             DefaultFee = result.DefaultFee,
             SendFromMailbox = result.SendFromMailbox,
             ReportImages = result.ReportImages,
@@ -316,14 +401,8 @@ public sealed class EfOrganizationAdministration(
             ReportAddresseeReportFao = result.ReportAddressee.ReportFaoTheCourt,
             ReportAddresseeFeeFao = result.ReportAddressee.FeeNoteFaoTheCourt,
             ReportSendingRulesJson = ToReportSendingJson(result.ReportSending),
-            InspectionReportNameFirst = result.ReportNames.InspectionFirst,
-            InspectionReportNameResend = result.ReportNames.InspectionResend,
-            AuditReportNameFirst = result.ReportNames.AuditFirst,
-            AuditReportNameResend = result.ReportNames.AuditResend,
-            AuditReportNameInitial = result.ReportNames.AuditInitial,
-            SecondAuditReportNameFirst = result.ReportNames.SecondAuditFirst,
-            SecondAuditReportNameResend = result.ReportNames.SecondAuditResend,
             FeeNoteVatNumber = result.FeeNoteVatNumber,
+            FeeNoteBankDetails = result.FeeNoteBankDetails,
             AuditWorkflow = PrincipalAuditWorkflowPolicy.ToCode(result.AuditWorkflow),
             PrincipalInvoice = PrincipalInvoicePolicy.ToCode(result.PrincipalInvoice),
             InvoiceVatNumber = result.InvoiceVatNumber,
@@ -340,6 +419,7 @@ public sealed class EfOrganizationAdministration(
             DefaultInspectionSourceVersion = predecessor.DefaultInspectionSourceVersion,
             Version = result.Version
         };
+        WriteReportNames(successor, result.ReportNames);
         var predecessorAfter = replacement.Predecessor;
         var now = _timeProvider.GetUtcNow();
         context.Principals.Add(successor);
@@ -431,6 +511,7 @@ public sealed class EfOrganizationAdministration(
                 : null,
             entity.DefaultInspectionSourceVersion,
             notesOnEveryCase,
+            ReadSalvageMatrix(entity.SalvageMatrixJson),
             entity.DefaultFee,
             ReadReportNames(entity),
             entity.FeeNoteVatNumber,
@@ -440,7 +521,8 @@ public sealed class EfOrganizationAdministration(
             entity.InvoicePaymentTerms,
             entity.SendFromMailbox,
             entity.ReportImages,
-            ReadReportAddressee(entity));
+            ReadReportAddressee(entity),
+            entity.FeeNoteBankDetails);
 
     internal static Principal ToPrincipal(PrincipalEntity entity) =>
         new(
@@ -455,6 +537,7 @@ public sealed class EfOrganizationAdministration(
             PrincipalInspectionModePolicy.Parse(entity.InspectionMode),
             ReadReportSending(entity.ReportSendingRulesJson),
             entity.Organization?.NotesOnEveryCase,
+            ReadSalvageMatrix(entity.SalvageMatrixJson),
             entity.DefaultFee,
             ReadReportNames(entity),
             entity.FeeNoteVatNumber,
@@ -464,13 +547,14 @@ public sealed class EfOrganizationAdministration(
             entity.InvoicePaymentTerms,
             entity.SendFromMailbox,
             entity.ReportImages,
-            ReadReportAddressee(entity));
+            ReadReportAddressee(entity),
+            entity.FeeNoteBankDetails);
 
     internal static PrincipalReportAddressee ReadReportAddressee(PrincipalEntity entity) => new(
         Enum.Parse<PrincipalReportAddresseeMode>(entity.ReportAddresseeMode), entity.ReportAddresseeLines,
         entity.ReportAddresseeReportFao, entity.ReportAddresseeFeeFao);
 
-    /// <summary>A Principal's report names as its seven columns hold them.</summary>
+    /// <summary>A Principal's report names as its thirteen columns hold them.</summary>
     internal static PrincipalReportNames ReadReportNames(PrincipalEntity entity) =>
         new(
             entity.InspectionReportNameFirst,
@@ -479,7 +563,13 @@ public sealed class EfOrganizationAdministration(
             entity.AuditReportNameResend,
             entity.AuditReportNameInitial,
             entity.SecondAuditReportNameFirst,
-            entity.SecondAuditReportNameResend);
+            entity.SecondAuditReportNameResend,
+            entity.InspectionAndAuditInspectionReportNameFirst,
+            entity.InspectionAndAuditInspectionReportNameResend,
+            entity.InspectionAndAuditAuditReportNameFirst,
+            entity.InspectionAndAuditAuditReportNameResend,
+            entity.AuditWithSecondAuditReportNameFirst,
+            entity.AuditWithSecondAuditReportNameResend);
 
     private static void WriteReportNames(PrincipalEntity entity, PrincipalReportNames names)
     {
@@ -490,7 +580,24 @@ public sealed class EfOrganizationAdministration(
         entity.AuditReportNameInitial = names.AuditInitial;
         entity.SecondAuditReportNameFirst = names.SecondAuditFirst;
         entity.SecondAuditReportNameResend = names.SecondAuditResend;
+        entity.InspectionAndAuditInspectionReportNameFirst = names.InspectionAndAuditInspectionFirst;
+        entity.InspectionAndAuditInspectionReportNameResend = names.InspectionAndAuditInspectionResend;
+        entity.InspectionAndAuditAuditReportNameFirst = names.InspectionAndAuditAuditFirst;
+        entity.InspectionAndAuditAuditReportNameResend = names.InspectionAndAuditAuditResend;
+        entity.AuditWithSecondAuditReportNameFirst = names.AuditWithSecondAuditFirst;
+        entity.AuditWithSecondAuditReportNameResend = names.AuditWithSecondAuditResend;
     }
+
+    /// <summary>The stored bands, or null for a principal without a matrix.</summary>
+    internal static string? ToSalvageMatrixJson(SalvageMatrix? matrix) =>
+        matrix is null ? null : JsonSerializer.Serialize(matrix.Bands, SerializerOptions);
+
+    /// <summary>A stored matrix is read back through the same rules it was saved under.</summary>
+    internal static SalvageMatrix? ReadSalvageMatrix(string? json) =>
+        json is null
+            ? null
+            : SalvageMatrix.Normalize(
+                JsonSerializer.Deserialize<SalvageMatrixBand[]>(json, SerializerOptions));
 
     /// <summary>The stored text of a principal's rules.</summary>
     internal static string ToReportSendingJson(PrincipalReportSendingRules rules) =>

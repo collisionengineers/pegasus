@@ -79,12 +79,23 @@ Principal API, accepted or rejected on arrival, in
 [image-intake](image-intake.md). New case makes a Case with no receipt
 ([cases](cases.md)).
 
-**Staff forwards.** A staff forward is routed by its proved original sender:
+**Staff forwards.** A staff forward is a message from a Collision Engineers
+address whose own To holds the mailbox it arrived in. A staff message only
+copied to that mailbox is our own message: no original sender is read from a
+header quoted in it, and it is routed by its own sender. A staff forward is
+routed by its proved original sender:
 the forwarded-message header in its body names it, and an e-mail it also
-carried as an attachment is then just an attachment. With no such header,
-the e-mail staff attached is the original. A malformed sender address, or a
-sender matching both a direct identity and an intermediary, needs sorting
-([principals](principals.md)).
+carried as an attachment is then just an attachment. With several outside senders in the body, an attached original decides instead. With no such header,
+the e-mail staff attached is the original. A later quoted sender header with a
+name but no address does not discard an address proved by the first header.
+A first sender header without an address proves no inline sender. A malformed
+sender address, or a sender matching both a direct identity and an
+intermediary, needs sorting ([principals](principals.md)). When a forwarded thread has several outside
+senders, each is checked against the direct Principal routes. Exactly one
+matching sender supplies the route, reply and current message; none or more
+than one matching sender needs sorting, including two senders of the same
+Principal. A thread with several senders and an intermediary match also
+needs sorting, including one that also has a direct match.
 
 ## What material becomes
 
@@ -149,22 +160,23 @@ one-off the customer's name, must be given where a person or caller creates
 the Case: New case, Create case on a received item, a corrected draft, the
 Automation `accept` and a Principal API submission. An instruction read on an
 accepted e-mail route is not held to it: its Case is created and stays
-`Not ready` naming Vehicle registration until staff enter one, even with a
-mileage.
+`Not ready` with “Vehicle registration missing” until staff enter one,
+even with a mileage.
 
-**Claim facts never refuse.** A missing claimant name or claim number refuses
-nothing on any path. The Case starts `Not ready`, its instruction incomplete
-with the field named, held by the instruction gate under the Require
-instructions setting ([cases](cases.md)). Other missing detail or images
-likewise make a `Not ready` Case.
+**Missing items.** A missing claimant name or claim reference does not
+refuse allocation. Each creation route, including automatic acceptance,
+checks [readiness](cases.md#readiness-not-ready-to-review) against the
+Case's accepted fields and names each missing item separately.
 
 **Inspection address.** Create case on a received item asks staff to settle
 the inspection address (accept the suggestion or type one) unless the
 Principal inspects by images. The Automation `accept` is never refused for an
-unsettled address: the Case starts `Not ready` naming Inspection address, and
-the classifier takes Pegasus's own suggestion when there is one and supplies
-none itself. Nobody may type "Image Based Assessment" as an address; that
-mode comes only from an exact extracted instruction.
+unsettled address. It leaves that address blank and the Case starts
+`Not ready` with “Inspection address missing”. The classifier takes Pegasus's
+own suggestion when there is one and supplies none itself. Automatic e-mail
+allocation counts an extracted inspection address. Nobody may type
+"Image Based Assessment" as an address. That mode comes only from an exact
+extracted instruction.
 
 **Case type.** The [Principal's instruction](principals.md#work-type)
 determines the initial work. PCH requests, including a Connexus Audit Report,
@@ -311,6 +323,10 @@ follows the existing gates; an e-mail left without a Case waits in No Case Found
 
 ### Filing what is associated
 
+- Each arrival checks its [pictures against the destination](documents.md#images-already-on-the-case).
+  A repeat needs no second Box file or confirmation. The other files,
+  including the e-mail and any document carrying the pictures, still file.
+  A message with several repeats adds one [History line](case-workspace.md#files).
 - A member of staff's association (a link or a declared upload) files on any
   Case or Triage Case in any state; an archived Case never files.
 - When a received e-mail's intake work is Failed: “An explicit link files the
@@ -336,6 +352,59 @@ follows the existing gates; an e-mail left without a Case waits in No Case Found
   stored receipt time; the others from the time the association was made or
   the e-mail's processing completed.
 
+### Details from a later instruction
+
+A definitive instruction (one its Principal's extraction profile read in
+full) that is linked to a Case that already exists, by Pegasus or by staff,
+fills the details the Case has empty. Operator, 17 December 2026: “case
+lands "not ready" but there are numerous details that could/should have been
+extracted.”
+
+- It fills by the mapping Case creation uses: the claim number, the incident
+  date, the accident circumstances, the inspection address, the claimant's
+  and the vehicle's details, the Claim Source, the Repairer and the third
+  party insurer. The Inspection date, the Principal and the Case type are not
+  filled.
+- An instruction whose registration or Principal differs from the Case's
+  fills nothing on it: no detail, no mileage, and no History line. Operator,
+  17 December 2026: “yes, fill nothing if reg or principal is different”. The
+  registration compared is the Case's current one, a confirmed value before
+  an extracted one, by its letters and digits, so "AB12 CDE" is "AB12CDE".
+  The instruction's Principal is the one its receipt established (its draft's,
+  else its accepted mail route's). A side that is blank is no difference, so
+  a Case with no registration yet still fills. The link and the filed files
+  stand.
+- A detail the Case holds is never replaced, whether extracted or typed. A
+  cleared detail stays empty where the Case recorded the clearing (staff
+  emptying an extracted value); a value staff typed and then cleared, with
+  nothing extracted behind it, leaves no record, so that detail fills. A
+  Claim Source, a Repairer, and an inspection address with its mode fill
+  whole or not at all: a Case holding any of a group's details keeps the
+  group.
+- The mileage is offered to the [mileage ladder](vehicle-checks-and-valuations.md)
+  as a document's reading. A mileage the ladder leaves empty is not named as
+  filled, and with nothing else filled the Case gains no History line.
+- It applies while the report has not been sent: `Not ready`, `Held`,
+  `Review` or `Report preparation`, no report-sent evidence, not archived
+  ([CaseAssociationEligibility](../../src/Pegasus.Core/Intake/CaseAssociationEligibility.cs)),
+  for a staff link as well. A Case with an Audit work fills that work.
+- It runs when the instruction's files are filed on the Case, while the
+  instruction is still linked to that Case. Running it again changes nothing. A failed fill is retried with the receipt's
+  processing; the link and the filed files stand.
+- It is system work: an open edit keeps its lease, and a Save prepared before
+  it keeps what it filled, except a detail that Save changed. A Repairer, and
+  an inspection address with its mode, are kept whole or not at all: a Save
+  that chose or typed another garage, or set another mode, keeps none of the
+  filled one. The Case's History shows one line naming only the
+  details filled on that Case, each once by its Case page name (a Claim
+  Source, a Repairer, an inspection address and a mileage are one detail
+  each): “Details filled from the instruction: Claim reference, Incident
+  date, Inspection address” (operator, 17 December 2026: “approved
+  wording”). Readiness, the instruction's completeness and the Case's match
+  keys are checked again, and a prepared report is marked out of date.
+- A registration it fills is looked up by the automatic lookup, as one staff
+  type is.
+
 **One combination model.** Automatic combination (an Image-initiated Case
 merging into a Case, or a Triage linking to one) needs a Case that has not
 sent its report: `Not ready`, `Held`, `Review` or `Report preparation`, no
@@ -353,8 +422,8 @@ At Case creation, on every route:
    mail through an intermediary, the one active Claim Source linked to the
    route's Principal that the sender matches; else the one active Claim
    Source linked to the Principal that the instruction's subject, body or
-   attachment text names, by name key
-   ([contacts-and-access](contacts-and-access.md)).
+   attachment text names, by name key, an e-mail or web address naming
+   nothing ([contacts-and-access](contacts-and-access.md)).
 2. **Repairer**: the repairer the instruction names, else the Introducer
    when it is a garage held as a Repairer, else the instruction's text;
    there is no sender step.
@@ -492,8 +561,10 @@ number; a Case may have many Triages.
   it is. Both histories record it; the Triage is never converted.
 - **Files**: the Triage Case's current photographs, documents and
   correspondence are copied onto the Case in document order, skipping content
-  the Case holds. Photographs keep crop, rotation, tags and report choice and
-  complete the Case's images. The copy is system work that waits for the
+  the Case holds. Skipping one or more [pictures already on the Case](documents.md#images-already-on-the-case)
+  adds one line to the destination's History. Copied photographs keep crop,
+  rotation, tags and report choice and complete the Case's images.
+  The copy is system work that waits for the
   Triage's own filing and merges and never copies twice. The Triage keeps its
   files.
 - **Finding**: fills the Case's roadworthiness and repair outcome once, on a
@@ -551,6 +622,26 @@ others.
   failed original unlinked, shown as Not processed; **Discard upload** closes
   the whole group including any failed file.
 
+### Duplicate pictures on Upload
+
+When an upload contains [pictures already on the Case](documents.md#images-already-on-the-case),
+Pegasus leaves those pictures out and continues with the other files.
+Upload lists each skipped picture by name with “A duplicate image was
+found.” Each has its own **Override**. Confirm the destination Case shown
+beside that picture to add an intentional copy. Staff can do this even
+when the first picture was removed.
+
+The decision records the person, time, Case, retained file and content
+hash. The server checks the upload, destination, Case version and staff
+edit authority again. Repeating the same override adds nothing further.
+It leaves the other pictures' decisions alone.
+
+An [automatically discarded upload](image-intake.md#manual-uploads-that-match-a-case)
+stays discarded. Even if several Cases hold those files, the Case found
+during discard is only a suggestion. Each override still needs explicit
+confirmation. A merge of Vehicle images or an Unidentified item is
+reported in the [destination's History](case-workspace.md#files) instead.
+
 ### Upload for a declared Case
 
 **Add evidence** on a Case or Triage Case page opens Upload for that Case:
@@ -577,7 +668,9 @@ the destination is the staff decision, made first.
   someone holds the Case's lease.
 - If the Case is gone or archived by processing time, the file stays
   unlinked; an image becomes Unidentified.
-- Create case's Files panel is this declared upload ([cases](cases.md)).
+- For a skipped picture the Files notice links to the same
+  [Upload review](#duplicate-pictures-on-upload) on a Case or Triage Case.
+  Create case's Files panel uses this declared upload too ([cases](cases.md)).
 
 ### Choosing a destination after the upload
 
@@ -653,9 +746,9 @@ time. Showing provenance never confirms a value.
   evidence, mail route, case acceptance, staff correction, vehicle lookup,
   Principal setting, Principal API or Photo link. A Confirmed value wins for
   current use; earlier values stay in history.
-- A value shows one source word (Extracted, AI, E-mail, Lookup, Principal,
-  Principal API, Automatic, Photo link, Triage); a value staff typed shows
-  none.
+- A value shows one source word (Extracted, AI, E-mail, Lookup, Matrix,
+  Principal, Principal API, Automatic, Photo link, Triage); a value staff
+  typed shows none.
 - `principal_code` names the Principal for matching and the Case export. An
   acceptance by staff or the Automation Actor with no mail route or API key
   to name the Principal records it Confirmed, source kind case acceptance.
@@ -685,7 +778,7 @@ disagree on a field.
 | Claim number | The Principal's external reference |
 | Vehicle registration | One set of UK registration shapes for extraction and lookup |
 | Source vehicle description | Kept whole with its locator; never split into make and model by guesswork; a third-party vehicle is never the claimant's |
-| Vehicle make, model | From the instruction, else an authorised lookup |
+| Vehicle make, model | Read from the instruction; replaced by the DVLA/DVSA lookup when it answers ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md#vehicle-lookup-dvla-and-dvsa)) |
 | Claimant name, circumstances, date of incident | From the instruction |
 | Inspection address | [contacts-and-access](contacts-and-access.md) |
 
@@ -705,6 +798,8 @@ disagree on a field.
   instruction letter is identified. Nothing is reported missing.
 - AX and ALS wrapped Name and Telephone values join contiguous lines only;
   the Report Due date is not read across lines.
+- A KBS instruction PDF is read across its pages: the closing line that ends
+  its body may print on a later page than "Dear Sirs".
 - KBS and YML "Our Client's Vehicle" labels accept straight, left and right
   single quotes. Other per-Principal reading is [principals](principals.md)'s.
 

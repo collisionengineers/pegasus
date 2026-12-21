@@ -54,7 +54,8 @@ public static class IntakeEnvelopeLimits
     /// member reproducing that job manually is not capped below it.
     ///
     /// The manual Upload and Case creation surfaces accept up to 75 files.
-    /// The independent Principal API and WhatsApp burst counts remain 20.
+    /// The Principal API's count remains 20. An automatic WhatsApp set has no
+    /// count limit; only its size cuts it.
     /// The file count and byte budget are independent facts rather than two
     /// halves of one multiplication.
     /// </summary>
@@ -62,9 +63,6 @@ public static class IntakeEnvelopeLimits
 
     /// <summary>The Principal API's maximum files in one submission.</summary>
     public const int MaximumPrincipalApiFileCount = 20;
-
-    /// <summary>The WhatsApp burst's maximum images in one submission.</summary>
-    public const int MaximumWhatsAppBurstFileCount = 20;
 
     /// <summary>
     /// One Principal API submission, decoded: every attached file together.
@@ -210,6 +208,13 @@ public static class IntakeEvidenceSignals
 
     public const string ConflictingInstructionSelection =
         "conflicting-instruction-selection";
+
+    /// <summary>
+    /// The e-mail matches no accepted mail route, so no field was read, and a
+    /// Principal's instruction profile recognises its body. Its photographs
+    /// are not image-only material.
+    /// </summary>
+    public const string InstructionInBody = "instruction-in-body";
 
     /// <summary>
     /// The reader could not complete the source within its safe limits. An
@@ -421,7 +426,22 @@ public sealed record IntakeSource(
     string Actor,
     IntakeSourceIdentity SourceIdentity,
     Guid? DeclaredCaseId = null,
-    DocumentSemanticRole? DeclaredDocumentType = null);
+    DocumentSemanticRole? DeclaredDocumentType = null)
+{
+    /// <summary>
+    /// The registration the sender typed in the chat for a WhatsApp image's
+    /// set (its submission group's declared registration); null when the set
+    /// is identified by its plates and for every other source.
+    /// </summary>
+    public string? DeclaredRegistration { get; init; }
+
+    /// <summary>
+    /// The address of the approved mailbox the message arrived in, for the
+    /// mailbox channel; null for every other source. A staff message is a
+    /// forward only when this address is in its own To.
+    /// </summary>
+    public string? ArrivedInMailbox { get; init; }
+}
 
 /// <param name="ContentSha256">
 /// The SHA-256 of exactly the bytes <paramref name="OpenContentAsync"/>
@@ -435,7 +455,11 @@ public sealed record StreamedIntakeSource(
     DateTimeOffset ReceivedAtUtc, string Actor, IntakeSourceIdentity SourceIdentity,
     Guid? DeclaredCaseId = null,
     DocumentSemanticRole? DeclaredDocumentType = null,
-    string? ContentSha256 = null);
+    string? ContentSha256 = null)
+{
+    public Guid? ExpectedSubmissionGroupId { get; init; }
+    public string? ExpectedSubmissionToken { get; init; }
+}
 
 /// <summary>One uploaded source whose immutable bytes can be reopened without materialising them in Web memory.</summary>
 
@@ -647,6 +671,14 @@ public sealed record IntakePdfReading(
     int PageCount,
     bool HasTextLayer);
 
+/// <param name="ImageBudgetStopped">
+/// An image budget (image objects, decoded pixels or extracted image bytes) was
+/// spent, so no further image was extracted from the source. Every text of the
+/// source was still read, so the read is not <see cref="IsIncomplete"/>: the
+/// route, the sender, the classification and the instruction's fields are read
+/// from it as from any other. The source never enters image automation and
+/// allocates nothing; its limit sentence is among <see cref="Issues"/>.
+/// </param>
 /// <param name="CarriesWordDocument">
 /// Whether the source carries a Word or OpenDocument file (.doc, .docx or .odt) rather than
 /// being one. The reader states it before it opens the file, so a Word or OpenDocument
@@ -670,8 +702,15 @@ public sealed record IntakeSourceReadResult(
     IReadOnlyList<IntakeContentFragment>? Companions = null,
     IntakeEmailSummary? RootEmail = null,
     IReadOnlyList<IntakePdfReading>? Pdfs = null,
-    bool CarriesWordDocument = false)
+    bool CarriesWordDocument = false,
+    bool ImageBudgetStopped = false)
 {
+    /// <summary>
+    /// Our own staff message, only copied to the mailbox it arrived in: no
+    /// original sender is read from it and it is routed by its own sender.
+    /// </summary>
+    public bool IsStaffCopy { get; init; }
+
     public IReadOnlyList<IntakeAssetCandidate> AssetCandidates => Assets ?? [];
 
     public IReadOnlyList<IntakePdfReading> PdfReadings => Pdfs ?? [];
@@ -1091,6 +1130,17 @@ public interface IIntakeQuarantineArtifactStore
         long contentLength,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Store a complete seekable stream from its start. The caller owns it
+    /// exclusively and keeps the bytes unchanged for this call. The store
+    /// still measures and hashes the content and leaves the stream open.
+    /// </summary>
+    Task<IntakeQuarantineArtifact> StoreStagedStreamAsync(
+        Stream content,
+        long contentLength,
+        CancellationToken cancellationToken) =>
+        StoreStreamAsync(content, contentLength, cancellationToken);
+
     Task VerifyAsync(
         IntakeQuarantineArtifact artifact,
         CancellationToken cancellationToken);
@@ -1468,6 +1518,14 @@ public interface IIntakeMutationStore
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Whether <paramref name="request"/> repeats a link already recorded under its operation key
+    /// (<see cref="ILinkIntake.IsRecordedAsync"/>).
+    /// </summary>
+    Task<bool> IsLinkRecordedAsync(
+        LinkIntakeRequest request,
+        CancellationToken cancellationToken) => Task.FromResult(false);
+
     /// <summary>Commit the full roster, including any open group resolution, before returning.</summary>
     Task LinkGroupAsync(
         LinkIntakeGroupRequest request,
@@ -1646,6 +1704,16 @@ public interface ILinkIntake
     Task ExecuteAsync(
         LinkIntakeRequest request,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Whether this same staff link is already on record under its operation key, so a retry of
+    /// it answers what was recorded and claims nothing: the receipt, Case, versions read, actor
+    /// and reason match. The edit lease token is not compared; a retry that held the lease
+    /// for one command holds a new token each time.
+    /// </summary>
+    Task<bool> IsRecordedAsync(
+        LinkIntakeRequest request,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
 }
 
 public interface IReverseIntakeLink

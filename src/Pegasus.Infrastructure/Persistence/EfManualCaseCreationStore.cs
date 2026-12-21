@@ -43,7 +43,7 @@ public sealed class EfManualCaseCreationStore(
             token => CreateOnceAsync(request, fingerprint, token),
             cancellationToken,
             findCommitted: async token => await FindReplayAsync(request.OperationKey, fingerprint, token) is { } replay
-                ? new ManualCaseCreationOutcome(replay, null)
+                ? new ManualCaseCreationOutcome(replay, null, null)
                 : null);
     }
 
@@ -95,8 +95,8 @@ public sealed class EfManualCaseCreationStore(
                     "This manual case request was already used with different details.");
             }
             // A replay publishes nothing: the first pass already published the
-            // lookup it enqueued, and the sweep covers a lost publication.
-            return new(replay, null);
+            // work it enqueued, and the sweep covers a lost publication.
+            return new(replay, null, null);
         }
 
         if (principal is null || allocated is null)
@@ -112,9 +112,9 @@ public sealed class EfManualCaseCreationStore(
         // Principal setting, as an accepted intake does, so its
         // address counts toward the instruction like the autofilled value.
         var imageBased = principal.InspectionMode == PrincipalInspectionModePolicy.ImageBasedAssessmentCode;
-        var instructionComplete = IsInstructionComplete(imageBased
-            ? request.Data with { InspectionAddress = Ext18InspectionAddressPolicy.ImageBasedAssessment }
-            : request.Data, request.IsPrivateCustomer);
+        var missing = InstructionDraftCompleteness.MissingCaseFieldNames(
+            imageBased ? request.Data with { InspectionAddress = Ext18InspectionAddressPolicy.ImageBasedAssessment }
+                : request.Data, request.IsPrivateCustomer);
         var configuration = await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken);
         var caseId = Guid.NewGuid();
         var caseEntity = new CaseEntity
@@ -131,7 +131,7 @@ public sealed class EfManualCaseCreationStore(
             AuditWorkflow = PrincipalAuditWorkflowPolicy.ToCode(PrincipalAuditWorkflowPolicy.ForNewCase(
                 request.CaseType, PrincipalAuditWorkflowPolicy.Parse(principal.AuditWorkflow))),
             CustodyState = ToCode(CaseCustodyState.Pending),
-            InstructionComplete = instructionComplete,
+            InstructionComplete = missing.Count == 0,
             ImagesComplete = false,
             CreatedAtUtc = now,
             Version = 0
@@ -290,7 +290,7 @@ public sealed class EfManualCaseCreationStore(
 
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new(Identity(caseEntity), vehicleLookupWorkId);
+        return new(Identity(caseEntity), vehicleLookupWorkId, custodyWorkId);
     }
 
     /// <summary>
@@ -312,7 +312,7 @@ public sealed class EfManualCaseCreationStore(
         var reason = CreationReason(request.Actor);
         var registration = request.Data.VehicleRegistration
             ?? throw new InvalidOperationException("A manual case needs Vehicle registration.");
-        var triage = TriageCaseRows.Add(
+        var (triage, custodyWorkId) = TriageCaseRows.Add(
             context,
             principal,
             allocated,
@@ -349,7 +349,7 @@ public sealed class EfManualCaseCreationStore(
 
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new(Identity(triage.Case), null);
+        return new(Identity(triage.Case), null, custodyWorkId);
     }
 
     private async Task<CaseIdentity?> FindReplayAsync(
@@ -388,9 +388,6 @@ public sealed class EfManualCaseCreationStore(
             return null;
         }
     }
-
-    private static bool IsInstructionComplete(CaseEditableData data, bool privateCustomer) =>
-        InstructionDraftCompleteness.MissingCaseFieldNames(data, privateCustomer).Count == 0;
 
     private static CaseIdentity Identity(CaseEntity entity) => new(
         entity.Id,

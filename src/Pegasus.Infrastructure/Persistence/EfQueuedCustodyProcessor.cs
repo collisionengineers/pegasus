@@ -13,14 +13,15 @@ using Pegasus.Infrastructure.Custody;
 
 namespace Pegasus.Infrastructure.Persistence;
 
-internal sealed class EfQueuedCustodyProcessor(
+internal sealed partial class EfQueuedCustodyProcessor(
     IDbContextFactory<PegasusDbContext> dbContextFactory,
     IExternalWorkStore workStore,
     ICaseCustody caseCustody,
     TimeProvider timeProvider,
     IDocumentContentCachePublisher? cachePublisher = null,
     PrefetchedExternalWork? prefetched = null,
-    ICommittedExternalWorkPublisher? committedPublisher = null) : IProcessQueuedCustody
+    ICommittedExternalWorkPublisher? committedPublisher = null,
+    EfCaseFolderHold? caseFolderHold = null) : IProcessQueuedCustody
 {
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(5);
 
@@ -33,6 +34,7 @@ internal sealed class EfQueuedCustodyProcessor(
 
         var leaseToken = Guid.NewGuid().ToString("N");
         CustodyWorkPayload payload;
+        Guid? payloadCaseId = null;
         while (true)
         {
             await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
@@ -54,6 +56,7 @@ internal sealed class EfQueuedCustodyProcessor(
                 return;
             }
 
+            var holdKey = work.CaseId is { } heldCase ? EfCaseFolderHold.OperationKey(heldCase) : null;
             var now = timeProvider.GetUtcNow();
             if (string.Equals(work.State, "processing", StringComparison.Ordinal)
                 && work.LeaseExpiresAtUtc > now)
@@ -66,12 +69,27 @@ internal sealed class EfQueuedCustodyProcessor(
                 throw new InvalidDataException(
                     $"The custody work item has unknown state '{work.State}'.");
             }
+            if (caseFolderHold is not null && work.CaseId is { } ownerId
+                && !await caseFolderHold.MayFileAsync(ownerId, cancellationToken))
+            {
+                var parked = await context.ExternalWorkItems.Where(value => value.Id == work.Id
+                        && value.State == work.State && value.LeaseToken == work.LeaseToken
+                        && context.ExternalWorkItems.Any(hold => hold.OperationKey == holdKey && hold.State != "completed"))
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(value => value.State, "pending")
+                        .SetProperty(value => value.DueAtUtc, EfCaseFolderHold.ParkedUntil)
+                        .SetProperty(value => value.LeaseToken, (string?)null)
+                        .SetProperty(value => value.LeaseExpiresAtUtc, (DateTimeOffset?)null), cancellationToken);
+                if (parked != 0) return;
+                continue;
+            }
 
             var claimed = await context.ExternalWorkItems
                 .Where(value => value.Id == work.Id
                     && value.State == work.State
                     && value.LeaseToken == work.LeaseToken
-                    && value.LeaseExpiresAtUtc == work.LeaseExpiresAtUtc)
+                    && value.LeaseExpiresAtUtc == work.LeaseExpiresAtUtc
+                    && (value.CaseId == null || !context.ExternalWorkItems.Any(hold => hold.OperationKey == holdKey && hold.State != "completed")))
                 .ExecuteUpdateAsync(setters => setters
                     .SetProperty(value => value.State, "processing")
                     .SetProperty(value => value.AttemptCount, value => value.AttemptCount + 1)
@@ -87,6 +105,7 @@ internal sealed class EfQueuedCustodyProcessor(
 
             try
             {
+                payloadCaseId = work.CaseId;
                 payload = work.Kind switch
                 {
                     ExternalWorkKinds.CreateImageCaseCustody => await LoadImageCreatePayloadAsync(
@@ -128,8 +147,10 @@ internal sealed class EfQueuedCustodyProcessor(
 
         try
         {
-            var leaseGuard = new CustodyEffectLeaseGuard(
-                token => workStore.HoldsProcessingLeaseAsync(workId, leaseToken, token));
+            var leaseGuard = new CustodyEffectLeaseGuard(async token =>
+                await workStore.HoldsProcessingLeaseAsync(workId, leaseToken, token)
+                && (caseFolderHold is null || payloadCaseId is null
+                    || !await caseFolderHold.IsHeldAsync(payloadCaseId.Value, token)));
             if (payload is ImageMergePayload imageMerge)
             {
                 // The fold reads its lease just before its Box work: a wait,
@@ -151,6 +172,9 @@ internal sealed class EfQueuedCustodyProcessor(
                 casePayload.WorkKind,
                 ExternalWorkKinds.CreateAuditReferenceCustody,
                 StringComparison.Ordinal);
+            var (assets, omitted, waiting) = isAuditCustody || casePayload.IntakeReceiptId is null
+                ? (Array.Empty<IntakeAssetEntity>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase), false)
+                : await ReserveInstructionImagesAsync(casePayload, cancellationToken);
             // The Audit's a. folder is created inside the Case's existing folder.
             var root = isAuditCustody
                 ? await ExistingCaseRootAsync(
@@ -200,22 +224,25 @@ internal sealed class EfQueuedCustodyProcessor(
                     return;
                 }
 
-                var version = await caseCustody.RetainAcceptedIntakeSourceAsync(
-                    root,
-                    new(
-                        casePayload.IntakeReceiptId.Value,
-                        casePayload.SourceFileName!,
-                        casePayload.MediaType!,
-                        casePayload.SourceHash!,
-                        casePayload.SourceObjectKey!,
-                        casePayload.SourceLength!.Value),
-                    $"{casePayload.OperationKey}:source",
-                    leaseGuard,
-                    cancellationToken);
+                var version = omitted.Contains($"{casePayload.OperationKey}:source")
+                    ? null
+                    : await caseCustody.RetainAcceptedIntakeSourceAsync(
+                        root,
+                        new(
+                            casePayload.IntakeReceiptId.Value,
+                            casePayload.SourceFileName!,
+                            casePayload.MediaType!,
+                            casePayload.SourceHash!,
+                            casePayload.SourceObjectKey!,
+                            casePayload.SourceLength!.Value),
+                        $"{casePayload.OperationKey}:source",
+                        leaseGuard,
+                        cancellationToken);
                 await leaseGuard.RequireCurrentAsync(cancellationToken);
-                var retainedFiles = new List<RetainedCaseFile>
+                var retainedFiles = new List<RetainedCaseFile>();
+                if (version is not null)
                 {
-                    new(
+                    retainedFiles.Add(new(
                         1,
                         casePayload.SourceFileName!,
                         casePayload.MediaType!,
@@ -225,10 +252,17 @@ internal sealed class EfQueuedCustodyProcessor(
                         $"{casePayload.OperationKey}:source",
                         version.RemoteId,
                         version.BoxVersionId,
-                        casePayload.SourceAssetId)
-                };
+                        casePayload.SourceAssetId));
+                }
                 retainedFiles.AddRange(await RetainInstructionAttachmentsAsync(
-                    root, casePayload, leaseGuard, cancellationToken));
+                    root, casePayload, assets, omitted, leaseGuard, cancellationToken));
+                if (waiting)
+                {
+                    // Uncontested files are already retained under their stable
+                    // keys. Reprove those and finish the rest on redelivery.
+                    await DeferForFolderAsync(workId, leaseToken, null, cancellationToken);
+                    return;
+                }
                 // An audit's files live in its own case folder, so
                 // there is no separate audit folder to create for one. A later
                 // Audit reference on a non-audit case still gets its folder.
@@ -250,8 +284,31 @@ internal sealed class EfQueuedCustodyProcessor(
                     auditFolderRemoteId,
                     casePayload.IntakeReceiptId.Value,
                     retainedFiles,
+                    omitted.Count > 0,
                     cancellationToken);
             }
+        }
+        catch (CaseImagePendingException)
+        {
+            await DeferForFolderAsync(workId, leaseToken, null, cancellationToken);
+        }
+        catch (CaseFolderMissingException exception) when (caseFolderHold is not null && payloadCaseId is not null)
+        {
+            if (!await caseFolderHold.HoldAsync(payloadCaseId.GetValueOrDefault(), exception.FolderId, CancellationToken.None))
+            {
+                await workStore.FailProcessingAsync(workId, leaseToken, timeProvider.GetUtcNow(),
+                    GetFailureCode(exception), GetFailureReason(exception), CancellationToken.None);
+                throw;
+            }
+            await using var context = await dbContextFactory.CreateDbContextAsync(CancellationToken.None);
+            await context.ExternalWorkItems.Where(value => value.Id == workId
+                    && value.State == "processing" && value.LeaseToken == leaseToken)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(value => value.State, "pending")
+                    .SetProperty(value => value.DueAtUtc, EfCaseFolderHold.ParkedUntil)
+                    .SetProperty(value => value.AttemptCount, value => value.AttemptCount - 1)
+                    .SetProperty(value => value.LeaseToken, (string?)null)
+                    .SetProperty(value => value.LeaseExpiresAtUtc, (DateTimeOffset?)null), CancellationToken.None);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -266,6 +323,20 @@ internal sealed class EfQueuedCustodyProcessor(
         }
         catch (Exception exception)
         {
+            if (caseFolderHold is not null && payloadCaseId is { } ownerId
+                && await caseFolderHold.IsHeldAsync(ownerId, CancellationToken.None))
+            {
+                await using var context = await dbContextFactory.CreateDbContextAsync(CancellationToken.None);
+                await context.ExternalWorkItems.Where(value => value.Id == workId
+                        && value.State == "processing" && value.LeaseToken == leaseToken)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(value => value.State, "pending")
+                        .SetProperty(value => value.DueAtUtc, EfCaseFolderHold.ParkedUntil)
+                        .SetProperty(value => value.AttemptCount, value => value.AttemptCount - 1)
+                        .SetProperty(value => value.LeaseToken, (string?)null)
+                        .SetProperty(value => value.LeaseExpiresAtUtc, (DateTimeOffset?)null), CancellationToken.None);
+                return;
+            }
             await workStore.FailProcessingAsync(
                 workId,
                 leaseToken,
@@ -316,6 +387,8 @@ internal sealed class EfQueuedCustodyProcessor(
     private async Task<IReadOnlyList<RetainedCaseFile>> RetainInstructionAttachmentsAsync(
         CaseCustodyRoot root,
         WorkPayload casePayload,
+        IntakeAssetEntity[] candidates,
+        HashSet<string> omitted,
         CustodyEffectLeaseGuard leaseGuard,
         CancellationToken cancellationToken)
     {
@@ -323,11 +396,6 @@ internal sealed class EfQueuedCustodyProcessor(
             "Receipt-backed custody has no receipt identity.");
         var retained = new List<RetainedCaseFile>();
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
-        var candidates = await context.Set<IntakeAssetEntity>()
-            .AsNoTracking()
-            .Where(asset => asset.IntakeReceiptId == receiptId
-                && asset.Kind != "source")
-            .ToListAsync(cancellationToken);
         var attachments = candidates
             .Where(asset => asset.Kind == "attachment" && !InstructionEvidenceImages.IsImage(asset.MediaType))
             .OrderBy(asset => asset.FileName)
@@ -407,14 +475,17 @@ internal sealed class EfQueuedCustodyProcessor(
         // through the one evidence-image selection, so one photograph carried
         // twice is filed once.
         var photographs = InstructionEvidenceImages
-            .Select(candidates.Select(EfIntakeReceiptStore.MapAsset))
+            .Ordered(candidates.Select(EfIntakeReceiptStore.MapAsset))
+            .Select((photo, index) => (Photo: photo, Ordinal: attachments.Count + index + 2))
+            .Where(item => !omitted.Contains(PhotographKey(casePayload, item.Photo)))
             .ToArray();
         retained.AddRange(await RetainTogetherAsync(
             photographs,
             leaseGuard,
-            async (photograph, index, token) =>
+            async (item, _, token) =>
             {
-                var operationKey = $"{casePayload.OperationKey}:{PhotographOperation(photograph.Kind)}:{photograph.Id:N}";
+                var (photograph, ordinal) = item;
+                var operationKey = PhotographKey(casePayload, photograph);
                 var version = await caseCustody.RetainAcceptedIntakeAttachmentAsync(
                     root,
                     new(
@@ -424,12 +495,12 @@ internal sealed class EfQueuedCustodyProcessor(
                         photograph.ContentHash,
                         photograph.StorageKey,
                         photograph.ContentLength),
-                    attachments.Count + index + 2,
+                    ordinal,
                     operationKey,
                     leaseGuard,
                     token);
                 return new RetainedCaseFile(
-                    attachments.Count + index + 2,
+                    ordinal,
                     photograph.FileName,
                     photograph.MediaType,
                     photograph.ContentLength,
@@ -528,6 +599,13 @@ internal sealed class EfQueuedCustodyProcessor(
             .Select(occurrence => occurrence.OperationKey)
             .ToListAsync(cancellationToken);
         var recordedKeys = alreadyRecorded.ToHashSet(StringComparer.Ordinal);
+        var imageKeys = retainedFiles.Where(file => CaseImageFiling.IsCaseImage(file.SemanticRole)
+            && !recordedKeys.Contains(file.OperationKey)).Select(file => file.OperationKey).ToArray();
+        var owners = imageKeys.Length == 0 ? new Dictionary<string, CaseImageFilingEntity>(StringComparer.Ordinal)
+            : await context.Set<CaseImageFilingEntity>()
+                .Where(row => row.CaseId == caseId && imageKeys.Contains(row.OperationKey)
+                    && row.OwnsHash && row.VersionId == null)
+                .ToDictionaryAsync(row => row.OperationKey, StringComparer.Ordinal, cancellationToken);
         var added = false;
 
         // The intake assets, preparations, tags and photo link arrivals of the
@@ -580,6 +658,15 @@ internal sealed class EfQueuedCustodyProcessor(
                 CreatedBy = "system:custody",
                 IsCurrent = true
             };
+            if (CaseImageFiling.IsCaseImage(file.SemanticRole))
+            {
+                if (!owners.TryGetValue(file.OperationKey, out var owner)
+                    || owner.Sha256 != version.Sha256 || owner.IntakeAssetId != file.IntakeAssetId)
+                {
+                    throw new InvalidDataException("The retained image does not match its custody reservation.");
+                }
+                owner.VersionId = version.Id;
+            }
             context.Add(document);
             context.Add(version);
             added = true;
@@ -889,15 +976,16 @@ internal sealed class EfQueuedCustodyProcessor(
         Guid workId,
         string leaseToken,
         CaseCustodyRoot root,
-        CustodyDocumentVersion version,
+        CustodyDocumentVersion? version,
         string? auditFolderRemoteId,
         Guid receiptId,
         IReadOnlyList<RetainedCaseFile> retainedFiles,
+        bool alreadyHeld,
         CancellationToken cancellationToken)
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await EfExternalWorkStore.LockWithCaseOfFirstFilingAsync(context, workId, cancellationToken);
+        await EfExternalWorkStore.LockWithCaseAsync(context, workId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         var work = await TakeCompletableWorkAsync(context, workId, leaseToken, now, cancellationToken);
         if (work is null)
@@ -905,6 +993,7 @@ internal sealed class EfQueuedCustodyProcessor(
             return;
         }
 
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, root.CaseId, cancellationToken);
         // A Triage Case has no workflow: its Triage is the authority, and
         // custody completing neither moves its state nor its version.
         var authority = await CaseMutationGuard.LoadAsync(
@@ -918,9 +1007,9 @@ internal sealed class EfQueuedCustodyProcessor(
 
         var beforeVersion = authority.Version;
         caseEntity.CustodyRootRemoteId = root.RemoteId;
-        caseEntity.CustodySourceRemoteId = version.RemoteId;
-        caseEntity.CustodySourceContentHash = version.ContentHash;
-        caseEntity.CustodySourceETag = version.ETag;
+        caseEntity.CustodySourceRemoteId = version?.RemoteId;
+        caseEntity.CustodySourceContentHash = version?.ContentHash;
+        caseEntity.CustodySourceETag = version?.ETag;
         caseEntity.CustodyConfirmedAtUtc = now;
         caseEntity.CustodyState = "confirmed";
         if (auditFolderRemoteId is not null)
@@ -934,7 +1023,7 @@ internal sealed class EfQueuedCustodyProcessor(
         await RecordRetainedCaseFilesAsync(
             context, caseEntity.Id, root.RemoteId, retainedFiles, now, cancellationToken, recorded);
         authority.CompleteSystemMutation();
-        CompleteWork(work, now, version.RemoteId);
+        CompleteWork(work, now, version?.RemoteId ?? root.RemoteId);
         context.Set<CaseHistoryEntity>().Add(new()
         {
             Id = Guid.NewGuid(),
@@ -947,6 +1036,11 @@ internal sealed class EfQueuedCustodyProcessor(
             BeforeVersion = beforeVersion,
             AfterVersion = authority.Version
         });
+        if (alreadyHeld)
+        {
+            var receipt = await context.IntakeReceipts.AsNoTracking().SingleAsync(row => row.Id == receiptId, cancellationToken);
+            await EfIntakeMutationStore.RecordImageSkipAsync(context, caseEntity.Id, receipt, now, cancellationToken);
+        }
         // The files the reader passed over are named on the Case now that the
         // rest of the message's are filed on it.
         if (authority.Workflow is { } filedWorkflow)
@@ -995,7 +1089,7 @@ internal sealed class EfQueuedCustodyProcessor(
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await EfExternalWorkStore.LockWithCaseOfFirstFilingAsync(context, workId, cancellationToken);
+        await EfExternalWorkStore.LockWithCaseAsync(context, workId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         var work = await TakeCompletableWorkAsync(context, workId, leaseToken, now, cancellationToken);
         if (work is null)
@@ -1097,6 +1191,11 @@ internal sealed class EfQueuedCustodyProcessor(
 
         // The folder is not a workflow fact: whoever is editing the Audit keeps
         // their lease and version, as a Case note leaves them.
+        // The Audit can find an existing Case folder by name before the Case
+        // itself has recorded its identity.
+        IReadOnlyList<Guid> woken = string.IsNullOrWhiteSpace(caseEntity.CustodyRootRemoteId)
+            ? await WakeFoldsIntoCaseAsync(context, caseEntity.Id, now, cancellationToken)
+            : [];
         caseEntity.CustodyRootRemoteId = root.RemoteId;
         caseEntity.AuditCustodyRemoteId = auditFolderRemoteId;
         caseEntity.AuditCustodyConfirmedAtUtc = now;
@@ -1115,6 +1214,7 @@ internal sealed class EfQueuedCustodyProcessor(
         });
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        await PublishWokenFoldsAsync(woken, cancellationToken);
     }
 
     /// <summary>
@@ -1539,21 +1639,34 @@ internal sealed class EfQueuedCustodyProcessor(
             payload.CaseRootReference,
             payload.CaseCustodyRootRemoteId,
             cancellationToken);
-        await caseCustody.MergeImageCaseContentsAsync(
-            imageRoot,
-            caseRoot,
-            $"{payload.OperationKey}:fold",
-            leaseGuard,
-            cancellationToken);
-        await leaseGuard.RequireCurrentAsync(cancellationToken);
-        await CompleteImageMergeAsync(
-            workId, leaseToken, payload.CaseId, payload.ImageReference, folded: true, cancellationToken);
+        var (files, waiting) = await ReserveFoldAsync(payload, cancellationToken);
+        if (waiting)
+        {
+            await DeferForFolderAsync(workId, leaseToken, null, cancellationToken);
+            return;
+        }
+        try
+        {
+            await caseCustody.MergeImageCaseContentsAsync(
+                imageRoot, caseRoot, $"{payload.OperationKey}:fold", files, leaseGuard, cancellationToken);
+            await leaseGuard.RequireCurrentAsync(cancellationToken);
+            await CompleteImageMergeAsync(
+                workId, leaseToken, payload.CaseId, payload.ImageReference, folded: true, cancellationToken, files);
+        }
+        catch
+        {
+            await LocateUnprovedAsync(caseCustody, imageRoot, caseRoot, files);
+            await StoreConcurrencyRetry.ExecuteAsync(
+                token => RecordPartialFoldAsync(dbContextFactory, workId, leaseToken, payload, files,
+                    timeProvider.GetUtcNow, token), CancellationToken.None);
+            throw;
+        }
     }
 
     /// <summary>
     /// Whether a fold has a folder to wait for: the record's, still being
-    /// stored, or, once the record's is stored, the Case's. A folder whose
-    /// create failed is not waited for; the fold keeps its failure path.
+    /// stored, or, once the record's is stored, the Case's. A failed Case
+    /// create can still be retried. The Case stays failed until it succeeds.
     /// The merge transition reads the same answer to create the fold
     /// already waiting.
     /// </summary>
@@ -1565,7 +1678,7 @@ internal sealed class EfQueuedCustodyProcessor(
         imageCustodyRootRemoteId is null
             ? string.Equals(imageCustodyState, ImageCustodyStates.Pending, StringComparison.Ordinal)
             : string.IsNullOrWhiteSpace(caseCustodyRootRemoteId)
-                && string.Equals(caseCustodyState, "pending", StringComparison.Ordinal);
+                && caseCustodyState is "pending" or "failed";
 
     /// <summary>
     /// Returns the fold to pending until the folder it waits for lands: due
@@ -1729,13 +1842,14 @@ internal sealed class EfQueuedCustodyProcessor(
         Guid caseId,
         string imageReference,
         bool folded,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ImageCaseFold? files = null)
     {
         List<FiledRetainedContent> recorded;
         try
         {
             recorded = await StoreConcurrencyRetry.ExecuteAsync(
-                token => RecordImageMergeAsync(workId, leaseToken, caseId, imageReference, folded, token),
+                token => RecordImageMergeAsync(workId, leaseToken, caseId, imageReference, folded, files, token),
                 cancellationToken);
         }
         catch (DbUpdateConcurrencyException exception)
@@ -1757,11 +1871,13 @@ internal sealed class EfQueuedCustodyProcessor(
         Guid caseId,
         string imageReference,
         bool folded,
+        ImageCaseFold? files,
         CancellationToken cancellationToken)
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         var now = timeProvider.GetUtcNow();
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
         var work = await TakeCompletableWorkAsync(context, workId, leaseToken, now, cancellationToken);
         if (work is null)
         {
@@ -1779,7 +1895,7 @@ internal sealed class EfQueuedCustodyProcessor(
             // A record a photo link's batch made completes the Case's images
             // only if its capture has not: the capture is read under
             // its lock, taken after the Case's, before the Case is read.
-            capture = await LockRecordCaptureAsync(context, intake.SubmissionGroupId, caseId, cancellationToken);
+            capture = await LockRecordCaptureAsync(context, intake.SubmissionGroupId, cancellationToken);
             // A Triage Case has no workflow: its Triage is the authority, and
             // the fold leaves its version alone. A staff link reaches a Case in
             // any lifecycle state (operator, 24 September 2026), so the fold
@@ -1793,7 +1909,7 @@ internal sealed class EfQueuedCustodyProcessor(
             authority.RequireMutable(anyLifecycleState: staffDecision);
         }
         var moved = new List<IntakeAssetEntity>();
-        if (folded && intake.CustodyRootRemoteId is { } imageRoot)
+        if (folded && !alreadyMerged && files is not null && intake.CustodyRootRemoteId is { } imageRoot)
         {
             // The fold moved the image folder's files into the Case folder;
             // Box keeps their file and version identities, only the parent changes.
@@ -1805,9 +1921,19 @@ internal sealed class EfQueuedCustodyProcessor(
                     .SingleAsync(cancellationToken);
             if (!string.IsNullOrWhiteSpace(caseRoot))
             {
-                moved = await context.IntakeAssets
-                    .Where(value => value.BoxParentFolderId == imageRoot)
-                    .ToListAsync(cancellationToken);
+                moved = await FoldAssets(context, caseId, work.OperationKey, imageRoot).ToListAsync(cancellationToken);
+                // A pre-deployment move can now be a skip. Preserve the
+                // actual parent but create no second Case occurrence.
+                foreach (var asset in moved.Where(asset => asset.BoxFileId is { } id && files.AtDestination.Contains(id)))
+                {
+                    asset.BoxParentFolderId = caseRoot;
+                }
+                moved.RemoveAll(asset => asset.BoxFileId is { } id && files.Keep.Contains(id));
+                if (moved.Count != files.Move.Count || moved.Any(asset =>
+                    asset.BoxFileId is null || !files.Move.Contains(asset.BoxFileId)))
+                {
+                    throw new InvalidDataException("The image fold changed during custody.");
+                }
                 foreach (var asset in moved)
                 {
                     asset.BoxParentFolderId = caseRoot;
@@ -1859,6 +1985,12 @@ internal sealed class EfQueuedCustodyProcessor(
                 BeforeVersion = beforeVersion,
                 AfterVersion = authority.Version
             });
+            if (files?.Keep.Count > 0 && !await context.IntakeReceipts.AnyAsync(
+                receipt => receipt.Id == intake.OriginReceiptId && receipt.SourceChannel == "whatsapp", cancellationToken))
+            {
+                await EfDocumentCustodyStore.RecordDuplicateAsync(
+                    context, caseId, work.OperationKey, now, cancellationToken);
+            }
             // The record's photographs and files are the Case's now: the files
             // the reader passed over on each member's message are named on it.
             if (authority.Workflow is { } mergedInto)
@@ -1889,7 +2021,6 @@ internal sealed class EfQueuedCustodyProcessor(
     private static async Task<PhotoCaptureEntity?> LockRecordCaptureAsync(
         PegasusDbContext context,
         Guid? submissionGroupId,
-        Guid caseId,
         CancellationToken cancellationToken)
     {
         if (submissionGroupId is not { } groupId)
@@ -1906,7 +2037,6 @@ internal sealed class EfQueuedCustodyProcessor(
             return null;
         }
 
-        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
         await context.Database.ExecuteSqlAsync(
             $"SELECT 1 FROM [PhotoCaptures] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {id}",
             cancellationToken);

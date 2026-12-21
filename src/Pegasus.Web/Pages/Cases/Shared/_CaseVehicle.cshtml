@@ -55,11 +55,18 @@
     // recent MOT"); the other reasons for no estimate read as empty.
     var noRecentMot = mileageValue is null && !noMotHistory
         && Pegasus.Core.Vehicle.VehicleMileagePolicy.HasNoRecentMot(observation, registration);
-    var lookupSaysWhy = noMotHistory || noRecentMot;
+    // Readings that disagree leave a range rather than a figure, and the empty
+    // box states it (operator, 16 December 2026); No MOT history and No recent
+    // MOT come first.
+    var disagreement = mileageValue is null && !noMotHistory && !noRecentMot
+        ? Pegasus.Core.Vehicle.VehicleMileagePolicy.MotReadingsDisagree(observation, registration)
+        : null;
+    var disagreementText = disagreement is null ? null : VehicleLabels.MotReadingsDisagree(disagreement);
+    var lookupSaysWhy = noMotHistory || noRecentMot || disagreementText is not null;
     var mileageText = mileageValue is { } odometer
         ? unitWord is null ? odometer.Value.ToString("N0") : $"{odometer.Value:N0} {unitWord}"
         : noMotHistory ? VehicleLabels.NoMotHistory
-        : noRecentMot ? VehicleLabels.NoRecentMot : null;
+        : noRecentMot ? VehicleLabels.NoRecentMot : disagreementText;
     // The figure's own source: a figure staff typed is Custom (operator, 12
     // October 2026), and one the lookup estimated from the MOT history is
     // Estimated (16 October 2026). A figure staff picked from the list names
@@ -127,7 +134,7 @@
             @if (offersLookup)
             {
                 @* Absent, never disabled, without a registration to search on. *@
-                <form method="post" asp-page="/Cases/Vehicle" asp-route-id="@workflow.CaseId" asp-page-handler="RequestVehicleLookup" data-vehicle-lookup>
+                <form method="post" asp-page="/Cases/Vehicle" asp-route-id="@workflow.CaseId" asp-page-handler="RequestVehicleLookup" data-reads-registration data-vehicle-lookup>
                     <input type="hidden" name="id" value="@workflow.CaseId" />
                     <input type="hidden" name="expectedVersion" value="@workflow.Version" />
                     <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.Cases.CaseMutationPageModel.NewOperationKey()" />
@@ -151,7 +158,7 @@
                 <div class="@ValueClass(registration) mono">@Value(registration)</div>
                 @if (editFields)
                 {
-                    <input id="edit-registration" class="fi mono" name="vehicleRegistration" form="case-edit-form" maxlength="20" value="@registrationValue?.Value" />
+                    <input id="edit-registration" class="fi mono" name="vehicleRegistration" form="case-edit-form" maxlength="20" value="@(Model.OpenDialog == Pegasus.Web.Pages.Cases.DetailsModel.RegistrationChangeDialogKey ? Model.ProposedRegistration : registrationValue?.Value)" />
                 }
             </div>
             <div class="fc @Ro(editFields)" data-field="@CaseDataFieldNames.VehicleMake">
@@ -298,7 +305,7 @@
             @if (offersExperianCheck)
             {
                 @* The button sits in the heading; its form stands beside it, since a heading holds no form. *@
-                <form id="vehicle-experian-check" method="post" asp-page="/Cases/Vehicle" asp-route-id="@workflow.CaseId" asp-page-handler="RunExperianCheck" data-vehicle-experian-check>
+                <form id="vehicle-experian-check" method="post" asp-page="/Cases/Vehicle" asp-route-id="@workflow.CaseId" asp-page-handler="RunExperianCheck" data-reads-registration data-vehicle-experian-check>
                     <input type="hidden" name="id" value="@workflow.CaseId" />
                     <input type="hidden" name="expectedVersion" value="@workflow.Version" />
                     <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.Cases.CaseMutationPageModel.NewOperationKey()" />

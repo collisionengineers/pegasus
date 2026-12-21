@@ -151,6 +151,55 @@ public sealed class ImageIntakeGroupRoutingPolicyTests
         Assert.Equal("group_could_not_be_read", result.ReasonCode);
     }
 
+    [Theory]
+    [InlineData("AB12CDE", 0.705, "AB12CDE")]
+    [InlineData("AB12CD", 0.705, "AB12CDE")]
+    [InlineData("AB12CDF", 0.705, null)]
+    [InlineData("AB121CDE", 0.705, "AB12CDE")]
+    [InlineData("AB12CD", 0.80, "AB12CD")]
+    public void OnlyAnUnsureReadTakesTheUniqueConfirmedRegistration(string read, double score, string? expected)
+    {
+        var routing = ImageIntakeGroupRoutingPolicy.Evaluate(
+            [Member(VrmRecognitionOutcomeKind.Suggested, read, score)], 1, ["AB12CDE", "AB12CDE", "XY34ZZZ"]);
+        Assert.Equal(expected, routing.NormalizedRegistration);
+        Assert.Equal(expected is null ? ImageIntakeGroupRoutingDecision.RouteToUnidentified
+            : ImageIntakeGroupRoutingDecision.HandOffToImageIntake, routing.Decision);
+    }
+
+    [Fact]
+    public void ConfirmationRequiresOneDistinctMatchAndJoinsTheGroupsOtherReads()
+    {
+        var unsure = Member(VrmRecognitionOutcomeKind.Suggested, "AB12CD", 0.705);
+        Assert.Equal("group_no_accepted_vrm", ImageIntakeGroupRoutingPolicy.Evaluate(
+            [unsure], 1, ["AB12CDE", "AB12CDF"]).ReasonCode);
+        Assert.Equal("conflicting_vrms", ImageIntakeGroupRoutingPolicy.Evaluate(
+            [unsure, Member(VrmRecognitionOutcomeKind.Suggested, "XY34ZZZ", 0.90)], 2, ["AB12CDE"]).ReasonCode);
+        Assert.Equal("group_no_accepted_vrm", ImageIntakeGroupRoutingPolicy.Evaluate(
+            [unsure, Member(VrmRecognitionOutcomeKind.Suggested, "XY34ZZZ", 0.70)], 2).ReasonCode);
+    }
+
+    [Fact]
+    public void AGroupWithNoReadablePlateTakesThePlateItsRunInheritedAndOnlyThen()
+    {
+        var closeups = new[]
+        {
+            Member(VrmRecognitionOutcomeKind.NoReadableResult, null, null),
+            Member(VrmRecognitionOutcomeKind.Suggested, "AB12CD", 0.705)
+        };
+
+        var inherited = ImageIntakeGroupRoutingPolicy.Evaluate(closeups, 2, null, "AB12CDE");
+        Assert.Equal(ImageIntakeGroupRoutingDecision.HandOffToImageIntake, inherited.Decision);
+        Assert.Equal("AB12CDE", inherited.NormalizedRegistration);
+        Assert.Equal("group_inherited_plate_vrm", inherited.ReasonCode);
+
+        // Its own accepted read always decides, a failed read is still a failure.
+        Assert.Equal("EF34GHI", ImageIntakeGroupRoutingPolicy.Evaluate(
+            [Member(VrmRecognitionOutcomeKind.Suggested, "EF34GHI", 0.95)], 1, null, "AB12CDE").NormalizedRegistration);
+        Assert.Equal(ImageIntakeGroupRoutingDecision.TechnicalFailure, ImageIntakeGroupRoutingPolicy.Evaluate(
+            [Member(VrmRecognitionOutcomeKind.TechnicalFailure, null, null)], 1, null, "AB12CDE").Decision);
+        Assert.Equal("group_no_accepted_vrm", ImageIntakeGroupRoutingPolicy.Evaluate(closeups, 2).ReasonCode);
+    }
+
     private static ImageIntakeGroupMemberRecognition Member(
         VrmRecognitionOutcomeKind outcome,
         string? registration,

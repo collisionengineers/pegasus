@@ -45,6 +45,9 @@ public sealed class SourceTagLabelTests
         Assert.Equal(
             new OperatorLabels.SourceTagWord("Lookup", "lookup"),
             OperatorLabels.SourceTag(Recorded(ActorKind.Automation, VehicleLookupFillPolicy.RecorderId)));
+        Assert.Equal(
+            new OperatorLabels.SourceTagWord("Extracted", ""),
+            OperatorLabels.SourceTag(Recorded(ActorKind.Automation, InstructionReportDate.RecorderId)));
         // The agreed fee a new Case took from its Principal (5 October 2026).
         Assert.Equal(
             new OperatorLabels.SourceTagWord("Principal", ""),
@@ -57,6 +60,10 @@ public sealed class SourceTagLabelTests
         Assert.Equal(
             new OperatorLabels.SourceTagWord("Automatic", ""),
             OperatorLabels.SourceTag(Recorded(ActorKind.Automation, ValuationCommentaryFillPolicy.RecorderId)));
+        // The salvage value the Principal's salvage matrix filled (15 December 2026).
+        Assert.Equal(
+            new OperatorLabels.SourceTagWord("Matrix", ""),
+            OperatorLabels.SourceTag(Recorded(ActorKind.Automation, SalvageMatrixFillPolicy.RecorderId)));
         Assert.Equal(
             new OperatorLabels.SourceTagWord("AI", "ai"),
             OperatorLabels.SourceTag(Recorded(ActorKind.Automation, "pegasus-automation")));

@@ -89,6 +89,21 @@ public sealed class AssessmentReportProjectionTests
     }
 
     [Fact]
+    public void TheRecordedChargesPrintInTheEngineersComments()
+    {
+        var snapshot = AssessmentReportProjection.Project(ReadyInput()).Snapshot!;
+
+        Assert.Equal(80m, snapshot.RecoveryCharge);
+        Assert.Equal(20m, snapshot.StoragePerDay);
+        Assert.EndsWith(
+            "We understand recovery and storage charges are accruing at £80.00 and £20.00pd, plus VAT.",
+            Assert.Single(
+                snapshot.PrintedWording,
+                block => block.Key == ReportWordingComposition.EngineersComments).Text,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AnUnroadworthyVehicleCarriesItsReason()
     {
         var input = ReadyInput();
@@ -1230,7 +1245,6 @@ public sealed class AssessmentReportProjectionTests
             Field(AssessmentVocabulary.EngineerSignature, "andy_patterson"),
             Field(AssessmentVocabulary.AgreedFee, "120.00"),
             Field(AssessmentVocabulary.FeeDescriptionLines, "Engineering assessment"),
-            Field(AssessmentVocabulary.SettlementClaimantVatRegistered, "true"),
             Field(AssessmentVocabulary.SettlementStoragePerDay, "20.00"),
             Field(AssessmentVocabulary.CostRecoveryCharge, "80.00"),
         };

@@ -164,15 +164,16 @@ public sealed class EfCaseQueryStore(
 
     /// <summary>
     /// The keyset-paged sibling of <see cref="SearchAsync"/>:
-    /// shares <see cref="SearchRows"/> and <see cref="OrderRows"/> so the two
-    /// entry points can never read a different projection or sort a column
-    /// differently. The after-values are the decoded cursor's position, both
-    /// null on the first page; nullable text columns keyset-compare with
-    /// <c>string.Compare</c> so the EF Core SQL Server provider translates
-    /// the comparison the same way the official keyset-pagination pattern
-    /// does, and a null column sorts as the empty string — the normalized
-    /// filters below never store an empty string, so this matches the
-    /// database's own NULL-is-lowest ordering in practice.
+    /// shares <see cref="SearchRows"/> with it so the two entry points can
+    /// never read a different projection. The after-values are the decoded
+    /// cursor's position, both null on the first page; text columns
+    /// keyset-compare with <c>string.CompareTo</c>, which the EF Core SQL Server
+    /// provider translates to the column's own comparison, as the ORDER BY
+    /// sorts; it does not translate the overloads taking a
+    /// <see cref="StringComparison"/>.
+    /// A Case without a registration or claimant (null or empty) comes last
+    /// in either direction, so a null <paramref name="afterSortText"/> with an
+    /// identifier means the cursor stands among those Cases.
     /// </summary>
     public async Task<IReadOnlyList<CaseSearchItem>> SearchByCursorAsync(
         CaseSearchFilters filters,
@@ -196,7 +197,7 @@ public sealed class EfCaseQueryStore(
         // keyset test below — unlike the numbered SearchAsync, which always
         // ties on ascending Reference/CaseId because it pages by
         // Skip/Take and never re-derives a predicate from the last row.
-        var ordered = OrderRows(rows, order);
+        var ordered = OrderKeyset(rows, order);
         var tieBroken = IsDescendingOrder(order)
             ? ordered.ThenByDescending(item => item.CaseId)
             : ordered.ThenBy(item => item.CaseId);
@@ -228,28 +229,39 @@ public sealed class EfCaseQueryStore(
             item.ReceivedAtUtc > afterReceivedAtUtc
             || (item.ReceivedAtUtc == afterReceivedAtUtc && item.CaseId > afterId)),
         CaseSearchOrder.ReferenceAsc => rows.Where(item =>
-            string.Compare(item.Reference, afterSortText, StringComparison.Ordinal) > 0
+            item.Reference.CompareTo(afterSortText) > 0
             || (item.Reference == afterSortText && item.CaseId > afterId)),
         CaseSearchOrder.ReferenceDesc => rows.Where(item =>
-            string.Compare(item.Reference, afterSortText, StringComparison.Ordinal) < 0
+            item.Reference.CompareTo(afterSortText) < 0
             || (item.Reference == afterSortText && item.CaseId < afterId)),
-        CaseSearchOrder.RegistrationAsc => rows.Where(item =>
-            string.Compare(item.Registration ?? "", afterSortText, StringComparison.Ordinal) > 0
-            || ((item.Registration ?? "") == afterSortText && item.CaseId > afterId)),
-        CaseSearchOrder.RegistrationDesc => rows.Where(item =>
-            string.Compare(item.Registration ?? "", afterSortText, StringComparison.Ordinal) < 0
-            || ((item.Registration ?? "") == afterSortText && item.CaseId < afterId)),
-        CaseSearchOrder.ClaimantAsc => rows.Where(item =>
-            string.Compare(item.Claimant ?? "", afterSortText, StringComparison.Ordinal) > 0
-            || ((item.Claimant ?? "") == afterSortText && item.CaseId > afterId)),
-        CaseSearchOrder.ClaimantDesc => rows.Where(item =>
-            string.Compare(item.Claimant ?? "", afterSortText, StringComparison.Ordinal) < 0
-            || ((item.Claimant ?? "") == afterSortText && item.CaseId < afterId)),
+        // A Case without the value comes last either way: after a Case that
+        // has one, every such Case follows; after one that has none, only the
+        // ones after it by Case id in the direction of the order.
+        CaseSearchOrder.RegistrationAsc => afterSortText is null
+            ? rows.Where(item => (item.Registration == null || item.Registration == "") && item.CaseId > afterId)
+            : rows.Where(item => item.Registration == null || item.Registration == ""
+                || item.Registration.CompareTo(afterSortText) > 0
+                || (item.Registration == afterSortText && item.CaseId > afterId)),
+        CaseSearchOrder.RegistrationDesc => afterSortText is null
+            ? rows.Where(item => (item.Registration == null || item.Registration == "") && item.CaseId < afterId)
+            : rows.Where(item => item.Registration == null || item.Registration == ""
+                || item.Registration.CompareTo(afterSortText) < 0
+                || (item.Registration == afterSortText && item.CaseId < afterId)),
+        CaseSearchOrder.ClaimantAsc => afterSortText is null
+            ? rows.Where(item => (item.Claimant == null || item.Claimant == "") && item.CaseId > afterId)
+            : rows.Where(item => item.Claimant == null || item.Claimant == ""
+                || item.Claimant.CompareTo(afterSortText) > 0
+                || (item.Claimant == afterSortText && item.CaseId > afterId)),
+        CaseSearchOrder.ClaimantDesc => afterSortText is null
+            ? rows.Where(item => (item.Claimant == null || item.Claimant == "") && item.CaseId < afterId)
+            : rows.Where(item => item.Claimant == null || item.Claimant == ""
+                || item.Claimant.CompareTo(afterSortText) < 0
+                || (item.Claimant == afterSortText && item.CaseId < afterId)),
         CaseSearchOrder.PrincipalAsc => rows.Where(item =>
-            string.Compare(item.Principal, afterSortText, StringComparison.Ordinal) > 0
+            item.Principal.CompareTo(afterSortText) > 0
             || (item.Principal == afterSortText && item.CaseId > afterId)),
         CaseSearchOrder.PrincipalDesc => rows.Where(item =>
-            string.Compare(item.Principal, afterSortText, StringComparison.Ordinal) < 0
+            item.Principal.CompareTo(afterSortText) < 0
             || (item.Principal == afterSortText && item.CaseId < afterId)),
         _ => rows.Where(item =>
             item.ReceivedAtUtc < afterReceivedAtUtc
@@ -370,9 +382,32 @@ public sealed class EfCaseQueryStore(
         };
 
     /// <summary>
+    /// The keyset search's order: <see cref="OrderRows"/>, except that a Case
+    /// without a registration or claimant comes last in either direction, as
+    /// <see cref="OrderPage"/> has it, which the continuation test above
+    /// assumes.
+    /// </summary>
+    private static IOrderedQueryable<SearchRow> OrderKeyset(IQueryable<SearchRow> rows, CaseSearchOrder order) =>
+        order switch
+        {
+            CaseSearchOrder.RegistrationAsc => rows
+                .OrderBy(item => item.Registration == null || item.Registration == "")
+                .ThenBy(item => item.Registration ?? ""),
+            CaseSearchOrder.RegistrationDesc => rows
+                .OrderBy(item => item.Registration == null || item.Registration == "")
+                .ThenByDescending(item => item.Registration ?? ""),
+            CaseSearchOrder.ClaimantAsc => rows
+                .OrderBy(item => item.Claimant == null || item.Claimant == "")
+                .ThenBy(item => item.Claimant ?? ""),
+            CaseSearchOrder.ClaimantDesc => rows
+                .OrderBy(item => item.Claimant == null || item.Claimant == "")
+                .ThenByDescending(item => item.Claimant ?? ""),
+            _ => OrderRows(rows, order)
+        };
+
+    /// <summary>
     /// The numbered search's order. A row without the sorted value comes last
-    /// in either direction. The keyset search keeps <see cref="OrderRows"/>,
-    /// whose empty-first order its continuation test assumes.
+    /// in either direction.
     /// </summary>
     private static IOrderedQueryable<SearchRow> OrderPage(
         PegasusDbContext context,
@@ -527,18 +562,26 @@ public sealed class EfCaseQueryStore(
         CancellationToken cancellationToken)
     {
         var claimSources = EfCaseDataStore.ClaimSourceFields(context);
+        var insurers = EfCaseDataStore.ThirdPartyInsurerFields(context);
+        var openSchedules = EfScheduledMailStore.OpenRows(context);
         var row = await SearchRows(context)
             .Where(item => item.CaseId == workflow.CaseId)
             .Select(item => new
             {
                 Summary = item,
+                ScheduledEmailCount = openSchedules.Count(schedule => schedule.CaseId == item.CaseId),
                 // The primary work's id is the Case id, whichever work is open.
+                ThirdPartyInsurer = insurers.Where(field => field.WorkId == item.CaseId)
+                    .Select(field => field.Value).FirstOrDefault(),
                 ClaimSourceId = claimSources.Where(field => field.WorkId == item.CaseId)
                     .Select(field => field.Value).FirstOrDefault()
             })
             .SingleAsync(cancellationToken);
         var works = await CaseWorkScope.LoadSetAsync(context, workflow.CaseId, cancellationToken);
-        var frame = CreateSectionFrame(MapSearchItem(row.Summary, timeProvider.GetUtcNow()), workflow, works);
+        var frame = CreateSectionFrame(MapSearchItem(row.Summary, timeProvider.GetUtcNow()), workflow, works) with
+        {
+            ScheduledEmailCount = row.ScheduledEmailCount
+        };
         if (works.Audit is { } audit)
         {
             return frame with
@@ -553,7 +596,8 @@ public sealed class EfCaseQueryStore(
         var prompt = CreateAuditPrompts.Parse(workflow.Case.Principal.WorkflowProfile.CreateAuditPrompt);
         frame = frame with
         {
-            AuditLimit = await EfCaseAuditLimit.ForClaimSourceAsync(context, primaryId, row.ClaimSourceId, cancellationToken),
+            AuditLimit = await EfCaseAuditLimit.ForAsync(
+                context, primaryId, row.ThirdPartyInsurer, row.ClaimSourceId, cancellationToken),
             CreateAuditPrompt = prompt,
             FinalReportSent = frame.Workflow.AuditWorkflow == AuditWorkflowKind.GarageAuthorisationAndInvoice
                 && await EfCaseReportSendHistoryQueries.SentCountAsync(context, primaryId, cancellationToken) > 0
@@ -806,7 +850,23 @@ public sealed class EfCaseQueryStore(
     {
         const string note = AddCaseNote.EventType;
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var notes = context.CaseWorkflowEvents.Where(item => item.CaseId == caseId && item.EventType == note);
+        // Read through the completed merge. The original note keeps its identity,
+        // author and time. It never becomes a workflow event or a pinnable Case note.
+        var notes = context.CaseWorkflowEvents
+            .Where(item => item.CaseId == caseId && item.EventType == note)
+            .Select(item => new
+            {
+                item.Id, item.ActorSubjectId, item.ActorKind, item.ViaConnector, item.OccurredAtUtc,
+                item.Reason, item.BeforeVersion, item.AfterVersion,
+                ImageIntakeId = (Guid?)null, UnidentifiedItemId = (Guid?)null, Reference = (string?)null
+            })
+            .Concat(EfIntakeRecordTimelineStore.OnCases(context, context.Cases.Where(row => row.Id == caseId).Select(row => row.Id))
+                .Select(source => new
+                {
+                    source.Note.Id, source.Note.ActorSubjectId, source.Note.ActorKind, source.Note.ViaConnector, source.Note.OccurredAtUtc,
+                    Reason = (string?)source.Note.Note, BeforeVersion = 0L, AfterVersion = 0L,
+                    source.Note.ImageIntakeId, source.Note.UnidentifiedItemId, Reference = (string?)source.Reference
+                }));
         var history = TimelineRows(context, caseId).Where(item => item.EventType != note);
         var totals = await context.Cases
             .AsNoTracking()
@@ -823,8 +883,26 @@ public sealed class EfCaseQueryStore(
             return new(CaseTimelinePage.Empty, CaseTimelinePage.Empty);
         }
 
+        var page = CaseTimelinePage.Clamp(notesPage, totals.Notes);
+        CaseHistoryEntry[] entries = totals.Notes == 0 ? [] : await notes
+            .OrderByDescending(item => item.OccurredAtUtc)
+            .ThenByDescending(item => item.Id)
+            .Skip((page - 1) * CaseTimelinePage.Size)
+            .Take(CaseTimelinePage.Size)
+            .Select(item => new CaseHistoryEntry(
+                note, item.ActorSubjectId, item.ActorKind, item.OccurredAtUtc,
+                item.Reason, item.BeforeVersion, item.AfterVersion)
+            {
+                EntryId = item.Id,
+                ViaConnector = item.ViaConnector,
+                ImageIntakeId = item.ImageIntakeId,
+                ImageIntakeReference = item.ImageIntakeId != null ? item.Reference : null,
+                UnidentifiedItemId = item.UnidentifiedItemId,
+                UnidentifiedReference = item.UnidentifiedItemId != null ? item.Reference : null
+            })
+            .ToArrayAsync(cancellationToken);
         return new(
-            await TimelinePageAsync(notes, totals.Notes, notesPage, cancellationToken),
+            new(entries, totals.Notes, page),
             await TimelinePageAsync(history, totals.History, historyPage, cancellationToken))
         {
             PinnedNoteIds = totals.Pinned
@@ -943,6 +1021,7 @@ public sealed class EfCaseQueryStore(
         var correspondenceEmails = await ReadCorrespondenceEmailsAsync(context, caseId, cancellationToken);
         // The Audit facts and the folder's waiting work are not on the section
         // frame a caller may hand in, so read them in one narrow projection.
+        var holdKey = EfCaseFolderHold.OperationKey(caseId);
         var auditFacts = await context.Cases
             .AsNoTracking()
             .Where(item => item.Id == caseId)
@@ -951,6 +1030,8 @@ public sealed class EfCaseQueryStore(
                 item.StandaloneAuditEvidenceId,
                 item.AuditCustodyRemoteId,
                 HasAuditWork = item.Works.Any(work => work.UndoneAtUtc == null && work.Kind == CaseWorkKinds.Audit),
+                CaseFolderHoldActive = context.ExternalWorkItems.Any(work => work.OperationKey == holdKey
+                    && work.State != ExternalWorkStatePersistence.Completed),
                 CaseFolderWaits = item.ExternalWork.Any(work =>
                     work.Kind == ExternalWorkKinds.CreateCaseCustody
                     && work.State != ExternalWorkStatePersistence.Failed
@@ -978,7 +1059,10 @@ public sealed class EfCaseQueryStore(
             correspondenceEmails,
             auditFacts.StandaloneAuditEvidenceId,
             auditCustodyState,
-            auditFacts.HasAuditWork ? auditFacts.AuditCustodyRemoteId : null);
+            auditFacts.HasAuditWork ? auditFacts.AuditCustodyRemoteId : null)
+        {
+            CaseFolderHoldActive = auditFacts.CaseFolderHoldActive
+        };
     }
 
     public async Task<CaseRenderLeaseValidation?> GetRenderLeaseValidationAsync(
@@ -1181,6 +1265,12 @@ public sealed class EfCaseQueryStore(
             context,
             rows.Where(item => item.IntakeReceiptId is not null).Select(item => item.IntakeReceiptId!.Value).ToArray(),
             cancellationToken);
+        var whatsAppMessages = await ReadWhatsAppMessagesByQueryAsync(
+            context,
+            rows.Where(item => item.Source == nameof(CaseQuerySource.Staff) && item.Channel == nameof(CaseQueryChannel.WhatsApp))
+                .Select(item => item.Id)
+                .ToArray(),
+            cancellationToken);
         return rows.Select(item => new CaseQueryItem(
                 item.Id,
                 Enum.Parse<CaseQuerySource>(item.Source),
@@ -1193,11 +1283,60 @@ public sealed class EfCaseQueryStore(
                 item.ClosedAs is null ? null : Enum.Parse<CaseQueryClosure>(item.ClosedAs),
                 item.ClosedAtUtc,
                 item.ClosedByKind,
-                item.ClosedBySubjectId)
+                item.ClosedBySubjectId,
+                Enum.Parse<CaseQueryCategoryType>(item.CategoryType),
+                item.Category is null ? null : Enum.Parse<CaseQueryCategory>(item.Category))
             {
-                AssigneeStaffId = item.AssigneeStaffId
+                AssigneeStaffId = item.AssigneeStaffId,
+                WhatsAppMessage = whatsAppMessages.GetValueOrDefault(item.Id)
             })
             .ToArray();
+    }
+
+    private static async Task<Dictionary<Guid, CaseQueryWhatsAppMessage>> ReadWhatsAppMessagesByQueryAsync(
+        PegasusDbContext context,
+        Guid[] queryIds,
+        CancellationToken cancellationToken)
+    {
+        if (queryIds.Length == 0)
+        {
+            return new Dictionary<Guid, CaseQueryWhatsAppMessage>();
+        }
+
+        var rows = await (
+            from link in context.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking()
+            where link.CaseQueryId != null && queryIds.Contains(link.CaseQueryId.Value)
+            join message in context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
+                on link.MessageId equals message.Id
+            join chat in context.Set<WhatsAppChatEntity>().AsNoTracking()
+                on message.ChatId equals chat.Id
+            select new
+            {
+                QueryId = link.CaseQueryId!.Value,
+                Message = new CaseQueryWhatsAppMessage(
+                    message.Id,
+                    chat.Id,
+                    chat.DisplayName,
+                    message.FromMe,
+                    message.IsCollisionEngineersSender,
+                    message.SenderDisplayName,
+                    message.SenderPhoneNormalized,
+                    message.TimestampUtc,
+                    message.MessageType,
+                    message.Body,
+                    message.Caption,
+                    message.FileName,
+                    message.RevokedAtUtc != null)
+            })
+            .ToArrayAsync(cancellationToken);
+
+        var result = new Dictionary<Guid, CaseQueryWhatsAppMessage>();
+        foreach (var row in rows)
+        {
+            result.TryAdd(row.QueryId, row.Message);
+        }
+
+        return result;
     }
 
     // The oldest open query decides the Next action's route (operator, 11
@@ -1251,7 +1390,11 @@ public sealed class EfCaseQueryStore(
                 item.Id,
                 item.ExternalReceiptToken,
                 Classification = item.MailClassificationDecision,
-                EffectiveSenderAddress = item.MailRouteDecision == null ? null : item.MailRouteDecision.EffectiveSenderAddress
+                EffectiveSenderAddress = item.MailRouteDecision == null ? null : item.MailRouteDecision.EffectiveSenderAddress,
+                BodyHead = item.SearchDocuments
+                    .Where(document => document.AttachmentFileName == null && document.Text != null)
+                    .Select(document => document.Text!.Substring(0, EfRetainedMailboxMessageStore.BodyHeadLength))
+                    .FirstOrDefault()
             })
             .ToArrayAsync(cancellationToken);
         var tokens = receipts.Select(item => item.ExternalReceiptToken).Distinct(StringComparer.Ordinal).ToArray();
@@ -1265,6 +1408,7 @@ public sealed class EfCaseQueryStore(
                 item.SenderDisplayName,
                 item.SenderAddress,
                 item.Subject,
+                item.BodyExcerpt,
                 item.SourceSha256
             })
             .ToArrayAsync(cancellationToken);
@@ -1279,13 +1423,16 @@ public sealed class EfCaseQueryStore(
             {
                 continue;
             }
+            var isStaffForward = receipt.EffectiveSenderAddress is { } effectiveSender
+                && !string.Equals(effectiveSender, message.SenderAddress, StringComparison.OrdinalIgnoreCase);
             result[receipt.Id] = new CaseCorrespondenceEmail(message.Id, message.ReceivedAtUtc, receipt.EffectiveSenderAddress,
                 message.SenderDisplayName, message.SenderAddress, message.Subject,
                 receipt.Classification is null ? null
                     : EfIntakeReceiptStore.MapMailClassificationDecision(receipt.Classification).Category,
                 message.SourceSha256)
             {
-                ClassificationVersion = receipt.Classification?.Version
+                ClassificationVersion = receipt.Classification?.Version,
+                BodyExcerpt = EfRetainedMailboxMessageStore.CleanedExcerpt(receipt.BodyHead, message.BodyExcerpt, isStaffForward)
             };
         }
         return result;
@@ -1344,7 +1491,7 @@ public sealed class EfCaseQueryStore(
             .Where(item => item.CaseId == caseId
                 && item.IntakeReceiptId != null
                 && item.ClosedAs != withdrawn)
-            .Select(item => new { item.Id, item.IntakeReceiptId, item.ClosedAtUtc, item.AssigneeStaffId })
+            .Select(item => new { item.Id, item.IntakeReceiptId, item.ClosedAtUtc, item.AssigneeStaffId, item.CategoryType, item.Category })
             .ToArrayAsync(cancellationToken);
         var assigneeIds = queryRows
             .Where(item => item.AssigneeStaffId is not null)
@@ -1368,7 +1515,9 @@ public sealed class EfCaseQueryStore(
                     return new CaseQuerySummary(
                         item.Id,
                         item.ClosedAtUtc is null,
-                        item.AssigneeStaffId is { } assignee && assigneeNames.TryGetValue(assignee, out var name) ? name : null);
+                        item.AssigneeStaffId is { } assignee && assigneeNames.TryGetValue(assignee, out var name) ? name : null,
+                        Enum.Parse<CaseQueryCategoryType>(item.CategoryType),
+                        item.Category is null ? null : Enum.Parse<CaseQueryCategory>(item.Category));
                 });
         return messages.Select(item =>
             {

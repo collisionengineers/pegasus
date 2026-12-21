@@ -1,0 +1,195 @@
+@model Pegasus.Web.Pages.IntakeRecordPageModel
+@using Pegasus.Core.Cases
+@using Pegasus.Core.Identity
+@using Pegasus.Core.ImageIntake
+@using Pegasus.Core.Intake
+@using Pegasus.Web.Presentation
+@using ItemPage = Pegasus.Web.Pages.Unidentified.DetailsModel
+@using Labels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Notes
+@{
+    var notes = Model.Timeline.Notes;
+    var history = Model.Timeline.History;
+    void Who(ActorKind kind, string subjectId, bool viaConnector)
+    {
+        <span class="note-actor"><b>@Model.Timeline.Author(kind, subjectId)</b>@if (kind == ActorKind.Automation) { <text> @OperatorLabels.SourceTagWord.Ai.Render()</text> }@if (viaConnector) { <text> @OperatorLabels.SourceTagWord.Connector.Render()</text> }</span>
+    }
+
+    void Pager(string key, string title, int page, int count, int total)
+    {
+        if (CaseTimelinePage.PageCountOf(total) == 1)
+        {
+            return;
+        }
+        string? Link(int number)
+        {
+            var notesPage = key == Labels.NotesKey ? number : notes.Page;
+            var historyPage = key == Labels.HistoryKey ? number : history.Page;
+            return Url.Page(null, null, new
+            {
+                id = Model.RecordId,
+                notesPage = notesPage > 1 ? notesPage : (int?)null,
+                historyPage = historyPage > 1 ? historyPage : (int?)null
+            }, protocol: null, host: null, fragment: "record-" + key);
+        }
+        <nav class="pagination" aria-label="@Labels.Pages(title)" data-notes-pager="@key">
+            <span>@Labels.Range(page, count, total)</span>
+            <div class="button-row">
+                @if (page > 1)
+                {
+                    <a class="btn btn--small" href="@Link(page - 1)">@Labels.Newer</a>
+                }
+                @if (page < CaseTimelinePage.PageCountOf(total))
+                {
+                    <a class="btn btn--small" href="@Link(page + 1)">@Labels.Older</a>
+                }
+            </div>
+        </nav>
+    }
+
+    string Words(IntakeRecordEvent entry)
+    {
+        string title;
+        string reason;
+        if (entry.Image is { } image)
+        {
+            title = OperatorLabels.HistoryEvent(image.EventType);
+            reason = image.Reason;
+            if (image.EventType == "image_intake_registration_corrected" && reason.StartsWith(title, StringComparison.Ordinal))
+            {
+                return reason;
+            }
+        }
+        else
+        {
+            var change = entry.Unidentified!;
+            title = OperatorLabels.UnidentifiedState(change.NewState);
+            if (change.TargetKind is { } target)
+            {
+                title += " · " + OperatorLabels.UnidentifiedResolutionTarget(target);
+            }
+            reason = change.Reason;
+        }
+        return string.IsNullOrWhiteSpace(reason) || string.Equals(title, reason.Trim(), StringComparison.OrdinalIgnoreCase)
+            ? title : title + " — " + reason;
+    }
+}
+<div id="record-notes" class="intake-pane" role="tabpanel" tabindex="0" aria-labelledby="tab-notes" data-file-tab-panel="notes">
+    <section class="record-section panel" id="section-notes" aria-labelledby="record-notes-title">
+        <div class="panel-head"><h2 id="record-notes-title">@Labels.NotesTab</h2></div>
+        <div class="panel-body stack">
+            @if (Model.NoteError is { } error)
+            {
+                <div class="notice notice--danger" role="alert" id="record-note-error">@error</div>
+            }
+            @if (Model.IsOpen)
+            {
+                <form method="post" asp-page-handler="AddNote" asp-route-id="@Model.RecordId" asp-fragment="record-notes" class="stack" data-record-note-form>
+                    <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                    <input type="hidden" name="historyPage" value="@history.Page" />
+                    <div class="field">
+                        <label class="req" for="record-note">Note</label>
+                        <textarea id="record-note" name="note" rows="3" required maxlength="@AddCaseNote.MaximumLength"
+                                  aria-describedby="@(Model.NoteError is null ? null : "record-note-error")">@Model.NoteDraft</textarea>
+                    </div>
+                    <div class="button-row">
+                        <button class="btn btn--dark" type="submit" data-busy-label="@OperatorLabels.Busy.Adding">
+                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-plus")" /></svg>
+                            <span>Add note</span>
+                        </button>
+                    </div>
+                </form>
+            }
+            @if (notes.Total == 0)
+            {
+                <p class="empty-line" data-notes-empty="notes">@Labels.NoNotes</p>
+            }
+            else
+            {
+                <div class="notes-timeline" data-case-history="notes">
+                    @foreach (var day in notes.Items.GroupBy(entry => OperatorLabels.OfficeDate(entry.OccurredAtUtc)))
+                    {
+                        <div class="notes-day">
+                            <h3 class="notes-day-title">@day.Key</h3>
+                            @foreach (var note in day)
+                            {
+                                <div class="note" data-note-id="@note.EntryId">
+                                    <span class="nw">@OperatorLabels.OfficeClock(note.OccurredAtUtc)</span>
+                                    <div class="nb">
+                                        <div class="note-row-head">
+                                            @{ Who(Enum.Parse<ActorKind>(note.ActorKind), note.Actor, note.ViaConnector); }
+                                            @if (note.UnidentifiedItemId is { } itemId)
+                                            {
+                                                <a href="@Url.Page("/Unidentified/Details", null, new { id = itemId }, protocol: null, host: null, fragment: "record-notes")"
+                                                   data-note-source="@itemId">@OperatorLabels.UploadDecision.Unidentified @note.UnidentifiedReference</a>
+                                            }
+                                        </div>
+                                        <div class="note-text">@note.Reason</div>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+                Pager(Labels.NotesKey, Labels.NotesTab, notes.Page, notes.Items.Count, notes.Total);
+            }
+        </div>
+    </section>
+</div>
+<div id="record-history" class="intake-pane" role="tabpanel" tabindex="0" aria-labelledby="tab-history" data-file-tab-panel="history">
+    <section class="record-section panel" aria-labelledby="record-history-title">
+        <div class="panel-head"><h2 id="record-history-title">@Labels.HistoryTab</h2></div>
+        <div class="panel-body stack">
+            @if (history.Total == 0)
+            {
+                <p class="empty-line" data-notes-empty="history">@Labels.NoHistory</p>
+            }
+            else
+            {
+                <div class="notes-timeline" data-case-history="history">
+                    @foreach (var day in history.Items.GroupBy(entry => OperatorLabels.OfficeDate(entry.OccurredAtUtc)))
+                    {
+                        <div class="notes-day">
+                            <h3 class="notes-day-title">@day.Key</h3>
+                            @foreach (var entry in day)
+                            {
+                                if (entry.Reading is { } reading)
+                                {
+                                    <div class="note sys" data-reading="@reading.Id">
+                                        <span class="nw">@OperatorLabels.OfficeClock(reading.OccurredAtUtc)</span>
+                                        <div class="nb">
+                                            <span class="note-actor"><b>Registration reading</b></span> —
+                                            <span class="@(reading.Outcome == VrmRecognitionOutcomeKind.Suggested ? "mono" : null)">@ItemPage.ReadingLabel(reading)</span> · @ItemPage.DispositionLabel(reading.Disposition)
+                                            @if (Model is ItemPage item && item.Context.OffersDismiss(reading))
+                                            {
+                                                <details class="unidentified-dismiss">
+                                                    <summary class="btn btn--small">Dismiss</summary>
+                                                    <form method="post" asp-page-handler="DismissReading" asp-route-id="@Model.RecordId" asp-fragment="record-history" class="stack">
+                                                        <input type="hidden" name="suggestionId" value="@reading.Id" />
+                                                        <input type="hidden" name="operationKey" value="@ItemPage.NewOperationKey()" />
+                                                        <input type="hidden" name="historyPage" value="@history.Page" />
+                                                        <input type="hidden" name="notesPage" value="@notes.Page" />
+                                                        <label class="req" for="dismiss-reason-@reading.Id">Reason</label>
+                                                        <input id="dismiss-reason-@reading.Id" name="reason" maxlength="500" required />
+                                                        <button type="submit" class="btn btn--small btn--dark" data-busy-label="@OperatorLabels.Busy.Dismissing">Dismiss reading</button>
+                                                    </form>
+                                                </details>
+                                            }
+                                        </div>
+                                    </div>
+                                }
+                                else if (entry.Actor is { } actor)
+                                {
+                                    <div class="note sys" data-history-event="@(entry.Image?.EventType ?? entry.Unidentified!.NewState.ToString())">
+                                        <span class="nw">@OperatorLabels.OfficeClock(entry.OccurredAtUtc)</span>
+                                        <div class="nb">@{ Who(actor.Kind, actor.SubjectId, actor.ViaConnector); } — @Words(entry)</div>
+                                    </div>
+                                }
+                            }
+                        </div>
+                    }
+                </div>
+                Pager(Labels.HistoryKey, Labels.HistoryTab, history.Page, history.Items.Count, history.Total);
+            }
+        </div>
+    </section>
+</div>

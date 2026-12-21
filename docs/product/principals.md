@@ -56,6 +56,8 @@ code. When a change takes effect is stated with each setting.
 | Default fee (£) | this doc |
 | Notes on every Case | this doc |
 | Fee note VAT number | this doc |
+| Show bank details on fee note | this doc |
+| Salvage matrix | [findings-and-settlement](findings-and-settlement.md#settlement) |
 | Audit workflow | this doc |
 | Accepted e-mail identities (shown read only; released code, not stored) | this doc, [Mail routes](#mail-routes) |
 | Send from, report addressee and sending rules, report names, "Report carries vehicle images", Principal's own invoice | [reports-and-sending](reports-and-sending.md) |
@@ -144,6 +146,21 @@ owns the rule.
   saved by "Save report settings", with the hint "Empty: the standard
   number." and the standard number shown greyed in the empty box.
 
+### Show bank details on fee note
+
+- Whether this Principal's fee notes print Collision Engineers' bank details
+  in their Payment Details grid: Account Name, Bank, Sort Code, Account
+  Number, Payment Reference and Remittance Email. Off takes the whole grid
+  off, Payment Reference and Remittance Email included; the totals and the
+  terms stay (operator, 15 December 2026).
+- On for every Principal, existing and new, which is what every fee note has
+  printed. It passes to a successor code with the other settings, and each
+  report generation freezes it: a fee note already generated keeps the grid
+  it was issued with or without.
+- On the contact it is "Show bank details on fee note", a tick box after
+  "Fee note VAT number" on the Report generation panel, saved by "Save
+  report settings".
+
 ### Audit workflow
 
 - Original engineer report (every Principal's starting value) or Garage
@@ -194,9 +211,14 @@ API."
   An identity containing `@` is one mailbox, never its domain. No suffix or
   subdomain widening, ever.
 - The sender is the effective sender: the one transport sender, or for a
-  Collision Engineers staff forward the one proved external original sender
-  ([intake](intake.md)). No sender, several, a malformed one, or a staff
-  forward without exactly one external original fails closed for staff.
+  Collision Engineers staff forward its proved external original sender
+  ([intake](intake.md)). A forwarded thread with several outside senders
+  routes when exactly one sender matches a direct Principal route; two matching
+  senders, even on the same Principal, remain for staff to sort. A thread
+  with several senders and any other sender matching an intermediary route
+  remains for staff to sort. An intermediary-only match also remains for
+  staff to sort. A malformed
+  sender or an unproved forward also fails closed.
 - An accepted sender on its own classifies and allocates nothing.
 - Branding never makes a Principal: HD UK Network letters on the YML mailbox
   are YML's, with HD UK Network recorded as the document issuer.
@@ -339,7 +361,9 @@ are absent.
   information is Text15 alone; Text17 is the date instructed and only ends
   the field before it (the Case's Received date is its instruction date);
   "(Below is optional)" is a boundary, not a value. Its "Claim source" field
-  names the Claim Source.
+  names the Claim Source. Its "Vehicle location" is the inspection address;
+  a location that is only a contact's name takes that contact's address
+  ([contacts-and-access](contacts-and-access.md#an-inspection-address-from-a-named-contact)).
 - **Fairway (FW).** The profile needs "New INSTRUCTIONS:" with the
   registration and make and model labels, not the firm's name in a footer.
   Its match keys keep the full reference, `-01` suffix included.
@@ -350,7 +374,8 @@ are absent.
   even where the subject or file name disagree; staff correct a wrong one by
   hand. From "Vehicle Reg:" the registration is taken out and the vehicle
   description is MP's words either side of it joined with a comma ("Toyota
-  Prius Plus, Private Hire").
+  Prius Plus, Private Hire"). The letter's "Report:" date is the Case's
+  Report date, read at intake and tagged Extracted until staff change it.
 - **Northone Solicitors (NORTHONE).** The instruction is the e-mail's own body,
   known by the firm's name with its "Our Client:", "Accident Date:" and "Client
   Reg:" rows. The reference stands only in the subject. The address it asks for
@@ -380,10 +405,13 @@ are absent.
   the template. Where the firm's name is only in the footer, which is read
   apart from the body, the body is known by its heading: "URGENT NEW
   INSTRUCTION (Connexus Audit Report)" or "URGENT NEW INSTRUCTION (Total
-  Claims Solutions)". The Total Claims Solutions heading counts only on a line
-  of its own. A body with neither a firm name nor one of those headings
-  matches no profile. On the Total Claims form, a blank Insurer Claim No stays
-  blank when Excess waived follows it.
+  Claims Solutions)" on any channel, or, on mail whose accepted sender route
+  is PCH (direct or an active PCH intermediary), any standalone
+  "URGENT NEW INSTRUCTION (…)" heading line with non-empty company text inside
+  the brackets and neither assessor exclusion (no template variant inferred).
+  Each heading counts only on a line of its own. A body with neither a firm
+  name nor a matching heading matches no profile. On the Total Claims form,
+  a blank Insurer Claim No stays blank when Excess waived follows it.
 - **Porter Wood Law (PW).** The attached letter, Word or PDF, is known by the
   firm's name with its "Our Client:", "Vehicle Details" and "Reg. No" rows. Its
   rows are read with or without their colon. It gives no inspection address.
@@ -505,7 +533,7 @@ the same words is not the tell. Nested messages are excluded.
 | Attached letter with "Triage Only Request", "Our Ref", "Our Client", "Registration", the line asking for an initial assessment of whether the vehicle is roadworthy and repairable, and "official inspection instruction will follow" | attachment | Triage request |
 | "AUDIT REPORT NOTIFICATION" | attached document | New instruction, standalone Audit |
 | "ENGINEER NOTIFICATION", with or without "REPORT + AUDIT REPORT" | attached document | New instruction, Inspection |
-| "The client has confirmed that they do not agree with the figure for the pre-accident value of their vehicle." | current body only | opens a Query; not a category |
+| "The client has confirmed that they do not agree with the figure for the pre-accident value of their vehicle." | current body only | opens a Query (Client Query, PAV); not a mail category |
 
 - Both engineer letter formats start with Inspection. One plain letter and
   one with the extra marker in the same message count as one instruction.
@@ -530,7 +558,8 @@ attachment identified as the original report. The reader looks for
 exactly one unnegated "repairable" or "total loss". When that report prints
 both, the third-party report extraction's printed outcome decides. With no
 single outcome no assessment is recorded from the mail. The assessment is a
-Case fact separate from the `a.` reference.
+Case fact separate from the `a.` reference. An Authority Note is not the
+original report and its terms do not state the Audit's report outcome.
 
 ### Match keys
 
@@ -610,10 +639,10 @@ facts are fixed for particular Principals:
   Solutions until staff have confirmed whether the vehicle is in hire; the
   hold does not read the Case's In hire fact, and no threshold is applied
   from it.
-- **QDOS.** Right Choice Insurance Brokers and Hastings Insurance, Claim
-  Sources linked to QDOS, limit Create audit: Right Choice produces no
-  Audit report on a Total loss and Hastings Insurance none at all
-  ([cases](cases.md#create-audit)).
+- **QDOS.** Right Choice Insurance Brokers, a Claim Source linked to QDOS,
+  produces no Audit report on a Total loss. Hastings, read from QDOS
+  instructions into the read-only Third party insurer, produces no Audit
+  report on any Case ([cases](cases.md#create-audit)).
 - **RJS.** Two Cc rules: "Claim Source is Claim Specialists", which copies
   accounts@claimsspecialists.co.uk, and "Claim Source is Accident
   Specialists", where that Claim Source exists; "Luton" is not a condition. Staff set

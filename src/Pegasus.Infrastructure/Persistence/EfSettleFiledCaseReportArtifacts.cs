@@ -10,17 +10,17 @@ namespace Pegasus.Infrastructure.Persistence;
 /// version in Box on its own sweep; this pass then confirms the report's own
 /// record of that file through the confirmation the Web request uses, so the
 /// history, the generation state and the ready event are written one way.
+/// A press records its documents and ends, so no request is left to confirm
+/// them: the pass confirms each filed file on its next run. The one other
+/// writer of a filed file's artifact row is a retry of Generate report, which
+/// takes the same Case lock and, finding the row confirmed with the same
+/// bytes, writes nothing.
 /// </summary>
 public sealed class EfSettleFiledCaseReportArtifacts(
     IDbContextFactory<PegasusDbContext> contextFactory,
     TimeProvider timeProvider) : ISettleFiledCaseReportArtifacts
 {
     internal const string ActorId = "report-artifact-settlement";
-
-    /// <summary>
-    /// How long a report and its file are left to the request producing them.
-    /// </summary>
-    internal static readonly TimeSpan GracePeriod = TimeSpan.FromMinutes(3);
 
     private static readonly ActionActor Actor = ActionActor.SystemWorker(ActorId);
 
@@ -78,10 +78,9 @@ public sealed class EfSettleFiledCaseReportArtifacts(
 
     private async Task<FiledArtifact[]> ReadFiledAsync(int maximumItems, CancellationToken cancellationToken)
     {
-        // Both the report and its file are older than the grace period: a
-        // companion document joins a generation frozen long before, so the
-        // file's own record is what keeps the pass away from its request.
-        var leftAloneSince = timeProvider.GetUtcNow() - GracePeriod;
+        // A version Confirmed in custody is filed, and the sweep or request
+        // that confirmed it has committed. Nothing else is waited for: the
+        // press that recorded the version ended at its record step.
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         return await (
             from artifact in context.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
@@ -96,8 +95,6 @@ public sealed class EfSettleFiledCaseReportArtifacts(
                 && version.DocumentId == occurrence.DocumentId
                 && version.CustodyStatus == DocumentCustodyStatus.Confirmed
                 && !version.IsLogicallyRemoved
-                && generation.GeneratedAtUtc < leftAloneSince
-                && version.CreatedAtUtc < leftAloneSince
             orderby generation.GeneratedAtUtc, artifact.Id
             select new FiledArtifact(
                 artifact.Id,

@@ -109,6 +109,17 @@ whereas general `WhatsApp:Readers:<id>:Token` configuration syntax
 (`WhatsAppReaderIds.IsValid`) also accepts hyphens, repeated underscores and a
 trailing underscore.
 
+In production, `infra/main.bicep` accepts two optional `azd` deployment inputs
+that default to empty ([deployment inputs](../runbook.md#release-deployment-inputs)):
+`PEGASUS_WHATSAPP_READERS` (comma-separated reader ids using lowercase ASCII
+letters, digits and single internal underscores) projects each `<id>` to
+`WhatsApp__Readers__<id>__Token` on the Web App as a Key Vault reference to
+`whatsapp-reader-<id-with-hyphens>-token` (mapping `_` to `-` for Key Vault's
+character rules), and `PEGASUS_WHATSAPP_OWN_NUMBERS` projects to
+`WhatsApp__OwnNumbers` on both Web and Worker. Leaving either input empty omits
+its setting on both Web and Worker, and leaving `PEGASUS_WHATSAPP_READERS`
+empty keeps WhatsApp off.
+
 How long messages not linked to a Case are kept is a workflow setting an
 Administrator changes on Administration › Configuration, not a deployment
 setting ([WhatsApp](../product/whatsapp.md)).
@@ -124,7 +135,7 @@ start naming the key, as it does for `Features:LocalIntake`.
 
 | Setting | Effect |
 | --- | --- |
-| `Features:LiveVehicleLookup` | The Worker composes the live DVLA/DVSA adapter from `Dvla:*` and `Dvsa:*` (parsed at start) instead of the replay folder; the Web records requests as `production_live`. |
+| `Features:LiveVehicleLookup` | Both hosts compose the live DVLA/DVSA adapter from `Dvla:*` and `Dvsa:*` (parsed at start) instead of the replay folder: the Worker for a Case's lookups, which the Web records as `production_live`, and the Web for the Tools page. |
 | `Features:LiveBoxCustody` | Both hosts compose the production storage shape (blob-backed intake artifacts, cached document reads, Box case custody) over the run's Azurite `transient-intake` container, with the fenced local-test Box root `425169015650`. It cannot be combined with `Features:LocalDocumentCustody`. |
 | `Features:LiveGlass` | The Web composes the Glass's gateway from `Glass:*` at start. Without it, or in any host without Glass's, the Case page offers no Glass's control and refuses the command. |
 | `Features:LiveGuideValuation` | The Web composes the Glass's, Cazana and Brego guide valuations, as Production does, with the logins the run's own database holds ([integration logins](#integration-logins)). It requires `Features:LiveGlass`, whose options Glass's valuation reads. A login not set leaves its card unavailable. Without it an offline host offers no Get valuation. |

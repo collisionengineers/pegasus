@@ -45,12 +45,12 @@
       let unitHasReady = false;
       unit.files.forEach((f) => {
         if (!Array.isArray(f.cases) || !f.cases.includes(caseId)) return;
+        if (Array.isArray(f.filedCases) && f.filedCases.includes(caseId)) return;
         targetMsgIds.push(f.id);
-        const alreadyFiled = Array.isArray(f.filedCases) && f.filedCases.includes(caseId);
-        if (f.kept && !alreadyFiled) {
+        if (f.kept) {
           unitHasReady = true;
           readyFiles++;
-        } else if (!f.kept && !alreadyFiled && f.unreadyReason) {
+        } else if (f.unreadyReason) {
           unready.push(`${f.name} (${f.unreadyReason})`);
         }
       });
@@ -213,6 +213,9 @@
       bar.querySelectorAll('[data-wa-bulk-mark]').forEach((btn) => {
         btn.disabled = selectedIds.length === 0;
       });
+      bar.querySelectorAll('[data-wa-bulk-send]').forEach((btn) => {
+        btn.disabled = selectedIds.length === 0;
+      });
       const readyEl = bar.querySelector('[data-wa-ready-count]');
       if (readyEl) {
         const readyCount = checkedBoxes.filter((cb) => cb.dataset.waMsgReady === 'true').length;
@@ -247,6 +250,22 @@
     return url.toString();
   }
 
+  // Registration suggestions use the whole burst window. On Unidentified
+  // show the corresponding rows only for the page of messages on screen.
+  function showVisibleRegistrations(container) {
+    const panel = container.closest('.intake-record [data-file-tab-panel="correspondence"]');
+    const table = panel && panel.querySelector('[data-unidentified-chat-messages]');
+    if (!table) return;
+    const visible = new Set(Array.from(container.querySelectorAll('[data-case-wa-msg]'),
+      (row) => row.dataset.caseWaMsg));
+    let any = false;
+    table.querySelectorAll('[data-unidentified-chat-message]').forEach((row) => {
+      row.hidden = !visible.has(row.dataset.unidentifiedChatMessage);
+      if (!row.hidden) any = true;
+    });
+    table.hidden = !any;
+  }
+
   function loadCaseWhatsApp(container, url) {
     if (!container || !url) return;
     const caseKey = container.dataset.caseWhatsappId || '';
@@ -254,6 +273,9 @@
     const seq = (Number(container.dataset.waSeq) || 0) + 1;
     container.dataset.waSeq = String(seq);
     container.dataset.waLoaded = 'loading';
+    // Without script the whole registration table remains readable. Once
+    // mounted, show only rows for a message page actually on screen.
+    showVisibleRegistrations(container);
     const leaseInput = document.querySelector('#case-edit-form [name="editLeaseToken"]');
     const headers = { 'X-Requested-With': 'fetch' };
     if (leaseInput && leaseInput.value) {
@@ -267,6 +289,7 @@
       .then((html) => {
         if (Number(container.dataset.waSeq) !== seq) return;
         container.innerHTML = html;
+        showVisibleRegistrations(container);
         container.dataset.waLoaded = 'true';
         // Re-run shared mount binders so [data-evidence-item] binds to _EvidenceViewer.
         (window.pegasusMountBinders || []).forEach((binder) => {
@@ -277,6 +300,7 @@
         if (Number(container.dataset.waSeq) !== seq) return;
         container.dataset.waLoaded = 'error';
         container.innerHTML = '<p class="empty-line">WhatsApp messages could not be loaded.</p>';
+        showVisibleRegistrations(container);
       });
   }
 
@@ -284,7 +308,7 @@
     const scope = root || document;
     const host = scope.querySelector ? scope.querySelector('[data-case-whatsapp-host]') : null;
     if (!host) return;
-    const panel = host.closest('[data-file-tab-panel="whatsapp"]');
+    const panel = host.closest('[data-file-tab-panel="whatsapp"], .intake-record [data-file-tab-panel="correspondence"]');
     const isActive = panel && !panel.hidden;
     if (isActive && host.dataset.waLoaded !== 'true' && host.dataset.waLoaded !== 'loading') {
       const caseKey = host.dataset.caseWhatsappId || '';
@@ -378,6 +402,11 @@
       return;
     }
 
+    if (t.closest('[data-wa-bulk-send]')) {
+      fillSelectedInputs(collectSelectedIds());
+      return;
+    }
+
     if (t.closest('[data-wa-prepare-file]')) {
       const units = Array.from(document.querySelectorAll('[data-wa-msg-tick]:checked'))
         .map((cb) => parseJsonAttr(cb.dataset.waFileMeta));
@@ -423,10 +452,12 @@
         dialog.querySelector('[data-wa-action-failure]')?.remove();
         const idInput = dialog.querySelector('[data-wa-query-msg-id]');
         const casesSelect = dialog.querySelector('[data-wa-query-cases]');
+        const categorySelect = dialog.querySelector('[data-wa-query-category]');
         const detailsInput = dialog.querySelector('[data-wa-query-details]');
         const summary = dialog.querySelector('[data-wa-query-summary]');
         if (idInput) idInput.value = queryBtn.dataset.waMsgId || '';
         populateCaseSelect(casesSelect, parseJsonAttr(queryBtn.dataset.waCases));
+        if (categorySelect) categorySelect.value = '';
         if (detailsInput) detailsInput.value = '';
         renderDialogSummary(
           summary,
@@ -465,7 +496,7 @@
       return;
     }
 
-    if (t.closest('[data-file-tab="whatsapp"]')) {
+    if (t.closest('[data-file-tab="whatsapp"], .intake-record [data-file-tab="correspondence"]')) {
       // site.js un-hides the panel on click; run after it flips hidden.
       queueMicrotask(() => ensureActiveCaseTabLoaded(document));
       return;

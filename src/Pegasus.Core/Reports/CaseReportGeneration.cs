@@ -20,24 +20,42 @@ public sealed record GenerateCaseReportRequest(
     ActionActor Actor, Guid CaseId, long ExpectedCaseVersion, string LeaseToken,
     string OperationKey, CaseReportArtifactKind Kind, string Reason,
     Guid? TargetGenerationId = null,
-    CaseWorkSelector Work = CaseWorkSelector.Current);
+    CaseWorkSelector Work = CaseWorkSelector.Current,
+    string? FeeNoteOperationKey = null);
 public interface IGenerateCaseReport
 {
     Task<CaseReportGenerationResult> ExecuteAsync(
         GenerateCaseReportRequest request, CancellationToken cancellationToken);
 
     /// <summary>
+    /// As <see cref="ExecuteAsync(GenerateCaseReportRequest, CancellationToken)"/>,
+    /// calling <paramref name="drawn"/> with the frozen generation once the
+    /// document is drawn and before its filing starts, so the caller can go
+    /// on to the documents made with it while this one files. A document
+    /// answered without drawing (refused, already confirmed, or found filed)
+    /// never calls it. A fake that draws nothing answers as the plain call.
+    /// </summary>
+    Task<CaseReportGenerationResult> ExecuteAsync(
+        GenerateCaseReportRequest request,
+        Action<CaseReportGenerationRecord> drawn,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(request, cancellationToken);
+
+    /// <summary>
     /// One custody batch for the artifacts generated until it is disposed: the
-    /// report and its fee note prove the Case folder once between them.
-    /// (#1952). Opened in the flow that awaits both generations, so it
-    /// reaches each filing. A fake that files nothing has nothing to batch.
+    /// report and its companions take their document numbers in turn, and a
+    /// custody that files inline proves the Case folder once for them (#1952).
+    /// Opened in the flow that awaits every document's recording, so it
+    /// reaches each one. A fake that files nothing has nothing to batch.
     /// </summary>
     IAsyncDisposable BeginBatch() => NoCustodyBatch.Instance;
 }
 
 /// <summary>
 /// The separately addressable artifacts one accepted snapshot produces. Each
-/// is generated on its own request; none is rendered speculatively. Every
+/// is its own request and its own file, and one press of Generate report
+/// makes the report and the companions due with it together from the one
+/// frozen generation; none is rendered speculatively. Every
 /// <see cref="AssessmentReport"/> ends with its fee note. A Principal that
 /// wants the fee note on its own as well is sent the separate
 /// <see cref="FeeNote"/> document beside the report.
@@ -57,7 +75,7 @@ public enum CaseReportArtifactKind
     /// <summary>
     /// The Principal's own invoice to its client for the repair cost the
     /// report assessed, in the Principal's name (the ULA Invoice): a companion
-    /// of the confirmed report rendered from the same frozen snapshot, as the
+    /// of the report rendered from the same frozen snapshot, as the
     /// fee note is, and only for a Repairable or Contract repair outcome.
     /// Last, because other code orders by this enum's value.
     /// </summary>
@@ -78,9 +96,10 @@ public enum CaseReportArtifactStatus
 }
 
 /// <summary>
-/// A generation is <c>Pending</c> until every artifact it was asked for is
-/// confirmed, <c>Confirmed</c> once they are, and <c>Stale</c> once a material
-/// Case fact moved. A stale generation keeps its bytes and its history: it is
+/// A generation is <c>Pending</c> until its report artifact is confirmed,
+/// <c>Confirmed</c> once it is, and <c>Stale</c> once a material Case fact
+/// moved. A companion document's confirmation or failure leaves the state
+/// as it stands. A stale generation keeps its bytes and its history: it is
 /// simply no longer the Case's current one.
 /// </summary>
 public enum CaseReportGenerationState
@@ -400,7 +419,7 @@ public sealed record CaseReportFreezeResult(
 
 /// <summary>
 /// One freeze. An <see cref="CaseReportArtifactKind.AssessmentReport"/>
-/// request freezes a fresh snapshot; any other kind names the confirmed
+/// request freezes a fresh snapshot; any other kind names the current
 /// generation it extends in <see cref="TargetGenerationId"/>.
 /// </summary>
 public sealed record FreezeCaseReportGenerationRequest(
@@ -414,7 +433,9 @@ public sealed record FreezeCaseReportGenerationRequest(
     string TemplateVersion,
     string RendererVersion,
     Guid? TargetGenerationId = null,
-    CaseWorkSelector Work = CaseWorkSelector.Current);
+    CaseWorkSelector Work = CaseWorkSelector.Current,
+    string? FeeNoteOperationKey = null,
+    string? FeeNoteReason = null);
 
 public sealed record ConfirmCaseReportArtifactRequest(
     ActionActor Actor,
@@ -459,9 +480,10 @@ public interface ICaseReportGenerationStore
     /// Reloads permission, lease, expected Case version and persisted
     /// readiness, freezes the immutable snapshot, and writes the generation
     /// plus one Pending artifact row for the requested kind. An operation-key
-    /// replay is accepted only for the same command identity. A separate fee
-    /// note names and extends the current confirmed generation from its frozen
-    /// snapshot; it never freezes or supersedes a report generation.
+    /// replay is accepted only for the same command identity. A companion
+    /// document names and extends the current generation from its frozen
+    /// snapshot, whether or not the generation's report is confirmed yet; it
+    /// never freezes or supersedes a report generation.
     /// </summary>
     Task<CaseReportFreezeResult> FreezeAsync(
         FreezeCaseReportGenerationRequest request, CancellationToken cancellationToken);
@@ -509,12 +531,11 @@ public interface ICaseReportGenerationStore
 
 /// <summary>
 /// Records a generated report file as stored once custody has filed it. A
-/// request can end while its file is still on its way to Box; the file is
-/// filed afterwards and the report's own record would otherwise stay Pending
+/// document Generate report makes is recorded and left to the Worker, which
+/// files it afterwards; the report's own record would otherwise stay Pending
 /// until someone pressed Generate report again. Each pass confirms at most
-/// <c>maximumItems</c> such files and returns how many it confirmed. It
-/// leaves alone a report frozen, or a file recorded, in the last three
-/// minutes, so it never competes with the request still producing it.
+/// <c>maximumItems</c> such files, on its next run after each is filed, and
+/// returns how many it confirmed.
 /// </summary>
 public interface ISettleFiledCaseReportArtifacts
 {
@@ -530,6 +551,13 @@ public interface IGeneratedCaseArtifactStore
     Task<LogicalDocumentContent> OpenAsync(
         ActionActor actor, Guid caseId, Guid generationId, Guid artifactId,
         CancellationToken cancellationToken);
+
+    /// <summary>Opens content without recording a download; the caller records only content it returns.</summary>
+    Task<LogicalDocumentContent> OpenForDeliveryAsync(
+        ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken);
+
+    Task RecordDeliveredAsync(
+        ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -987,9 +1015,11 @@ public static class CaseReportReadiness
 /// <summary>
 /// Generates exactly one requested artifact from an immutable frozen
 /// snapshot. The sequence is fixed: guard and freeze in a short transaction,
-/// render and retain outside every transaction, then confirm or record the
-/// custody outcome in a second short transaction. A concurrent material Case
-/// change between freeze and confirm leaves the generation confirmed but
+/// then render and retain outside every transaction. Custody stages the drawn
+/// file and records its version Pending with its pending copy, and the Worker
+/// files it to Box; the settle pass, or a retry, then confirms the report's
+/// record. Nothing in the request waits for an upload. A concurrent material
+/// Case change between freeze and confirm leaves the generation confirmed but
 /// stale — rendering finishing later never makes it current again. A retry
 /// asks custody what was filed first and never draws again a file custody
 /// already holds.
@@ -1005,64 +1035,74 @@ public sealed class GenerateCaseReport(
 {
     // Not async: the batch is an ambient scope the custody adapters read from
     // the calling flow, so it must be opened in the caller's own flow.
-    public IAsyncDisposable BeginBatch() => custody.BeginDocumentBatch();
+    public IAsyncDisposable BeginBatch() => DocumentReadTelemetry.TimeReportBatch(custody.BeginDocumentBatch());
 
     /// <summary>
-    /// The generation a fee note is made for once a report request has run:
-    /// the report's own, when the generation is Confirmed with a Confirmed
-    /// report artifact and no Confirmed fee note yet; null otherwise and for
-    /// any other kind. The one statement of the pairing the Case page and the
-    /// MCP tool both make.
+    /// The generation a fee note is made for with a report: the report's
+    /// own, when the generation carries its report (<see cref="CarriesItsReport"/>)
+    /// and no fee note stored or recorded on its way to Box yet
+    /// (<see cref="CaseReportDeliveryPolicy.IsDeliverable(CaseReportArtifactRecord)"/>);
+    /// null otherwise and for any other kind.
+    /// The one statement of the pairing a press of Generate report makes.
     /// </summary>
     public static Guid? FeeNoteTargetOf(CaseReportArtifactKind requested, CaseReportGenerationRecord? generation) =>
         requested == CaseReportArtifactKind.AssessmentReport
-        && HasConfirmedReport(generation)
-        && !generation.Artifacts.Any(artifact => artifact is
-        {
-            Kind: CaseReportArtifactKind.FeeNote,
-            Status: CaseReportArtifactStatus.Confirmed,
-        })
+        && CarriesItsReport(generation)
+        && !generation.Artifacts.Any(artifact => artifact.Kind == CaseReportArtifactKind.FeeNote
+            && CaseReportDeliveryPolicy.IsDeliverable(artifact))
             ? generation.Id
             : null;
 
     /// <summary>
     /// The generation the Principal's own invoice (the ULA Invoice) is made
-    /// for once a report request has run, as <see cref="FeeNoteTargetOf"/>
-    /// pairs the fee note: the report's own, when the generation is Confirmed
-    /// with a Confirmed report artifact, its frozen report has an invoice to
+    /// for with a report, as <see cref="FeeNoteTargetOf"/> pairs the fee
+    /// note: the report's own, when the generation carries its report, its
+    /// frozen report has an invoice to
     /// make (<see cref="UlaInvoiceCalculation.IsDue"/>: a Total loss and a
-    /// Cash in lieu have none), and it has no Confirmed invoice yet;
+    /// Cash in lieu have none), and it has no invoice stored or recorded on
+    /// its way to Box yet;
     /// null otherwise, for any other kind, and for an initial report.
     /// </summary>
     public static Guid? PrincipalInvoiceTargetOf(
         CaseReportArtifactKind requested, CaseReportGenerationRecord? generation) =>
         requested == CaseReportArtifactKind.AssessmentReport
-        && HasConfirmedReport(generation)
+        && CarriesItsReport(generation)
         && !generation.IsInitial
-        && !generation.Artifacts.Any(artifact => artifact is
-        {
-            Kind: CaseReportArtifactKind.PrincipalInvoice,
-            Status: CaseReportArtifactStatus.Confirmed,
-        })
+        && !generation.Artifacts.Any(artifact => artifact.Kind == CaseReportArtifactKind.PrincipalInvoice
+            && CaseReportDeliveryPolicy.IsDeliverable(artifact))
         && UlaInvoiceCalculation.IsDue(generation.Snapshot.Report)
             ? generation.Id
             : null;
 
     /// <summary>
-    /// Whether <paramref name="generation"/> is Confirmed with a Confirmed
-    /// report artifact: the generation every companion a report request goes
-    /// on to make is made for.
+    /// Whether <paramref name="generation"/> is one a press of Generate report
+    /// froze or replayed with its report: not Stale (a superseded generation
+    /// is Stale too) and holding its report artifact, confirmed or not. Every
+    /// companion the press makes is made for it. The Case page offers its own
+    /// companion actions only once the report is confirmed, and checks that
+    /// itself.
     /// </summary>
-    internal static bool HasConfirmedReport([NotNullWhen(true)] CaseReportGenerationRecord? generation) =>
-        generation is { State: CaseReportGenerationState.Confirmed }
-        && generation.Artifacts.Any(artifact => artifact is
-        {
-            Kind: CaseReportArtifactKind.AssessmentReport,
-            Status: CaseReportArtifactStatus.Confirmed,
-        });
+    internal static bool CarriesItsReport([NotNullWhen(true)] CaseReportGenerationRecord? generation) =>
+        generation is { State: not CaseReportGenerationState.Stale }
+        && generation.Artifacts.Any(artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport);
 
-    public async Task<CaseReportGenerationResult> ExecuteAsync(
-        GenerateCaseReportRequest request, CancellationToken cancellationToken)
+    public Task<CaseReportGenerationResult> ExecuteAsync(
+        GenerateCaseReportRequest request, CancellationToken cancellationToken) =>
+        RunAsync(request, drawn: null, cancellationToken);
+
+    public Task<CaseReportGenerationResult> ExecuteAsync(
+        GenerateCaseReportRequest request,
+        Action<CaseReportGenerationRecord> drawn,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(drawn);
+        return RunAsync(request, drawn, cancellationToken);
+    }
+
+    private async Task<CaseReportGenerationResult> RunAsync(
+        GenerateCaseReportRequest request,
+        Action<CaseReportGenerationRecord>? drawn,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.OperationKey);
@@ -1072,7 +1112,7 @@ public sealed class GenerateCaseReport(
         using var artifactTiming = DocumentReadTelemetry.StartReportArtifact(request.Kind.ToString());
         try
         {
-            var result = await ExecuteArtifactAsync(request, cancellationToken).ConfigureAwait(false);
+            var result = await ExecuteArtifactAsync(request, drawn, cancellationToken).ConfigureAwait(false);
             if (artifactTiming is not null)
             {
                 System.Diagnostics.Activity.Current?.SetStatus(
@@ -1089,22 +1129,38 @@ public sealed class GenerateCaseReport(
     }
 
     private async Task<CaseReportGenerationResult> ExecuteArtifactAsync(
-        GenerateCaseReportRequest request, CancellationToken cancellationToken)
+        GenerateCaseReportRequest request,
+        Action<CaseReportGenerationRecord>? drawn,
+        CancellationToken cancellationToken)
     {
-        var frozen = await store.FreezeAsync(
-            new FreezeCaseReportGenerationRequest(
-                request.Actor,
-                request.CaseId,
-                request.ExpectedCaseVersion,
-                request.LeaseToken,
-                request.OperationKey,
-                request.Kind,
-                request.Reason,
-                AssessmentReportContract.TemplateVersion,
-                renderer.EngineVersion,
-                request.TargetGenerationId,
-                request.Work),
-            cancellationToken).ConfigureAwait(false);
+        if (request.FeeNoteOperationKey is not null && request.Kind != CaseReportArtifactKind.AssessmentReport)
+        {
+            throw new ArgumentException("Only a report can carry a fee note operation key.", nameof(request));
+        }
+        CaseReportFreezeResult frozen;
+        using (var freezeTiming = DocumentReadTelemetry.StartReportPhase("report.freeze"))
+        {
+            try
+            {
+                frozen = await store.FreezeAsync(
+                    new FreezeCaseReportGenerationRequest(
+                        request.Actor,
+                        request.CaseId,
+                        request.ExpectedCaseVersion,
+                        request.LeaseToken,
+                        request.OperationKey,
+                        request.Kind,
+                        request.Reason,
+                        AssessmentReportContract.TemplateVersion,
+                        renderer.EngineVersion,
+                        request.TargetGenerationId,
+                        request.Work,
+                        request.FeeNoteOperationKey,
+                        request.FeeNoteOperationKey is null ? null : CaseReportActs.ReasonFor(CaseReportArtifactKind.FeeNote)),
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch { freezeTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+        }
 
         switch (frozen.Outcome)
         {
@@ -1132,9 +1188,17 @@ public sealed class GenerateCaseReport(
         // file and before its outcome was written left none.
         if (artifact.Status != CaseReportArtifactStatus.Confirmed)
         {
-            var status = await custodyStatus
-                .FindByOperationKeyAsync(request.Actor, request.CaseId, artifact.OperationKey, cancellationToken)
-                .ConfigureAwait(false);
+            CaseArtifactCustodyResult? status;
+            using (var lookupTiming = DocumentReadTelemetry.StartReportPhase("report.custody.lookup"))
+            {
+                try
+                {
+                    status = await custodyStatus
+                        .FindByOperationKeyAsync(request.Actor, request.CaseId, artifact.OperationKey, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch { lookupTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+            }
             if (status is { Disposition: CaseArtifactCustodyDisposition.Confirmed })
             {
                 // Custody's record holds the name; the report's is frozen.
@@ -1142,6 +1206,15 @@ public sealed class GenerateCaseReport(
                     ?? (artifactKind == CaseReportArtifactKind.AssessmentReport ? generation.Snapshot.ReportFileName : null);
                 return Result(await ConfirmAsync(request, generation, artifact, status, filedName, cancellationToken)
                     .ConfigureAwait(false));
+            }
+            if (status is { Disposition: CaseArtifactCustodyDisposition.Pending }
+                && status.VersionId is not null
+                && artifact.Status == CaseReportArtifactStatus.Pending
+                && artifact.VersionId == status.VersionId)
+            {
+                // Recorded on its way to Box under this artifact already: the
+                // row holds the version, so nothing is written again.
+                return Recorded(generation, artifact, status);
             }
             if (status is not null)
             {
@@ -1155,6 +1228,9 @@ public sealed class GenerateCaseReport(
                 .ConfigureAwait(false)
             : await RenderFromSnapshotAsync(request, generation, artifactKind, cancellationToken)
                 .ConfigureAwait(false);
+
+        // Drawn: the documents made with this one may go ahead while it files.
+        drawn?.Invoke(generation);
 
         // The report is filed under its frozen name; its companions keep the
         // names their renderer gives them.
@@ -1178,7 +1254,10 @@ public sealed class GenerateCaseReport(
                 Folder: generation.WorkKind == CaseWorkKind.Audit
                     ? CaseCustodyFolder.Audit
                     : CaseCustodyFolder.Case,
-                SeriesIdentity: SeriesIdentityOf(generation, artifactKind)),
+                SeriesIdentity: SeriesIdentityOf(generation, artifactKind),
+                // The Worker files the document: custody stages and records
+                // it here, and the press ends without waiting for an upload.
+                FileInline: false),
             cancellationToken).ConfigureAwait(false);
 
         if (retained.Disposition == CaseArtifactCustodyDisposition.Confirmed)
@@ -1187,13 +1266,52 @@ public sealed class GenerateCaseReport(
                 .ConfigureAwait(false));
         }
 
+        if (retained.Disposition == CaseArtifactCustodyDisposition.Pending)
+        {
+            return Recorded(generation, artifact, retained);
+        }
+
         return await RecordOutcomeAsync(request, generation, artifact, retained, cancellationToken)
             .ConfigureAwait(false);
     }
 
     /// <summary>
+    /// The Pending answer for a document custody has recorded for the Worker
+    /// to file: the generation as it was frozen or replayed, with the artifact
+    /// carrying the version custody just gave it, as the stored record reads
+    /// it. Custody wrote that version on the artifact in the same save as the
+    /// version, so no second transaction records the outcome.
+    /// </summary>
+    private static CaseReportGenerationResult Recorded(
+        CaseReportGenerationRecord generation,
+        CaseReportArtifactRecord artifact,
+        CaseArtifactCustodyResult retained)
+    {
+        var recorded = artifact with
+        {
+            Status = CaseReportArtifactStatus.Pending,
+            DocumentId = retained.DocumentId,
+            VersionId = retained.VersionId,
+            Sha256 = retained.Sha256,
+            ContentLength = retained.ContentLength,
+            MediaType = retained.MediaType,
+            PendingContentStorageKey = retained.PendingContentStorageKey,
+            FailureCode = retained.FailureCode,
+        };
+        return new(
+            CaseReportGenerationOutcome.Pending,
+            generation with
+            {
+                Artifacts = [.. generation.Artifacts.Select(item => item.Id == recorded.Id ? recorded : item)],
+            },
+            []);
+    }
+
+    /// <summary>
     /// Records what custody said about a file it has not confirmed, with
-    /// custody's own identities, and answers Failed or Pending.
+    /// custody's own identities, and answers Failed or Pending: a failure, an
+    /// outcome custody cannot account for, or what a retry found filed under
+    /// the artifact's key.
     /// </summary>
     private async Task<CaseReportGenerationResult> RecordOutcomeAsync(
         GenerateCaseReportRequest request,
@@ -1231,10 +1349,18 @@ public sealed class GenerateCaseReport(
         CaseReportArtifactKind kind,
         CancellationToken cancellationToken)
     {
-        var report = await contentSource
-            .ComposeAsync(generation.Snapshot, request.Actor, cancellationToken)
-            .ConfigureAwait(false);
-        report.Validate();
+        AssessmentReportSnapshot report;
+        using (var composeTiming = DocumentReadTelemetry.StartReportPhase("report.compose"))
+        {
+            try
+            {
+                report = await contentSource
+                    .ComposeAsync(generation.Snapshot, request.Actor, cancellationToken)
+                    .ConfigureAwait(false);
+                report.Validate();
+            }
+            catch { composeTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+        }
 
         using var render = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         render.CancelAfter(AssessmentReportRenderPolicy.RenderTimeout);
@@ -1257,7 +1383,7 @@ public sealed class GenerateCaseReport(
     {
         var pinned = generation.Snapshot;
         var document = await repairSpecificationDocuments
-            .ExecuteAsync(request.CaseId, pinned.CurrentEstimateId, request.Actor, cancellationToken)
+            .ExecuteAsync(request.CaseId, pinned.CurrentEstimateId, request.Actor, request.Work, cancellationToken)
             .ConfigureAwait(false);
         if (document.Outcome != RenderCaseEstimateDocumentOutcome.Rendered || document.Artifact is null)
         {
@@ -1296,32 +1422,40 @@ public sealed class GenerateCaseReport(
             : $"case-report:{generation.WorkId:D}:{kind}";
     }
 
-    private Task<CaseReportGenerationRecord> ConfirmAsync(
+    private async Task<CaseReportGenerationRecord> ConfirmAsync(
         GenerateCaseReportRequest request,
         CaseReportGenerationRecord generation,
         CaseReportArtifactRecord artifact,
         CaseArtifactCustodyResult custodyResult,
         string? fileName,
-        CancellationToken cancellationToken) => store.ConfirmArtifactAsync(
-            new ConfirmCaseReportArtifactRequest(
-                request.Actor,
-                request.CaseId,
-                generation.Id,
-                artifact.Id,
-                custodyResult.DocumentId ?? throw new InvalidOperationException(
-                    "A confirmed case artifact must carry its logical document identity."),
-                custodyResult.VersionId ?? throw new InvalidOperationException(
-                    "A confirmed case artifact must carry its logical version identity."),
-                custodyResult.Sha256 ?? throw new InvalidOperationException(
-                    "A confirmed case artifact must carry its content hash."),
-                custodyResult.ContentLength ?? throw new InvalidOperationException(
-                    "A confirmed case artifact must carry its content length."),
-                fileName,
-                custodyResult.MediaType ?? "application/pdf",
-                custodyResult.BoxFileId,
-                custodyResult.BoxVersionId,
-                timeProvider.GetUtcNow()),
-            cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        using var timing = DocumentReadTelemetry.StartReportPhase("report.confirm");
+        try
+        {
+            return await store.ConfirmArtifactAsync(
+                new ConfirmCaseReportArtifactRequest(
+                    request.Actor,
+                    request.CaseId,
+                    generation.Id,
+                    artifact.Id,
+                    custodyResult.DocumentId ?? throw new InvalidOperationException(
+                        "A confirmed case artifact must carry its logical document identity."),
+                    custodyResult.VersionId ?? throw new InvalidOperationException(
+                        "A confirmed case artifact must carry its logical version identity."),
+                    custodyResult.Sha256 ?? throw new InvalidOperationException(
+                        "A confirmed case artifact must carry its content hash."),
+                    custodyResult.ContentLength ?? throw new InvalidOperationException(
+                        "A confirmed case artifact must carry its content length."),
+                    fileName,
+                    custodyResult.MediaType ?? "application/pdf",
+                    custodyResult.BoxFileId,
+                    custodyResult.BoxVersionId,
+                    timeProvider.GetUtcNow()),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch { timing?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+    }
 
     private static CaseReportGenerationResult Result(CaseReportGenerationRecord generation) =>
         new(CaseReportGenerationOutcome.Generated, generation, []);

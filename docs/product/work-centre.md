@@ -32,9 +32,11 @@ shows a dismissible warning with time left; the next scheduled warning appears
 again. At the end of the countdown, open staff tabs replace the page with the
 Down for maintenance screen in the navless frame, and while the Web host is
 running, staff pages (including sign-in) answer with the same screen. Signed-in
-tabs poll until the release clears the schedule and return automatically to the
-page they were on; a signed-out sign-in page does not poll and returns on
-refresh. There is no working set of open records and no strip of record tabs;
+tabs tell staff "Pegasus is being updated. This page will return automatically
+when it is ready.", poll until the release clears the schedule and return
+automatically to the page they were on; a signed-out sign-in page tells staff
+"Pegasus is being updated. Refresh this page shortly to sign in.", does not
+poll and returns on refresh. There is no working set of open records and no strip of record tabs;
 Search and the command palette are how staff get back to a record.
 
 ### The rail
@@ -47,9 +49,10 @@ Search and the command palette are how staff get back to a record.
 | Cases | `/Cases` | always |
 | Photo capture | `/PhotoCapture` | while the `Features:PhotoCapture` switch is on |
 | Search | `/Search` | always |
+| Tools | `/Tools` | always; [Tools page](vehicle-checks-and-valuations.md#tools-page) |
 | Administration | `/Administration` | Administrators only, under its own Manage heading |
 
-- The first six sit under a Work heading, in the order above.
+- The first seven sit under a Work heading, in the order above.
 - No rail item carries a count, Photo capture included.
 - The current route is marked by more than colour. The Unidentified and
   Vehicle images record pages mark Cases; the Send a photo link page marks
@@ -134,8 +137,8 @@ shows on that Case page ([case-workspace](case-workspace.md)).
 
 The command palette (Ctrl K) lists the pages the person may reach, Work
 Centre, Inbox and Upload where composed, Cases, Photo capture where
-composed, Search and, for Administrators, Administration, filtered as they
-type, and always offers "Search Cases for {text}", which opens Search with
+composed, Search, Tools and, for Administrators, Administration, filtered as
+they type, and always offers "Search Cases for {text}", which opens Search with
 the typed text. Arrow keys move the selection and Enter follows it.
 
 | Key | Action |
@@ -217,12 +220,20 @@ changes no figure.
 
 ### The tabs
 
-Four tabs, in order: **New cases** (the default; `?tab=` omitted), **System
-Actions**, **AI Actions** and **Needs attention**, each with its count.
+Five tabs, in order: **New cases** (the default; `?tab=` omitted), **System
+Actions**, **AI Actions**, **Scheduled emails** and **Needs attention**, each with its count.
+
+**Scheduled emails** lists every outstanding booking for all casework staff,
+including old bookings, independently of Mine. Its searchable, paged ledger
+shows Case, Subject, Owner (the person who booked it), Due, Status and Reason.
+Statuses are **Scheduled**, **Review required**, **Send outcome unknown** and
+**Sending**. The Owner is responsible and other casework staff can help. A
+booking stays until sent, cancelled or resolved; there is no Dismiss. If the
+list cannot be read it says **Scheduled emails are unavailable.**
 
 - A tab is omitted when its section is empty: Needs attention when Office
   has no work and no filter is on (on Mine it stays, so Office is one click
-  away); the other three when their window is empty and no sub-filter or
+  away); the other tabs when their section is empty and no sub-filter or
   search is on.
 - A section that could not be read keeps its tab, shows a dash as its count
   and its notice inside.
@@ -388,6 +399,11 @@ excluded.
 
 ### Dismiss
 
+A staff connector can list the four Work Centre tabs through
+`pegasus_work_centre_list`, using the page's rows, names and paging. The
+service Automation Actor is refused the staff page's access right. The tool
+reads without marking the person's New cases visit.
+
 Dismiss takes a row off the Work Centre without changing its record. A
 dismissal belongs to the record behind the row and applies to everyone:
 every row of that record that began at or before the dismissal leaves every
@@ -499,7 +515,9 @@ the open row.
 - a Triage row: `t.` Case/PO, registration, Principal, received, assignee
   and state;
 - an Unidentified row: U-reference, received, material kind, the canonical
-  reason (or outcome when closed) and source.
+  reason (or outcome when closed) and source channel, as shown on the item's
+  page. Quick detail keeps a filename under **File**, an e-mail subject and
+  sender under **Subject**, or a sender alone under **Sender**.
 
 **Quick detail.** No row is open until one is chosen. Choosing a row, or the
 button at its end, opens its quick detail beneath it (`selected=`), headed by
@@ -515,10 +533,12 @@ full Case**.
   ready it is the first thing the Case is missing, as the aside names it. An
   open task that takes over Next action is the
   step instead, and Current work is its description; never in Held.
+- From any queue, Current work names the first missing item on a Not ready
+  Case as "{name} missing", including Images and External estimate.
 - Outstanding requirements are listed for a Not ready Case only, each a link
   to the place on the Case that clears it, with its section's name under it.
-  Search's preview lists the same. A garage Audit on its repair invoice hold reads as any Held Case,
-  with the hold's reason "Awaiting repair invoice".
+  Search's preview lists the same. A garage Audit on its repair invoice hold
+  reads as any Held Case, with the hold's reason "Awaiting repair invoice".
 - A Case's due is one instant wherever it shows (list, quick detail,
   Search): its chase due instant, dated by the day it falls due.
 - An Identified record's quick detail offers Add to an existing case; a
@@ -547,7 +567,8 @@ Clear.
   [stylesheet's](../../src/Pegasus.Web/wwwroot/css/site.css).
 - Pointer or keyboard intent on a row shows a preview beside the table:
   type, state, accident circumstances, claim reference, Engineer, due, next
-  action, outstanding requirements, Open Case and copy Case/PO. The
+  action, outstanding requirements, Open Case and copy Case/PO. Each
+  missing item has the same name and order as on the Case. The
   circumstances are read for the selected Case only; while they load the
   preview shows the shared busy word, and a failed read shows
   "Circumstances unavailable." (never "Not recorded").
@@ -561,7 +582,7 @@ Clear.
   the Triage state and opens the Triage Case page.
 - An exact Image reference or a registration also lists the matching
   vehicle-images records in their own table with their own states
-  ("Awaiting definitive instruction", "Merged into Instruction-initiated
+  ("Awaiting instruction", "Merged into Instruction-initiated
   Case", "Staff-closed").
 - Search finds Cases and vehicle-images records only; Unidentified items
   are reached through Unassigned Images.

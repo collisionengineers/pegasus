@@ -112,15 +112,17 @@ public sealed partial class MimeKitMailAsSentRenderer : IRenderMailAsSent
 
     private static readonly char[] ClassSeparators = [' ', '\t', '\n', '\r', '\f'];
 
-    public string Version => "s1";
+    public string Version => "s2";
 
-    public MailAsSentRendering? Render(ReadOnlyMemory<byte> original, bool isStaffForward)
+    public MailAsSentRendering? Render(ReadOnlyMemory<byte> original, bool isStaffForward, bool isStaffCopy)
     {
         try
         {
             using var stream = OpenRead(original);
             using var message = MimeMessage.Load(stream);
-            var (shown, isAttachedOriginal) = LocalEmailDisplayReader.ShownMessage(message);
+            var (shown, isAttachedOriginal) = isStaffCopy
+                ? (message, false)
+                : LocalEmailDisplayReader.ShownMessage(message);
             var html = shown.HtmlBody;
             if (string.IsNullOrWhiteSpace(html) || html.Length > MaximumHtmlLength)
             {

@@ -86,7 +86,7 @@ internal static class WorkMileageWriter
                 .Select(item => (item.ValueKind, item.Value)));
         var candidate = new WorkMileageCandidate(
             reconsiderCandidateId ?? Guid.NewGuid(), offer.Source, offer.Value, offer.Unit, offer.ObservedAtUtc,
-            offer.Registration, offer.Value == 0 && offer.Source == MileageCandidateSource.Document
+            offer.Registration, offer.Value == 0 && offer.Source is MileageCandidateSource.Document or MileageCandidateSource.OwnEstimate
                 ? MileageCandidateQualifier.Zero : offer.Qualifier,
             offer.Check, offer.ArrivedWithInstruction);
         decimal? ownMilesPerDay = null;
@@ -166,6 +166,7 @@ internal static class WorkMileageWriter
                     Value = standing.Value, Unit = standing.Unit?.ToString(),
                     ObservedAtUtc = sourceTime, Qualifier = MileageCandidateQualifier.Reading.ToString(),
                     Registration = standing.Source is MileageCandidateSource.Document or MileageCandidateSource.PhotoLink
+                        or MileageCandidateSource.OwnEstimate
                         ? null : registration,
                     PolicyKey = field.PolicyKey, PolicyVersion = field.PolicyVersion
                 };
@@ -237,6 +238,13 @@ internal static class WorkMileageWriter
             StaffUnit: staffUnit, ProtectStandingFromCheck: protectedStanding);
         var decision = WorkMileagePolicy.Decide(state, all, (left, right) =>
             MotMileagePackage.Agrees(left, right, ownMilesPerDay));
+        // Our own estimate is recorded, and never changes a mileage the work
+        // has: neither replaces nor clears it.
+        var keepsMileage = !sent && !WorkMileagePolicy.MayDecideOnArrival(candidate.Source, hadStanding);
+        if (keepsMileage)
+        {
+            decision = new(standing, MileageDecisionReason.LowerRank);
+        }
         var selected = decision.Standing?.Id == candidate.Id;
         var conflictingPhotos = candidate.Source is MileageCandidateSource.Dashboard
             || (candidate.Source == MileageCandidateSource.UnlabelledPhoto
@@ -324,6 +332,10 @@ internal static class WorkMileageWriter
         }
         if (!selected)
         {
+            if (keepsMileage)
+            {
+                return false;
+            }
             if (decision.Standing is null)
             {
                 ledger.RecordEmpty(decision.Reason, offer.RecordedAtUtc ?? offer.ObservedAtUtc);
@@ -776,6 +788,7 @@ internal static class WorkMileageWriter
         CaseDataCodes.PhotoLink => MileageCandidateSource.PhotoLink,
         CaseDataCodes.VehicleLookup when MotMileagePackage.IsExactReading(field.PolicyKey) => MileageCandidateSource.ExactMot,
         CaseDataCodes.VehicleLookup => MileageCandidateSource.MotEstimate,
+        _ when field.PolicyKey == CaseVehicleMileageSourcePolicy.OwnEstimatePolicyKey => MileageCandidateSource.OwnEstimate,
         _ => MileageCandidateSource.Document
     };
 }

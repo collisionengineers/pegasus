@@ -3,6 +3,7 @@ using Pegasus.Core.Operations;
 using Pegasus.Core.Custody;
 using Pegasus.Infrastructure.Persistence;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
 
 namespace Pegasus.IntegrationTests;
 
@@ -85,6 +86,156 @@ public sealed class OperationsPersistenceTests
             Assert.True(item.CanRetry);
         });
     }
+
+    [Fact]
+    public async Task OnlyALaterCompletedLookupOnTheSameCaseAnswersAFailedOne()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var ids = await SeedRequestOperationsAsync(database);
+        var otherCaseId = await SeedAnotherCaseAsync(database, ids.CaseId);
+        var earlier = Lookup(ids.CaseId, "completed", FixedUtcNow.AddHours(-3));
+        var unanswered = Lookup(ids.CaseId, "failed", FixedUtcNow.AddHours(-2));
+        var answered = Lookup(otherCaseId, "failed", FixedUtcNow.AddHours(-2));
+        var later = Lookup(otherCaseId, "completed", FixedUtcNow.AddHours(-1));
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.ExternalWorkItems.AddRange(earlier, unanswered, answered, later);
+            await context.SaveChangesAsync();
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var result = await scope.ServiceProvider.GetRequiredService<IRequestOperationsProjectionStore>()
+            .GetAsync(100, FixedUtcNow, CancellationToken.None);
+
+        Assert.Contains(result.Items, item => item.Id == unanswered.Id);
+        Assert.DoesNotContain(result.Items, item => item.Id == answered.Id);
+    }
+
+    [Fact]
+    public async Task AnAnsweredLookupTakesNoPlaceWithinTheLimit()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var ids = await SeedRequestOperationsAsync(database);
+        await using (var context = await database.CreateContextAsync())
+        {
+            // Both are newer than the outstanding failure the seed leaves.
+            context.ExternalWorkItems.AddRange(
+                Lookup(ids.CaseId, "failed", FixedUtcNow.AddHours(1)),
+                Lookup(ids.CaseId, "completed", FixedUtcNow.AddHours(2)));
+            await context.SaveChangesAsync();
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var result = await scope.ServiceProvider.GetRequiredService<IRequestOperationsProjectionStore>()
+            .GetAsync(1, FixedUtcNow, CancellationToken.None);
+
+        Assert.Equal(ids.RetryableFailureId, Assert.Single(result.Items).Id);
+        Assert.False(result.LimitReached);
+    }
+
+    [Fact]
+    public async Task AFailedFileStopsNeedingAttentionOnceItHasReachedACase()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var ids = await SeedRequestOperationsAsync(database);
+        var receiptId = Guid.NewGuid();
+        var stagedId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.Add(Receipt(receiptId, "manual_upload", "failed-file.pdf", FixedUtcNow));
+            context.IntakeStagedReceipts.Add(new IntakeStagedReceiptEntity
+            {
+                Id = stagedId,
+                SourceFileName = "failed-file.pdf",
+                MediaType = "application/pdf",
+                SourceLength = 1,
+                SourceHash = new string('2', 64),
+                SourceChannel = "manual_upload",
+                ExternalReceiptToken = $"operations:{stagedId:N}",
+                ReceivedAtUtc = FixedUtcNow,
+                Actor = "worker",
+                StorageKey = $"staged/{stagedId:N}",
+                StagedAtUtc = FixedUtcNow,
+                WorkItem = new IntakeWorkItemEntity
+                {
+                    Id = Guid.NewGuid(),
+                    StagedReceiptId = stagedId,
+                    OperationKey = $"operations-intake:{stagedId:N}",
+                    State = "failed",
+                    AttemptCount = 1,
+                    DueAtUtc = FixedUtcNow,
+                    ProcessedReceiptId = receiptId,
+                    FailureCode = "intake_processing_failure"
+                }
+            });
+            await context.SaveChangesAsync();
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var health = scope.ServiceProvider.GetRequiredService<IServiceHealthQueries>();
+        Assert.Equal(1, (await health.GetIntakeDispatchHealthAsync(CancellationToken.None)).Failed);
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.IntakeManualAssociations.Add(new IntakeManualAssociationEntity
+            {
+                IntakeReceiptId = receiptId,
+                CaseId = ids.CaseId,
+                IsActive = true,
+                Version = 0,
+                LinkedAtUtc = FixedUtcNow,
+                ActorKind = "Staff",
+                ActorSubjectId = "operations-staff",
+                ActorRolesJson = "[]",
+                Reason = "Linked by hand.",
+                LastOperationKey = $"operations-link:{Guid.NewGuid():N}"
+            });
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(0, (await health.GetIntakeDispatchHealthAsync(CancellationToken.None)).Failed);
+    }
+
+    private static async Task<Guid> SeedAnotherCaseAsync(LocalDbTestDatabase database, Guid beside)
+    {
+        await using var context = await database.CreateContextAsync();
+        var first = await context.Cases.AsNoTracking().SingleAsync(item => item.Id == beside);
+        var receiptId = Guid.NewGuid();
+        var caseId = Guid.NewGuid();
+        context.AddRange(
+            Receipt(receiptId, "manual_upload", "another-origin.pdf", FixedUtcNow),
+            new CaseEntity
+            {
+                Id = caseId,
+                PrincipalId = first.PrincipalId,
+                SequenceLineageId = first.SequenceLineageId,
+                Year = first.Year,
+                Sequence = first.Sequence + 1,
+                Reference = "OPS-ANOTHER",
+                Type = first.Type,
+                InitialState = first.InitialState,
+                CustodyState = first.CustodyState,
+                OriginIntakeReceiptId = receiptId,
+                CreatedAtUtc = FixedUtcNow,
+                Version = 1,
+                ConcurrencyToken = Guid.NewGuid()
+            });
+        await context.SaveChangesAsync();
+        return caseId;
+    }
+
+    private static ExternalWorkItemEntity Lookup(Guid caseId, string state, DateTimeOffset at) => new()
+    {
+        Id = Guid.NewGuid(),
+        CaseId = caseId,
+        Kind = ExternalWorkKinds.VehicleLookup,
+        OperationKey = $"work:{Guid.NewGuid():N}",
+        State = state,
+        AttemptCount = 1,
+        DueAtUtc = at,
+        CompletedAtUtc = state == "completed" ? at : null,
+        FailureCode = state == "failed" ? "dvla_invalid" : null
+    };
 
     private static async Task<(Guid CaseId, Guid RetryableFailureId, Guid LeasedFailureId)> SeedRequestOperationsAsync(
         LocalDbTestDatabase database)

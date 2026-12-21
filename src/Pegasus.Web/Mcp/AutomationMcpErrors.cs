@@ -3,11 +3,14 @@ using System.Security.Cryptography;
 using System.Text;
 using ModelContextProtocol;
 using Pegasus.Core.Address;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.PhotoCapture;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
+using Pegasus.Web.Presentation;
 
 namespace Pegasus.Web.Mcp;
 
@@ -24,6 +27,11 @@ namespace Pegasus.Web.Mcp;
 /// </summary>
 internal static class AutomationMcpErrors
 {
+    /// <summary>
+    /// The sentence a fault answers with: nothing of the fault crosses the boundary.
+    /// </summary>
+    public const string FaultSentence = "The automation action failed.";
+
     public const int MaximumDocumentBytes = Pegasus.Core.Documents.DocumentUploadLimits.MaximumContentBytes;
 
     public static async Task<TResult> ExecuteAsync<TResult>(
@@ -56,12 +64,36 @@ internal static class AutomationMcpErrors
         }
         catch (CaseEditLeaseConflictException exception)
         {
+            string? namedRefusal = null;
+            if (context.DescribeCaseLeaseConflictAsync is { } describe)
+            {
+                try
+                {
+                    namedRefusal = await describe(exception.CaseId);
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    // Keep the original refusal when the holder cannot be read.
+                }
+            }
+            if (namedRefusal is not null)
+            {
+                throw new McpException(namedRefusal);
+            }
             throw new McpException(
                 "Refused: case edit authority is already held. The case is at version "
                 + $"{exception.CaseVersion}; if this caller holds it from pegasus_edit_begin, present "
                 + "that editLeaseToken; if a member of staff is editing the Case, ask them to hand it "
                 + "over with pegasus_edit_begin and takeOver true, which waits up to 45 seconds for "
                 + "their answer; otherwise reload and reacquire rather than retrying.");
+        }
+        catch (StaleVehicleAnswerException)
+        {
+            throw new McpException(CaseWorkspaceLabels.GlassSession.CaseChanged);
         }
         catch (CaseVersionConflictException exception)
         {
@@ -107,6 +139,7 @@ internal static class AutomationMcpErrors
             exception is ArgumentException
                 or InvalidOperationException
                 or InvalidDataException
+                or EstimateParseRejectedException
                 or PhotoCaptureRefusalException
                 or Pegasus.Core.Documents.RetainedVersionUnavailableException)
         {
@@ -116,9 +149,10 @@ internal static class AutomationMcpErrors
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception exception)
         {
-            throw new McpException("The automation action failed.");
+            // The caller reads the fixed sentence; the SDK logs the exception with its cause.
+            throw new AutomationFaultException(exception);
         }
     }
 
@@ -249,10 +283,15 @@ internal static class AutomationMcpErrors
 
     /// <summary>As <see cref="ParseName{TEnum}"/>, for a caller that refuses more than a non-name.</summary>
     public static bool TryParseName<TEnum>(string? value, out TEnum parsed)
-        where TEnum : struct, Enum =>
-        Enum.TryParse<TEnum>(value?.Trim(), ignoreCase: true, out parsed)
+        where TEnum : struct, Enum
+    {
+        parsed = default;
+        return value is not null
+            && Enum.TryParse<TEnum>(value.Trim(), ignoreCase: true, out parsed)
             && Enum.IsDefined(parsed)
-            && string.Equals(value?.Trim(), parsed.ToString(), StringComparison.OrdinalIgnoreCase);
+            // A number, or two names joined by a comma, parses but is not the parsed value's own name.
+            && string.Equals(value.Trim(), parsed.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
 
     public static byte[] DecodeContent(string contentBase64, int maximumBytes, string description)
     {
@@ -311,3 +350,11 @@ internal static class AutomationMcpErrors
         return normalized;
     }
 }
+
+/// <summary>
+/// An unexpected failure inside a tool, as against a refusal the caller can act on. It reaches
+/// the caller as the same <see cref="McpException"/> sentence, and the call filter leaves it to the
+/// SDK to log at Error, which is what a fault is.
+/// </summary>
+internal sealed class AutomationFaultException(Exception cause)
+    : McpException(AutomationMcpErrors.FaultSentence, cause);

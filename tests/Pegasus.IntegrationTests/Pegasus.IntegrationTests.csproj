@@ -20,6 +20,8 @@
     <!-- One copy of the corpus lane rule, compiled into each test assembly so
          it reflects over that assembly's own discovery attributes. -->
     <Compile Include="..\Shared\CorpusTraitContract.cs" Link="Support\CorpusTraitContract.cs" />
+    <!-- The live DFD form as its reader presents it, shared with the Core tests. -->
+    <Compile Include="..\Pegasus.Core.Tests\Intake\Dfd\DfdLiveFormFixture.cs" Link="Support\DfdLiveFormFixture.cs" />
   </ItemGroup>
 
   <ItemGroup>

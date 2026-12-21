@@ -1640,7 +1640,7 @@ public sealed class ReconcileUnidentifiedDestinationsTests
             string actor,
             DateTimeOffset receivedAtUtc,
             Guid? parentReceiptId,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            DateTimeOffset? expectedClaimedAtUtc = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
         public Task<IntakeSubmissionGroupMember> AddMemberAsync(
             Guid groupId,

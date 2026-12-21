@@ -40,7 +40,7 @@ public sealed class AutomationAssessmentIngressTests
             services.RemoveAll<IReadLogicalDocumentVersion>();
             services.AddSingleton<IReadLogicalDocumentVersion>(content);
         }));
-        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory, vehicleMileage: 41_200);
         var documentId = Guid.NewGuid(); var versionId = Guid.NewGuid(); var occurrenceId = Guid.NewGuid();
         var currentVersionId = Guid.NewGuid(); var currentOccurrenceId = Guid.NewGuid();
         var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
@@ -83,10 +83,10 @@ public sealed class AutomationAssessmentIngressTests
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AllScopes);
         var lease = await BeginEditAsync(client, token, caseId, 0, rpcId: 80);
-        object Arguments(long version, string leaseToken, Guid occurrence, string sha, string key) => new
+        object Arguments(long version, string leaseToken, Guid occurrence, string sha, string key, string name = "Glass's 1") => new
         {
             caseId, expectedVersion = version, editLeaseToken = leaseToken, operationKey = key,
-            name = "Glass's 1", occurrenceId = occurrence, documentVersionId = versionId, sha256 = sha
+            name, occurrenceId = occurrence, documentVersionId = versionId, sha256 = sha
         };
         using (var wrongScope = await PostMcpAsync(client, await RequestTokenAsync(client, "automation.cases"),
             ToolCallPayload(81, "pegasus_estimate_import", Arguments(0, lease.LeaseToken, occurrenceId, hash, "mcp:wrong-scope"))))
@@ -154,14 +154,23 @@ public sealed class AutomationAssessmentIngressTests
         Assert.Equal(0, content.Reads);
         Guid importedId;
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(83, "pegasus_estimate_import",
-            Arguments(1, lease.LeaseToken, occurrenceId, hash, "mcp:canonical-import"))))
+            Arguments(1, lease.LeaseToken, occurrenceId, hash, "mcp:canonical-import", ""))))
         {
-            importedId = (await ReadStructuredContentAsync(response)).GetProperty("estimateId").GetGuid();
+            var result = await ReadStructuredContentAsync(response);
+            importedId = result.GetProperty("estimateId").GetGuid();
+            Assert.Equal("Glass's 1", result.GetProperty("name").GetString());
         }
         Assert.Equal(1, content.Reads);
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(85, "pegasus_estimate_import",
-            Arguments(2, lease.LeaseToken, occurrenceId, hash, "mcp:canonical-import-replay"))))
-            Assert.Equal(importedId, (await ReadStructuredContentAsync(response)).GetProperty("estimateId").GetGuid());
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(85, "pegasus_estimate_import", new
+        {
+            caseId, expectedVersion = 2, editLeaseToken = lease.LeaseToken, occurrenceId,
+            documentVersionId = versionId, sha256 = hash, name = "Another name", operationKey = "mcp:canonical-import-replay"
+        })))
+        {
+            var replay = await ReadStructuredContentAsync(response);
+            Assert.Equal(importedId, replay.GetProperty("estimateId").GetGuid());
+            Assert.Equal("Glass's 1", replay.GetProperty("name").GetString());
+        }
         Assert.Equal(1, content.Reads);
         await using var readScope = mcpFactory.Services.CreateAsyncScope();
         var store = readScope.ServiceProvider.GetRequiredService<IRepairSpecificationStore>();
@@ -246,10 +255,12 @@ public sealed class AutomationAssessmentIngressTests
             {
                 services.RemoveAll<IImportRawEstimate>();
                 services.AddSingleton<IImportRawEstimate>(importer);
+                services.RemoveAll<IListCaseEstimates>();
+                services.AddSingleton<IListCaseEstimates>(new ImportedEstimateListing());
             }));
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AutomationMcp.AssessmentScope);
-        var caseId = Guid.NewGuid();
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory, caseType: CaseType.Inspection);
         var occurrenceId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         const string hash = "D4A5AA6B20AE98EE062CC5852A1B1A447B3DA98B0D468DD7E3360A5CC3D2A72C";
@@ -258,6 +269,7 @@ public sealed class AutomationAssessmentIngressTests
             80, "pegasus_estimate_import", new
             {
                 caseId,
+                work = "inspection",
                 expectedVersion = 7,
                 editLeaseToken = "lease-token",
                 operationKey = "mcp:estimate-import",
@@ -276,6 +288,7 @@ public sealed class AutomationAssessmentIngressTests
         // An import through the connector waits for Use repair spec.
         Assert.True(request.AwaitsUse);
         Assert.Equal(caseId, request.CaseId);
+        Assert.Equal(CaseWorkSelector.Primary, request.Work);
         Assert.Equal(occurrenceId, request.OccurrenceId);
         Assert.Equal(versionId, request.DocumentVersionId);
         Assert.Equal(hash, request.Sha256);
@@ -765,13 +778,12 @@ public sealed class AutomationAssessmentIngressTests
               AND ConfirmedByActor = N'pegasus-automation'
             """));
 
-        // Like a staff Case save, it neither demotes the Case nor reopens
-        // completeness: readiness is evaluated from what the save wrote.
+        // Editing the claimant alone cannot supply the missing mileage.
         Assert.Equal(
             stateBefore,
             await (await factory.DatabaseAsync).ScalarAsync<string>(
                 $"SELECT State FROM CaseWorkflows WHERE CaseId = '{caseId:D}'"));
-        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT CAST(InstructionComplete AS INT) FROM Cases WHERE Id = '{caseId:D}'"));
 
         // Logging parity: the business save is recorded exactly like a staff save, and the
@@ -1595,6 +1607,17 @@ public sealed class AutomationAssessmentIngressTests
 
         public Task<EstimateImportCheck> CheckAsync(ImportRawEstimateRequest request, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+    }
+
+    private sealed class ImportedEstimateListing : IListCaseEstimates
+    {
+        public Task<IReadOnlyList<RepairSpecificationVersion>> ExecuteAsync(
+            Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<RepairSpecificationVersion>>([
+                new(CapturingEstimateImporter.EstimateId, caseId, 1, RepairSpecificationState.Draft,
+                    new(RepairSpecificationSourceRoute.AudatexPdf, null, null, null), [], "fixture",
+                    DateTimeOffset.UtcNow, new EstimateDetails("Audatex 1", null, null, 20m))
+            ]);
     }
 
     /// <summary>

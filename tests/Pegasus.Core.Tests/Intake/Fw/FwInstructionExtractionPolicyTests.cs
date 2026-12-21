@@ -243,6 +243,32 @@ public sealed class FwInstructionExtractionPolicyTests
     private static MileageCandidateQualifier QualifierOf(string word) =>
         DocumentMileage.ReadPrinted($"1 {word}")!.Qualifier;
 
+    [Theory]
+    [InlineData("inline-empty-damage", "Make/Model: Example Motors Saloon Damage:", "Example Motors Saloon")]
+    [InlineData("inline-with-damage-text", "Make/Model: Example Motors Hatchback   Damage: Nearside wing", "Example Motors Hatchback")]
+    [InlineData("inline-tab-damage", "Make/Model: Example Motors Estate\tDamage: Rear bumper", "Example Motors Estate")]
+    [InlineData("inline-blank-make", "Make/Model: Damage:", null)]
+    public void InlineDamageOnTheMakeAndModelLineEndsTheVehicleValue(
+        string scenario, string makeModelLine, string? expectedMake)
+    {
+        _ = scenario;
+        var text = Instruction(
+                "00001-01", "Example Claimant", "AA11AAA", "PLACEHOLDER",
+                "01 June 2026", "02 June 2026", "Example Garage, Exampleton EX1 1EX",
+                "Example account.", "Example Third Party", "BB22BBB Example Van")
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace("Make/Model: PLACEHOLDER\nDamage:", makeModelLine, StringComparison.Ordinal);
+
+        var result = Extract(text);
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+
+        Assert.Equal(expectedMake, draft.VehicleMake);
+        if (expectedMake is not null)
+        {
+            Assert.DoesNotContain("Damage", draft.VehicleMake, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     [Fact]
     public void TheFirmsNameWithoutTheInstructionHeadingSelectsNothing()
     {

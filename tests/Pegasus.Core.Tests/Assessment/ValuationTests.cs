@@ -46,6 +46,33 @@ public sealed class ValuationTests
     }
 
     /// <summary>
+    /// CAP warns when its effective month (recorded card's guide month if
+    /// present, else the current month) differs from the Case's accepted
+    /// incident month; no incident date, matching months, and non-CAP sources
+    /// never warn (issue #2859).
+    /// </summary>
+    [Fact]
+    public void CapIncidentMonthMismatchComparesEffectiveMonthAgainstAcceptedIncidentDate()
+    {
+        var today = new DateOnly(2026, 12, 18);
+        var earlierIncident = new DateOnly(2026, 11, 14);
+        var currentIncident = new DateOnly(2026, 12, 3);
+        var futureIncident = new DateOnly(2027, 1, 5);
+
+        Assert.True(ValuationPolicy.IsTodayOnlyIncidentMonthMismatch(ValuationSource.Cap, earlierIncident, null, today));
+        Assert.True(ValuationPolicy.IsTodayOnlyIncidentMonthMismatch(ValuationSource.Cap, earlierIncident, new DateOnly(2026, 12, 1), today));
+        Assert.False(ValuationPolicy.IsTodayOnlyIncidentMonthMismatch(ValuationSource.Cap, earlierIncident, new DateOnly(2026, 11, 1), today));
+        Assert.False(ValuationPolicy.IsTodayOnlyIncidentMonthMismatch(ValuationSource.Cap, currentIncident, null, today));
+        Assert.False(ValuationPolicy.IsTodayOnlyIncidentMonthMismatch(ValuationSource.Cap, currentIncident, new DateOnly(2026, 12, 1), today));
+        Assert.False(ValuationPolicy.IsTodayOnlyIncidentMonthMismatch(ValuationSource.Cap, null, null, today));
+        Assert.True(ValuationPolicy.IsTodayOnlyIncidentMonthMismatch(ValuationSource.Cap, futureIncident, null, today));
+
+        Assert.All(
+            Enum.GetValues<ValuationSource>().Where(source => source != ValuationSource.Cap),
+            source => Assert.False(ValuationPolicy.IsTodayOnlyIncidentMonthMismatch(source, earlierIncident, null, today)));
+    }
+
+    /// <summary>
     /// Collision Engineers reads the Glass's, Brego, Super CAP, CAP and Cazana
     /// guides and types the figure in; none of them is a live call here.
     /// Market research typed on the Case is the market research card's Manual

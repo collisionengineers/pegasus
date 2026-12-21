@@ -1,0 +1,33 @@
+/* The Tools page only. Everything else it uses is site.css. */
+.tools-page .tools-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:var(--gap);align-items:start}
+.tools-page .tools-col{display:grid;gap:var(--gap);min-width:0}
+.tools-page .tools-lookup{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
+.tools-page .tools-lookup .field{width:220px}
+.tools-page .tools-lookup input{font-family:var(--mono);text-transform:uppercase}
+.tools-page .tools-num{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono)}
+.tools-page .tools-said{color:var(--muted);font-size:12.5px}
+.tools-page .tools-mileage{display:flex;align-items:flex-end;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+.tools-page .tools-mileage .field{width:160px}
+.tools-page .fc .fi{display:block}
+.tools-page .fv.multi{white-space:pre-line}
+.tools-page .tools-valuations tr[data-retail]:not([data-retail=""]){cursor:pointer}
+.tools-page .tools-chosen-word{margin-left:6px;font-size:9.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--red-dark)}
+.tools-page input[type=month]{max-width:150px;min-height:32px}
+.tools-page .tools-valuations th[scope=row]{line-height:1.25}
+.tools-page .tools-cost{display:flex;align-items:center;gap:4px;margin-top:2px;font-size:11.5px;font-weight:450;letter-spacing:0;text-transform:none;color:var(--muted);white-space:nowrap}
+.tools-page .tools-cost .icon{width:12px;height:12px;stroke-width:2}
+.tools-page .tools-cost--free .icon{color:var(--green)}
+.tools-page .tools-cost--paid .icon{color:var(--amber)}
+.tools-page .tools-valuations .row-actions .btn{white-space:nowrap}
+/* The Case's previous total loss look (case-workspace.css), scoped here. */
+.tools-page .valuation-ptl>.lbl{min-height:13px}
+.tools-page .fc .fi.valuation-ptl-row{border:0;padding:0;background:transparent;display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
+.tools-page .valuation-ptl-row .choice{min-height:var(--control)}
+.tools-page .valuation-ptl-switch{margin:0}
+.tools-page .valuation-ptl-switch label{position:relative;display:inline-flex;align-items:center;height:24px;padding:0 8px;border-radius:2px;font:600 11.5px var(--mono);color:var(--muted);cursor:pointer}
+.tools-page .valuation-ptl-switch input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+.tools-page .valuation-ptl-switch label:has(input:checked){background:var(--nav-2);color:var(--nav-text)}
+.tools-page .valuation-ptl-switch label:has(input:disabled){opacity:.45;cursor:default}
+.tools-page .valuation-ptl-switch label:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:1px}
+.tools-page .calc-amount{float:right;margin-left:8px;font:600 11px var(--mono);letter-spacing:0;text-transform:none;color:var(--ink)}
+@media (max-width:1100px){.tools-page .tools-grid{grid-template-columns:minmax(0,1fr)}}

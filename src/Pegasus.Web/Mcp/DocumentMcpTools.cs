@@ -9,17 +9,18 @@ using Pegasus.Core.Workflow;
 namespace Pegasus.Web.Mcp;
 
 internal sealed record DocumentAddToolResult(
-    Guid OccurrenceId,
-    Guid VersionId,
-    Guid DocumentId,
-    int Version,
+    Guid? OccurrenceId,
+    Guid? VersionId,
+    Guid? DocumentId,
+    int? Version,
     string FileName,
     string Sha256,
     long ContentLength,
     string SourceOccurrenceIdentity,
     string CustodyState,
     bool IsReplay,
-    string OperationKey);
+    string OperationKey,
+    IReadOnlyList<string>? FilesAlreadyHeld = null);
 
 /// <summary>
 /// The structured half of a download: the file's identity, size and hash,
@@ -89,7 +90,7 @@ internal sealed class DocumentMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Retains one document of at most 10 MiB in the canonical case custody boundary, provenance-labelled as Automation-sourced. A document added as an Image must be a JPEG or PNG and completes the Case's images. Send the content as base64 in contentBase64, stage it with pegasus_upload_begin and pegasus_upload_part and pass uploadId, or give intakeReceiptId and intakeAssetId together; exactly one source. The intake source needs both Documents and Intake scopes. Attachments on a linked message are filed on its Case by Pegasus itself; use this source for an intake asset that is not on the Case. Needs the observed case version. Replaying the same operation key with identical inputs returns the original custody record.")]
+    [Description("Retains one document of at most 10 MiB in the canonical case custody boundary, provenance-labelled as Automation-sourced. A document added as an Image must be a JPEG or PNG and completes the Case's images. Send the content as base64 in contentBase64, stage it with pegasus_upload_begin and pegasus_upload_part and pass uploadId, or give intakeReceiptId and intakeAssetId together; exactly one source. The intake source needs both Documents and Intake scopes. Attachments on a linked message are filed on its Case by Pegasus itself; use this source for an intake asset that is not on the Case. Needs the observed case version. Replaying the same operation key with identical inputs returns the original custody record. To build a repair spec with no estimate document, use pegasus_estimate_save.")]
     public async Task<DocumentAddToolResult> AddAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("The leaf file name; path components are rejected.")] string fileName,
@@ -114,7 +115,7 @@ internal sealed class DocumentMcpTools(
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
                 var safeFileName = AutomationMcpErrors.RequireFileName(fileName);
                 var safeMediaType = AutomationMcpErrors.RequireMediaType(mediaType);
-                const string unknownRole = "The document semantic role is not recognized.";
+                const string unknownRole = "The document semantic role is not recognized: OriginalSource, Instruction, Image, Correspondence, AuditReport, CeEstimate, ExternalEstimate, RepairInvoice, ValuationEvidence or Other.";
                 var parsedRole = AutomationMcpErrors.ParseName<DocumentSemanticRole>(semanticRole, unknownRole);
                 if (expectedCaseVersion < 0)
                 {
@@ -162,6 +163,12 @@ internal sealed class DocumentMcpTools(
                     OneCommandEditAuthority.DeriveOperationKey(normalizedKey, $":{Guid.NewGuid():N}"),
                     token => addDocument.ExecuteAsync(command with { EditLeaseToken = token }, cancellationToken),
                     cancellationToken);
+                if (result.AlreadyHeld)
+                {
+                    return new DocumentAddToolResult(null, null, null, null, safeFileName,
+                        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(command.Content.Span)),
+                        command.Content.Length, identity, "AlreadyHeld", result.IsReplay, normalizedKey, [safeFileName]);
+                }
                 return new DocumentAddToolResult(
                     result.Occurrence.Id,
                     result.Version.Id,
@@ -406,7 +413,7 @@ internal sealed class DocumentMcpTools(
             cancellationToken);
     }
 
-    private static string ContentUrl(Guid caseId, Guid occurrenceId, Guid versionId) =>
+    internal static string ContentUrl(Guid caseId, Guid occurrenceId, Guid versionId) =>
         $"/automation/documents/{occurrenceId:D}/versions/{versionId:D}?caseId={caseId:D}";
 
     private async Task<AutomationFileDelivery> DeliverMetadataAsync(

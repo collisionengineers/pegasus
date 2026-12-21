@@ -89,17 +89,25 @@ public sealed class VrmRegistrationMatchingTests
     }
 
     [Fact]
-    public void TheLargestAcceptedPlateIsPreferredWhenTwoRegistrationsAreRead()
+    public void TheLargestReadPlateSpeaksBeforeTheBarIsApplied()
     {
-        // A third-party plate out-scores the subject vehicle's larger plate
-        // (operator, 15 October 2026); a larger plate below the bar is never
-        // chosen by its area.
-        var thirdParty = Plate("ZZ99ZZZ", 0.97, width: 60, height: 14);
-        var subject = Plate("AB12CDE", 0.86, width: 240, height: 52);
-        var belowBar = Plate("XY34ZZZ", 0.6, width: 400, height: 90);
-        Assert.Same(
-            subject,
-            VrmRecognitionProvisionalBar.OfferedCandidate([thirdParty, belowBar, subject]));
+        var thirdParty = Plate("ZZ99ZZZ", 0.828, width: 73, height: 43);
+        var subject = Plate("AB12CDE", 0.705, width: 24_937d / 83, height: 83);
+        var offered = VrmRecognitionProvisionalBar.OfferedCandidate([thirdParty, subject]);
+        Assert.NotNull(offered);
+        Assert.Same(subject, offered);
+        Assert.Null(VrmRecognitionProvisionalBar.AcceptedRegistration(
+            VrmRecognitionOutcomeKind.Suggested, offered.NormalizedRegistration, offered.Confidence));
+
+        var atBar = subject with { Confidence = 0.80 };
+        var accepted = VrmRecognitionProvisionalBar.OfferedCandidate([thirdParty, atBar]);
+        Assert.NotNull(accepted);
+        Assert.Same(atBar, accepted);
+        Assert.Equal("AB12CDE", VrmRecognitionProvisionalBar.AcceptedRegistration(
+            VrmRecognitionOutcomeKind.Suggested, accepted.NormalizedRegistration, accepted.Confidence));
+        var larger = Plate("XY34ZZZ", 0.6, width: 400, height: 90);
+        Assert.Same(larger, VrmRecognitionProvisionalBar.OfferedCandidate([thirdParty, larger, atBar]));
+
         // A plate without bounds has no area.
         var unbounded = new VrmPlateCandidate("ZZ99ZZZ", "ZZ99ZZZ", 0.97, null);
         var small = Plate("AB12CDE", 0.81, width: 20, height: 4);
@@ -107,7 +115,7 @@ public sealed class VrmRegistrationMatchingTests
     }
 
     [Fact]
-    public void EqualAreasMissingBoundsAndReadsBelowTheBarFallToTheHighestConfidence()
+    public void OnlyEqualAreasIncludingMissingBoundsFallToTheHighestConfidence()
     {
         var lessConfident = Plate("ZZ99ZZZ", 0.85, width: 120, height: 26);
         var moreConfident = Plate("AB12CDE", 0.9, width: 120, height: 26);
@@ -122,29 +130,29 @@ public sealed class VrmRegistrationMatchingTests
         var largeBelowBar = Plate("ZZ99ZZZ", 0.6, width: 240, height: 52);
         var smallBelowBar = Plate("AB12CDE", 0.7, width: 60, height: 14);
         Assert.Same(
-            smallBelowBar,
+            largeBelowBar,
             VrmRecognitionProvisionalBar.OfferedCandidate([largeBelowBar, smallBelowBar]));
     }
 
     [Fact]
-    public void PlatesOfOneRegistrationKeepTheHighestConfidenceRead()
+    public void PlatesOfOneRegistrationKeepTheLargestRead()
     {
         var lone = Plate("AB12CDE", 0.9, width: 60, height: 14);
         Assert.Same(lone, VrmRecognitionProvisionalBar.OfferedCandidate([lone]));
         var largerRead = Plate("AB12CDE", 0.85, width: 240, height: 52);
         var moreConfidentRead = Plate("AB12CDE", 0.95, width: 60, height: 14);
         Assert.Same(
-            moreConfidentRead,
+            largerRead,
             VrmRecognitionProvisionalBar.OfferedCandidate([largerRead, moreConfidentRead]));
         Assert.Null(VrmRecognitionProvisionalBar.OfferedCandidate([]));
     }
 
     [Fact]
-    public void ATruncatedReadBesideItsFullReadIsNotAConflictSoConfidenceDecides()
+    public void AreaDecidesEvenWhenOneReadIsATruncationOfTheOther()
     {
         var truncated = Plate("AK24", 0.9, width: 60, height: 14);
         var full = Plate("AK24UYD", 0.85, width: 240, height: 52);
-        Assert.Same(truncated, VrmRecognitionProvisionalBar.OfferedCandidate([truncated, full]));
+        Assert.Same(full, VrmRecognitionProvisionalBar.OfferedCandidate([truncated, full]));
     }
 
     private static ImageIntakeGroupMemberRecognition Read(string registration, double confidence) =>

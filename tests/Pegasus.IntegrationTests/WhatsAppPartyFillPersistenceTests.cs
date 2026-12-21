@@ -74,6 +74,30 @@ public sealed class WhatsAppPartyFillPersistenceTests
     }
 
     [Fact]
+    public async Task FillingEmptyPartiesDoesNotReplaceAnAddressAPhoneOrAnEmailStaffCleared()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 46);
+        var garage = await AddContactAsync(database, "Garage", "repairer", address: "New address");
+        var insurer = await AddContactAsync(database, "Insurer", "claim_source",
+            telephone: "0113 496 0001", email: "contact@example.invalid");
+        await LinkToCasesPrincipalAsync(database, insurer);
+        await AddFieldAsync(database, caseId, CaseDataFieldNames.RepairerAddress, CaseDataCodes.Fact, "Held address");
+        await AddFieldAsync(database, caseId, CaseDataFieldNames.ClaimSourceContactTelephone, CaseDataCodes.Fact, "0113 496 0002");
+        await AddFieldAsync(database, caseId, CaseDataFieldNames.ClaimSourceContactEmailAddress, CaseDataCodes.Confirmed, "");
+        await ApplyAsync(database, Message("m-garage", GarageChat), Message("m-insurer", InsurerChat));
+        await ConfirmChatAsync(database, GarageChat, garage, WhatsAppLinkStates.Confirmed);
+        await ConfirmChatAsync(database, InsurerChat, insurer, WhatsAppLinkStates.Confirmed);
+        await LinkAsync(database, "m-garage", caseId);
+        await LinkAsync(database, "m-insurer", caseId);
+
+        Assert.Equal(2, (await SweepOf(database).ExecuteAsync(10, CancellationToken.None)).Filled);
+        Assert.Equal("Held address", await FieldAsync(database, caseId, CaseDataFieldNames.RepairerAddress));
+        Assert.Equal("0113 496 0002", await FieldAsync(database, caseId, CaseDataFieldNames.ClaimSourceContactTelephone));
+        Assert.Equal("", await FieldAsync(database, caseId, CaseDataFieldNames.ClaimSourceContactEmailAddress));
+    }
+
+    [Fact]
     public async Task ARepairerWithoutAnAddressIsFilledWithoutOne()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

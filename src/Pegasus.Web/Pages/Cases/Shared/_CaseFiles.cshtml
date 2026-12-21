@@ -12,7 +12,8 @@
     var custodyState = Model.FilesSection?.CustodyState ?? CaseCustodyState.Pending;
     var custodyFolderRemoteId = Model.FilesSection?.CustodyFolderRemoteId;
     var correspondenceEmails = Model.FilesSection?.CorrespondenceEmails ?? [];
-    var custodyConfirmed = custodyState == CaseCustodyState.Confirmed
+    var custodyHeld = Model.FilesSection?.CaseFolderHoldActive == true;
+    var custodyConfirmed = !custodyHeld && custodyState == CaseCustodyState.Confirmed
         && !string.IsNullOrWhiteSpace(custodyFolderRemoteId);
     // The Audit's a. folder (v29 P6), present once the Case has its Audit;
     // its chip mirrors the Case folder's.
@@ -63,7 +64,11 @@
 <section class="record-section panel @Model.CollapsedClass("case.files") @(Model.IsEditing && !Model.SectionIsEditable("files") ? "is-locked" : null)" id="section-files" data-section="files" data-collapse="case.files" aria-labelledby="section-files-title" data-file-tabs-wrap>
     <div class="panel-head">
         <h2 id="section-files-title">@OperatorLabels.CaseWorkspace.FilesPanel</h2>
-        @if (custodyConfirmed)
+        @if (custodyHeld)
+        {
+            <span class="status status--amber status--plain" data-custody-chip>@OperatorLabels.CaseFolderFilingPaused</span>
+        }
+        else if (custodyConfirmed)
         {
             <span class="status status--green status--plain" data-custody-chip>@FilesLabels.BoxConfirmed</span>
         }
@@ -75,11 +80,11 @@
                 await RetryStorage(CustodyTargetKind.CaseSource);
             }
         }
-        @if (auditCustodyConfirmed)
+        @if (!custodyHeld && auditCustodyConfirmed)
         {
             <span class="status status--green status--plain" data-audit-custody-chip>@FilesLabels.BoxAuditConfirmed</span>
         }
-        else if (auditCustodyState is { } auditState)
+        else if (!custodyHeld && auditCustodyState is { } auditState)
         {
             <span class="status @(auditState == CaseCustodyState.Failed ? "status--red" : "status--amber") status--plain" data-audit-custody-chip>@OperatorLabels.AuditCustodyFolderState(auditState)</span>
             @if (auditState == CaseCustodyState.Failed && mayRetryAuditStorage)
@@ -145,6 +150,10 @@
         </div>
         <div id="case-files-correspondence" role="tabpanel" data-file-tab-panel="correspondence">
             <h3 class="tab-panel-title">@FilesLabels.CorrespondenceTab</h3>
+            @if (Model.FilesSection is { ScheduledEmails.Count: > 0 } files)
+            {
+                <partial name="Cases/Shared/_ScheduledMail" model="files.ScheduledEmails" />
+            }
             <partial name="Cases/Shared/_CaseCorrespondence" model="@(new CaseCorrespondenceView(correspondenceEmails) { OpenQueryCaseId = Model.CanOpenQuery ? Model.CurrentWorkflow!.CaseId : null })" />
         </div>
         @if (Model.WhatsAppConfigured)

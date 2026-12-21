@@ -109,7 +109,10 @@ public sealed record PrincipalSubmissionResult(
     IntakeDecision? Decision,
     IntakeAllocationFailureKind? AllocationFailure,
     string? FailureCode,
-    string? CaseReference);
+    string? CaseReference)
+{
+    public IReadOnlyList<string> FilesAlreadyHeld { get; init; } = [];
+}
 
 public interface IPrincipalSubmissionStore
 {
@@ -129,6 +132,9 @@ public interface IPrincipalSubmissionStore
     /// Null when the Case does not exist.
     /// </summary>
     Task<Guid?> GetCasePrincipalIdAsync(Guid caseId, CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<string>> FilesAlreadyHeldAsync(
+        Guid receiptId, Guid principalId, string caseReference, CancellationToken cancellationToken);
 
     /// <summary>
     /// The oldest retained submissions with no <c>Accepted</c> history row.
@@ -418,7 +424,12 @@ public sealed class GetPrincipalSubmissionResult(
             decision,
             receipt?.AllocationState?.FailureKind,
             receipt?.FailureCode ?? status?.FailureCode,
-            caseReference);
+            caseReference)
+        {
+            FilesAlreadyHeld = receipt is null || caseReference is null
+                ? []
+                : await store.FilesAlreadyHeldAsync(receipt.Id, credential.PrincipalId, caseReference, cancellationToken)
+        };
     }
 
     /// <summary>

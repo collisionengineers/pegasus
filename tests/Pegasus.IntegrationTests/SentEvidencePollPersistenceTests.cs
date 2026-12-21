@@ -280,6 +280,22 @@ public sealed class SentEvidencePollPersistenceTests
         // Not yet due.
         Assert.Null(await store.ClaimMailboxAsync(namedId, nowUtc, duration, default));
 
+        var checkStore = Assert.IsType<EfSentEvidencePollStore>(store);
+        var check = Assert.IsType<ApprovedSentPollLease>(await checkStore.ClaimForCheckAsync(namedId, nowUtc, duration, default));
+        Assert.Equal("cursor", check.Cursor);
+        Assert.Null(await checkStore.ClaimForCheckAsync(namedId, nowUtc, duration, default));
+        var checkItem = new ApprovedSentItem("check-occurrence", new string('A', 64), "sent-two",
+            ApprovedSentItemObservationKind.Discovered, null, "invalid-check-item", "check:test");
+        await store.RecordOutcomeAsync(check.MailboxId, check.LeaseToken,
+            new(Guid.NewGuid(), SentEvidencePollOutcomeKind.MalformedQuarantined, checkItem, null,
+                "invalid-check-item", nowUtc.AddSeconds(20), "check-outcome"), default);
+        await checkStore.ReleaseCheckAsync(check, default);
+        // Checking does not make the regular poll due or change its cursor.
+        Assert.Null(await store.ClaimMailboxAsync(namedId, nowUtc.AddSeconds(25), duration, default));
+        var resumed = Assert.IsType<ApprovedSentPollLease>(await store.ClaimMailboxAsync(namedId, nowUtc.AddMinutes(1), duration, default));
+        Assert.Equal("cursor", resumed.Cursor);
+        await store.ReleaseAsync(resumed.MailboxId, resumed.LeaseToken, nowUtc.AddMinutes(1), "test", default);
+
         await database.ExecuteAsync(
             $"UPDATE ApprovedMailboxes SET AllowOutgoing = 0 WHERE Id = '{namedId:D}'");
         Assert.Null(await store.ClaimMailboxAsync(namedId, nowUtc.AddMinutes(5), duration, default));
@@ -651,7 +667,7 @@ public sealed class SentEvidencePollPersistenceTests
         public Task<StaffMailOperation?> GetLatestForOriginalAsync(string actorSubjectId, Guid retainedMessageId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<StaffMailExecution?> GetExecutionAsync(string actorSubjectId, Guid operationId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task RequireCurrentStaffAsync(string actorSubjectId, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<StaffMailOperation> TransitionAsync(string actorSubjectId, Guid operationId, long expectedVersion, StaffMailState state, StaffMailAttemptStage? stage, string? draftImmutableId, DateTimeOffset? submittedAtUtc, DateTimeOffset? observedSentAtUtc, string? failureCode, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<StaffMailOperation> TransitionAsync(string actorSubjectId, Guid operationId, long expectedVersion, StaffMailState state, StaffMailAttemptStage? stage, string? draftImmutableId, DateTimeOffset? submittedAtUtc, DateTimeOffset? observedSentAtUtc, string? failureCode, CancellationToken cancellationToken, ScheduledMailFence? schedule = null) => throw new NotSupportedException();
         public Task<StaffMailOperation> SetReconciliationContinuationAsync(string actorSubjectId, Guid operationId, long expectedVersion, string? continuation, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 

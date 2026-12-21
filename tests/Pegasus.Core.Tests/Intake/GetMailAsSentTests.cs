@@ -286,7 +286,7 @@ public sealed class GetMailAsSentTests
 
         public string Version => "r1";
 
-        public MailAsSentRendering? Render(ReadOnlyMemory<byte> original, bool isStaffForward)
+        public MailAsSentRendering? Render(ReadOnlyMemory<byte> original, bool isStaffForward, bool isStaffCopy)
         {
             Calls.Add((original.ToArray(), isStaffForward));
             return Rendering;

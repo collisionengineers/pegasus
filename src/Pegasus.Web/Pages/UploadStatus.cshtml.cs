@@ -24,7 +24,8 @@ public sealed class UploadStatusModel(
     IIntakeSubmissionGroupStore submissionGroups,
     IDeclineImageMatch declineImageMatch,
     GetUnidentifiedItemContext unidentifiedContexts,
-    TimeProvider timeProvider) : UploadReviewPageModel(caseDecision, unidentifiedContexts)
+    TimeProvider timeProvider,
+    IUploadImageReview images) : UploadReviewPageModel(caseDecision, unidentifiedContexts, images, group: false)
 {
     public QueuedIntakeStatus Status { get; private set; } = null!;
 
@@ -49,7 +50,7 @@ public sealed class UploadStatusModel(
             ? null
             : Status.Status is QueuedIntakeStatusKind.Received or QueuedIntakeStatusKind.Processing
                 ? UploadStatusRefresh.DelayMilliseconds(Status, timeProvider.GetUtcNow())
-                : UploadReviewFile.AwaitsCustody(Receipt)
+                : AwaitsCustody(Receipt)
                     ? UploadStatusRefresh.MinimumMilliseconds
                     : null;
 
@@ -113,6 +114,7 @@ public sealed class UploadStatusModel(
             }
 
             _isDiscarded = group?.Discard is not null;
+            await LoadPicturesAsync(id, actor, cancellationToken);
             if (!_isDiscarded && status.Status is QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed)
             {
                 Outcome = await outcomeQueries.BuildAsync(
@@ -153,7 +155,7 @@ public sealed class UploadStatusModel(
 
         var refresh = AutomaticRefreshMilliseconds;
         var retrying = IsRetrying(status);
-        var (label, tone) = FileStatePresentation(unreadable: false);
+        var (label, tone) = FileStatePresentation(unreadable: false, polling: true);
         var phase = refresh is not null ? UploadReviewPhase.Pending.ToString().ToLowerInvariant() : null;
         return new JsonResult(UploadStatusAnswer.Of(
             refresh,
@@ -288,6 +290,7 @@ public sealed class UploadStatusModel(
             UploadCaseConfirmation?.Input.OperationId ?? UploadCaseDraft?.OperationId ?? Guid.NewGuid(),
             new Dictionary<Guid, long> { [attachReceiptId] = receiptVersion })
         {
+            Pictures = Pictures,
             NowUtc = timeProvider.GetUtcNow(),
             AutoRefreshMilliseconds = AutomaticRefreshMilliseconds,
             StatusUrl = $"/Upload/Status/{id:D}?handler=Status",
@@ -329,13 +332,17 @@ public sealed class UploadStatusModel(
     private static bool IsRetrying(QueuedIntakeStatus status) =>
         status is { Status: QueuedIntakeStatusKind.Received or QueuedIntakeStatusKind.Processing, RetryDueAtUtc: not null };
 
-    private (string Label, string Tone) FileStatePresentation(bool unreadable)
+    private (string? Label, string? Tone) FileStatePresentation(bool unreadable, bool polling = false)
     {
         if (_isDiscarded)
         {
             return (Labels.StateDiscarded, string.Empty);
         }
 
+        if (PictureOmitted(Status.StagedReceiptId))
+        {
+            return (OperatorLabels.DuplicateImageNotice, string.Empty);
+        }
         if (IsRetrying(Status))
         {
             return (Labels.StateRetrying, "is-running");
@@ -347,7 +354,9 @@ public sealed class UploadStatusModel(
             (QueuedIntakeStatusKind.Processing, _, _, _) => (Labels.StateProcessing, "is-running"),
             (QueuedIntakeStatusKind.Failed, _, _, _) => (Labels.StateFailed, "is-error"),
             (_, UploadOutcomeKind.Working, _, _) => (Labels.StateProcessing, "is-running"),
+            (_, UploadOutcomeKind.Attached, _, _) when polling && HasUnconfirmedImage(Receipt) => (null, null),
             (_, UploadOutcomeKind.Attached, _, _) => (Labels.StateAdded, "is-done"),
+            (_, null, not null, _) when polling && HasUnconfirmedImage(Receipt) => (null, null),
             (_, null, not null, _) => (Labels.StateAdded, "is-done"),
             (_, null, null, IntakeDecision.Unsupported or IntakeDecision.TechnicalFailure) => (Labels.StateCouldNotBeRead, "is-error"),
             (_, null, null, null) => (Labels.StateProcessing, "is-running"),
@@ -370,8 +379,8 @@ public sealed class UploadStatusModel(
             Labels.Kind(mediaType, Status.SourceFileName),
             UploadReviewFile.ImageUrlOf(Status.StagedReceiptId, mediaType, Status.SourceHash ?? Receipt?.SourceHash),
             Receipt is null ? null : $"/Received/{Receipt.Id:D}/Source",
-            label,
-            tone,
+            label!,
+            tone!,
             unreadable)
         {
             Photographs = UploadReviewFile.PhotographsOf(Receipt)

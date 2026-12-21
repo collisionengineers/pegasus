@@ -22,6 +22,8 @@ public sealed class EstablishedIntakeClaimSourceTests
     private static readonly ContactChoice Bodyshop = Source("M A Bodyshop", null, "OAK");
     private static readonly ContactChoice Recovery = Source("RTA Recovery & Storage", null, "OAK");
     private static readonly ContactChoice Sons = Source("Smith and Sons Limited", null, "OAK");
+    private static readonly ContactChoice FleetClaims = Source("Fleet Claims", "jo@fleet-claims.example", "PCH");
+    private static readonly ContactChoice HarbourAssessors = Source("Harbour Vehicle Assessors", null, "PCH");
 
     [Theory]
     [InlineData(EstablishedIntakeClaimSource.IntroducerField, "Fleet Route Solutions")]
@@ -298,6 +300,38 @@ public sealed class EstablishedIntakeClaimSourceTests
         Assert.NotNull(established);
         Assert.Equal(expected, established.ClaimSource.Name);
         Assert.Equal(IntakeClaimSourceOrigin.InstructionText, established.Origin);
+    }
+
+    /// <summary>
+    /// A signature's e-mail address or a web address spells a linked Claim
+    /// Source's name once punctuation is ignored, but it names nothing: the
+    /// one Claim Source the text's words name is taken (PCH's layout: signed
+    /// from one linked contact's domain, the footer naming another).
+    /// </summary>
+    [Theory]
+    [InlineData("signature address", "Please inspect.\r\nKind regards\r\nJo\r\nE: jo@fleet-claims.example\r\nHarbour Vehicle Assessors Ltd")]
+    [InlineData("bracketed address", "From: Jo <jo@fleet-claims.example>\nSent on behalf of Harbour Vehicle Assessors.")]
+    [InlineData("web address", "Harbour Vehicle Assessors. Visit www.fleet-claims.example or (https://fleet-claims.example/claims).")]
+    public void AnAddressThatSpellsAClaimSourceNamesNothing(string row, string text)
+    {
+        Assert.NotEmpty(row);
+
+        var established = EstablishedIntakeClaimSource.For(
+            [], null, null, [FleetClaims, HarbourAssessors], "PCH", text);
+
+        Assert.NotNull(established);
+        Assert.Same(HarbourAssessors, established.ClaimSource);
+        Assert.Equal(IntakeClaimSourceOrigin.InstructionText, established.Origin);
+    }
+
+    /// <summary>A Claim Source the text's words name is still named when its address is there too.</summary>
+    [Fact]
+    public void AClaimSourceNamedInWordsBesideItsAddressIsTaken()
+    {
+        var established = EstablishedIntakeClaimSource.For(
+            [], null, null, [FleetClaims, HarbourAssessors], "PCH", "Introduced by Fleet Claims (jo@fleet-claims.example).");
+
+        Assert.Same(FleetClaims, established?.ClaimSource);
     }
 
     private static InstructionReviewField Field(string name, string value) =>

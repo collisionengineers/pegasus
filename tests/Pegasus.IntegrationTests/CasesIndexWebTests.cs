@@ -10,6 +10,7 @@ using Pegasus.Core.Actors;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Operations;
 using Pegasus.Web.Authentication;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Workflow;
@@ -20,6 +21,64 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class CasesIndexWebTests
 {
+    [Fact]
+    public async Task WithEngineerShowsTheHighestPriorityOpenReportBookingWithOnePageRead()
+    {
+        var counter = new SqlStatementCounter();
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine(), commandInterceptor: counter);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "AB12 CDE", "SCHEDULED-REPORT-LIST-01");
+        var pendingCaseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "CD34 EFG", "SCHEDULED-REPORT-LIST-02");
+        var dispatchingCaseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "EF56 GHI", "SCHEDULED-REPORT-LIST-03");
+        var reviewCaseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "JK78 LMN", "SCHEDULED-REPORT-LIST-04");
+        await using (var context = await factory.Database.CreateContextAsync())
+        {
+            var caseIds = new[] { caseId, pendingCaseId, dispatchingCaseId, reviewCaseId };
+            await context.CaseWorkflows.Where(item => caseIds.Contains(item.CaseId))
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, nameof(CaseLifecycleState.ReportPreparation)));
+        }
+        var pending = new DateTimeOffset(2031, 5, 6, 11, 30, 0, TimeSpan.Zero);
+        await SeedOpenScheduledReportAsync(factory, pendingCaseId, ScheduledMailState.Pending, pending);
+        await SeedOpenScheduledReportAsync(factory, dispatchingCaseId, ScheduledMailState.Dispatching, pending);
+        await SeedOpenScheduledReportAsync(factory, reviewCaseId, ScheduledMailState.Review, pending);
+        await SeedOpenScheduledReportAsync(factory, caseId, ScheduledMailState.Pending, pending);
+        await SeedOpenScheduledReportAsync(factory, caseId, ScheduledMailState.Dispatching, pending.AddMinutes(-10));
+        await SeedOpenScheduledReportAsync(factory, caseId, ScheduledMailState.Review, pending.AddMinutes(-5));
+        var unknown = pending.AddMinutes(-6);
+        await SeedOpenScheduledReportAsync(factory, caseId, ScheduledMailState.Unknown, unknown);
+
+        var html = WebUtility.HtmlDecode(
+            await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=with_engineer&selected={caseId:D}"));
+
+        Assert.Contains("Send outcome unknown", html, StringComparison.Ordinal);
+        Assert.Contains("Scheduled · 6 May 12:30", html, StringComparison.Ordinal);
+        Assert.Contains("Sending", html, StringComparison.Ordinal);
+        Assert.Contains("Send · Review required", html, StringComparison.Ordinal);
+        Assert.Contains("status status--blue status--plain cases-scheduled-tag", html, StringComparison.Ordinal);
+        Assert.Contains("status status--amber status--plain cases-scheduled-tag", html, StringComparison.Ordinal);
+        Assert.Contains("title=\"06 May 2031 12:24\"", html, StringComparison.Ordinal);
+        Assert.Contains("<dt>Scheduled report</dt>", html, StringComparison.Ordinal);
+        Assert.Contains("Send outcome unknown · 06 May 2031 12:24", html, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/Cases/{caseId:D}?section=files#case-files-correspondence\"", html, StringComparison.Ordinal);
+        Assert.Contains("Last Update", html, StringComparison.Ordinal);
+
+        // With no Case open: an open one's Quick detail reads that Case's own booking count.
+        counter.Reset();
+        var list = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=with_engineer");
+        Assert.Contains("cases-scheduled-tag", list, StringComparison.Ordinal);
+        Assert.Single(counter.Statements, statement => statement.Contains("[ScheduledMail]", StringComparison.Ordinal));
+
+        counter.Reset();
+        var otherQueue = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=review");
+        Assert.DoesNotContain("cases-scheduled-tag", otherQueue, StringComparison.Ordinal);
+        Assert.DoesNotContain(counter.Statements, statement => statement.Contains("[ScheduledMail]", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task UnassignedImagesUsesShowButtonsAndPreservesTheSelectedView()
     {
@@ -103,6 +162,7 @@ public sealed class CasesIndexWebTests
             }
             var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab={tab}");
             Assert.Contains("Last Update", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("cases-update-stack", html, StringComparison.Ordinal);
             AssertLastUpdate(html, caseId, note, at);
             var stageWords = state switch
             {
@@ -1038,7 +1098,7 @@ public sealed class CasesIndexWebTests
         using var client = IntakeWebDriver.CreateClient(factory);
         var caseId = await SeedImagesIncompleteCaseAsync(
             factory, client, "QD21 NRY", "QUICK-DETAIL-01", CaseLifecycleState.NotReady);
-        var step = "Images incomplete";
+        var step = "Images missing";
 
         Assert.Matches(
             CurrentWork(step),
@@ -1081,7 +1141,7 @@ public sealed class CasesIndexWebTests
                 profile.RequireInspectionAddress = false;
             });
         }
-        string[] titles = ["Vehicle mileage incomplete", "Date of incident incomplete", "Images incomplete"];
+        string[] titles = ["Vehicle mileage missing", "Incident date missing", "Images missing"];
         string[] linked =
         [
             $"/Cases/{caseId:D}?section=vehicle&amp;field={CaseDataFieldNames.VehicleMileage}",
@@ -1090,7 +1150,7 @@ public sealed class CasesIndexWebTests
         ];
 
         var list = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=not_ready&selected={caseId:D}");
-        Assert.Contains(">Vehicle mileage, date of incident and images<", list, StringComparison.Ordinal);
+        Assert.Contains(">Vehicle mileage, incident date and images<", list, StringComparison.Ordinal);
         Assert.Matches(CurrentWork(titles[0]), list);
         Assert.Equal(titles.Zip(linked), Listed(list));
         var search = await IntakeWebDriver.GetHtmlAsync(client, $"/Search?registration=QD21SAM&selected={caseId:D}");
@@ -1101,7 +1161,7 @@ public sealed class CasesIndexWebTests
         Assert.Contains(AsideStep(titles[0]), page, StringComparison.Ordinal);
         Assert.Equal(titles, Regex.Matches(page, "<a class=\"blocker-name\"[^>]*data-section-jump[^>]*>([^<]*)</a>")
             .Select(match => match.Groups[1].Value)
-            .Where(title => title.EndsWith(" incomplete", StringComparison.Ordinal)));
+            .Where(title => title.EndsWith(" missing", StringComparison.Ordinal)));
         Assert.Contains($"data-section-field=\"{CaseDataFieldNames.VehicleMileage}\"", page, StringComparison.Ordinal);
         Assert.Contains("data-section-tab=\"images\"", page, StringComparison.Ordinal);
 
@@ -1428,6 +1488,57 @@ public sealed class CasesIndexWebTests
         return taskId;
     }
 
+    private static async Task SeedOpenScheduledReportAsync(
+        IntakeWebApplicationFactory factory, Guid caseId, ScheduledMailState state, DateTimeOffset dueUtc)
+    {
+        var senderId = Guid.NewGuid();
+        var mailboxId = Guid.NewGuid();
+        var operationKey = $"scheduled-list-{Guid.NewGuid():N}";
+        var payload = JsonSerializer.Serialize(new
+        {
+            Id = Guid.Empty,
+            CaseId = caseId,
+            CaseVersion = 1L,
+            DueUtc = dueUtc,
+            Version = 1L,
+            State = ScheduledMailState.Pending,
+            Mail = new
+            {
+                Actor = new { Id = senderId, Role = StaffRole.User },
+                ApprovedMailboxId = mailboxId,
+                ExpectedMailboxGeneration = 1L,
+                Purpose = StaffMailPurpose.CaseReport,
+                ContextId = caseId,
+                ExpectedContextVersion = 1L,
+                ComposeMode = StaffMailComposeMode.New,
+                OriginalMessage = (object?)null,
+                To = Array.Empty<object>(),
+                Cc = Array.Empty<object>(),
+                Subject = "Scheduled report",
+                Body = "",
+                Attachments = Array.Empty<object>(),
+                OperationKey = operationKey
+            },
+            Report = (object?)null,
+            Second = (object?)null,
+            IsInitial = false
+        });
+        await using var context = await factory.Database.CreateContextAsync();
+        context.Add(new ScheduledMailEntity
+        {
+            Id = Guid.NewGuid(),
+            CaseId = caseId,
+            ActorSubjectId = senderId.ToString("D"),
+            MailboxId = mailboxId,
+            OperationKey = operationKey,
+            Payload = payload,
+            DueUtc = dueUtc,
+            Version = 1,
+            State = state
+        });
+        await context.SaveChangesAsync();
+    }
+
     /// <summary>A report snapshot source with nothing to read, so no readiness blocker stands in the Next action.</summary>
     private sealed class NoReportInputs : Pegasus.Core.Reports.ICaseReportSnapshotSource
     {
@@ -1466,7 +1577,7 @@ public sealed class CasesIndexWebTests
         var audit = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=not_ready&selected={auditId:D}");
         var auditDocumentReads = counter.CountContaining("[DocumentOccurrences]");
 
-        Assert.Matches(CurrentWork("Images incomplete"), inspection);
+        Assert.Matches(CurrentWork("Images missing"), inspection);
         Assert.Matches(CurrentWork("Original report missing"), audit);
         // The Not ready queue reads what holds its Cases once for the page,
         // so neither selection adds a document read of its own.
@@ -1511,7 +1622,7 @@ public sealed class CasesIndexWebTests
                 .ToListAsync());
             await context.SaveChangesAsync();
         }
-        var mileageStep = "Vehicle mileage incomplete";
+        var mileageStep = "Vehicle mileage missing";
         var storageStep = "Document storage failed";
 
         Assert.Matches(
@@ -1528,6 +1639,31 @@ public sealed class CasesIndexWebTests
             AsideStep(storageStep),
             await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{storageFailedId:D}"),
             StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MissingMakeAndModelLinkToTheirVehicleFieldsAndMakeComesFirst()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var id = await SeedImagesIncompleteCaseAsync(
+            factory, client, "QD21 MAK", "QUICK-DETAIL-MAKE", CaseLifecycleState.NotReady);
+        await using (var context = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            await context.CaseDataFields.Where(item => item.WorkId == id
+                && (item.FieldName == CaseDataFieldNames.VehicleMake || item.FieldName == CaseDataFieldNames.VehicleModel))
+                .ExecuteDeleteAsync();
+        }
+
+        var queue = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=not_ready&selected={id:D}");
+        Assert.Matches(CurrentWork("Vehicle make missing"), queue);
+        Assert.Contains("Vehicle make and vehicle model and images", queue, StringComparison.Ordinal);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{id:D}");
+        Assert.Contains(AsideStep("Vehicle make missing"), html, StringComparison.Ordinal);
+        Assert.DoesNotContain(AsideStep("Vehicle model missing"), html, StringComparison.Ordinal);
+        Assert.Contains("data-section-jump=\"vehicle\" data-section-field=\"vehicle_make\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-section-jump=\"vehicle\" data-section-field=\"vehicle_model\"", html, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -1553,7 +1689,7 @@ public sealed class CasesIndexWebTests
                 .ToListAsync());
             await context.SaveChangesAsync();
         }
-        var registrationStep = "Vehicle registration incomplete";
+        var registrationStep = "Vehicle registration missing";
 
         var queue = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=not_ready&selected={noRegistrationId:D}");
         Assert.Matches(CurrentWork(registrationStep), queue);
@@ -1587,7 +1723,7 @@ public sealed class CasesIndexWebTests
             workflow.HasOpenQuery = true;
             await context.SaveChangesAsync();
         }
-        var step = "External estimate incomplete";
+        var step = "External estimate missing";
 
         Assert.Matches(
             CurrentWork(step),
@@ -1645,7 +1781,7 @@ public sealed class CasesIndexWebTests
         // ImageIntakeSummary's AwaitingInstruction default, so a merged record
         // was listed as still awaiting its instruction.
         Assert.Contains("Merged into Instruction-initiated Case", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("Awaiting definitive instruction", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Awaiting instruction", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1968,8 +2104,26 @@ public sealed class CasesIndexWebTests
             .Include(item => item.Case)
             .SingleAsync(item => item.CaseId == caseId);
         workflow.Case.ImagesComplete = false;
-        // The Case has its mileage, so Images is its first requirement: no
-        // mileage would be one of its own.
+        // The Case met its instruction items once, and all four vehicle
+        // facts are present, so Images is its first requirement.
+        workflow.Case.InstructionComplete = true;
+        foreach (var (field, value) in new[]
+        {
+            (CaseDataFieldNames.VehicleMake, "Ford"),
+            (CaseDataFieldNames.VehicleModel, "Focus")
+        })
+        {
+            if (!await context.CaseDataFields.AnyAsync(item => item.WorkId == caseId && item.FieldName == field))
+            {
+                context.CaseDataFields.Add(new()
+                {
+                    WorkId = caseId, FieldName = field, ValueKind = CaseDataCodes.Fact,
+                    ValueType = CaseDataCodes.Text, Value = value, SourceKind = CaseDataCodes.IntakeEvidence,
+                    SourceIdentity = field, SourceLabel = "cases index fixture",
+                    PolicyKey = "cases-index-fixture", PolicyVersion = 1
+                });
+            }
+        }
         if (!await context.CaseDataFields.AnyAsync(item =>
                 item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileage))
         {

@@ -1324,13 +1324,16 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
             if (senderIdentityKind == IntakeSenderIdentityKind.Transport
                 && HasSingleStaffTransportSender(message)
-                && TryReadInlineForwardedOriginalSender(body, out var forwardedSender))
+                && TryReadInlineForwardedOriginalSenders(body, out var forwardedSenders))
             {
-                AddSenderTransportEvidence(
-                    forwardedSender,
-                    IntakeSenderIdentityKind.InlineForwardedOriginal,
-                    $"{sourceLabel}, inline forwarded-message header",
-                    result);
+                foreach (var forwardedSender in forwardedSenders)
+                {
+                    AddSenderTransportEvidence(
+                        forwardedSender,
+                        IntakeSenderIdentityKind.InlineForwardedOriginal,
+                        $"{sourceLabel}, inline forwarded-message header",
+                        result);
+                }
             }
         }
 
@@ -1415,48 +1418,55 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             && string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool TryReadInlineForwardedOriginalSender(string body, out string sender)
+    private static bool TryReadInlineForwardedOriginalSenders(string body, out string[] senders)
     {
-        sender = string.Empty;
+        senders = [];
         // MAIL-011: Core owns the forwarded-header shape. Route evidence keeps
         // its own bar on top of it, because an ambiguous body must not prove a
         // route. The shape and the bar are different rules.
         //
-        // The bar is the one proved external original sender (principals.md).
-        // Every forwarded block in the body must name exactly one address on
-        // its From: line: a block naming no one (Outlook writes a name alone)
-        // or several could be anyone's, so the body proves nothing. Across the
-        // blocks, one address, or exactly one external address beside
-        // Collision Engineers' own, is that sender. An Outlook forward of a
-        // thread carries one block per earlier message, and staff forwards of
-        // threads were refused for it (#2550). Two different external senders
-        // still prove none.
-        var blockSenders = StaffForwardBodyCleaner.ForwardedHeaderPattern.Matches(body)
-            .Select(match => StaffForwardBodyCleaner.HeaderAddresses(match.Groups["from"].Value))
-            .ToArray();
-        if (blockSenders.Length == 0
-            || blockSenders.Any(addresses => addresses.Count != 1 || !TryGetMailboxDomain(addresses[0], out _)))
+        // The first block proves the original sender. A later name-only block
+        // is history; address-shaped values still have to be unambiguous.
+        var blocks = StaffForwardBodyCleaner.ForwardedHeaderPattern.Matches(body);
+        if (blocks.Count == 0)
         {
             return false;
         }
 
-        var senders = blockSenders
-            .Select(addresses => addresses[0])
+        var blockSenders = new List<string>();
+        var skippedName = false;
+        for (var index = 0; index < blocks.Count; index++)
+        {
+            var from = blocks[index].Groups["from"].Value;
+            if (string.IsNullOrWhiteSpace(from)) return false;
+            if (!from.Contains('@'))
+            {
+                if (index == 0) return false;
+                skippedName = true;
+                continue;
+            }
+            var addresses = StaffForwardBodyCleaner.HeaderAddresses(from);
+            if (addresses.Count != 1 || !TryGetMailboxDomain(addresses[0], out _))
+            {
+                return false;
+            }
+            blockSenders.Add(addresses[0]);
+        }
+
+        var distinctSenders = blockSenders
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        var proved = senders.Length == 1
-            ? senders
-            : senders
-                .Where(address => TryGetMailboxDomain(address, out var domain)
-                    && !string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-        if (proved.Length != 1)
+        var multipleOutside = distinctSenders.Count(address => TryGetMailboxDomain(address, out var domain)
+            && !string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase)) > 1;
+        if ((skippedName || multipleOutside) && StaffForwardBodyCleaner.HasUnreadForwardedHeader(body, blocks))
         {
             return false;
         }
-
-        sender = proved[0];
-        return true;
+        senders = distinctSenders.Length == 1
+            ? distinctSenders
+            : distinctSenders.Where(address => TryGetMailboxDomain(address, out var domain)
+                && !string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return senders.Length > 0;
     }
 
     private static bool TryGetMailboxDomain(string address, out string domain)
@@ -2450,6 +2460,9 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
         public bool IsIncomplete { get; set; }
 
+        /// <summary>An image budget stopped image extraction; the text was all read, so the read is not incomplete.</summary>
+        public bool ImageBudgetStopped { get; set; }
+
         public IntakeEmailSummary? RootEmail { get; set; }
 
         /// <summary>
@@ -2477,7 +2490,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                 Attachments,
                 RootEmail: RootEmail,
                 Pdfs: Pdfs,
-                CarriesWordDocument: CarriesWordDocument);
+                CarriesWordDocument: CarriesWordDocument,
+                ImageBudgetStopped: ImageBudgetStopped);
     }
 
     private sealed class MimeLimitState
@@ -2630,12 +2644,14 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
         /// <summary>
         /// An image budget stops image extraction only. The text of every
-        /// page is still read, and the intake is incomplete, so it never
-        /// enters image automation.
+        /// page is still read, so the read is not incomplete: the intake runs
+        /// its route, sender, classification and extraction on that text, and
+        /// the stop is carried as <see cref="ReadAccumulator.ImageBudgetStopped"/>,
+        /// which keeps the source out of image automation and allocation.
         /// </summary>
         private void StopImages(ReadAccumulator result, string sourceLabel, string message)
         {
-            result.IsIncomplete = true;
+            result.ImageBudgetStopped = true;
             if (ImagesStopped)
             {
                 return;

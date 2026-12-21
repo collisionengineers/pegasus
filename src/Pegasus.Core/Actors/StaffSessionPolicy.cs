@@ -14,5 +14,4 @@ public static class StaffSessionPolicy
     public static readonly TimeSpan AccountReadLifetime = TimeSpan.FromSeconds(300);
 
     public const int SignInAttemptsPerClientPerMinute = 10;
-    public const int SignInAttemptsGlobalPerMinute = 100;
 }

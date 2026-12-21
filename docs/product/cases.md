@@ -156,9 +156,11 @@ creation when staff create it directly.
   change as for other Case data.
 - Everything that gives a Case's Received date takes the changed one: the Case
   record, the lists with their received filters and order, Work Centre, a
-  Contact's latest Case, the Case list report, the Case export's
+  Contact's latest Case, the Case list report's Instructed date, the Case export's
   `Instruction Date`, the date the report says instructions were received, and
   the Automation tools' Case search and reads.
+- The Case list spreadsheet shows Received as Instructed date beside a Created
+  date no edit changes, and filters by Created date.
 - The Case's WhatsApp tab still starts a contact's messages from when the Case
   was in fact received: a changed date is for display and the report only.
 - A change marks stale every generated report of the Case that prints it, the
@@ -210,6 +212,8 @@ received item; creation from a received item is [intake](intake.md)'s.
   keeps its own type.
 - A **Files** panel takes files, each with a document type; one press
   creates the Case, then files them through the declared-Case upload.
+  The Files notice links to [Upload review](intake.md#duplicate-pictures-on-upload)
+  for each picture already held.
 - A hand-made Case starts with its images incomplete.
 
 ## States
@@ -250,31 +254,35 @@ Principal uses now.
 | --- | --- | --- | --- |
 | Document storage failed | The Case's first filing failed and is not confirmed since; one still running has not failed ([documents](documents.md#a-new-cases-files)) | None | Yes |
 | Original report missing | An Audit has no original report | None | No, it only informs |
-| Claimant name, Claim number (not for a one-off), Vehicle registration, Vehicle make, Vehicle model, Vehicle mileage, Date of incident, Inspection address | The Case's own data does not answer it | One each | Yes |
+| Claimant name, Claim reference (not for a private one-off), Vehicle registration, Vehicle make, Vehicle model, Vehicle mileage, Incident date, Inspection address | The Case's own accepted data does not answer it | One each | Yes |
 | Images | They are not complete ([below](#when-images-become-complete)) | Yes | Yes |
 | External estimate | A Garage authorisation & invoice Audit has no confirmed one on its way in | None | Yes |
 
+Photographs on an automatically accepted instruction count towards Images.
+
 **Cleared once.** The instruction is complete once all eight of its items
-have been answered, whatever the profile asks for, and stays so: from then
-on only the registration and the mileage are asked for again when cleared.
-Complete images never become incomplete; staff cannot mark them so.
+have been answered, whatever the profile asks for, and stays so, also when a
+photo link, a vehicle capture or a registration supplied by linking images
+answers the last. From then on only the registration and the mileage are
+asked for again when cleared, and until the Case has entered Review the make
+and the model with them. Complete images never become incomplete; staff
+cannot mark them so.
 
 **The automatic route.** A Case created automatically from a definitive
-instruction counts its instruction complete, except a missing claimant name
-or claim number ([intake](intake.md)); its registration and mileage are
-asked for like any other Case's, and its images are complete when the
-instruction carried photographs.
+instruction is asked for the same items from its own data as any other. Its
+images are complete when the instruction carried photographs.
 
 **Inspection address.** With Inspect at empty, Inspection address is a
-missing item, and the report is blocked until staff choose Inspect at
-([reports-and-sending](reports-and-sending.md)).
+missing item on every route, and the report is blocked until staff choose
+Inspect at ([reports-and-sending](reports-and-sending.md)).
 
 **The move.**
 
 - A Not ready Case with no Engineer moves to Review inside the write that
   supplied the last thing holding it (a save, a lookup, a filing, its
-  storage confirmed, a release from hold), from stored facts only, recording
-  the profile and its version. One with an Engineer never moves by itself.
+  storage confirmed, a release from hold, an estimate's type corrected so
+  that a mileage conflict resolves), from stored facts only, recording the
+  profile and its version. One with an Engineer never moves by itself.
 - A Case held only by an item its profile no longer asks for, after a
   profile is saved or its Principal is given another, moves on a later
   Worker run with the history line "Workflow configuration updated" by the
@@ -291,11 +299,10 @@ missing item, and the report is blocked until staff choose Inspect at
 - A claim posted from a screen is never evidence; there is no staff act of
   reviewing and no line of its own.
 
-**Naming what is missing.** Each item is named on its own, by its field's
-label; never a score, percentage or count. Where it stands alone it reads
-"{item} incomplete", except "Document storage failed" and "Original report
-missing". A list joins them in asking order, for example "Vehicle mileage,
-date of incident and images". The Case page, the Cases list, Search, the
+**Naming what is missing.** Each item is named on its own, in asking order;
+never a score, percentage or count. Where it stands alone it reads
+"{name} missing", except "Document storage failed". A list joins them in asking order, for example "Vehicle mileage,
+incident date and images". The Case page, the Cases list, Search, the
 Work Centre and the connector name the same items
 ([work-centre](work-centre.md), [case-workspace](case-workspace.md)).
 
@@ -310,6 +317,8 @@ registration or a mileage cleared after that refuses neither act.
 
 Each completion is recorded once in the history, with its actor, and never
 clears another requirement, assigns an Engineer or skips Review.
+A [picture left out as a duplicate](documents.md#images-already-on-the-case)
+does not count as a newly filed photograph or complete images on its own.
 
 - Follow-up photographs matched to a Case: once the selected photographs and
   required source files are confirmed in custody. Pending or failed filing
@@ -400,6 +409,13 @@ current office year. Hovering shows the full office date and time. The column
 appears on every Case queue, is not sortable, and is absent from Triage and
 Unassigned Images.
 
+On **With Engineer**, an open scheduled report is shown above the Last Update
+line. A booking waiting to send shows **Scheduled** and its UK local time;
+dispatch shows **Sending**; a booking needing attention shows **Send · Review
+required** or **Send outcome unknown**. The Last Update line remains beneath
+the tag. Expanding the row adds a **Scheduled report** fact linked to Files →
+Correspondence.
+
 ## Urgent Cases
 
 Any signed-in member of staff can mark a Case urgent or clear the mark, as
@@ -408,6 +424,11 @@ The mark stays until staff clear it or the current work's report is sent,
 whichever comes first. Past-work evidence and a garage initial-send acceptance
 do not clear it. A later re-opening does not bring it back; staff can mark a
 Report sent Case urgent again.
+
+Case queues have an **Urgent** toggle beside the filters. Selecting it shows
+urgent Cases and turns the toggle brand red; selecting it again clears the
+filter, so Urgent on its own shows no Clear button. Find, Principal, Engineer and sort changes keep the active Urgent
+filter.
 
 ## Report sent
 
@@ -436,18 +457,22 @@ Report sent Case urgent again.
   work: an editor keeps their session. A report-sent mark creates the same
   Principal-rule tasks in the marker's name. Returning to Engineer preserves
   them.
-- **Return to Engineer** (reason) moves Report sent to With Engineer. With no
-  Engineer it returns Unassigned; an Engineer's account must exist and be
-  enabled. It is not needed to receive or answer a query.
+- **Return to Engineer** (reason) moves Report sent to With Engineer and
+  removes the current work's Sent link in the same step. The earlier e-mail
+  stays in correspondence and History. If it carried both reports, the
+  first report keeps its link. The Overview's Report sent line clears and
+  automatic mileage readings can apply again, just as on Unlink. The next
+  send can link and move the Case to Report sent. A report-sent mark stays
+  until staff remove it. With no Engineer the Case returns Unassigned. An
+  Engineer's account must exist and be enabled. Receiving or answering a
+  query does not require a return.
 - **Return to Review** (reason) runs from With Engineer or Report sent; it
   is refused while the Case lacks [what Review needs](#what-review-needs),
   or its document storage has failed.
-- **Unlink report evidence** (reason) runs only on a With Engineer Case,
-  and the Case page offers it only there: it removes the Sent link and
-  moves no state. **Remove report sent mark** (reason) also requires With
-  Engineer, after **Return to Engineer**; it retires that work's mark and
-  keeps its History and tasks. A Report sent Case goes back by Return to
-  Engineer first.
+- **Unlink report evidence** (reason) removes a wrong Sent link on a With
+  Engineer Case and leaves the state unchanged. **Remove report sent mark**
+  (reason) also requires With Engineer, after **Return to Engineer**. It
+  retires that work's mark and keeps its History and tasks.
 - If an e-mail is first retained while a mark is active, it stays unlinked.
   After staff return and remove the mark, the exact message can be linked as
   its replacement only when its original discovery time fell inside that
@@ -461,16 +486,29 @@ A query is a record on a Case, never a state: from the Principal, a
 third-party insurer or the claimant, a dispute or amendment request
 included.
 
+**Categories.** Every query carries a required category type, and for TPI
+Query and Client Query one of its allowed categories:
+
+| Category type | Categories |
+| --- | --- |
+| TPI Query | PAV, Salvage, Repair Costs, Consistency |
+| Client Query (the claimant's query, not the Principal's) | PAV, Salvage, Repair Costs |
+| Miscellaneous | none |
+
 **Opening**, only while the Case is Report sent and not archived:
 
 - a received e-mail whose classification sets Opens query (a criterion, not
   a mail category: [mailbox](mailbox.md)) joining the Case by automatic
   association or staff link, unless that message holds a non-withdrawn
-  query; recorded as "Matched query criteria";
+  query; recorded as "Matched query criteria" with the category carried by
+  that criterion (Client Query, PAV for the QDOS pre-accident-value dispute
+  sentence);
 - **Open query** on a received e-mail holding no non-withdrawn query, so a
-  message holds at most one;
+  message holds at most one, choosing its category;
+- **Open query** on a linked inbound WhatsApp message holding no query on
+  the Case, choosing its category and optional details;
 - **Log query** (Actions menu or `pegasus_case_query`): channel (E-mail,
-  Phone, WhatsApp, Other) and details.
+  Phone, WhatsApp, Other), category and details.
 
 An e-mail joining a Case whose report is not sent opens no query. A
 classification correction neither opens nor withdraws one.
@@ -480,6 +518,10 @@ classification correction neither opens nor withdraws one.
 - A new query is Unassigned until taken or assigned. Assign and Take need no
   lease, version or reason; the assignee must be enabled and, if not the
   actor, is notified ([work-centre](work-centre.md)).
+- Staff and the Automation Actor (`pegasus_case_query` `change_category`)
+  may change the category of any open or Done (non-withdrawn) query on a
+  Case that is not archived, with no edit lease, expected version or reason;
+  the change is recorded in the Case's history.
 - While any query is open the Case reads Query and the Next action is
   **Answer query** ([case-workspace](case-workspace.md)), whatever the
   state, including after the Case leaves Report sent.
@@ -510,6 +552,10 @@ The primary work needs a matched Sent e-mail carrying its non-initial
 generation or an active report-sent mark for that generation. A PDF, the
 stage, a filed invoice, an initial send, submission awaiting Sent or a
 withdrawn mark cannot meet that test.
+
+The **Third party insurer** the instruction named is read first, from the
+primary work, on every Case. Hastings refuses with "Audit not produced —
+Hastings rule (no audit on any Case).", whatever the Claim Source allows.
 
 The primary work's Claim Source sets **Audit reports**
 ([contacts-and-access](contacts-and-access.md)). Read the current setting
@@ -587,7 +633,7 @@ A delayed initial-send observation cannot hold it. Changing the Repair
 invoice type affects the primary report's invoice rule alone.
 
 1. **The garage's estimate.** Entering Review also needs a confirmed
-   External estimate; until then **External estimate incomplete**. The gate
+   External estimate; until then **External estimate missing**. The gate
    stands only on the way in.
 2. **Authorise garage.** With Engineer, with an Engineer, not yet authorised
    and no waiving Outcome, the Next action is **Authorise garage** with one
@@ -667,9 +713,12 @@ rejected". Closing deletes no evidence and stops the chase schedule.
   **E-mail the Principal**, ticked. Staff may untick it; the Case then closes
   without opening the e-mail. With it ticked, the Case closes as normal and
   the page returns with the e-mail dialogue open on the Case rejection
-  template for staff to edit and send
-  ([reports-and-sending](reports-and-sending.md)). Closing never waits for
-  or sends the e-mail; a refused close, Principal cancelled or no tick opens
+  template for staff to edit and send immediately; rejection e-mails cannot
+  be scheduled
+  ([reports-and-sending](reports-and-sending.md)). A rejection reply to the
+  instruction offers **Delete case correspondence**, starting ticked; staff
+  can untick it. A new rejection message without an instruction has no tick.
+  Closing never waits for or sends the e-mail; a refused close, Principal cancelled or no tick opens
   nothing.
 
 ### Correct principal

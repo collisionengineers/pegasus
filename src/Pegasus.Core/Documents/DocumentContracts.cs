@@ -16,11 +16,18 @@ namespace Pegasus.Core.Documents;
 /// system reading of a received file sets it (OCR and the instruction reading
 /// that follows); a staff read leaves it false and still waits for custody.
 /// Without a retained copy the read is refused as unavailable custody.
+/// <paramref name="PendingCopy"/> asks, for a Case document version whose Box
+/// custody is still pending and that carries a pending recovery copy, for that
+/// copy verified against the version's hash and length and against what the
+/// caller expects, with no cache entry. Only opening a generated report and
+/// sending its attachments set it; every other read leaves it false and still
+/// requires confirmed custody. Once custody is confirmed the flag changes
+/// nothing; without a pending copy the read is refused as unavailable.
 /// </summary>
 public sealed record ReadLogicalDocumentVersionRequest(
     ActionActor Actor, Guid? DocumentId, Guid? VersionId, Guid? IntakeAssetId, Guid? CaseId,
     Guid? IntakeReceiptId, string ExpectedSha256, long ExpectedContentLength, bool Seekable = false,
-    bool BeforeCustody = false);
+    bool BeforeCustody = false, bool PendingCopy = false);
 
 public sealed record LogicalDocumentContent(
     Stream Content, Guid? DocumentId, Guid? VersionId, Guid? IntakeAssetId, string Sha256,
@@ -76,6 +83,16 @@ public sealed record LogicalDocumentVersionRead(
     Guid DocumentId, Guid VersionId, string ExpectedSha256, long ExpectedContentLength);
 
 /// <summary>
+/// The derived copies kept in the content cache beside one authorised
+/// version: read one by its variant name (<c>null</c> when none is held), or
+/// keep one, which throws when it could not be kept. The bytes are never the
+/// version's own content, and losing one only means it is made again.
+/// </summary>
+public sealed record VersionDerivedCopies(
+    Func<string, CancellationToken, Task<byte[]?>> ReadAsync,
+    Func<string, byte[], CancellationToken, Task> KeepAsync);
+
+/// <summary>
 /// One version whose lookups are done. <see cref="OpenAsync"/> reads its bytes,
 /// verified against the hash and length it was prepared with, and may be
 /// called each time the bytes are needed.
@@ -84,11 +101,20 @@ public sealed class PreparedLogicalDocumentRead
 {
     private readonly Func<CancellationToken, Task<LogicalDocumentContent>> open;
 
-    public PreparedLogicalDocumentRead(Func<CancellationToken, Task<LogicalDocumentContent>> open)
+    public PreparedLogicalDocumentRead(
+        Func<CancellationToken, Task<LogicalDocumentContent>> open,
+        VersionDerivedCopies? derivedCopies = null)
     {
         ArgumentNullException.ThrowIfNull(open);
         this.open = open;
+        DerivedCopies = derivedCopies;
     }
+
+    /// <summary>
+    /// The derived copies of this version, or <c>null</c> when the reader
+    /// keeps none or the version is not one it may serve.
+    /// </summary>
+    public VersionDerivedCopies? DerivedCopies { get; }
 
     public Task<LogicalDocumentContent> OpenAsync(CancellationToken cancellationToken) =>
         open(cancellationToken);
@@ -275,12 +301,20 @@ public sealed record AddCaseDocumentCommand(
     ActionActor Actor,
     string OperationKey,
     long ExpectedCaseVersion,
-    string EditLeaseToken);
+    string EditLeaseToken,
+    bool FromWhatsApp = false);
 
 public sealed record AddCaseDocumentResult(
-    DocumentOccurrence Occurrence,
-    DocumentVersion Version,
-    bool IsReplay);
+    DocumentOccurrence? FiledOccurrence,
+    DocumentVersion? FiledVersion,
+    bool IsReplay)
+{
+    public bool AlreadyHeld => FiledOccurrence is null;
+    public DocumentOccurrence Occurrence => FiledOccurrence
+        ?? throw new InvalidOperationException("No occurrence was added for an already held image.");
+    public DocumentVersion Version => FiledVersion
+        ?? throw new InvalidOperationException("No version was added for an already held image.");
+}
 
 public sealed record DownloadCaseDocumentQuery(
     Guid CaseId,
@@ -620,6 +654,15 @@ public sealed record ManagedDocumentContentRead(
 /// </summary>
 public interface IReadCachedDocumentVersions
 {
+    /// <summary>
+    /// The derived copies of versions of a Case the caller has already
+    /// authorised, by version. What is kept for all of them is looked up
+    /// together, on the first read. Empty when the reader keeps none.
+    /// </summary>
+    IReadOnlyDictionary<Guid, VersionDerivedCopies> DerivedCopiesOf(
+        ActionActor actor, IReadOnlyList<Guid> versionIds) =>
+        new Dictionary<Guid, VersionDerivedCopies>();
+
     /// <summary>
     /// The version's content, verified against its custody hash and length,
     /// exactly as <see cref="IDocumentContentStore.OpenReadVersionAsync"/>

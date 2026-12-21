@@ -13,7 +13,7 @@ procedures in the [runbook](runbook.md) and skills; estate facts in
 - One .NET 10 modular monolith: Core holds policy and ports, Infrastructure
   implements the ports, Web and Worker compose both.
 - Production is Azure only, in UK South: a B2 App Service for Web, two Flex
-  Consumption apps (Worker, classifier agent), one Azure SQL S0 database,
+  Consumption apps (Worker, classifier agent), one Azure SQL S1 database,
   Storage, Key Vault, Document Intelligence and Communication Services.
 - SQL holds state and history, Box holds files, and Blob holds only
   transient bytes and rebuildable caches.
@@ -27,7 +27,7 @@ procedures in the [runbook](runbook.md) and skills; estate facts in
 | Deployable | Source | Host | What it does |
 | --- | --- | --- | --- |
 | Web | `src/Pegasus.Web` | App Service Web App, Linux, .NET 10, one instance on a Basic B2 plan | Staff UI, Automation MCP and its OAuth server, Principal API, photo capture surface, Graph webhook, mail send, report rendering, guide valuations, Experian and Glass's work |
-| Worker | `src/Pegasus.Worker` | Functions Flex Consumption, .NET 10 isolated, 2 GB, one always-ready instance, at most five on demand | One queue function for intake and external work, its poison handler, and three one-minute timers: pending-work recovery (with the due-work sweep, mailbox recovery and mail tidies), staged-artifact reconciliation, Sent-evidence polling |
+| Worker | `src/Pegasus.Worker` | Functions Flex Consumption, .NET 10 isolated, 2 GB, one always-ready instance, at most five on demand | One queue function for intake and external work, its poison handler, and four one-minute timers covering pending-work recovery (with the due-work sweep, mailbox recovery and mail tidies), staged-artifact reconciliation, scheduled staff mail and Sent-evidence polling |
 | Classifier agent | `src/pegasus-classifier-agent` | Functions Flex Consumption on its own plan, Node 22, one timer function | Checks for requests every minute and sweeps every 15 minutes or on an Administrator request, classifying and linking mail that is Unclassified or has no Case by calling `/mcp` as the Automation client; a dry-run setting makes it change no mail (its run is still recorded) |
 
 ### Azure resources
@@ -38,7 +38,7 @@ All in `rg-pegasus-prod`; names and identities are in
 | Resource | Configuration |
 | --- | --- |
 | Web plan and Web App | Linux B2, Always On, HTTPS only, TLS 1.2, health check `/health/ready`, warm-up path `/health/warm`, run from package, SCM and FTP basic auth off |
-| Azure SQL database `pegasus` | Standard S0 (10 DTU), Entra-only authentication, not zone redundant, firewall admits Azure services. The Web keeps 64 connections to it open and ready (`Min Pool Size=64` in its connection string); the Worker keeps none |
+| Azure SQL database `pegasus` | Standard S1 (20 DTU), Entra-only authentication, not zone redundant, firewall admits Azure services. The Web keeps 64 connections to it open and ready (`Min Pool Size=64` in its connection string); the Worker keeps none |
 | Transport storage | Queues `intake-work` and `intake-work-poison`; Worker host storage and package |
 | Custody storage | `transient-intake` (intake staging, staged MCP uploads under `uploads/`, read cache under `cache/`); `authentication-ring` (the Web's Data Protection key ring) |
 | Classifier storage | Host storage and package; tables `reviewed` and `runs` (the test instance reads `runs` live) |
@@ -191,10 +191,12 @@ Where a change belongs:
   vendors from its own required settings, so a test switch never becomes a
   second truth there.
 - **Decision.** Secrets are Key Vault references resolved by each app's own
-  identity, granted Key Vault Secrets User per secret outside the template;
-  Azure services are reached by managed identity with shared keys and local
-  auth off. **Why.** No secret in settings or source, and each identity reads
-  only what it uses.
+  identity, granted Key Vault Secrets User per secret outside the template.
+  The Worker's identity also holds that role on the whole vault (granted
+  10 August 2026), which is left in place. Azure services are reached by
+  managed identity with shared keys and local auth off. **Why.** No secret
+  in settings or source; the Web and the classifier read only what they use,
+  and the operator accepts the Worker's wider read.
 - **Decision.** Telemetry is the classic Application Insights SDK (no
   OpenTelemetry) in Web and Worker with adaptive sampling and the daily cap;
   the Web sends no App Service HTTP logs, and a credential in a path
@@ -233,9 +235,36 @@ Where a change belongs:
   override; the execution strategy retries transient faults only outside a
   transaction. **Why.** Serializable gap locks deadlock concurrent acts,
   and a retry inside a store's transaction would replay half its work.
+- **Decision.** A system writer that loses a race for a Case's version (a
+  stale concurrency token, or a duplicate `(CaseId, AfterVersion)` in
+  `CaseWorkflowEvents`) retries its whole transaction on a fresh context
+  through `StoreConcurrencyRetry`, three attempts, so the loser reads the Case
+  again and takes the next version. A handled race leaves no exception in
+  Application Insights: the Worker drops Entity Framework's save-failure line,
+  and the last attempt's failure still ends the invocation and is recorded
+  there. A vehicle lookup outcome recorded as image intake links the new Case
+  is the case in point. **Why.** Two system writers
+  reach a new Case within the same second, and the loser has lost nothing a
+  second read does not recover.
+- **Decision.** A writer locking both WhatsApp messages and a Case takes
+  the retained messages first, the workflow or Triage second and the
+  standing links last. Batches pass distinct message IDs in sorted order.
+  A query or manual chase checks its replay before enforcing the standing
+  link. A lost race retries the whole transaction. **Why.** A Case action
+  and a link or merge on the same message must queue on the same first
+  lock. A later Unlink cannot undo an action already committed.
 - **Decision.** Test databases turn read-committed snapshot on; production's
   setting is read back, never written. **Why.** Azure SQL has it on by
   default; LocalDB and the container do not.
+- **Decision.** A Case-folder hold takes a transaction-scoped application lock
+  keyed to the Case, independently of the caller's WhatsApp message, Case or
+  Triage workflow, capture, document and filing, and standing-link locks (in
+  that existing order). It takes no Case-row or workflow lock: read-committed
+  snapshot reads the recorded root. This work kind stores the owning Case ID
+  in `ExternalWorkItems.WorkId` (which has no foreign key) and leaves `CaseId`
+  null; for automatic requests `WorkId` continues to name the selected work.
+  The hold transaction never waits for a caller's Case row while that caller waits for the hold. **Why.** A filing
+  may discover the missing folder while its own transaction holds those rows.
 - **Decision.** Case references come from one allocator that locks the
   lineage's sequence row, never `MAX + 1`. **Why.** A reference is never
   duplicated or reused; [cases](product/cases.md) owns the numbering.
@@ -250,6 +279,8 @@ Where a change belongs:
   directory is permanent; a message nobody linked to a Case is deleted after
   the retention setting's days, and a linked one never is. Provider message
   ids and JIDs are compared byte for byte, so a replayed batch stores once.
+  Readers' batches are applied one at a time, so two readers that both send a
+  message store it once.
   **Why.** Staff see WhatsApp without Pegasus holding a session in it, and
   unlinked chatter does not accumulate.
 - **Decision.** A state change and its outbound work row commit together;
@@ -303,7 +334,8 @@ Where a change belongs:
 - **Decision.** Duplicates are recognised by RFC Message-ID within the
   mailbox; Graph ids are provenance. **Why.** Provider coordinates are not
   business identity.
-- **Decision.** Pegasus writes to a mailbox only to send (Web) and to move
+- **Decision.** Pegasus writes to a mailbox only to send (Web immediately or
+  Worker at the time staff booked) and to move
   answered mail to Deleted Items (Worker); categories, dismissals and links
   are Pegasus data. **Why.** Outlook stays staff's own and nothing is lost.
 - **Decision.** Mail leaves only as an approved mailbox; a SQL send journal
@@ -323,6 +355,52 @@ Where a change belongs:
   handoff; image and cache copies are derived; reads authorise before
   fetching bytes through the logical document boundary. **Why.** One
   custody owner and no parallel archive or path bypass.
+- For retentions recorded with the `Generated` source (reports, fee notes,
+  estimate and valuation documents, Glass's estimate files, and incoming
+  holding retentions that use the request's default source) Azure quarantine
+  borrows custody's exclusive staging file during upload. It checks the length
+  and hashes the file independently. Custody compares the result with the
+  expected SHA-256 and verifies the durable copy before recording the pending
+  version. A batch waits for outstanding cache copies to finish and release
+  their staging files. A press of Generate report asks custody to record its
+  documents and upload nothing: each version is recorded Pending with its
+  verified copy and its artifact row takes that version in the same save, so
+  the press ends there, and the Worker's pending-custody sweep uploads each one
+  on its next run; the settle pass then marks the report stored
+  ([reports-and-sending](product/reports-and-sending.md)). **Why.** A press
+  waits on no upload: the Worker's time is spent, not staff's.
+- **Decision.** Core's `CaseImageFiling` selects incoming Images.
+  `EfDocumentCustodyStore.ReserveCaseImagesAsync` takes the destination's
+  workflow or Triage lock and checks the whole batch before any Box write.
+  Lock order is Case, photo capture, document, then claims. One SQL command
+  reads the Case's documents and versions through existing indexes, then
+  records each decision in `CaseImageFilings`. **Why.** Two arrivals can
+  race before either has a document, especially when moving a folder.
+  The filtered unique key on Case and SHA-256 permits one owner. The
+  unique Case and operation key makes retries repeatable. An explicit
+  [Upload override](product/intake.md#duplicate-pictures-on-upload)
+  records who chose it and when, outside the owner filter.
+- **Decision.** A writer binds its reservation to the version in the same
+  save. When another filing has reserved the picture but has no version,
+  an interactive writer waits up to three seconds between attempts in
+  total. Queued work retries. A folder move waits before moving any file.
+  After a failed move the worker checks both folders by file id. A file
+  proved on the Case gets a version. Terminal failure releases claims for
+  moves never attempted, files still at source and files missing from both
+  fully read folders. For a missing file, the worker checks the Case again
+  in case the move landed between reads. An incomplete check keeps unresolved
+  files reserved. After the regular filing replay, the same timer checks those
+  moves again without moving any files. It allows ten seconds per merge and
+  twenty seconds for the batch, and logs each failure separately. Unused
+  claims expire when the automatic filing window closes. **Why.** A failed
+  folder check must leave unrelated filings free to proceed.
+- **Decision.** When staff withdraw a pending receipt, the oldest eligible
+  linked arrival skipped for its picture takes the claim in the same
+  transaction. An exhausted link cannot take it. The successor's retained
+  bytes enter pending custody even after plan completion. A returning link
+  reuses its pending version. An open plan proves the full set before
+  completing. Automatic discard stays terminal. **Why.** A retry can finish
+  interrupted work without losing a picture or reviving a withdrawn filing.
 - **Decision.** Box is reached through its SDK as a JWT app; reads stream;
   a write goes only into a folder proved for the work and checks the parent
   in Box's answer; chunked uploads send two parts at a time and abort on a
@@ -334,9 +412,20 @@ Where a change belongs:
 - **Decision.** The read cache is a SQL row plus a blob; a filing writes it
   after Box confirms, never throws, gives up after five seconds and skips the
   rest of its scope after one failure; cleanup runs in batches; a video seek
-  reads only its range, pinned to the ETag verified at publication. **Why.**
-  The cache never fails or stalls a filing, and a slice cannot be checked
-  against the whole file's hash.
+  reads only its range, pinned to the ETag verified at publication. A report's
+  print picture of a photograph is kept there too, beside its version, under its
+  rotation, crop and size, the preparation's own version (raised by hand when
+  the preparation changes what a picture comes out as, and guarded by a test
+  that pins the preparation file), the imaging library's version and the
+  output settings; a render that finds it reads
+  no source and writes what it made after it has printed (one writer at a time;
+  a render that finds it busy keeps nothing), and an unused picture goes
+  14 days after its last use, as the cached original does. The Worker's minute
+  sweep also prepares print pictures for in-report images filed in the last
+  30 days; a report prepares any picture it misses. **Why.** The cache
+  never fails or stalls a filing, a slice cannot be checked against the whole
+  file's hash, a repeat render need not decode the same photograph again, and a
+  release that leaves the preparation alone keeps the pictures.
 - **Decision.** MimeKit, PdfPig, the Open XML SDK, an OpenDocument Text
   (`.odt` and OpenDocument-as-`.doc`) reader and an in-house
   `.doc`/`.msg` reader sit behind one Core reader contract with fixed bounds
@@ -348,9 +437,12 @@ Where a change belongs:
 - **Decision.** Reports, fee notes and Estimate documents render in process
   with QuestPDF behind Core's renderer ports: embedded fonts and logo, one
   render at a time, page counts from the layout, signature images cached by
-  content; a generation supersedes earlier rows in one update. Reused source
-  is folded in, never packaged. **Why.** No browser or native container, and
-  one owner versioned with the code.
+  content. Freeze checks the sources again under the workflow lock and
+  reads the eligible Engineers with the projected signatory's signature in
+  one query. Confirmation checks the artifact with all its siblings under
+  the same Case lock. A generation supersedes earlier rows in one update.
+  Reused source is folded in, never packaged. **Why.** No browser or native
+  container, and one owner versioned with the code.
 
 ### AI and OCR
 
@@ -379,9 +471,9 @@ Where a change belongs:
   on secure cookies under a deny-by-default policy with named rights per
   role; each request re-checks the security stamp, lifetime and enabled
   state from a cached read that account writers evict. Sign-in is rate
-  limited per client and globally, with no lockout. **Why.** The business
-  needs its own accounts, a changed account loses access at once, and no
-  attacker can lock staff out.
+  limited per client address, with no limit shared across clients and no
+  lockout. **Why.** The business needs its own accounts, a changed account
+  loses access at once, and no attacker can lock staff out.
 - **Decision.** The Automation MCP is one server at `/mcp` (the MCP C# SDK)
   with an OpenIddict server and nine scopes; `tools/list` shows only what
   the token allows, every call re-checks its scope, and any enabled member of
@@ -498,9 +590,11 @@ Where a change belongs:
   password-grant token until shortly before expiry and renewing once on a
   401, every call bounded at 30 seconds; its endpoints are required
   Production settings. **Why.** Experian grants permissions per account.
-- **Decision.** Web records a vehicle lookup and the Worker runs DVLA and
-  DVSA from the work item. **Why.** The keys live only on the Worker, and
-  the lookup survives the request.
+- **Decision.** Web records a Case's vehicle lookup and the Worker runs DVLA
+  and DVSA from the work item; for the Tools page, which has no Case, the Web
+  asks DVLA and DVSA in the request. **Why.** A Case's lookup survives the
+  request; a lookup with no Case has nothing to be recorded on, so both hosts
+  hold the keys.
 - **Decision.** A problem report is stored, then raised as a GitHub issue
   with an issues-only token; the repository is verified once per process,
   and a failed check is not remembered. **Why.** Nothing written is lost,
@@ -541,8 +635,11 @@ built.
 - **Decision.** Upload status pages poll a JSON handler that reads only the
   moving states; the Work Centre refreshes on focus after a two-minute gap.
   **Why.** No full-page reloads or repeated reads.
-- **Decision.** Worker runs are bounded: 12 thumbnails and 60 estimate
-  recognitions per run in 20-second budgets; three due chasers claimed at
+- **Decision.** Worker runs are bounded: 12 thumbnails followed by 12 report
+  print pictures in the same budget, one Word document's
+  PDF rendering beside them (a rendering Box is still making is tried once
+  more the next run) and 60 estimate recognitions per run in 20-second
+  budgets; three due chasers claimed at
   once; cursor-paged Triage pairing; batched lookup enqueues; timers without
   the Functions monitor lease; allocation reusing the loaded receipt.
   **Why.** A one-minute timer must finish inside its minute.

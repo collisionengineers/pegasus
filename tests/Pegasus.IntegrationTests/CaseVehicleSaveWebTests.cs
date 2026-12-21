@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Assessment;
@@ -219,7 +220,10 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
             pageCommands <= CasePageCommands,
             $"The Case page in an edit session sent {pageCommands} SQL commands; at most {CasePageCommands} are allowed."
             + Environment.NewLine + pageDescription);
-        Assert.Equal(1, aiJobReads);
+        // One read of the research jobs, and the two valuation reads that carry the
+        // current-vehicle test inside their own statement: no statement was added
+        // (the count above holds), three mention the table.
+        Assert.Equal(3, aiJobReads);
         Assert.Equal(1, vehicleObservationReads);
         Assert.True(
             saveCommands <= CaseSaveCommands,
@@ -249,13 +253,16 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     /// source list, drawn in an edit session, is one statement for a work with
     /// no mileage ledger rows (this fixture's), which fits within that
     /// ceiling (32 measured). Matching unassigned Vehicle images on the Case's
-    /// registration adds one indexed read on [ImageIntakes]: 33 + 1 = 34. It
+    /// registration adds one indexed read on [ImageIntakes]: 33 + 1 = 34. The
+    /// Settlement section, drawn in an edit session, reads the Case's
+    /// Principal's salvage matrix in one statement so the page can show the
+    /// matrix's figure before Save (15 December 2026): 34 + 1 = 35. It
     /// is a ceiling;
     /// if a reference read still runs, the failure's
     /// <see cref="SqlStatementCounter.Describe"/> output in CI names it and
     /// corrects this figure.
     /// </summary>
-    private const int CasePageCommands = 34;
+    private const int CasePageCommands = 35;
 
     /// <summary>
     /// #1950: a read-only open of a Case sends no reference read once the first
@@ -300,8 +307,8 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
 
     /// <summary>
     /// A ceiling set by arithmetic, not measured: the edit-session figure
-    /// (<see cref="CasePageCommands"/>, 34), less the Claim Source and Repairer
-    /// lists the read-only page does not read (32), less the market research
+    /// (<see cref="CasePageCommands"/>, 35), less the salvage matrix and the
+    /// Claim Source and Repairer lists the read-only page does not read (32), less the market research
     /// submissions of the Valuation section it does not draw until it is
     /// reached (31), plus one for the signature read the fixture's sign-off
     /// Engineer adds to a cold page (32). The frame's read of the open task that
@@ -964,6 +971,195 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         Assert.Equal(startVersion + 1, await CaseVersionAsync(factory, caseId));
     }
 
+    [Fact]
+    public async Task JsonSaveAcknowledgementAndReceiptDoNotReadThePage()
+    {
+        var reads = new ReportReadiness();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var factory = WithReportReadiness(baseFactory, reads);
+        var caseId = await AcceptCaseAsync(factory, "accept-save-receipt", withMileage: false);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        var key = InputValue(editing, "operationKey");
+        var start = long.Parse(InputValue(editing, "expectedVersion"), CultureInfo.InvariantCulture);
+        reads.Fault = new InvalidOperationException("readiness unavailable");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{caseId:D}?handler=Save")
+        {
+            Content = Form(AntiforgeryValue(editing), CurrentCaseSaveValues(editing, caseId, vehicleMake: "Example"))
+        };
+        request.Headers.Add("X-Requested-With", "fetch");
+        request.Headers.Add("Accept", "application/json");
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(key, answer.RootElement.GetProperty("operationKey").GetString());
+        Assert.Equal(start + 1, answer.RootElement.GetProperty("version").GetInt64());
+        Assert.False(string.IsNullOrWhiteSpace(answer.RootElement.GetProperty("leaseToken").GetString()));
+        Assert.NotEqual(key, answer.RootElement.GetProperty("nextOperationKey").GetString());
+        using var receipt = await client.PostAsync($"/Cases/{caseId:D}?handler=SaveReceipt",
+            Form(AntiforgeryValue(editing), [("operationKey", key)]));
+        Assert.Equal(HttpStatusCode.OK, receipt.StatusCode);
+        using var status = JsonDocument.Parse(await receipt.Content.ReadAsStringAsync());
+        Assert.Equal(start + 1, status.RootElement.GetProperty("version").GetInt64());
+        Assert.False(status.RootElement.TryGetProperty("leaseToken", out _));
+        using var scope = factory.Services.CreateScope();
+        var probe = scope.ServiceProvider.GetRequiredService<FindCaseWorkspaceSave>();
+        var other = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        Assert.Null(await probe.ExecuteAsync(caseId, key, other, CancellationToken.None));
+        Assert.Null(await probe.ExecuteAsync(Guid.NewGuid(), key, other, CancellationToken.None));
+        var owner = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        Assert.Null(await probe.ExecuteAsync(Guid.NewGuid(), key, owner, CancellationToken.None));
+        using var noAntiforgery = await client.PostAsync($"/Cases/{caseId:D}?handler=SaveReceipt",
+            new FormUrlEncodedContent(new Dictionary<string, string> { ["operationKey"] = key }));
+        Assert.Equal(HttpStatusCode.BadRequest, noAntiforgery.StatusCode);
+        using var missing = await client.PostAsync($"/Cases/{caseId:D}?handler=SaveReceipt",
+            Form(AntiforgeryValue(editing), [("operationKey", "not-a-save")]));
+        using var unknown = JsonDocument.Parse(await missing.Content.ReadAsStringAsync());
+        Assert.Equal(JsonValueKind.Null, unknown.RootElement.GetProperty("version").ValueKind);
+        reads.Fault = null;
+        var caughtUp = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        Assert.NotEqual(InputValue(editing, "editLeaseToken"), InputValue(caughtUp, "editLeaseToken"));
+        Assert.Equal(start + 1, await CaseVersionAsync(factory, caseId));
+    }
+
+    [Fact]
+    public async Task CauseBSecondSaveUsesTheAcknowledgedRotatedLeaseAndFreshKey()
+    {
+        var reads = new ReportReadiness();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var factory = WithReportReadiness(baseFactory, reads);
+        var caseId = await AcceptCaseAsync(factory, "case-save-ack-second", withMileage: false);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        var before = long.Parse(InputValue(editing, "expectedVersion"), CultureInfo.InvariantCulture);
+        var posted = CurrentCaseSaveValues(editing, caseId, vehicleMake: "First");
+        reads.Fault = new InvalidOperationException("answer read failed");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{caseId:D}?handler=Save")
+        { Content = Form(AntiforgeryValue(editing), posted) };
+        request.Headers.Add("X-Requested-With", "fetch");
+        request.Headers.Add("Accept", "application/json");
+        using var response = await client.SendAsync(request);
+        using var ack = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(before + 1, ack.RootElement.GetProperty("version").GetInt64());
+        reads.Fault = null;
+        var second = posted.Select(field => field.Name switch
+        {
+            "operationKey" => (field.Name, ack.RootElement.GetProperty("nextOperationKey").GetString()!),
+            "editLeaseToken" => (field.Name, ack.RootElement.GetProperty("leaseToken").GetString()!),
+            "expectedVersion" => (field.Name, (before + 1).ToString(CultureInfo.InvariantCulture)),
+            "vehicleMake" => (field.Name, "Second"),
+            _ => field
+        }).ToArray();
+        var answer = await CommitAsync(client, editing, caseId, second, script: true);
+        Assert.Equal(HttpStatusCode.OK, answer.Status);
+        Assert.Equal(before + 2, await CaseVersionAsync(factory, caseId));
+    }
+
+    [Fact]
+    public async Task CauseEReusedKeyWithChangedDataIsExplicitlyRefused()
+    {
+        var reads = new ReportReadiness();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var factory = WithReportReadiness(baseFactory, reads);
+        var caseId = await AcceptCaseAsync(factory, "case-save-conflict", withMileage: false);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        var before = long.Parse(InputValue(editing, "expectedVersion"), CultureInfo.InvariantCulture);
+        reads.Fault = new InvalidOperationException("answer read failed");
+        using (var first = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{caseId:D}?handler=Save")
+        { Content = Form(AntiforgeryValue(editing), CurrentCaseSaveValues(editing, caseId, vehicleMake: "First")) })
+        {
+            first.Headers.Add("X-Requested-With", "fetch");
+            first.Headers.Add("Accept", "application/json");
+            using var response = await client.SendAsync(first);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+        reads.Fault = null;
+        using var conflict = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{caseId:D}?handler=Save")
+        { Content = Form(AntiforgeryValue(editing), CurrentCaseSaveValues(editing, caseId, vehicleMake: "Different")) };
+        conflict.Headers.Add("X-Requested-With", "fetch");
+        conflict.Headers.Add("Accept", "application/json");
+        using var refused = await client.SendAsync(conflict);
+        Assert.Equal("true", Assert.Single(refused.Headers.GetValues("X-Pegasus-Save-Conflict")));
+        Assert.Equal(before + 1, await CaseVersionAsync(factory, caseId));
+    }
+
+    [Fact]
+    public async Task CauseBAcknowledgementCarriesTheWrittenEstimateAndLineIdentity()
+    {
+        var reads = new ReportReadiness();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var factory = WithReportReadiness(baseFactory, reads);
+        var caseId = await AcceptCaseAsync(factory, "case-save-estimate-ack", withMileage: false);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=estimate");
+        var posted = CurrentCaseSaveValues(editing, caseId).Concat(new (string Name, string Value)[]
+        {
+            ("estimateName", "Engineer"), ("estimateLabourRate", "80"),
+            ("estimateVatPercent", "20"), ("estimateVatStatus", "Registered"),
+            ("lineId", ""), ("lineOperation", "Replace"), ("lineDescription", "Front bumper"),
+            ("linePartNumber", ""), ("lineQuantity", "1"), ("linePartPounds", "100"),
+            ("lineLabourHours", ""), ("linePaintHours", ""), ("lineMaterials", "")
+        }).ToArray();
+        reads.Fault = new InvalidOperationException("answer read failed");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{caseId:D}?handler=Save&section=estimate")
+        { Content = Form(AntiforgeryValue(editing), posted) };
+        request.Headers.Add("X-Requested-With", "fetch");
+        request.Headers.Add("Accept", "application/json");
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.True(Guid.TryParse(answer.RootElement.GetProperty("writtenEstimateId").GetString(), out _));
+        var identity = Assert.IsType<string>(answer.RootElement.GetProperty("estimateLineIdentities").GetString());
+        Assert.StartsWith("0:", identity, StringComparison.Ordinal);
+        Assert.True(Guid.TryParse(identity[2..], out _));
+    }
+
+    [Fact]
+    public async Task CauseCForeignTakeoverDuringRecoveryShowsReadModeWithoutItsToken()
+    {
+        var reads = new ReportReadiness();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var factory = WithReportReadiness(baseFactory, reads);
+        var caseId = await AcceptCaseAsync(factory, "case-save-foreign-holder", withMileage: false);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        var key = InputValue(editing, "operationKey");
+        reads.Fault = new InvalidOperationException("answer read failed");
+        using (var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{caseId:D}?handler=Save")
+        { Content = Form(AntiforgeryValue(editing), CurrentCaseSaveValues(editing, caseId)) })
+        {
+            request.Headers.Add("X-Requested-With", "fetch");
+            request.Headers.Add("Accept", "application/json");
+            using var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+        var foreignToken = new string('f', 64);
+        await using (var db = await factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var workflow = await db.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
+            workflow.EditLeaseHolder = Guid.NewGuid().ToString("D");
+            workflow.EditLeaseHolderKind = nameof(ActorKind.Staff);
+            workflow.EditLeaseToken = foreignToken;
+            workflow.EditLeaseTokenHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(foreignToken)));
+            workflow.EditLeaseExpiresAtUtc = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(5);
+            await db.SaveChangesAsync();
+        }
+        using var receipt = await client.PostAsync($"/Cases/{caseId:D}?handler=SaveReceipt",
+            Form(AntiforgeryValue(editing), [("operationKey", key)]));
+        var body = await receipt.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(foreignToken, body, StringComparison.Ordinal);
+        reads.Fault = null;
+        var read = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        Assert.Contains("data-case-editing=\"false\"", read, StringComparison.Ordinal);
+        Assert.DoesNotContain(foreignToken, read, StringComparison.Ordinal);
+    }
+
     private static WebApplicationFactory<Program> WithReportReadiness(
         IntakeWebApplicationFactory factory, ReportReadiness reads) =>
         factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
@@ -1044,7 +1240,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
                 // Only this read's own commands see it: the answer's other reads
                 // run beside it in flows of their own.
                 VersionCheckMove.BeforeVersionCheck.Value =
-                    () => fillVin.FillAsync(actor, caseId, work, FilledVin, CancellationToken.None);
+                    () => fillVin.FillAsync(actor, caseId, work, FilledVin, "AB12CDE", CancellationToken.None);
             }
             return await ((ICaseReportSnapshotSource)inner).GetAsync(caseId, actor, work, reuse, cancellationToken);
         }
@@ -1330,7 +1526,11 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
         Assert.Contains(">AB12CDE</span>", RibbonRegistrationCell(editing), StringComparison.Ordinal);
 
-        using (var save = await client.PostAsync(
+        // Changing a registration asks first (operator, 21 December 2026): the
+        // save without script is refused and the page asks, holding what was
+        // proposed in the box.
+        string question;
+        using (var refused = await client.PostAsync(
                    $"/Cases/{caseId:D}?handler=Save",
                    Form(
                        AntiforgeryValue(editing),
@@ -1341,6 +1541,32 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
                            reason: "Corrected the registration from the vehicle's plate.",
                            vehicleRegistration: "CD34EFG"))))
         {
+            Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+            question = refused.Headers.Location!.OriginalString;
+        }
+        Assert.Contains("dialog=registration-change", question, StringComparison.Ordinal);
+        // What was proposed is in the address, so a reload asks the same.
+        Assert.Equal("CD34EFG", InputValue(await GetHtmlAsync(client, question), "vehicleRegistration"));
+        var asking = await GetHtmlAsync(client, question);
+        Assert.Contains(
+            CaseWorkspaceLabels.Vehicle.RegistrationChangeWarning, asking, StringComparison.Ordinal);
+        Assert.Contains(">AB12CDE</span>", RibbonRegistrationCell(asking), StringComparison.Ordinal);
+        Assert.Equal("CD34EFG", InputValue(asking, "vehicleRegistration"));
+
+        // Its button is the Case form's own submit, saying yes.
+        using (var save = await client.PostAsync(
+                   $"/Cases/{caseId:D}?handler=Save",
+                   Form(
+                       AntiforgeryValue(asking),
+                       [
+                           .. CurrentCaseSaveValues(
+                               asking,
+                               caseId,
+                               vehicleMake: InputValue(asking, "vehicleMake"),
+                               reason: "Corrected the registration from the vehicle's plate."),
+                           ("confirmRegistrationChange", "true")
+                       ])))
+        {
             Assert.Equal(HttpStatusCode.Redirect, save.StatusCode);
         }
 
@@ -1348,6 +1574,265 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         Assert.Contains(">CD34EFG</span>", RibbonRegistrationCell(saved), StringComparison.Ordinal);
         var search = await GetHtmlAsync(client, "/Search?registration=CD34EFG");
         Assert.Contains(caseId.ToString("D"), search, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The registration question is never offered without what was proposed, and
+    /// a form too large to retain still asks about the registration typed.
+    /// </summary>
+    [Fact]
+    public async Task TheRegistrationQuestionKeepsItsProposalWhateverTheFormHolds()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            useIntegrationTestAuthentication: true);
+        var caseId = await AcceptCaseAsync(
+            factory, "accept-case-vehicle-registration-proposal", withMileage: true);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+
+        // An address that names no proposal asks nothing.
+        var bare = await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=vehicle&dialog=registration-change");
+        Assert.DoesNotContain(
+            "id=\"case-registration-change-dialog\" class=\"dialog-backdrop\" data-dialog=\"case-registration-change-dialog\" data-dialog-open-on-load",
+            bare, StringComparison.Ordinal);
+
+        // A form over the retained size, proposing nothing at all: the question names the empty proposal.
+        // Five retained-only fields at the retained cap are over the 8,000 characters kept.
+        var big = new string('x', 2100);
+        string[] large = ["note", "description", "content", "channel", "recipient"];
+        string question;
+        using (var refused = await client.PostAsync(
+                   $"/Cases/{caseId:D}?handler=Save",
+                   Form(
+                       AntiforgeryValue(editing),
+                       [
+                           .. CurrentCaseSaveValues(editing, caseId, vehicleRegistration: ""),
+                           .. large.Select(name => (name, big))
+                       ])))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+            question = refused.Headers.Location!.OriginalString;
+        }
+        Assert.Contains("emptied=true", question, StringComparison.Ordinal);
+        foreach (var _ in new[] { 1, 2 })
+        {
+            var asking = await GetHtmlAsync(client, question);
+            Assert.Contains("data-dialog-open-on-load", asking, StringComparison.Ordinal);
+            Assert.Contains(
+                "data-registration-new>" + Pegasus.Web.Presentation.OperatorLabels.CaseWorkspace.AbsentValue + "</span>",
+                asking, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// The lookup button answers in a dialog and changes nothing; only what is
+    /// ticked is written, and the edit session carries on (operator, 21
+    /// December 2026).
+    /// </summary>
+    [Fact]
+    public async Task TheLookupDialogChangesOnlyTheTickedValues()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(
+            useIntegrationTestAuthentication: true);
+        var adapter = new DialogLookup();
+        using var factory = WithLookup(baseFactory, adapter);
+        var caseId = await AcceptCaseAsync(
+            factory, "accept-case-vehicle-lookup-dialog", withMileage: true);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+
+        var (page, dialog) = await PressLookupAsync(client, caseId, "dialog-press");
+
+        Assert.Contains(CaseWorkspaceLabels.Vehicle.LookupDialogTitle, dialog, StringComparison.Ordinal);
+        Assert.Contains("name=\"picks\" value=\"Make\"", dialog, StringComparison.Ordinal);
+        Assert.Contains("name=\"picks\" value=\"Mileage\"", dialog, StringComparison.Ordinal);
+        Assert.Contains(CaseWorkspaceLabels.Vehicle.LookupUseSelected, dialog, StringComparison.Ordinal);
+        Assert.DoesNotContain(CaseWorkspaceLabels.Vehicle.LookupAllMatch, dialog, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, InputValue(page, "vehicleMake"));
+        // The Case already holds its own model, which DVLA's differs from and which
+        // is offered but not ticked.
+        var modelBefore = InputValue(page, "vehicleModel");
+        Assert.NotEqual("CAPTUR", modelBefore);
+
+        await UseLookupAsync(client, caseId, dialog, "dialog-use", VehicleLookupPick.Make);
+
+        var after = await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=vehicle");
+        Assert.Contains("data-case-editing=\"true\"", after, StringComparison.Ordinal);
+        Assert.Equal("RENAULT", InputValue(after, "vehicleMake"));
+        Assert.Equal(modelBefore, InputValue(after, "vehicleModel"));
+    }
+
+    /// <summary>
+    /// With every value DVLA and DVSA gave already on the Case the dialog says
+    /// so and offers nothing; the mileage row of a vehicle with no MOT history
+    /// says why and does not stop the line.
+    /// </summary>
+    [Fact]
+    public async Task TheLookupDialogSaysWhenEveryValueGivenMatches()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(
+            useIntegrationTestAuthentication: true);
+        var adapter = new DialogLookup { WithMot = false };
+        using var factory = WithLookup(baseFactory, adapter);
+        var caseId = await AcceptCaseAsync(
+            factory, "accept-case-vehicle-lookup-match", withMileage: false);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+
+        var (_, offered) = await PressLookupAsync(client, caseId, "match-press");
+        await UseLookupAsync(client, caseId, offered, "match-use", Enum.GetValues<VehicleLookupPick>());
+        var (_, matched) = await PressLookupAsync(client, caseId, "match-press-again");
+
+        Assert.Contains(CaseWorkspaceLabels.Vehicle.LookupAllMatch, matched, StringComparison.Ordinal);
+        Assert.Contains(
+            WebUtility.HtmlEncode(CaseWorkspaceLabels.Vehicle.NoMotHistory), matched, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"picks\"", matched, StringComparison.Ordinal);
+        Assert.DoesNotContain(CaseWorkspaceLabels.Vehicle.LookupUseSelected, matched, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A registration the instruction gave with a space ("AB12 CDE") is the
+    /// same registration the person typed without one: the dialog is drawn.
+    /// </summary>
+    [Fact]
+    public async Task TheLookupDialogIsDrawnForARegistrationHeldWithASpace()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(
+            useIntegrationTestAuthentication: true);
+        using var factory = WithLookup(baseFactory, new DialogLookup());
+        var caseId = await AcceptCaseAsync(
+            factory, "accept-case-vehicle-lookup-spaced", withMileage: true);
+        await using (var db = await factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync())
+        {
+            var registration = await db.CaseDataFields.SingleAsync(item =>
+                item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleRegistration);
+            registration.Value = "AB12 CDE";
+            await db.SaveChangesAsync();
+        }
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+
+        var (_, dialog) = await PressLookupAsync(client, caseId, "spaced-press");
+
+        Assert.Contains("name=\"picks\" value=\"Make\"", dialog, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheLookupDialogForAVehicleNotFoundOffersOnlyCancel()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(
+            useIntegrationTestAuthentication: true);
+        var adapter = new DialogLookup { Outcome = VehicleLookupOutcome.NotFound };
+        using var factory = WithLookup(baseFactory, adapter);
+        var caseId = await AcceptCaseAsync(
+            factory, "accept-case-vehicle-lookup-missing", withMileage: true);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+
+        var (_, dialog) = await PressLookupAsync(client, caseId, "missing-press");
+
+        Assert.Contains("notice--danger", dialog, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"picks\"", dialog, StringComparison.Ordinal);
+        Assert.DoesNotContain(CaseWorkspaceLabels.Vehicle.LookupUseSelected, dialog, StringComparison.Ordinal);
+        Assert.Contains(">Cancel</a>", dialog, StringComparison.Ordinal);
+    }
+
+    private static WebApplicationFactory<Program> WithLookup(
+        IntakeWebApplicationFactory factory,
+        IVehicleLookupAdapter adapter) =>
+        factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IVehicleLookupAdapter>();
+            services.AddSingleton(adapter);
+        }));
+
+    /// <summary>Presses the button and follows it to the dialog it opens.</summary>
+    private static async Task<(string Page, string Dialog)> PressLookupAsync(
+        HttpClient client,
+        Guid caseId,
+        string operationKey)
+    {
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        using var pressed = await client.PostAsync(
+            $"/Cases/{caseId:D}/Vehicle?handler=RequestVehicleLookup",
+            Form(
+                AntiforgeryValue(editing),
+                ("id", caseId.ToString("D")),
+                ("expectedVersion", InputValue(editing, "expectedVersion")),
+                ("operationKey", operationKey),
+                ("editLeaseToken", InputValue(editing, "editLeaseToken")),
+                ("registration", "AB12CDE")));
+        Assert.Equal(HttpStatusCode.Redirect, pressed.StatusCode);
+        var address = pressed.Headers.Location!.OriginalString;
+        Assert.Contains("dialog=vehicle-lookup", address, StringComparison.Ordinal);
+
+        var page = await GetHtmlAsync(client, address);
+        var start = page.IndexOf("id=\"case-vehicle-lookup-dialog\"", StringComparison.Ordinal);
+        Assert.True(start >= 0, "The lookup dialog is drawn.");
+        return (page, page[start..(page.IndexOf("</section>", start, StringComparison.Ordinal))]);
+    }
+
+    private static async Task UseLookupAsync(
+        HttpClient client,
+        Guid caseId,
+        string dialog,
+        string operationKey,
+        params VehicleLookupPick[] picks)
+    {
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        using var used = await client.PostAsync(
+            $"/Cases/{caseId:D}/Vehicle?handler=UseVehicleLookup",
+            Form(
+                AntiforgeryValue(editing),
+                [
+                    ("id", caseId.ToString("D")),
+                    ("expectedVersion", InputValue(editing, "expectedVersion")),
+                    ("operationKey", operationKey),
+                    ("editLeaseToken", InputValue(editing, "editLeaseToken")),
+                    ("observationId", InputValue(dialog, "observationId")),
+                    .. picks.Select(pick => ("picks", pick.ToString()))
+                ]));
+        Assert.Equal(HttpStatusCode.Redirect, used.StatusCode);
+    }
+
+    /// <summary>DVLA and DVSA's answer for the dialog's tests.</summary>
+    private sealed class DialogLookup : IVehicleLookupAdapter
+    {
+        public VehicleLookupOutcome Outcome { get; init; } = VehicleLookupOutcome.Current;
+
+        public bool WithMot { get; init; } = true;
+
+        public Task<VehicleLookupResult> LookupAsync(
+            VehicleLookupRequest request, CancellationToken cancellationToken)
+        {
+            var at = IntakeWebApplicationFactory.FixedUtcNow;
+            var found = Outcome == VehicleLookupOutcome.Current;
+            MotTestObservation[] tests = found && WithMot
+                ?
+                [
+                    new(new(2029, 3, 20), "PASSED", new(2030, 3, 19), 22_000, VehicleMileageUnit.Miles),
+                    new(new(2030, 3, 20), "PASSED", new(2031, 3, 19), 30_000, VehicleMileageUnit.Miles),
+                    new(new(2031, 3, 18), "PASSED", new(2032, 3, 17), 38_000, VehicleMileageUnit.Miles),
+                ]
+                : [];
+            return Task.FromResult(new VehicleLookupResult(
+                request.Registration,
+                Outcome,
+                "offline-replay",
+                "fixture-v1",
+                "dialog-response",
+                at,
+                at,
+                at,
+                found
+                    ? new("RENAULT", "CAPTUR", 2016, 1_461, "DIESEL", "M1", "2 AXLE RIGID BODY", 1_800, Colour: "BLUE")
+                    : null,
+                tests,
+                null,
+                null));
+        }
     }
 
     /// <summary>
@@ -1666,7 +2151,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         ("claimSourceContactName", InputValue(html, "claimSourceContactName")),
         ("claimSourceContactTelephone", InputValue(html, "claimSourceContactTelephone")),
         ("claimSourceContactEmail", InputValue(html, "claimSourceContactEmail")),
-        ("vatStatus", InputValue(html, "vatStatus")),
+        ("vatStatus", SelectValue(html, "vatStatus")),
         ("inspectionDate", InputValue(html, "inspectionDate")),
         ("inspectionDeadline", InputValue(html, "inspectionDeadline")),
         ("inspectionAddress", InputValue(html, "inspectionAddress")),

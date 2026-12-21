@@ -117,6 +117,11 @@ public sealed class PrepareDocumentThumbnailsTests
 
         public List<Guid> Deferred { get; } = [];
 
+        public Task<DocumentWordCandidate?> ListWordAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<DocumentWordCandidate?>(null);
+
+        public void RetryWord(Guid versionId) => throw new NotSupportedException();
+
         public void Defer(Guid versionId) => Deferred.Add(versionId);
     }
 

@@ -178,7 +178,7 @@ public sealed class AddTriageNoteTests
             TriageResponseEvidenceUnlinkRequest request,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task<TriageRecord> CreateAsync(
+        public Task<CreateTriageOutcome> CreateAsync(
             CreateTriageFromIntakeRequest request,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 

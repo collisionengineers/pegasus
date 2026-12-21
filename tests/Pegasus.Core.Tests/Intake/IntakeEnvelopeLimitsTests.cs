@@ -57,7 +57,6 @@ public sealed class IntakeEnvelopeLimitsTests
         Assert.Equal(200_000_000L + 65_536L, IntakeEnvelopeLimits.MaximumBatchContentLength);
         Assert.Equal(75, IntakeEnvelopeLimits.MaximumManualUploadFileCount);
         Assert.Equal(20, IntakeEnvelopeLimits.MaximumPrincipalApiFileCount);
-        Assert.Equal(20, IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount);
         Assert.Equal(31_457_280, IntakeEnvelopeLimits.MaximumPrincipalApiEnvelopeLength);
     }
 

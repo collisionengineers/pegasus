@@ -40,6 +40,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
         Set<IntakeManualAssociationEntity>();
     internal DbSet<IntakeMutationHistoryEntity> IntakeMutationHistory =>
         Set<IntakeMutationHistoryEntity>();
+    internal DbSet<IntakeRecordNoteEntity> IntakeRecordNotes => Set<IntakeRecordNoteEntity>();
     internal DbSet<CaseHistoryEntity> CaseHistory => Set<CaseHistoryEntity>();
     internal DbSet<ExternalWorkItemEntity> ExternalWorkItems => Set<ExternalWorkItemEntity>();
     internal DbSet<VehicleLookupRequestEntity> VehicleLookupRequests =>
@@ -243,6 +244,17 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     {
         base.OnModelCreating(builder);
         V1FoundationModelConfiguration.Configure(builder);
+        builder.Entity<ScheduledMailEntity>(entity =>
+        {
+            entity.ToTable("ScheduledMail");
+            entity.Property(row => row.ActorSubjectId).HasMaxLength(200);
+            entity.Property(row => row.OperationKey).HasMaxLength(100);
+            entity.Property(row => row.ReasonCode).HasMaxLength(60);
+            entity.Property(row => row.State).HasConversion<string>().HasMaxLength(20);
+            entity.HasIndex(row => new { row.ActorSubjectId, row.MailboxId, row.OperationKey }).IsUnique();
+            entity.HasIndex(row => new { row.State, row.DueUtc });
+            entity.HasIndex(row => row.CaseId);
+        });
         // Registers the OpenIddict application/authorization/scope/token
         // entities backing the Automation Actor client-credentials ingress.
         builder.UseOpenIddict();
@@ -336,6 +348,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.BoxParentFolderId).HasMaxLength(200);
             entity.Property(item => item.CustodyStatus).HasMaxLength(40);
             entity.HasIndex(item => new { item.IntakeReceiptId, item.ContentHash });
+            entity.HasIndex(item => item.ContentHash).IncludeProperties(item => item.IntakeReceiptId);
             entity.HasOne(item => item.IntakeReceipt)
                 .WithMany(item => item.Assets)
                 .HasForeignKey(item => item.IntakeReceiptId)
@@ -406,6 +419,8 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.HasIndex(item => new { item.SourceChannel, item.ExternalReceiptToken }).IsUnique();
             entity.HasIndex(item => item.SourceHash);
             entity.HasIndex(item => item.DeclaredCaseId);
+            // The staged-artifact sweep looks each staged blob up by its key, once a minute (#2860).
+            entity.HasIndex(item => item.StorageKey);
             entity.Property(item => item.DeclaredDocumentType).HasMaxLength(32);
         });
 
@@ -589,6 +604,12 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.ReportImages)
                 .HasDefaultValue(true)
                 .ValueGeneratedNever();
+            // The fee note bank details tick is written the same way; the
+            // default gives every row that predates it the tick on (operator,
+            // 15 December 2026).
+            entity.Property(item => item.FeeNoteBankDetails)
+                .HasDefaultValue(true)
+                .ValueGeneratedNever();
             entity.Property(item => item.DefaultFee)
                 .HasPrecision(18, 2)
                 .HasDefaultValue(Pegasus.Core.Cases.PrincipalDefaultFeePolicy.Standard);
@@ -599,6 +620,12 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.AuditReportNameResend).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
             entity.Property(item => item.SecondAuditReportNameFirst).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
             entity.Property(item => item.SecondAuditReportNameResend).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
+            entity.Property(item => item.InspectionAndAuditInspectionReportNameFirst).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
+            entity.Property(item => item.InspectionAndAuditInspectionReportNameResend).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
+            entity.Property(item => item.InspectionAndAuditAuditReportNameFirst).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
+            entity.Property(item => item.InspectionAndAuditAuditReportNameResend).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
+            entity.Property(item => item.AuditWithSecondAuditReportNameFirst).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
+            entity.Property(item => item.AuditWithSecondAuditReportNameResend).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
             entity.Property(item => item.FeeNoteVatNumber).HasMaxLength(Pegasus.Core.Reports.AssessmentReportContract.MaximumVatNumberLength);
             entity.Property(item => item.AuditWorkflow)
                 .HasMaxLength(40)
@@ -825,6 +852,43 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
+        builder.Entity<IntakeRecordNoteEntity>(entity =>
+        {
+            entity.ToTable("IntakeRecordNotes", table => table.HasCheckConstraint(
+                "CK_IntakeRecordNotes_OneOwner",
+                "([ImageIntakeId] IS NOT NULL AND [UnidentifiedItemId] IS NULL) OR " +
+                "([ImageIntakeId] IS NULL AND [UnidentifiedItemId] IS NOT NULL)"));
+            entity.HasKey(item => item.Id);
+            entity.HasOne<ImageIntakeEntity>()
+                .WithMany()
+                .HasForeignKey(item => item.ImageIntakeId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<UnidentifiedItemEntity>()
+                .WithMany()
+                .HasForeignKey(item => item.UnidentifiedItemId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.Property(item => item.Note).HasMaxLength(Pegasus.Core.Cases.AddCaseNote.MaximumLength).IsRequired();
+            entity.Property(item => item.ActorKind).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.ActorSubjectId).HasMaxLength(200).IsRequired();
+            entity.Property(item => item.ActorRolesJson).HasMaxLength(500).IsRequired();
+            entity.Property(item => item.OperationKey).HasMaxLength(100).IsRequired();
+            entity.Property(item => item.RequestHash).HasMaxLength(64).IsFixedLength().IsRequired();
+
+            // Each record has its own replay keys and the same newest-first order as Case Notes.
+            entity.HasIndex(item => new { item.ImageIntakeId, item.OperationKey })
+                .IsUnique()
+                .HasFilter("[ImageIntakeId] IS NOT NULL");
+            entity.HasIndex(item => new { item.UnidentifiedItemId, item.OperationKey })
+                .IsUnique()
+                .HasFilter("[UnidentifiedItemId] IS NOT NULL");
+            entity.HasIndex(item => new { item.ImageIntakeId, item.OccurredAtUtc, item.Id })
+                .IsDescending(false, true, true)
+                .HasFilter("[ImageIntakeId] IS NOT NULL");
+            entity.HasIndex(item => new { item.UnidentifiedItemId, item.OccurredAtUtc, item.Id })
+                .IsDescending(false, true, true)
+                .HasFilter("[UnidentifiedItemId] IS NOT NULL");
+        });
+
         builder.Entity<ImageIntakeLifecycleEventEntity>(entity =>
         {
             entity.ToTable("ImageIntakeLifecycleEvents");
@@ -881,6 +945,12 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.CustodyState).HasMaxLength(40);
             entity.Property(item => item.CustodyRootRemoteId).HasMaxLength(200);
             entity.HasIndex(item => new { item.LifecycleState, item.CreatedAtUtc });
+            entity.HasIndex(item => item.MergedIntoCaseId)
+                .HasFilter("[MergedIntoCaseId] IS NOT NULL")
+                .IncludeProperties(item => new
+                {
+                    item.ImageIntakeReference, item.SubmissionGroupId, item.OriginReceiptId, item.SourceChannel, item.LifecycleState
+                });
             entity.HasIndex(item => item.OriginReceiptId).IsUnique();
             entity.HasIndex(item => new { item.SourceChannel, item.ExternalReceiptToken }).IsUnique();
             entity.HasIndex(item => item.ImageIntakeReference).IsUnique();
@@ -1140,6 +1210,13 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.HasIndex(item => new { item.AggregateType, item.AggregateId, item.OccurredAtUtc });
             entity.HasIndex(item => new { item.AggregateType, item.CorrelationId });
             entity.HasIndex(item => item.OccurredAtUtc);
+            entity.HasIndex(item => new { item.ActorSubjectId, item.OccurredAtUtc, item.Id })
+                .IsDescending(false, true, true)
+                .IncludeProperties(item => new
+                {
+                    item.AggregateType, item.AggregateId, item.EventKind,
+                    item.ActorKind, item.Outcome, item.CorrelationId
+                });
         });
 
         builder.Entity<SecurityEventEntity>(entity =>
@@ -1153,6 +1230,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.ReasonCode).HasMaxLength(100);
             entity.Property(item => item.ActorKind).HasMaxLength(40);
             entity.Property(item => item.ActorSubjectId).HasMaxLength(200);
+            entity.Property(item => item.ClientAddress).HasMaxLength(45);
             entity.HasIndex(item => new { item.SubjectId, item.OccurredAtUtc });
             entity.HasIndex(item => item.OccurredAtUtc);
         });
@@ -1320,6 +1398,7 @@ internal sealed class PrincipalEntity
     public string? DefaultInspectionSourceKind { get; set; }
     public string? DefaultInspectionSourceRecordId { get; set; }
     public long? DefaultInspectionSourceVersion { get; set; }
+    public string? SalvageMatrixJson { get; set; }
     public decimal DefaultFee { get; set; } = Pegasus.Core.Cases.PrincipalDefaultFeePolicy.Standard;
     public string ReportAddresseeMode { get; set; } = "PrincipalNameAndAddress";
     public string? ReportAddresseeLines { get; set; }
@@ -1340,8 +1419,18 @@ internal sealed class PrincipalEntity
     // A standalone Audit's second Audit (its ap. report); null is the standard name.
     public string? SecondAuditReportNameFirst { get; set; }
     public string? SecondAuditReportNameResend { get; set; }
+    // Independent patterns for Inspection + Audit (both works) and a paired standalone Audit's first Audit.
+    public string? InspectionAndAuditInspectionReportNameFirst { get; set; }
+    public string? InspectionAndAuditInspectionReportNameResend { get; set; }
+    public string? InspectionAndAuditAuditReportNameFirst { get; set; }
+    public string? InspectionAndAuditAuditReportNameResend { get; set; }
+    public string? AuditWithSecondAuditReportNameFirst { get; set; }
+    public string? AuditWithSecondAuditReportNameResend { get; set; }
     // The VAT number its fee notes print; null is the standard number.
     public string? FeeNoteVatNumber { get; set; }
+    // Whether its fee notes print the Payment Details grid of Collision
+    // Engineers' bank details; off leaves the whole grid out.
+    public bool FeeNoteBankDetails { get; set; } = true;
     // What its standalone Audits work from; a new Audit copies it. See PrincipalAuditWorkflowPolicy.
     public string AuditWorkflow { get; set; } = Pegasus.Core.Cases.PrincipalAuditWorkflowPolicy.OriginalEngineerReportCode;
     // What its Cases need to reach Review.
@@ -1479,6 +1568,25 @@ internal sealed class IntakeMutationHistoryEntity
     public string? AfterJson { get; set; }
 }
 
+/// <summary>
+/// A note belongs to one Vehicle images record or Unidentified item. A merge
+/// lets the Case read the original note through the record that owns it.
+/// </summary>
+internal sealed class IntakeRecordNoteEntity
+{
+    public Guid Id { get; init; }
+    public Guid? ImageIntakeId { get; init; }
+    public Guid? UnidentifiedItemId { get; init; }
+    public required string Note { get; init; }
+    public required string ActorKind { get; init; }
+    public required string ActorSubjectId { get; init; }
+    public required string ActorRolesJson { get; init; }
+    public bool ViaConnector { get; init; }
+    public DateTimeOffset OccurredAtUtc { get; init; }
+    public required string OperationKey { get; init; }
+    public required string RequestHash { get; init; }
+}
+
 internal sealed class CaseHistoryEntity
 {
     public Guid Id { get; set; }
@@ -1525,9 +1633,10 @@ internal sealed class ExternalWorkItemEntity
 
     /// <summary>
     /// The work an automatic request was made for, set when the request
-    /// settles; null for any other kind of work and for a request settled
-    /// before it was kept. With <see cref="FailureReason"/> it holds a guide's
-    /// typed not-valued reason.
+    /// settles. A Case-folder hold uses this field for its owning Case ID,
+    /// without taking a Case foreign-key lock in the hold transaction. Other
+    /// kinds leave it null. With <see cref="FailureReason"/> an automatic
+    /// request holds a guide's typed not-valued reason.
     /// </summary>
     public Guid? WorkId { get; set; }
     public string? CaseRootCreationToken { get; set; }
@@ -1686,6 +1795,12 @@ internal sealed class SecurityEventEntity
     public string? ActorKind { get; set; }
 
     public string? ActorSubjectId { get; set; }
+
+    /// <summary>
+    /// The network address a sign-in came from. Null on rows written before
+    /// the column existed and on events that are not sign-ins.
+    /// </summary>
+    public string? ClientAddress { get; set; }
 }
 
 

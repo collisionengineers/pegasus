@@ -170,12 +170,20 @@ internal static class MailboxModelConfiguration
 
         builder.Entity<IntakeMailClassificationDecisionEntity>(entity =>
         {
-            entity.ToTable("IntakeMailClassificationDecisions", table => table.HasCheckConstraint(
-                "CK_IntakeMailClassificationDecisions_CaseType", "[CaseType] IS NULL OR [CaseType] IN (N'inspection', N'audit')"));
+            entity.ToTable("IntakeMailClassificationDecisions", table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_IntakeMailClassificationDecisions_CaseType", "[CaseType] IS NULL OR [CaseType] IN (N'inspection', N'audit')");
+                table.HasCheckConstraint(
+                    "CK_IntakeMailClassificationDecisions_QueryCategory",
+                    "([OpensQuery] = 0 AND [QueryCategoryType] IS NULL AND [QueryCategory] IS NULL) OR ([OpensQuery] = 1 AND (([QueryCategoryType] = 'TpiQuery' AND [QueryCategory] IN ('Pav', 'Salvage', 'RepairCosts', 'Consistency')) OR ([QueryCategoryType] = 'ClientQuery' AND [QueryCategory] IN ('Pav', 'Salvage', 'RepairCosts')) OR ([QueryCategoryType] = 'Miscellaneous' AND [QueryCategory] IS NULL)))");
+            });
             entity.HasKey(item => item.IntakeReceiptId);
             entity.Property(item => item.Outcome).HasMaxLength(40).IsRequired();
             entity.Property(item => item.Category).HasMaxLength(40);
             entity.Property(item => item.CaseType).HasMaxLength(40);
+            entity.Property(item => item.QueryCategoryType).HasMaxLength(30);
+            entity.Property(item => item.QueryCategory).HasMaxLength(30);
             entity.Property(item => item.PredicatesJson).IsRequired();
             entity.Property(item => item.Reason).HasMaxLength(500).IsRequired();
             entity.Property(item => item.PolicyKey).HasMaxLength(100).IsRequired();

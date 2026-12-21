@@ -341,6 +341,7 @@ public sealed class IntakeWebApplicationFactory : WebApplicationFactory<Program>
         CaseWebTestSupport.Substitute<IListCaseEstimates>(services, reads);
         CaseWebTestSupport.Substitute<ILabourRateCardStore>(services, reads);
         CaseWebTestSupport.Substitute<IUnroadworthyReasonBankStore>(services, reads);
+        CaseWebTestSupport.Substitute<IPrincipalSalvageMatrixQueries>(services, reads);
         CaseWebTestSupport.Substitute<ICaseReportSnapshotSource>(services, reads);
         CaseWebTestSupport.Substitute<ICaseReportGenerationStore>(services, reads);
         CaseWebTestSupport.Substitute<ISendToAiControl>(services, reads);
@@ -989,11 +990,16 @@ internal static partial class IntakeWebDriver
         string antiforgeryToken,
         string externalReceiptToken,
         IReadOnlyList<(string Name, string MediaType, byte[] Bytes)> files,
+        Guid? declaredCaseId = null,
         CancellationToken cancellationToken = default)
     {
         using var multipart = new MultipartFormDataContent();
         multipart.Add(new StringContent(antiforgeryToken), "__RequestVerificationToken");
         multipart.Add(new StringContent(externalReceiptToken), "ExternalReceiptToken");
+        if (declaredCaseId is { } declared)
+        {
+            multipart.Add(new StringContent(declared.ToString("D")), "DeclaredCaseId");
+        }
         foreach (var item in files)
         {
             var content = new ByteArrayContent(item.Bytes);
@@ -1352,6 +1358,16 @@ internal static class IntakeTestEvidence
             $"trailer\n<< /Size {objectBodies.Count + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"));
         return output.ToArray();
     }
+
+    /// <summary>Complete the instruction alongside its claimant, claim number and registration.</summary>
+    public static IReadOnlyList<string> QdosReadinessDetails { get; } =
+    [
+        "Vehicle Make: Ford",
+        "Vehicle Model: Focus",
+        "Vehicle Mileage: 41200",
+        "Date of Incident: 01/02/2026",
+        "Inspection Address: 1 Test Street, London"
+    ];
 
     /// <summary>
     /// A documented QDOS definitive instruction represented as an actual PDF

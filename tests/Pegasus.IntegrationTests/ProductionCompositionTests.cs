@@ -683,6 +683,7 @@ public sealed class ProductionCompositionTests
             photos.SetTag("photo.count", 3);
             photos.SetTag("photo.cache_hits", 2);
             photos.SetTag("photo.cache_misses", 1);
+            photos.SetTag("photo.kept_hits", 1);
             photos.SetTag("unapproved", "not exported");
             photos.SetStatus(ActivityStatusCode.Error);
             using (DocumentReadTelemetry.Start("document.original.cache.read"))
@@ -718,6 +719,7 @@ public sealed class ProductionCompositionTests
         Assert.Equal("3", photo.Properties["photo.count"]);
         Assert.Equal("2", photo.Properties["photo.cache_hits"]);
         Assert.Equal("1", photo.Properties["photo.cache_misses"]);
+        Assert.Equal("1", photo.Properties["photo.kept_hits"]);
         Assert.False(photo.Properties.ContainsKey("unapproved"));
         Assert.IsAssignableFrom<ISupportSampling>(photo);
     }

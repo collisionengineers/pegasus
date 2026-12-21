@@ -43,7 +43,7 @@ public static class StaffMailReplyRecipients
         var to = new List<StaffMailRecipient>();
         var cc = new List<StaffMailRecipient>();
         AddUnique(to, Reply(detail).To, seen);
-        if (OriginalSender(detail.Summary) is null)
+        if (OriginalSender(detail.Summary) is not { } originalSender)
         {
             AddUnique(to, detail.ToAddresses.Select(AddressRecipient), seen);
             AddUnique(cc, detail.CcAddresses.Select(AddressRecipient), seen);
@@ -51,7 +51,7 @@ public static class StaffMailReplyRecipients
         else
         {
             seen.Add(detail.Summary.SenderAddress!.Trim());
-            var original = StaffForwardBodyCleaner.ForwardedRecipients(detail.BodyPlainText ?? string.Empty);
+            var original = StaffForwardBodyCleaner.ForwardedRecipients(detail.BodyPlainText ?? string.Empty, originalSender);
             AddUnique(to, original.To.Select(AddressRecipient), seen);
             AddUnique(cc, original.Cc.Select(AddressRecipient), seen);
         }

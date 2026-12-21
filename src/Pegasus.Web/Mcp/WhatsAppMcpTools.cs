@@ -8,6 +8,7 @@ using Pegasus.Core.Documents;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.WhatsApp;
+using Pegasus.Core.Workflow;
 using Pegasus.Web.Presentation;
 
 namespace Pegasus.Web.Mcp;
@@ -77,7 +78,8 @@ internal sealed record WhatsAppLinkToolResult(
     [property: Description("query: the query the Case opened.")] Guid? QueryId,
     string OperationKey,
     [property: Description("With eligibleOnly: how many messages were left as ineligible.")] int Left = 0,
-    [property: Description("Each message's outcome, in the order given: linked, already_linked, stands_linked, was_unlinked, decided, revoked, changed, hidden_chat, rule_points_elsewhere, burst_pending, ineligible_type or not_found. Filled for every link; the last nine arise with eligibleOnly.")] IReadOnlyList<WhatsAppLinkedMessageToolItem>? Messages = null);
+    [property: Description("Each message's outcome, in the order given: linked, already_linked, stands_linked, was_unlinked, decided, revoked, changed, hidden_chat, rule_points_elsewhere, burst_pending, ineligible_type or not_found. Filled for every link; the last nine arise with eligibleOnly.")] IReadOnlyList<WhatsAppLinkedMessageToolItem>? Messages = null,
+    bool ImageAlreadyHeld = false);
 
 /// <summary>One message's outcome in a link, as the tool reports it.</summary>
 internal sealed record WhatsAppLinkedMessageToolItem(Guid MessageId, string Outcome);
@@ -544,6 +546,8 @@ internal sealed class WhatsAppMcpTools(
         [Description("recordChase: an optional note (at most 1000 characters).")] string? chaseNote = null,
         [Description("Follow-on: open a query on the Case from the one message.")] bool openQuery = false,
         [Description("openQuery: what the query asks (at most 1000 characters).")] string? queryDetails = null,
+        [Description("openQuery: " + CaseQueryMcpTools.CategoryTypeDescription)] string? queryCategoryType = null,
+        [Description("openQuery: " + CaseQueryMcpTools.CategoryDescription)] string? queryCategory = null,
         [Description("fileAs and recordChase: " + AutomationToolText.ExpectedCaseVersion)] long? expectedVersion = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
         [Description("Act only on what was read: each message is linked only while it still reads as it did (see expectedVersions), and none of fileAs, recordChase and openQuery may be asked. Off, every message goes on the Case or the whole request is refused.")] bool eligibleOnly = false,
@@ -601,6 +605,10 @@ internal sealed class WhatsAppMcpTools(
                 {
                     throw new McpException("The recordChase follow-on needs chaseRecipient and chaseOutcome.");
                 }
+
+                (CaseQueryCategoryType Type, CaseQueryCategory? Category)? parsedQueryCategory = openQuery
+                    ? CaseQueryMcpTools.ParseCategory(queryCategoryType, queryCategory)
+                    : null;
 
                 var versions = ExpectedVersions(expectedVersions, ids, eligibleOnly, "link");
 
@@ -665,10 +673,12 @@ internal sealed class WhatsAppMcpTools(
                 else if (openQuery)
                 {
                     followOn = "query";
+                    var (parsedType, parsedCategory) = parsedQueryCategory!.Value;
                     try
                     {
                         queryId = await Translate(() => openCaseQuery.ExecuteAsync(
-                            new(context.Actor, caseId, messageId, key + "-query", queryDetails), cancellationToken));
+                            new(context.Actor, caseId, messageId, key + "-query", queryDetails, parsedType, parsedCategory),
+                            cancellationToken));
                         alreadyDone = false;
                     }
                     catch (McpException exception) when (exception.Message == AlreadyRecordedSentence)
@@ -680,7 +690,8 @@ internal sealed class WhatsAppMcpTools(
                 return new WhatsAppLinkToolResult(
                     caseId, linked.Linked, linked.AlreadyLinked, followOn, occurrence, alreadyDone, queryId, key,
                     Left: linked.Messages.Count(item => item.Outcome is not (WhatsAppLinkMessageOutcome.Linked or WhatsAppLinkMessageOutcome.AlreadyLinked)),
-                    Messages: [.. linked.Messages.Select(item => new WhatsAppLinkedMessageToolItem(item.MessageId, LinkOutcomeText(item.Outcome)))]);
+                    Messages: [.. linked.Messages.Select(item => new WhatsAppLinkedMessageToolItem(item.MessageId, LinkOutcomeText(item.Outcome)))],
+                    ImageAlreadyHeld: followOn == "file_image" && occurrence is null && alreadyDone == true);
             },
             cancellationToken);
     }

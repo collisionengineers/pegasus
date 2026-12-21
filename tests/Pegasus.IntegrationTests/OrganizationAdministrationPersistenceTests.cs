@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Address;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -92,12 +93,19 @@ public sealed class OrganizationAdministrationPersistenceTests
             "Confirm contact-owned report settings",
             false,
             contactVersion,
-            new PrincipalReportNames(null, null, " {REG}_{CASE REF}_AUDIT ", null, SecondAuditResend: " {REG}_{CASE REF}_SECOND. "),
+            new PrincipalReportNames(
+                null, null,
+                " {REG}_{CASE REF}_AUDIT ", null,
+                SecondAuditResend: " {REG}_{CASE REF}_SECOND. ",
+                InspectionAndAuditInspectionFirst: " {REG}_IA_INSP ",
+                InspectionAndAuditAuditFirst: " {REG}_IA_AUDIT ",
+                AuditWithSecondAuditFirst: " {REG}_PAIRED_AUDIT "),
             " GB 123 4567 89 ",
             AuditWorkflowKind.GarageAuthorisationAndInvoice,
             PrincipalInvoiceKind.UlaInvoice,
             " GB 987 6543 21 ",
-            " 30 days ");
+            " 30 days ",
+            FeeNoteBankDetails: false);
 
         var updated = await update.ExecuteAsync(
             Request(principal.Version, principal.ContactVersion, "principal:report-settings:direct"), default);
@@ -106,21 +114,35 @@ public sealed class OrganizationAdministrationPersistenceTests
         Assert.False(updated.ReportImages);
         // The report names are saved with them, trimmed.
         Assert.Equal(
-            new PrincipalReportNames(null, null, "{REG}_{CASE REF}_AUDIT", null, SecondAuditResend: "{REG}_{CASE REF}_SECOND."),
+            new PrincipalReportNames(
+                null, null,
+                "{REG}_{CASE REF}_AUDIT", null,
+                SecondAuditResend: "{REG}_{CASE REF}_SECOND.",
+                InspectionAndAuditInspectionFirst: "{REG}_IA_INSP",
+                InspectionAndAuditAuditFirst: "{REG}_IA_AUDIT",
+                AuditWithSecondAuditFirst: "{REG}_PAIRED_AUDIT"),
             updated.ReportNames);
         Assert.Equal("{REG}_{CASE REF}_AUDIT", await (await factory.DatabaseAsync).ScalarAsync<string>(
             $"SELECT AuditReportNameFirst FROM Principals WHERE Id = '{principal.Id:D}';"));
-        // The second Audit's names are saved beside them (#2567).
-        Assert.Equal("{REG}_{CASE REF}_SECOND.", await (await factory.DatabaseAsync).ScalarAsync<string>(
-            $"SELECT SecondAuditReportNameResend FROM Principals WHERE Id = '{principal.Id:D}';"));
+        // The independent names are saved beside them (#2567, #2630).
+        Assert.Equal("{REG}_{CASE REF}_SECOND.|{REG}_IA_INSP|{REG}_IA_AUDIT|{REG}_PAIRED_AUDIT", await (await factory.DatabaseAsync).ScalarAsync<string>(
+            $"SELECT SecondAuditReportNameResend + '|' + InspectionAndAuditInspectionReportNameFirst + '|' + InspectionAndAuditAuditReportNameFirst + '|' + AuditWithSecondAuditReportNameFirst FROM Principals WHERE Id = '{principal.Id:D}';"));
         Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT CASE WHEN SecondAuditReportNameFirst IS NULL THEN 1 ELSE 0 END FROM Principals WHERE Id = '{principal.Id:D}';"));
+        // Replay returns the same updated names without bumping Version again.
+        var replayed = await update.ExecuteAsync(
+            Request(principal.Version, principal.ContactVersion, "principal:report-settings:direct"), default);
+        Assert.Equal(updated, replayed);
         Assert.False(await (await factory.DatabaseAsync).ScalarAsync<bool>(
             $"SELECT ReportImages FROM Principals WHERE Id = '{principal.Id:D}';"));
         // The fee note VAT number is saved with them, trimmed and as typed.
         Assert.Equal("GB 123 4567 89", updated.FeeNoteVatNumber);
         Assert.Equal("GB 123 4567 89", await (await factory.DatabaseAsync).ScalarAsync<string>(
             $"SELECT FeeNoteVatNumber FROM Principals WHERE Id = '{principal.Id:D}';"));
+        // Whether the fee notes print bank details is saved with them too.
+        Assert.False(updated.FeeNoteBankDetails);
+        Assert.False(await (await factory.DatabaseAsync).ScalarAsync<bool>(
+            $"SELECT FeeNoteBankDetails FROM Principals WHERE Id = '{principal.Id:D}';"));
         // The Audit workflow and the Principal's own invoice are saved with
         // them, by their codes, the two invoice values trimmed.
         Assert.Equal(AuditWorkflowKind.GarageAuthorisationAndInvoice, updated.AuditWorkflow);
@@ -145,6 +167,17 @@ public sealed class OrganizationAdministrationPersistenceTests
             update.ExecuteAsync(
                 Request(principal.Version, principal.ContactVersion + 1, "principal:report-settings:stale-principal"), default));
         Assert.Equal(OrganizationAdministrationError.StaleVersion, stalePrincipal.Error);
+
+        // Changing one independent group leaves the other twelve intact.
+        var editedOne = await update.ExecuteAsync(
+            Request(updated.Version, principal.ContactVersion + 1, "principal:report-settings:one-group") with
+            {
+                ReportNames = updated.ReportNames with { AuditWithSecondAuditResend = "{REG}_PAIRED." }
+            },
+            default);
+        Assert.Equal("{REG}_PAIRED.", editedOne.ReportNames.AuditWithSecondAuditResend);
+        Assert.Equal("{REG}_IA_INSP", editedOne.ReportNames.InspectionAndAuditInspectionFirst);
+        Assert.Equal("{REG}_{CASE REF}_AUDIT", editedOne.ReportNames.AuditFirst);
     }
 
     [Fact]
@@ -455,7 +488,10 @@ public sealed class OrganizationAdministrationPersistenceTests
                 .SetProperty(item => item.WorkflowProfileId, profileId)
                 .SetProperty(item => item.DefaultFee, 210.00m)
                 .SetProperty(item => item.InspectionReportNameFirst, "{REG} Initial")
+                .SetProperty(item => item.InspectionAndAuditInspectionReportNameFirst, "{REG}_IA_INSP")
+                .SetProperty(item => item.AuditWithSecondAuditReportNameResend, "{REG}_PAIRED.")
                 .SetProperty(item => item.FeeNoteVatNumber, "GB 123 4567 89")
+                .SetProperty(item => item.FeeNoteBankDetails, false)
                 .SetProperty(item => item.AuditWorkflow, PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode)
                 .SetProperty(item => item.PrincipalInvoice, PrincipalInvoicePolicy.UlaInvoiceCode)
                 .SetProperty(item => item.InvoicePaymentTerms, "30 days")
@@ -473,6 +509,13 @@ public sealed class OrganizationAdministrationPersistenceTests
             .Where(item => item.Id == predecessor.OrganizationId)
             .Select(item => item.Version)
             .SingleAsync();
+        var salvageMatrix = SalvageMatrix.Normalize([new("N", 0.01m, 9999999.99m, 20m)]);
+        var configuredMatrix = await scope.ServiceProvider
+            .GetRequiredService<IUpdatePrincipalSalvageMatrix>()
+            .ExecuteAsync(new(
+                predecessor.Id, predecessor.Version, Administrator,
+                "principal:salvage-matrix:replacement", salvageMatrix,
+                initialContactVersion), default);
         var receipt = await CreateReadyReceiptAsync(factory.Services);
         var receiptVersion = await (await factory.DatabaseAsync).ScalarAsync<long>(
             $"SELECT Version FROM IntakeReceipts WHERE Id = '{receipt.Id:D}';");
@@ -491,7 +534,7 @@ public sealed class OrganizationAdministrationPersistenceTests
             $"SELECT Version FROM Organizations WHERE Id = '{predecessor.OrganizationId:D}';");
         var replacementRequest = new ReplacePrincipalRequest(
             predecessor.Id,
-            predecessor.Version,
+            configuredMatrix.Version,
             "QDOSNEXT",
             Administrator,
             "principal:replace:qdos",
@@ -526,6 +569,8 @@ public sealed class OrganizationAdministrationPersistenceTests
                 persistedSuccessor.DefaultInspectionSourceKind,
                 persistedSuccessor.DefaultInspectionSourceRecordId,
                 persistedSuccessor.DefaultInspectionSourceVersion));
+        Assert.Equal(salvageMatrix, persistedSuccessor.SalvageMatrix);
+        Assert.Equal(salvageMatrix, persistedPredecessor.SalvageMatrix);
         Assert.Equal(210.00m, persistedSuccessor.DefaultFee);
         // And starts on its predecessor's Send from and Report images.
         Assert.Equal("engineers@collisionengineers.co.uk", persistedSuccessor.SendFromMailbox);
@@ -541,12 +586,23 @@ public sealed class OrganizationAdministrationPersistenceTests
         Assert.True(successorRow.ReportAddresseeFeeFao);
         // A successor code is named as its predecessor was.
         Assert.Equal("{REG} Initial", persistedSuccessor.ReportNames.InspectionFirst);
+        Assert.Equal("{REG}_IA_INSP", persistedSuccessor.ReportNames.InspectionAndAuditInspectionFirst);
+        Assert.Equal("{REG}_PAIRED.", persistedSuccessor.ReportNames.AuditWithSecondAuditResend);
         // And prints the fee note VAT number its predecessor did.
         Assert.Equal("GB 123 4567 89", persistedSuccessor.FeeNoteVatNumber);
+        // And leaves its fee notes' bank details off as its predecessor did.
+        Assert.False(persistedSuccessor.FeeNoteBankDetails);
         // And keeps its Audit workflow and its own invoice.
         Assert.Equal(AuditWorkflowKind.GarageAuthorisationAndInvoice, persistedSuccessor.AuditWorkflow);
         Assert.Equal(PrincipalInvoiceKind.UlaInvoice, persistedSuccessor.PrincipalInvoice);
         Assert.Equal("30 days", persistedSuccessor.InvoicePaymentTerms);
+        var caseMatrices = scope.ServiceProvider.GetRequiredService<IPrincipalSalvageMatrixQueries>();
+        Assert.Equal(salvageMatrix, await caseMatrices.GetForCaseAsync(accepted.Identity.CaseId, default));
+        Assert.Null(await caseMatrices.GetForCaseAsync(Guid.NewGuid(), default));
+        Assert.Equal(
+            1,
+            await (await factory.DatabaseAsync).ScalarAsync<int>(
+                "SELECT COUNT(*) FROM ActionHistory WHERE CorrelationId = 'principal:salvage-matrix:replacement' AND EventKind = 'principal_salvage_matrix_updated';"));
         Assert.False(persistedPredecessor.IsActive);
         Assert.Equal(successor.Id, persistedPredecessor.SuccessorId);
         Assert.Equal("QDOS", persistedPredecessor.Code);
@@ -570,7 +626,7 @@ public sealed class OrganizationAdministrationPersistenceTests
             await (await factory.DatabaseAsync).ScalarAsync<int>(
                 "SELECT COUNT(*) FROM OrganizationAdministrationOperations WHERE OperationKey = 'principal:replace:qdos';"));
         Assert.Equal(
-            initialContactVersion + 1,
+            initialContactVersion + 2,
             await (await factory.DatabaseAsync).ScalarAsync<long>(
                 $"SELECT Version FROM Organizations WHERE Id = '{predecessor.OrganizationId:D}';"));
 

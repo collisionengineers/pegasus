@@ -98,6 +98,9 @@ $secretPath = [string]$manifest.resources.database.secretPath
 $stamp = [DateTimeOffset]::UtcNow.ToString('yyyyMMddTHHmmssZ')
 $dacpacPath = Join-Path $runRoot "state/pegasus-production-$stamp.dacpac"
 $recordPath = Join-Path $runRoot "state/production-copy-$stamp.json"
+# A production booking can only leave from production, even after the
+# instance's mailboxes are reactivated. A copy can predate the table.
+$cancelScheduledMailStatement = "IF OBJECT_ID('dbo.ScheduledMail') IS NOT NULL EXEC('UPDATE dbo.ScheduledMail SET State = ''Cancelled'', Version = Version + 1 WHERE State IN (''Pending'', ''Review'', ''Dispatching'');');"
 $deactivateStatement = 'UPDATE dbo.ApprovedMailboxes SET ActivatedAtUtc = NULL WHERE ActivatedAtUtc IS NOT NULL;'
 # A copied subscription row would make the instance renew production's
 # subscription instead of creating its own under its own webhook.
@@ -138,6 +141,7 @@ Write-Host "Target:   container $containerName, database $databaseName (replaced
 Write-Host "First:    $keepIntegrationLoginsStatement"
 Write-Host "Then:     $restoreIntegrationLoginsStatement"
 Write-Host "          $deactivateStatement"
+Write-Host "          $cancelScheduledMailStatement"
 Write-Host "          $clearSubscriptionsStatement"
 Write-Host "          $pauseCredentialsStatement"
 Write-Host "          $closeTidiesStatement"
@@ -311,6 +315,7 @@ try {
     #    statement that fails cannot leave them in the container's tempdb.
     $integrationLoginsKept = Invoke-RunSql -Query $restoreIntegrationLoginsStatement
     $deactivated = Invoke-RunSql -Query ($deactivateStatement + ' SELECT @@ROWCOUNT;')
+    $null = Invoke-RunSql -Query ($cancelScheduledMailStatement + ' SELECT @@ROWCOUNT;')
     $subscriptionsCleared = Invoke-RunSql -Query ($clearSubscriptionsStatement + ' SELECT @@ROWCOUNT;')
     $credentialsPaused = Invoke-RunSql -Query ($pauseCredentialsStatement + ' SELECT @@ROWCOUNT;')
     $tidiesClosed = Invoke-RunSql -Query ($closeTidiesStatement + ' SELECT @@ROWCOUNT;')

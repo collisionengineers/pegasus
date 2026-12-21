@@ -218,6 +218,7 @@ public interface IRenderCaseEstimateDocument
         Guid caseId,
         Guid estimateId,
         ActionActor actor,
+        CaseWorkSelector work,
         CancellationToken cancellationToken = default);
 }
 
@@ -232,6 +233,7 @@ public sealed class RenderCaseEstimateDocument(
         Guid caseId,
         Guid estimateId,
         ActionActor actor,
+        CaseWorkSelector work,
         CancellationToken cancellationToken = default)
     {
         if (caseId == Guid.Empty || estimateId == Guid.Empty)
@@ -241,12 +243,12 @@ public sealed class RenderCaseEstimateDocument(
 
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            var workspace = await workspaces.ExecuteAsync(new(caseId, actor), cancellationToken);
+            var workspace = await workspaces.ExecuteAsync(new(caseId, actor, work), cancellationToken);
             if (workspace is null)
             {
                 return NotFound();
             }
-            var estimate = await estimates.GetVersionAsync(caseId, estimateId, cancellationToken);
+            var estimate = await estimates.GetEstimateAsync(caseId, work, estimateId, cancellationToken);
             if (estimate is null || estimate.CaseId != caseId)
             {
                 return NotFound();

@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -11,9 +13,12 @@ namespace Pegasus.Infrastructure.Persistence;
 internal sealed class EfExternalWorkStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
     TimeProvider timeProvider,
-    PrefetchedExternalWork? prefetched = null)
+    PrefetchedExternalWork? prefetched = null,
+    ILogger<EfExternalWorkStore>? logger = null)
     : IExternalWorkStore, IQueuedExternalWorkReader, ICustodyRecoveryPersistence
 {
+    private readonly ILogger log = logger ?? NullLogger<EfExternalWorkStore>.Instance;
+
     public async Task<bool> HoldsProcessingLeaseAsync(
         Guid workItemId,
         string leaseToken,
@@ -330,6 +335,10 @@ internal sealed class EfExternalWorkStore(
             }
 
             var selected = candidate.Value;
+            var isFiling = selected.Kind is ExternalWorkKinds.CreateCaseCustody or ExternalWorkKinds.CreateAuditReferenceCustody
+                or ExternalWorkKinds.CreateImageCaseCustody or ExternalWorkKinds.MergeImageCaseCustody or ExternalWorkKinds.CopyTriageCaseFiles;
+            var targetKey = selected.CaseId is { } target ? EfCaseFolderHold.OperationKey(target) : null;
+            var sourceKey = selected.SourceCaseId is { } source ? EfCaseFolderHold.OperationKey(source) : null;
             var leaseToken = Guid.NewGuid().ToString("N");
             var leaseExpiresAtUtc = nowUtc.Add(leaseDuration);
             var claimed = await context.ExternalWorkItems
@@ -337,7 +346,9 @@ internal sealed class EfExternalWorkStore(
                     && item.State == selected.State
                     && item.DueAtUtc == selected.DueAtUtc
                     && item.LeaseToken == selected.LeaseToken
-                    && item.LeaseExpiresAtUtc == selected.LeaseExpiresAtUtc)
+                    && item.LeaseExpiresAtUtc == selected.LeaseExpiresAtUtc
+                    && (!isFiling || !context.ExternalWorkItems.Any(hold =>
+                        (hold.OperationKey == targetKey || hold.OperationKey == sourceKey) && hold.State != "completed")))
                 .ExecuteUpdateAsync(setters => setters
                     .SetProperty(item => item.State, ExternalWorkStatePersistence.Dispatching)
                     .SetProperty(item => item.LeaseToken, leaseToken)
@@ -365,12 +376,23 @@ internal sealed class EfExternalWorkStore(
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var owner = await context.ExternalWorkItems.AsNoTracking().Where(item => item.Id == workItemId)
+            .Select(item => new { item.CaseId, item.SourceCaseId }).SingleOrDefaultAsync(cancellationToken);
+        var targetKey = owner?.CaseId is { } target ? EfCaseFolderHold.OperationKey(target) : null;
+        var sourceKey = owner?.SourceCaseId is { } source ? EfCaseFolderHold.OperationKey(source) : null;
         var leaseToken = Guid.NewGuid().ToString("N");
         var leaseExpiresAtUtc = nowUtc.Add(leaseDuration);
         var claimed = await context.ExternalWorkItems
             .Where(item => item.Id == workItemId
                 && item.State == ExternalWorkStatePersistence.Pending
-                && item.DueAtUtc <= nowUtc)
+                && item.DueAtUtc <= nowUtc
+                && (!(item.Kind == ExternalWorkKinds.CreateCaseCustody
+                        || item.Kind == ExternalWorkKinds.CreateAuditReferenceCustody
+                        || item.Kind == ExternalWorkKinds.CreateImageCaseCustody
+                        || item.Kind == ExternalWorkKinds.MergeImageCaseCustody
+                        || item.Kind == ExternalWorkKinds.CopyTriageCaseFiles)
+                    || !context.ExternalWorkItems.Any(hold => (hold.OperationKey == targetKey || hold.OperationKey == sourceKey)
+                        && hold.State != ExternalWorkStatePersistence.Completed)))
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(item => item.State, ExternalWorkStatePersistence.Dispatching)
                 .SetProperty(item => item.LeaseToken, leaseToken)
@@ -449,7 +471,7 @@ internal sealed class EfExternalWorkStore(
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await LockWithCaseOfFirstFilingAsync(context, workItemId, cancellationToken);
+        await LockWithCaseAsync(context, workItemId, cancellationToken);
         var work = await context.ExternalWorkItems
             .Include(item => item.Case)
             .Include(item => item.ImageIntake)
@@ -550,6 +572,10 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                     "Image evidence could not be folded after queue delivery failed.");
                 break;
 
+            case ExternalWorkKinds.CaseFolderHold:
+                RearmFolderHold(work, failedAtUtc);
+                break;
+
             case ExternalWorkKinds.CopyTriageCaseFiles:
                 FailWork(
                     work,
@@ -589,6 +615,7 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 break;
         }
 
+        await EfDocumentCustodyStore.ReleaseFailedWorkAsync(context, work, failedAtUtc, cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -613,7 +640,7 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await LockWithCaseOfFirstFilingAsync(context, workItemId, cancellationToken);
+        await LockWithCaseAsync(context, workItemId, cancellationToken);
         var work = await context.ExternalWorkItems
             .Include(item => item.Case)
             .Include(item => item.ImageIntake)
@@ -714,6 +741,10 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 }
                 break;
 
+            case ExternalWorkKinds.CaseFolderHold:
+                RearmFolderHold(work, failedAtUtc);
+                break;
+
             case ExternalWorkKinds.CopyTriageCaseFiles:
                 // A storage outage retries on the image custody schedule; the
                 // Triage Case still holds every file, so nothing is lost.
@@ -742,6 +773,7 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 break;
         }
 
+        await EfDocumentCustodyStore.ReleaseFailedWorkAsync(context, work, failedAtUtc, cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -759,7 +791,7 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
         ValidateLease(workItemId, leaseToken);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var now = timeProvider.GetUtcNow();
-        await context.ExternalWorkItems
+        var deferred = await context.ExternalWorkItems
             .Where(item => item.Id == workItemId
                 && item.State == ExternalWorkStatePersistence.Processing
                 && item.LeaseToken == leaseToken
@@ -773,6 +805,11 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 .SetProperty(item => item.FailureCode, (string?)null)
                 .SetProperty(item => item.FailureReason, (string?)null),
                 cancellationToken);
+        if (deferred == 1 && dueAtUtc == EfCaseFolderHold.ParkedUntil)
+        {
+            await EfDocumentCustodyStore.ReleaseHeldTriageImagesAsync(
+                context, contextFactory, workItemId, now, log, cancellationToken);
+        }
     }
 
     private static async Task FailOcrAsync(
@@ -862,6 +899,16 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
         work.FailureReason = null;
     }
 
+    private static void RearmFolderHold(ExternalWorkItemEntity work, DateTimeOffset now)
+    {
+        work.State = ExternalWorkStatePersistence.Pending;
+        work.DueAtUtc = now + EfCaseFolderHold.RecheckInterval;
+        work.LeaseToken = null;
+        work.LeaseExpiresAtUtc = null;
+        work.FailureCode = null;
+        work.FailureReason = null;
+    }
+
     private static void FailWork(
         ExternalWorkItemEntity work,
         DateTimeOffset failedAtUtc,
@@ -876,6 +923,34 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
         work.FailureReason = failureReason;
     }
 
+    public async Task PrepareDispatchAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // A host killed during the Box recheck leaves its lease behind. The
+        // ten-minute expiry makes the one hold due again without manual repair.
+        await context.ExternalWorkItems.Where(item => item.Kind == ExternalWorkKinds.CaseFolderHold
+                && item.State == ExternalWorkStatePersistence.Processing && item.LeaseExpiresAtUtc <= nowUtc)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(item => item.State, ExternalWorkStatePersistence.Pending)
+                .SetProperty(item => item.DueAtUtc, nowUtc)
+                .SetProperty(item => item.LeaseToken, (string?)null)
+                .SetProperty(item => item.LeaseExpiresAtUtc, (DateTimeOffset?)null), cancellationToken);
+        // A hold can complete while an already-dispatched job is parking.
+        // Start with the active set and re-arm only work with no held Case.
+        var heldCases = await EfCaseFolderHold.Active(context).AsNoTracking()
+            .Where(item => item.WorkId != null).Select(item => item.WorkId!.Value).ToArrayAsync(cancellationToken);
+        if (heldCases.Length != 0)
+        {
+            await EfDocumentCustodyStore.ReleaseHeldTriageImagesAsync(
+                context, contextFactory, null, nowUtc, log, cancellationToken);
+        }
+        await context.ExternalWorkItems.Where(item => item.State == ExternalWorkStatePersistence.Pending
+                && item.DueAtUtc == EfCaseFolderHold.ParkedUntil
+                && (!item.CaseId.HasValue || !heldCases.Contains(item.CaseId.Value))
+                && (!item.SourceCaseId.HasValue || !heldCases.Contains(item.SourceCaseId.Value)))
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.DueAtUtc, nowUtc), cancellationToken);
+    }
+
     /// <summary>
     /// The earliest available item, from two one-row reads: the earliest due
     /// pending item, and the dispatching item whose lease ran out first. A
@@ -887,13 +962,32 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
+        // Read the small active set once, before considering any candidate.
+        var heldCases = await EfCaseFolderHold.Active(context).AsNoTracking()
+            .Where(item => item.WorkId != null).Select(item => item.WorkId!.Value)
+            .ToArrayAsync(cancellationToken);
         // A Case's automatic requests are the Web host's own work
         // (EfAutomaticRequestStore), never dispatched to the Worker.
         var pending = await context.ExternalWorkItems
             .AsNoTracking()
             .Where(item => item.State == ExternalWorkStatePersistence.Pending
                 && !EfAutomaticRequestStore.WorkKinds.Contains(item.Kind)
-                && item.DueAtUtc <= nowUtc)
+                && item.DueAtUtc <= nowUtc
+                // Only a retry of the failed Case custody can make progress.
+                // Leave the fold pending until its destination is recorded.
+                // A failed source folder still follows its own failure path.
+                && !(item.Kind == ExternalWorkKinds.MergeImageCaseCustody
+                    && context.Cases.Any(owner => owner.Id == item.CaseId
+                        && owner.CustodyState == "failed" && owner.CustodyRootRemoteId == null)
+                    && context.ImageIntakes.Any(image => image.Id == item.ImageIntakeId
+                        && image.CustodyRootRemoteId != null))
+                && (!(item.Kind == ExternalWorkKinds.CreateCaseCustody
+                        || item.Kind == ExternalWorkKinds.CreateAuditReferenceCustody
+                        || item.Kind == ExternalWorkKinds.CreateImageCaseCustody
+                        || item.Kind == ExternalWorkKinds.MergeImageCaseCustody
+                        || item.Kind == ExternalWorkKinds.CopyTriageCaseFiles)
+                    || (!item.CaseId.HasValue || !heldCases.Contains(item.CaseId.Value))
+                        && (!item.SourceCaseId.HasValue || !heldCases.Contains(item.SourceCaseId.Value))))
             .OrderBy(item => item.DueAtUtc)
             .ThenBy(item => item.Id)
             .Select(item => new DispatchCandidate(
@@ -901,13 +995,23 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 item.State,
                 item.DueAtUtc,
                 item.LeaseToken,
-                item.LeaseExpiresAtUtc))
+                item.LeaseExpiresAtUtc,
+                item.Kind,
+                item.CaseId,
+                item.SourceCaseId))
             .Take(1)
             .ToListAsync(cancellationToken);
         var expired = await context.ExternalWorkItems
             .AsNoTracking()
             .Where(item => item.State == ExternalWorkStatePersistence.Dispatching
-                && (item.LeaseExpiresAtUtc == null || item.LeaseExpiresAtUtc <= nowUtc))
+                && (item.LeaseExpiresAtUtc == null || item.LeaseExpiresAtUtc <= nowUtc)
+                && (!(item.Kind == ExternalWorkKinds.CreateCaseCustody
+                        || item.Kind == ExternalWorkKinds.CreateAuditReferenceCustody
+                        || item.Kind == ExternalWorkKinds.CreateImageCaseCustody
+                        || item.Kind == ExternalWorkKinds.MergeImageCaseCustody
+                        || item.Kind == ExternalWorkKinds.CopyTriageCaseFiles)
+                    || (!item.CaseId.HasValue || !heldCases.Contains(item.CaseId.Value))
+                        && (!item.SourceCaseId.HasValue || !heldCases.Contains(item.SourceCaseId.Value))))
             .OrderBy(item => item.LeaseExpiresAtUtc)
             .ThenBy(item => item.Id)
             .Select(item => new DispatchCandidate(
@@ -915,7 +1019,10 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 item.State,
                 item.DueAtUtc,
                 item.LeaseToken,
-                item.LeaseExpiresAtUtc))
+                item.LeaseExpiresAtUtc,
+                item.Kind,
+                item.CaseId,
+                item.SourceCaseId))
             .Take(1)
             .ToListAsync(cancellationToken);
         DispatchCandidate? next = pending.Count == 0 ? null : pending[0];
@@ -954,17 +1061,21 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
 
     /// <summary>
     /// Takes the work item's lock (<see cref="LockAsync"/>), and before it the
-    /// Case's own, the order a retry takes them in, for the filing that creates
-    /// the Case's folder: how it ends is a fact the Case's readiness is decided
-    /// from. Any other kind of work leaves the Case unlocked.
+    /// Case's own, the order a retry takes them in, for work whose end changes
+    /// the Case: the filing that creates its folder, which its readiness is
+    /// decided from, and the work that files into it. Any other kind of work
+    /// leaves the Case unlocked.
     /// </summary>
-    internal static async Task LockWithCaseOfFirstFilingAsync(
+    internal static async Task LockWithCaseAsync(
         PegasusDbContext context,
         Guid workItemId,
         CancellationToken cancellationToken)
     {
         if (await context.ExternalWorkItems.AsNoTracking()
-                .Where(item => item.Id == workItemId && item.Kind == ExternalWorkKinds.CreateCaseCustody)
+                .Where(item => item.Id == workItemId
+                    && (item.Kind == ExternalWorkKinds.CreateCaseCustody
+                        || item.Kind == ExternalWorkKinds.MergeImageCaseCustody
+                        || item.Kind == ExternalWorkKinds.CopyTriageCaseFiles))
                 .Select(item => item.CaseId)
                 .SingleOrDefaultAsync(cancellationToken) is { } caseId)
         {
@@ -1045,5 +1156,8 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
         string State,
         DateTimeOffset DueAtUtc,
         string? LeaseToken,
-        DateTimeOffset? LeaseExpiresAtUtc);
+        DateTimeOffset? LeaseExpiresAtUtc,
+        string Kind,
+        Guid? CaseId,
+        Guid? SourceCaseId);
 }

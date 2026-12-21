@@ -8,13 +8,41 @@ using Pegasus.Infrastructure.Email;
 namespace Pegasus.Infrastructure.Persistence;
 
 internal sealed class EfSentEvidencePollStore(
-    IDbContextFactory<PegasusDbContext> contextFactory) : ISentEvidencePollStore
+    IDbContextFactory<PegasusDbContext> contextFactory) : ISentEvidencePollStore, ISentEvidenceCheckLeaseStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     // Below the Worker's one-minute timer, so a completed poll is due at the
     // next tick. A full minute made the next tick fall a few milliseconds
     // early and skipped it, and each mailbox was read every other minute.
     private static readonly TimeSpan CompletedPollDelay = TimeSpan.FromSeconds(30);
+
+    public async Task<ApprovedSentPollLease?> ClaimForCheckAsync(Guid approvedMailboxId, DateTimeOffset nowUtc,
+        TimeSpan leaseDuration, CancellationToken cancellationToken)
+    {
+        RequireUtc(nowUtc, nameof(nowUtc));
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginSerializableAsync(cancellationToken);
+        var mailbox = await context.ApprovedMailboxes.SingleOrDefaultAsync(item => item.Id == approvedMailboxId
+            && item.AllowOutgoing && item.MailboxIdentity != null && item.SentFolderIdentity != null
+            && item.ActivatedAtUtc != null && item.MailboxGeneration > 0, cancellationToken);
+        if (mailbox is null) return null;
+        await LockStateAsync(context, mailbox.MailboxIdentity!, cancellationToken);
+        var state = await context.ApprovedSentPollStates.SingleOrDefaultAsync(item => item.MailboxId == mailbox.MailboxIdentity, cancellationToken);
+        if (state is null || state.Generation != mailbox.MailboxGeneration
+            || state.ScopeFingerprint != ScopeFingerprint(mailbox.MailboxIdentity!, mailbox.SentFolderIdentity!)
+            || (state.LeaseExpiresAtUtc is { } expires && expires > nowUtc)) return null;
+        ValidateLeaseState(state);
+        state.LeaseToken = "check-" + Guid.NewGuid().ToString("N");
+        state.LeaseExpiresAtUtc = nowUtc.Add(leaseDuration);
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new(state.MailboxId, state.MailboxAddress, state.SentFolderIdentity, state.Cursor, state.LeaseToken,
+            mailbox.Id, state.Generation, state.StartBoundaryUtc);
+    }
+
+    public Task ReleaseCheckAsync(ApprovedSentPollLease lease, CancellationToken cancellationToken) =>
+        UpdateOwnedStateAsync(lease.MailboxId, lease.LeaseToken, "releasing a check",
+            state => { state.LeaseToken = null; state.LeaseExpiresAtUtc = null; }, cancellationToken);
 
     public Task<ApprovedSentPollLease?> ClaimAsync(
         DateTimeOffset nowUtc,
@@ -231,7 +259,8 @@ internal sealed class EfSentEvidencePollStore(
         // The cursor moves in CompleteAsync, at a page boundary. A position
         // inside a provider page is not durable: the page is live, so an item
         // recorded at one position can be presented again at another (#1897).
-        state.DueAtUtc = outcome.RecordedAtUtc;
+        if (!leaseToken.StartsWith("check-", StringComparison.Ordinal))
+            state.DueAtUtc = outcome.RecordedAtUtc;
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }

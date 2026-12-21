@@ -46,6 +46,20 @@ internal sealed class LocalLogicalDocumentVersionReader(
             select new { Version = version, Document = document, Occurrence = occurrence, Case = caseEntity })
             .SingleOrDefaultAsync(cancellationToken)
             ?? throw new FileNotFoundException("The authorized document version is unavailable.");
+        if (request.PendingCopy && resolved.Version.CustodyStatus == DocumentCustodyStatus.Pending)
+        {
+            if (resolved.Version.IsLogicallyRemoved)
+            {
+                throw new FileNotFoundException("The authorized document version is unavailable.");
+            }
+            return await PendingVersionCopy.OpenAsync(
+                    intakeArtifactStore, resolved.Version, request, cancellationToken)
+                ?? throw new FileNotFoundException("The authorized document version is unavailable.");
+        }
+        if (request.PendingCopy && resolved.Version.CustodyStatus != DocumentCustodyStatus.Confirmed)
+        {
+            throw new FileNotFoundException("The authorized document version is unavailable.");
+        }
         RequireExpected(request, resolved.Version.Sha256, resolved.Version.ContentLength);
         var address = new ManagedDocumentContentAddress(
             resolved.Case.Id,

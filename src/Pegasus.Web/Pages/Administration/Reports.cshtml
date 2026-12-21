@@ -463,8 +463,8 @@
                     <input type="hidden" name="NewPresetId" value="@caseList.NewPresetId.ToString("D")" />
                     <input type="hidden" name="OperationKey" value="@caseList.OperationKey" />
                     <div class="form-grid form-grid--auto admin-report-filter">
-                        <div class="field"><label for="case-list-from">@OperatorLabels.CaseList.ReceivedFrom</label><input id="case-list-from" name="ReceivedFrom" type="date" value="@caseList.ReceivedFrom?.ToString("yyyy-MM-dd", invariant)" /></div>
-                        <div class="field"><label for="case-list-to">@OperatorLabels.CaseList.ReceivedTo</label><input id="case-list-to" name="ReceivedTo" type="date" value="@caseList.ReceivedTo?.ToString("yyyy-MM-dd", invariant)" /></div>
+                        <div class="field"><label for="case-list-from">@OperatorLabels.CaseList.CreatedFrom</label><input id="case-list-from" name="CreatedFrom" type="date" value="@caseList.CreatedFrom?.ToString("yyyy-MM-dd", invariant)" /></div>
+                        <div class="field"><label for="case-list-to">@OperatorLabels.CaseList.CreatedTo</label><input id="case-list-to" name="CreatedTo" type="date" value="@caseList.CreatedTo?.ToString("yyyy-MM-dd", invariant)" /></div>
                         <label class="choice"><input type="checkbox" name="AllTime" value="true" checked="@caseList.AllTime" /> @OperatorLabels.CaseList.AllTime</label>
                         <label class="choice"><input type="checkbox" name="IncludeTriage" value="true" checked="@caseList.IncludeTriage" /> @OperatorLabels.CaseList.IncludeTriage</label>
                     </div>

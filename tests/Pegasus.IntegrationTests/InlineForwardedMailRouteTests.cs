@@ -62,16 +62,29 @@ public sealed class InlineForwardedMailRouteTests
         Assert.Equal("randerson@qdosassist.co.uk", route.EffectiveSender?.Address);
     }
 
+    [Theory]
+    [InlineData("From: desk@connexus.co.uk\r\nSent: today\r\nTo: desk@example.com\r\n continuation@example.com\r\nSubject: Forward")]
+    [InlineData("Von: desk@connexus.co.uk\r\nGesendet: today\r\nTo: desk@example.com\r\nSubject: Forward")]
+    [InlineData("De : desk@connexus.co.uk")]
+    [InlineData("*From:* desk@connexus.co.uk")]
+    [InlineData("\u00a0From: desk@connexus.co.uk")]
+    [InlineData("On 12 Dec 2026, Desk <desk@connexus.co.uk> wrote:")]
+    [InlineData("On Sat, 12 Dec 2026 at 10:04, Desk <desk@connexus.co.uk>\r\nwrote:")]
+    [InlineData("> From: desk@connexus.co.uk\r\n> Sent: today\r\n> To: desk@example.com\r\n> Subject: Forward")]
+    [InlineData("From: desk@connexus.co.uk\r\nDate: today\r\nTo: desk@example.com\r\nSubject: Forward")]
+    public async Task UnreadHeaderInSeveralSenderThreadCannotEstablishRoute(string unread)
+    {
+        var result = await ReadAsync("desk@collisionengineers.co.uk", unread + "\r\n\r\n"
+            + "From: garage@example.invalid\r\nSent: today\r\nTo: desk@example.com\r\nSubject: Reply\r\n\r\n"
+            + "From: handler@qdosassist.co.uk\r\nSent: yesterday\r\nTo: desk@example.com\r\nSubject: Request\r\n\r\nPlease inspect.");
+        Assert.NotEqual(MailRouteDisposition.Accepted, new PrincipalMailRoutePolicy().Evaluate(result).Disposition);
+    }
+
     /// <summary>
-    /// MAIL-011 widens the header shape, so a body can now match twice where
-    /// it matched once — an outer block with no Cc quoting an inner one that
-    /// has it. Route identity stays fail-closed on that: two forwarded blocks
-    /// naming two different external senders prove no single original sender,
-    /// and this pins the transition rather than leaving it to be discovered in
-    /// production.
+    /// Two matching sender addresses remain ambiguous, even on the same Principal.
     /// </summary>
     [Fact]
-    public async Task TwoForwardedBlocksStillProveNoOriginalSender()
+    public async Task TwoMatchingForwardedSendersRemainAmbiguous()
     {
         var result = await ReadAsync(
             "desk@collisionengineers.co.uk",
@@ -89,9 +102,8 @@ public sealed class InlineForwardedMailRouteTests
 
         var route = new PrincipalMailRoutePolicy().Evaluate(result);
 
-        Assert.DoesNotContain(
-            result.TransportEvidence,
-            item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal);
+        Assert.Equal(2, result.TransportEvidence.Count(
+            item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal));
         Assert.Equal(MailRouteDisposition.NeedsSorting, route.Disposition);
     }
 
@@ -150,28 +162,114 @@ public sealed class InlineForwardedMailRouteTests
         Assert.Equal("PCH", route.SelectedRoute?.PrincipalCode);
     }
 
+    [Fact]
+    public async Task ANameOnlyLaterHeaderDoesNotDiscardTheOriginalSender()
+    {
+        const string sender = "sburton@qdosassist.co.uk";
+        var body = StaffSignature + AddressedQdosBlock + NameOnlyBlock;
+        var result = await ReadAsync(ThreadForward(body));
+        var route = new PrincipalMailRoutePolicy().Evaluate(result);
+
+        Assert.Equal(sender, Assert.Single(result.TransportEvidence,
+            item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal).Value);
+        Assert.Equal(MailRouteDisposition.Accepted, route.Disposition);
+        Assert.Equal(sender, Assert.Single(route.OriginalIdentities).Address);
+        Assert.Equal(sender, route.EffectiveSender?.Address);
+        Assert.Equal("QDOS", route.SelectedRoute?.PrincipalCode);
+        var current = PrincipalMailRoutePolicy.CurrentInstructionContent(result).ToArray();
+        Assert.Contains(current, fragment => fragment.Text.Contains("ADDRESSED REQUEST", StringComparison.Ordinal));
+        Assert.DoesNotContain(current, fragment => fragment.Text.Contains("OLDER MESSAGE", StringComparison.Ordinal));
+        var (to, cc) = StaffForwardBodyCleaner.ForwardedRecipients(body, sender);
+        Assert.Equal(sender, StaffForwardBodyCleaner.ForwardedSenderAddress(body));
+        Assert.Equal("addressed@example.com", Assert.Single(to));
+        Assert.Equal("copy@example.com", Assert.Single(cc));
+        var quoted = QuotedMailSplitter.Split(body).Quoted;
+        Assert.Equal(2, quoted.Count);
+        Assert.Equal("ADDRESSED REQUEST", Assert.Single(quoted, item => item.SenderAddress == sender).Text);
+        Assert.Equal("OLDER MESSAGE", Assert.Single(quoted, item => item.SenderAddress is null).Text);
+    }
+
+    [Fact]
+    public async Task ANameOnlyLaterHeaderDoesNotHideTwoDifferentOutsideSenders()
+    {
+        var result = await ReadAsync(ThreadForward(StaffSignature + AddressedQdosBlock + NameOnlyBlock
+            + "From: Alex Bruce <abruce@qdosassist.co.uk>\r\n"
+            + "Sent: 10 August 2031 09:00\r\nTo: desk@collisionengineers.co.uk\r\n"
+            + "Subject: Request\r\n\r\nOriginal request."));
+        var route = new PrincipalMailRoutePolicy().Evaluate(result);
+
+        Assert.Equal(2, result.TransportEvidence.Count(item =>
+            item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal));
+        Assert.Equal(MailRouteDisposition.NeedsSorting, route.Disposition);
+        Assert.Null(route.EffectiveSender);
+    }
+
+    [Theory]
+    [InlineData("bad@")]
+    [InlineData("one@qdosassist.co.uk; two@qdosassist.co.uk")]
+    [InlineData("   ")]
+    public async Task AMalformedLaterHeaderStillRefusesTheWholeForward(string sender)
+    {
+        var body = StaffSignature + AddressedQdosBlock
+            + $"From: {sender}\r\nSent: yesterday\r\nTo: desk@example.com\r\nSubject: Previous\r\n\r\nOlder message.";
+        var result = await ReadAsync(ThreadForward(body));
+
+        Assert.DoesNotContain(result.TransportEvidence,
+            item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal);
+        Assert.Equal(MailRouteDisposition.NeedsSorting, new PrincipalMailRoutePolicy().Evaluate(result).Disposition);
+    }
+
+    [Fact]
+    public async Task OneRecognisedAddressKeepsDevsExistingTreatmentOfAnUnrecognisedToken()
+    {
+        var body = StaffSignature
+            + "From: sburton@qdosassist.co.uk; asburton@qdosassist.co.uk.\r\n"
+            + "Sent: today\r\nTo: desk@example.com\r\nSubject: Request\r\n\r\nRequest.\r\n\r\n"
+            + NameOnlyBlock;
+        var result = await ReadAsync(ThreadForward(body));
+
+        Assert.Equal("sburton@qdosassist.co.uk", Assert.Single(result.TransportEvidence,
+            item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal).Value);
+        Assert.Equal(MailRouteDisposition.Accepted, new PrincipalMailRoutePolicy().Evaluate(result).Disposition);
+    }
+
+    [Theory]
+    [InlineData("sburton@qdosassist.co.uk bad@")]
+    [InlineData("bad@sburton@qdosassist.co.uk")]
+    public async Task ARecognisedAddressWithOtherAtTextKeepsDevsTreatment(string from)
+    {
+        var body = StaffSignature
+            + $"From: {from}\r\nSent: today\r\nTo: desk@example.com\r\nSubject: Request\r\n\r\nRequest.\r\n\r\n"
+            + NameOnlyBlock;
+        var result = await ReadAsync(ThreadForward(body));
+
+        Assert.Equal("sburton@qdosassist.co.uk", Assert.Single(result.TransportEvidence,
+            item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal).Value);
+        Assert.Equal(MailRouteDisposition.Accepted, new PrincipalMailRoutePolicy().Evaluate(result).Disposition);
+    }
+
+    [Fact]
+    public async Task ANameOnlyLaterHeaderDoesNotAllowAnUnreadSenderHeader()
+    {
+        var body = StaffSignature + AddressedQdosBlock + NameOnlyBlock
+            + "From: unknown@example.com\r\nThis header is incomplete.";
+        var result = await ReadAsync(ThreadForward(body));
+
+        Assert.DoesNotContain(result.TransportEvidence,
+            item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal);
+        Assert.Equal(MailRouteDisposition.NeedsSorting, new PrincipalMailRoutePolicy().Evaluate(result).Disposition);
+    }
+
     /// <summary>
-    /// A thread proves no sender when its blocks name two different external
-    /// senders (which counts is not stated), when a block names someone with
-    /// no address (Outlook writes a name alone, and the name could be an
-    /// outside party's), or when one From: line names two addresses.
+    /// A thread proves no sender when its first block has no address or a block names more than one.
     /// </summary>
     [Theory]
-    [InlineData("two external senders")]
     [InlineData("name-only first block")]
     [InlineData("two addresses on one From line")]
-    public async Task AThreadWithAnUnprovedOrSecondExternalSenderProvesNone(string shape)
+    public async Task AThreadWithAnUnprovedSenderProvesNone(string shape)
     {
         var body = shape switch
         {
-            "two external senders" => StaffSignature
-                + PrincipalReplyBlock
-                + StaffReplyBlock
-                + "From: Sam Broker <sam.broker@broker.example>\r\n"
-                + "Sent: 10 August 2031 16:05\r\n"
-                + "To: Rowan Staff <rowan.staff@collisionengineers.co.uk>\r\n"
-                + "Subject: (QDOS99) Inspection request\r\n\r\n"
-                + "Please inspect.",
             "name-only first block" => StaffSignature
                 + "From: Sam Broker\r\n"
                 + "Sent: 11 August 2031 09:12\r\n"
@@ -196,6 +294,28 @@ public sealed class InlineForwardedMailRouteTests
             item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal);
         Assert.Equal(MailRouteDisposition.NeedsSorting, route.Disposition);
         Assert.Null(route.EffectiveSender);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThreadRoutesAndUsesTheOnlyMatchingSendersOwnText(bool matchingFirst)
+    {
+        const string match = "morgan.claims@qdosassist.co.uk";
+        const string other = "broker@example.invalid";
+        static string Block(string sender, string text) =>
+            $"From: {sender}\r\nSent: 11 August 2031 09:12\r\nTo: desk@collisionengineers.co.uk\r\nSubject: Request\r\n\r\n{text}\r\n\r\n";
+        var body = StaffSignature + (matchingFirst
+            ? Block(match, "MATCHED REQUEST") + Block(other, "OTHER REQUEST")
+            : Block(other, "OTHER REQUEST") + Block(match, "MATCHED REQUEST"));
+        var read = await ReadAsync(ThreadForward(body));
+        var route = new PrincipalMailRoutePolicy().Evaluate(read);
+        Assert.Equal(MailRouteDisposition.Accepted, route.Disposition);
+        Assert.Equal(match, route.EffectiveSender?.Address);
+        Assert.Equal(2, route.OriginalIdentities.Count);
+        var current = PrincipalMailRoutePolicy.CurrentInstructionContent(read).ToArray();
+        Assert.Contains(current, fragment => fragment.Text.Contains("MATCHED REQUEST", StringComparison.Ordinal));
+        Assert.DoesNotContain(current, fragment => fragment.Text.Contains("OTHER REQUEST", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -264,6 +384,15 @@ public sealed class InlineForwardedMailRouteTests
         + "Email: rowan.staff@collisionengineers.co.uk<mailto:rowan.staff@collisionengineers.co.uk>\r\n"
         + "Website: www.signature.example<https://www.signature.example/>\r\n"
         + "This email and any attachments are confidential and intended solely for the addressee.\r\n\r\n";
+
+    private const string AddressedQdosBlock =
+        "From: Sophie Burton <sburton@qdosassist.co.uk>\r\n"
+        + "Sent: 11 August 2031 09:12\r\nTo: addressed@example.com\r\n"
+        + "Cc: copy@example.com\r\nSubject: Request\r\n\r\nADDRESSED REQUEST\r\n\r\n";
+
+    private const string NameOnlyBlock =
+        "From: Sophie Burton\r\nSent: 10 August 2031 09:12\r\nTo: name-only@example.com\r\n"
+        + "Subject: Earlier\r\n\r\nOLDER MESSAGE\r\n\r\n";
 
     private const string PrincipalReplyBlock =
         "From: Morgan Claims <morgan.claims@qdosassist.co.uk>\r\n"

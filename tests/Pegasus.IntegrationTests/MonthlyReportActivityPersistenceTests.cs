@@ -445,6 +445,52 @@ public sealed class MonthlyReportActivityPersistenceTests
         Assert.Equal(1, commands.CountMentioning("[SnapshotJson]"));
     }
 
+    /// <summary>
+    /// The frozen outcomes are read from the column their own index on the Id
+    /// carries, without opening a snapshot; only a generation with no outcome
+    /// there has its snapshot read, and it comes back with none for the
+    /// Outcomes report to refuse (#2855).
+    /// </summary>
+    [Fact]
+    public async Task FrozenOutcomesAreReadWithoutOpeningSnapshotsUnlessOneHasNone()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var generatedAt = new DateTimeOffset(2031, 6, 6, 11, 0, 0, TimeSpan.Zero);
+        var repairable = Guid.NewGuid();
+        var totalLoss = Guid.NewGuid();
+        var missing = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            var principal = await SeededPrincipals.QdosAsync(context);
+            var caseId = Guid.NewGuid();
+            context.Add(Case(principal, caseId, "inspection"));
+            context.Set<CaseReportGenerationEntity>().AddRange(
+                Generation(repairable, caseId, generatedAt, "{\"agreedFee\":100,\"report\":{\"outcome\":1}}"),
+                Generation(totalLoss, caseId, generatedAt.AddMinutes(1), "{\"agreedFee\":100,\"report\":{\"outcome\":2}}"),
+                Generation(missing, caseId, generatedAt.AddMinutes(2), "{\"agreedFee\":100,\"report\":{}}"));
+            await context.SaveChangesAsync();
+        }
+
+        var commands = new SqlStatementCounter();
+        await using var db = new PegasusDbContext(new DbContextOptionsBuilder<PegasusDbContext>()
+            .UseSqlServer(database.ConnectionString)
+            .AddInterceptors(commands)
+            .Options);
+        var outcomes = await FrozenReportSnapshot.ReadOutcomesAsync(db, [repairable, totalLoss], CancellationToken.None);
+
+        Assert.Equal("1", outcomes[repairable]);
+        Assert.Equal("2", outcomes[totalLoss]);
+        var read = Assert.Single(commands.Statements);
+        Assert.DoesNotContain("[SnapshotJson]", read, StringComparison.Ordinal);
+
+        commands.Reset();
+        var withMissing = await FrozenReportSnapshot.ReadOutcomesAsync(db, [repairable, missing], CancellationToken.None);
+        Assert.Equal("1", withMissing[repairable]);
+        Assert.Null(withMissing[missing]);
+        Assert.Equal(2, commands.Count);
+        Assert.Equal(1, commands.CountMentioning("[SnapshotJson]"));
+    }
+
     /// <summary>The agreed fee is read from the snapshot in SQL; a report first sent without a valid one stops both activity reads, never a zero.</summary>
     [Theory]
     [InlineData("missing", "{\"report\":{}}", "has no valid agreed fee")]

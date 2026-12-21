@@ -27,7 +27,7 @@ internal static class TriageCaseRows
 {
     public const string CreatedEventType = "triage_created";
 
-    public static TriageEntity Add(
+    public static (TriageEntity Triage, Guid CustodyWorkId) Add(
         PegasusDbContext context,
         PrincipalEntity principal,
         AllocatedCaseIdentity allocated,
@@ -103,9 +103,10 @@ internal static class TriageCaseRows
             AfterLinkedInstructionCaseId = null
         });
 
+        var custodyWorkId = Guid.NewGuid();
         context.ExternalWorkItems.Add(new ExternalWorkItemEntity
         {
-            Id = Guid.NewGuid(),
+            Id = custodyWorkId,
             Case = caseEntity,
             CaseId = caseId,
             Kind = ExternalWorkKinds.CreateCaseCustody,
@@ -118,6 +119,6 @@ internal static class TriageCaseRows
             CaseRootCreationToken = CustodyCreationOwner.Create()
         });
 
-        return triage;
+        return (triage, custodyWorkId);
     }
 }

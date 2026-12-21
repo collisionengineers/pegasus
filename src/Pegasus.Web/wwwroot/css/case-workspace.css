@@ -368,8 +368,11 @@
 .image-tile-tools{display:inline-flex;gap:2px;align-items:center}
 /* A narrow tile keeps the order box and names it on hover instead. */
 @container (max-width:175px){.image-tile-order>span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}}
+.image-tile-toolbar{flex-wrap:wrap;gap:2px}
 .image-tile-toolbar .icon-button,.image-tile-toolbar .tag-picker>summary{display:inline-grid;place-items:center;width:28px;height:28px;min-width:28px;min-height:28px;padding:0;border:1px solid transparent;border-radius:3px;background:none;color:var(--muted);cursor:pointer}
 .image-tile-toolbar .icon-button:hover,.image-tile-toolbar .tag-picker>summary:hover,.image-tile-toolbar .tag-picker[open]>summary{border-color:var(--line);background:var(--surface-3);color:var(--navy)}
+.image-tile-toolbar .icon-button.btn--danger{color:var(--danger)}
+.image-tile-toolbar .icon-button.btn--danger:hover{border-color:#d6a4a7;background:var(--danger-bg);color:var(--danger)}
 .image-tile-toolbar .icon-button[aria-pressed="true"]{border-color:var(--navy);color:var(--navy);background:#f4f7fa}
 .image-tile-toolbar .icon{width:16px;height:16px}
 .image-tile-toolbar .grip{display:inline-grid;place-items:center;width:22px;height:28px;margin-left:auto;color:var(--quiet);cursor:grab}
@@ -710,6 +713,11 @@ body.has-expanded .sticky-block,body.has-expanded .utility-bar,body.has-expanded
 .image-tile-source{font-size:10.5px}
 .image-tile-source a{color:var(--navy);font-weight:600}
 .intake-group h3 a{color:var(--navy);font-weight:700;text-transform:none;letter-spacing:0;font-size:12px}
+.intake-source{margin-block:6px 0}
+.intake-source summary{font-weight:600;cursor:pointer}
+.intake-source .photo-link-summary-list{margin-top:8px}
+.intake-source .photo-link-summary-list>div{grid-template-columns:135px minmax(0,1fr)}
+.intake-source .photo-link-sub{display:block}
 
 /* The per-tile tag picker: a disclosure, so it opens and closes without script. */
 .tag-picker{position:relative}
@@ -821,16 +829,6 @@ body.case-images-window{margin:0;background:var(--surface-2)}
 /* ---- Notes (v53): two tabs, one row. A day is a heading; a row is its time, who, then the words. ---- */
 #section-notes .notes-tabs{display:grid;gap:10px}
 #section-notes [role="tabpanel"]{display:grid;gap:10px}
-.notes-timeline{display:grid}
-.notes-day-title{margin:0;padding:12px 0 4px;font-size:10.5px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--quiet);border-bottom:1px solid var(--line)}
-.notes-day:first-child .notes-day-title{padding-top:0}
-.notes-timeline .note{display:grid;grid-template-columns:44px 1fr;gap:10px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--line);font-size:12.5px;line-height:1.4}
-.notes-day .note:last-child{border-bottom:0}
-.notes-timeline .nw{color:var(--quiet);font-family:var(--mono);font-size:11px;white-space:nowrap}
-.notes-timeline .nb{overflow-wrap:anywhere}
-.notes-timeline .nb b{color:var(--ink)}
-.notes-timeline .note.sys .nb{color:var(--muted)}
-.notes-timeline .note-text{margin-top:2px;font-size:13.5px;line-height:1.45;color:var(--ink);white-space:pre-wrap;max-width:92ch}
 #section-notes .pagination{border:1px solid var(--line);font-size:11px}
 
 /* ---- v36 sharpening (operator, 9 October 2026) ----------------------------- */
@@ -902,11 +900,8 @@ body.case-images-window{margin:0;background:var(--surface-2)}
 #section-estimate .grid td.incl-note{font-size:11.5px;color:var(--muted);text-align:left;padding-left:10px}
 /* f43 · a read-mode tile keeps the edit panel's height, so Edit moves nothing. */
 .image-tile-status{min-height:74px;display:flex;align-items:flex-start;padding-top:8px}
-/* f45 · a timeline entry is one line: when, who, what. */
-.notes-timeline .note .nb b{display:inline;font-weight:650}
-.notes-timeline .note-actor .src-tag{margin-left:2px}
 /* f46 · one empty state: a muted sentence in a 36px row; no dashed box, no icon. */
-.empty-line,#section-estimate .estimate-empty{padding:6px 9px;min-height:36px;display:flex;align-items:center;color:var(--muted);font-size:13.5px;border:0;background:none;text-align:left;margin:0}
+#section-estimate .estimate-empty{padding:6px 9px;min-height:36px;display:flex;align-items:center;color:var(--muted);font-size:13.5px;border:0;background:none;text-align:left;margin:0}
 /* f40 · reading, the delivery cells draw greyed with static ticks, as the estimate's bars do. */
 #section-report .choice.is-static{cursor:default;color:var(--muted);display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500}
 #section-report .choice.is-static[data-on="true"]{color:var(--ink)}
@@ -964,7 +959,6 @@ body.case-images-window{margin:0;background:var(--surface-2)}
 #section-notes [data-case-history="notes"] .note{padding-inline:8px}
 #section-notes .note.is-pinned{background:var(--surface-2);box-shadow:inset 3px 0 0 var(--navy)}
 #section-notes [data-case-history="notes"] .note-text{margin-top:6px}
-.note-row-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:18px}
 .note-pinned{font-size:11px;font-weight:600;color:var(--muted)}
 .note-pin-form{margin:-3px 0 0 auto}
 .note-pin-form .pin-toggle{height:24px}
@@ -986,4 +980,59 @@ body.case-images-window{margin:0;background:var(--surface-2)}
 }
 @media (prefers-reduced-motion:reduce){
   .pin-toggle{transition:none}
+}
+
+/* Correspondence: Scheduled emails sub-panel (#2827) */
+.sched-panel{border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface);overflow:hidden;margin-bottom:12px}
+.sched-panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--surface-2)}
+.sched-panel-head h3{display:flex;align-items:center;gap:6px;margin:0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.sched-panel-head h3 .icon{width:14px;height:14px;color:var(--muted)}
+.sched-item{border-top:1px solid var(--line);background:var(--surface)}
+.sched-item:first-of-type{border-top:0}
+.sched-item--attention{box-shadow:inset 3px 0 0 var(--amber)}
+.sched-row{display:grid;grid-template-columns:14px auto minmax(0,1fr) auto auto;align-items:center;gap:10px;min-height:44px;padding:8px 14px;list-style:none;cursor:pointer;background:var(--surface);color:var(--ink);font-size:13px;transition:background-color .13s ease}
+.sched-row::-webkit-details-marker{display:none}
+.sched-row::marker{content:""}
+.sched-row:hover{background:var(--surface-2)}
+.sched-item[open]>.sched-row{background:var(--surface-2);border-bottom:1px solid var(--line)}
+.sched-chevron{width:14px;height:14px;color:var(--muted);transition:transform 140ms ease}
+.sched-item[open]>.sched-row .sched-chevron{transform:rotate(90deg)}
+.sched-due{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap}
+.sched-due .icon{width:13px;height:13px;color:var(--muted)}
+.sched-summary-main{display:flex;align-items:baseline;gap:8px;min-width:0}
+.sched-subject{font-weight:650;color:var(--ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sched-recip-preview{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
+.sched-item[open] .sched-recip-preview{display:none}
+.sched-att-pill{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.sched-att-pill .icon{width:13px;height:13px}
+.sched-body{padding:12px 16px 14px 38px;display:grid;gap:12px;background:var(--surface)}
+.sched-notice-reasons{display:grid;gap:3px;flex:1 1 auto}
+.sched-notice-reasons p{margin:0}
+.sched-notice-action{margin-left:auto;flex:none;align-self:center}
+.sched-facts{display:grid;grid-template-columns:48px minmax(0,1fr);gap:4px 12px;margin:0;font-size:12.5px}
+.sched-facts dt{font-size:10.5px;font-weight:650;text-transform:uppercase;letter-spacing:.05em;color:var(--quiet);padding-top:2px}
+.sched-facts dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
+.sched-message{max-width:72ch;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface-2);font-size:13px;line-height:1.55;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.sched-files{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}
+.sched-file-pill{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:3px 9px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);font-size:12px;font-weight:550;color:var(--ink)}
+.sched-file-pill .icon{width:13px;height:13px;color:var(--muted)}
+.sched-foot{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:10px 16px 10px 38px;border-top:1px solid var(--line);background:var(--surface-2)}
+.sched-reschedule{display:inline-flex;align-items:center;flex-wrap:wrap;gap:8px}
+.sched-reschedule label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);white-space:nowrap}
+.sched-reschedule input[type="datetime-local"]{width:min(196px,100%);min-height:32px;height:32px;padding:3px 8px;font-size:12px}
+.sched-foot-note{font-size:12px;color:var(--muted)}
+.sched-foot-end{margin-left:auto;display:flex;align-items:center;gap:8px}
+@media (max-width:900px){
+  .sched-row{grid-template-columns:14px minmax(0,1fr) auto;row-gap:4px;padding:8px 12px}
+  .sched-due{grid-column:2;grid-row:1}
+  .sched-status{grid-column:3;grid-row:1;justify-self:end}
+  .sched-summary-main{grid-column:2/-1;grid-row:2;flex-wrap:wrap;gap:2px 8px}
+  .sched-att-pill{grid-column:2;grid-row:3}
+  .sched-body,.sched-foot{padding-left:14px;padding-right:14px}
+}
+@media (forced-colors:active){
+  .sched-item--attention{box-shadow:none;border-left:3px solid CanvasText}
+}
+@media (prefers-reduced-motion:reduce){
+  .sched-row,.sched-chevron{transition:none}
 }

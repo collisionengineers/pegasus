@@ -106,6 +106,14 @@ internal sealed class EfVehicleLookupWorkStore(
         }
     }
 
+    /// <summary>
+    /// Records the lookup's outcome on its Case. Another writer (image intake
+    /// linking the new Case above all) can advance the Case between this
+    /// read and its save, and the database then refuses the event at the
+    /// version both took. That is an ordinary lost race: each retry reads the
+    /// Case afresh, and a work item a retry finds already recorded is left as
+    /// it stands.
+    /// </summary>
     public async Task RecordOutcomeAsync(
         Guid workItemId,
         string leaseToken,
@@ -137,6 +145,21 @@ internal sealed class EfVehicleLookupWorkStore(
                 nameof(dueAtUtc));
         }
 
+        await StoreConcurrencyRetry.ExecuteAsync(
+            token => RecordOutcomeOnceAsync(
+                workItemId, leaseToken, outcome, state, dueAtUtc, recordedAtUtc, token),
+            cancellationToken);
+    }
+
+    private async Task RecordOutcomeOnceAsync(
+        Guid workItemId,
+        string leaseToken,
+        VehicleLookupProcessedOutcome outcome,
+        VehicleLookupWorkState state,
+        DateTimeOffset? dueAtUtc,
+        DateTimeOffset recordedAtUtc,
+        CancellationToken cancellationToken)
+    {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfExternalWorkStore.LockAsync(context, workItemId, cancellationToken);
@@ -186,42 +209,8 @@ internal sealed class EfVehicleLookupWorkStore(
 
         var result = outcome.Result;
         var observationId = Guid.NewGuid();
-        context.Set<VehicleLookupObservationEntity>().Add(new()
-        {
-            Id = observationId,
-            WorkItemId = workItemId,
-            AttemptNumber = work.AttemptCount,
-            Outcome = ToCode(result.Outcome),
-            Registration = result.Registration,
-            Provider = result.Provider,
-            ProviderVersion = result.ProviderVersion,
-            ResponseIdentity = result.ResponseIdentity,
-            RetrievedAtUtc = result.RetrievedAtUtc,
-            EffectiveAtUtc = result.EffectiveAtUtc,
-            SourceObservedAtUtc = result.SourceObservedAtUtc,
-            Make = result.Vehicle?.Make,
-            Model = result.Vehicle?.Model,
-            ManufactureYear = result.Vehicle?.ManufactureYear,
-            EngineCapacityCc = result.Vehicle?.EngineCapacityCc,
-            FuelType = result.Vehicle?.FuelType,
-            TypeApproval = result.Vehicle?.TypeApproval,
-            Wheelplan = result.Vehicle?.Wheelplan,
-            RevenueWeightKg = result.Vehicle?.RevenueWeightKg,
-            Colour = result.Vehicle?.Colour,
-            TaxDueDate = result.Vehicle?.TaxDueDate,
-            MotTestsJson = SerializeMotTests(result.MotTests),
-            MileageValue = outcome.Mileage?.Value,
-            MileageUnit = outcome.Mileage?.Unit.ToString(),
-            MileageObservedOn = outcome.Mileage?.ObservedOn,
-            MileageMethodKey = outcome.Mileage?.MethodKey,
-            MileageMethodVersion = outcome.Mileage?.MethodVersion,
-            MileageSupportingObservationCount = outcome.Mileage?.SupportingObservationCount,
-            MileageEstimateJson = estimateJson,
-            FailureCode = result.Failure?.Code,
-            FailureRetryable = result.Failure?.Retryable,
-            FailureRetryAfterTicks = result.Failure?.RetryAfter?.Ticks,
-            RecordedAtUtc = recordedAtUtc
-        });
+        context.Set<VehicleLookupObservationEntity>().Add(NewObservation(
+            observationId, workItemId, work.AttemptCount, outcome, estimateJson, recordedAtUtc));
 
         // Looked-up values fill the current work's empty fields when the answer
         // is for the registration that work now names.
@@ -280,7 +269,7 @@ internal sealed class EfVehicleLookupWorkStore(
                 .Where(item => item.WorkId == workId && !priorEmptyStates.Contains(item)).ToArray();
             context.WorkMileageEmptyStates.RemoveRange(transientEmptyStates);
         }
-        var (beforeAssessment, afterAssessment) = FillVehicleFields(
+        var (beforeAssessment, afterAssessment, replacedFacts) = FillVehicleFields(
             context, caseDataFields, assessmentRows, workId, observationId, result, recordedAtUtc);
         // Which items were blank, not how many: an answer can fill one and
         // clear the mileage its history refutes.
@@ -334,13 +323,20 @@ internal sealed class EfVehicleLookupWorkStore(
                 afterAssessment.GetValueOrDefault(path),
                 StringComparison.Ordinal))
             .ToDictionary(path => path, path => beforeAssessment.GetValueOrDefault(path), StringComparer.Ordinal);
+        var replacedFactValues = replacedFacts.Count == 0
+            ? null
+            : replacedFacts.ToDictionary(item => item.FieldName, item => item.Value, StringComparer.Ordinal);
         var outcomeHistory = new VehicleOutcomeHistory(
             observationId,
             workItemId,
             work.AttemptCount,
             ToCode(result.Outcome),
-            filled.Count == 0 ? null : filled);
+            filled.Count == 0 ? null : filled,
+            replacedFactValues);
         var resultJson = JsonSerializer.Serialize(outcomeHistory, JsonOptions);
+        var beforeJson = replacedFacts.Count == 0
+            ? null
+            : JsonSerializer.Serialize(new { Facts = replacedFacts }, JsonOptions);
         var outcomeOperationKey = OutcomeOperationKey(workItemId, work.AttemptCount);
         context.CaseWorkflowEvents.Add(new()
         {
@@ -381,7 +377,7 @@ internal sealed class EfVehicleLookupWorkStore(
             },
             CorrelationId = request.OperationKey,
             Reason = result.Failure?.Code,
-            BeforeJson = null,
+            BeforeJson = beforeJson,
             AfterJson = resultJson,
             PolicyVersion = $"{MotMileagePackage.ExactReadingMethodKey}/v{MotMileagePackage.ExactReadingMethodVersion}"
         });
@@ -390,17 +386,74 @@ internal sealed class EfVehicleLookupWorkStore(
         await transaction.CommitAsync(cancellationToken);
     }
 
+    /// <summary>One answer as its row, for a queued lookup and a pressed one alike.</summary>
+    internal static VehicleLookupObservationEntity NewObservation(
+        Guid observationId,
+        Guid workItemId,
+        int attemptNumber,
+        VehicleLookupProcessedOutcome outcome,
+        string? estimateJson,
+        DateTimeOffset recordedAtUtc)
+    {
+        var result = outcome.Result;
+        return new()
+        {
+            Id = observationId,
+            WorkItemId = workItemId,
+            AttemptNumber = attemptNumber,
+            Outcome = ToCode(result.Outcome),
+            Registration = result.Registration,
+            Provider = result.Provider,
+            ProviderVersion = result.ProviderVersion,
+            ResponseIdentity = result.ResponseIdentity,
+            RetrievedAtUtc = result.RetrievedAtUtc,
+            EffectiveAtUtc = result.EffectiveAtUtc,
+            SourceObservedAtUtc = result.SourceObservedAtUtc,
+            Make = result.Vehicle?.Make,
+            Model = result.Vehicle?.Model,
+            ManufactureYear = result.Vehicle?.ManufactureYear,
+            EngineCapacityCc = result.Vehicle?.EngineCapacityCc,
+            FuelType = result.Vehicle?.FuelType,
+            TypeApproval = result.Vehicle?.TypeApproval,
+            Wheelplan = result.Vehicle?.Wheelplan,
+            RevenueWeightKg = result.Vehicle?.RevenueWeightKg,
+            Colour = result.Vehicle?.Colour,
+            TaxDueDate = result.Vehicle?.TaxDueDate,
+            MotTestsJson = SerializeMotTests(result.MotTests),
+            MileageValue = outcome.Mileage?.Value,
+            MileageUnit = outcome.Mileage?.Unit.ToString(),
+            MileageObservedOn = outcome.Mileage?.ObservedOn,
+            MileageMethodKey = outcome.Mileage?.MethodKey,
+            MileageMethodVersion = outcome.Mileage?.MethodVersion,
+            MileageSupportingObservationCount = outcome.Mileage?.SupportingObservationCount,
+            MileageEstimateJson = estimateJson,
+            FailureCode = result.Failure?.Code,
+            FailureRetryable = result.Failure?.Retryable,
+            FailureRetryAfterTicks = result.Failure?.RetryAfter?.Ticks,
+            RecordedAtUtc = recordedAtUtc
+        };
+    }
+
+    /// <summary>The stored form of a fresh answer's mileage estimate.</summary>
+    internal static string? FreshEstimateJson(MotMileageEstimate? estimate) =>
+        SerializeEstimate(estimate, disposition: null, NoFillReasonOf(estimate));
+
+    /// <summary>A Case-data fact a lookup replaced, as the Case held it before.</summary>
+    private sealed record ReplacedFact(string FieldName, string Value, string SourceKind, string PolicyKey);
+
     /// <summary>
     /// The lookup is enrichment, so what it learns fills the case's
-    /// own empty vehicle fields instead of sitting beside them as a rival
+    /// own vehicle fields instead of sitting beside them as a rival
     /// reading. A filled value is the case's working value from the moment it
-    /// lands, carrying Lookup provenance so the report can still say where the
-    /// figure came from.
+    /// lands, carrying Lookup provenance so the report and Case page can say
+    /// where the value came from.
     ///
-    /// <see cref="Pegasus.Core.Vehicle.VehicleLookupFillPolicy.Fills"/> is the
-    /// rule for the Case-data fields and the Vehicle type: it never overwrites
-    /// an extracted fact or a staff value, and a field the case already
-    /// answers is left alone. The facts only the lookup records
+    /// <see cref="Pegasus.Core.Vehicle.VehicleLookupFillPolicy.Fills(string, CaseDataSourceKind?, bool, string?)"/>
+    /// is the rule for the Case-data fields: Make and Model fill empty fields
+    /// and replace instruction-extracted facts, never a value a person recorded
+    /// or cleared, a separately filed vehicle-capture PDF's value, or an earlier
+    /// lookup's value; Year fills only empty fields.
+    /// The facts only the lookup records
     /// (<see cref="AssessmentVocabulary.LookupDerivedPaths"/>) follow each
     /// answer as
     /// <see cref="Pegasus.Core.Vehicle.VehicleLookupFillPolicy.DerivedAssessmentWrites"/>
@@ -408,12 +461,15 @@ internal sealed class EfVehicleLookupWorkStore(
     /// answer is for the work's current registration
     /// (<see cref="EfVehicleWorkflowStore.CurrentRegistration"/>). Returns the
     /// lookup-written assessment values before and after this answer, for
-    /// report freshness.
+    /// report freshness, and any extracted Case-data facts replaced in place.
     ///
     /// Runs inside the caller's transaction, alongside the observation it
     /// came from, so the two can never disagree about what the lookup said.
     /// </summary>
-    private static (Dictionary<string, string?> Before, Dictionary<string, string?> After) FillVehicleFields(
+    private static (
+        Dictionary<string, string?> Before,
+        Dictionary<string, string?> After,
+        List<ReplacedFact> ReplacedFacts) FillVehicleFields(
         PegasusDbContext context,
         List<CaseDataFieldEntity> caseDataFields,
         List<CaseAssessmentFieldEntity> assessmentRows,
@@ -433,12 +489,13 @@ internal sealed class EfVehicleLookupWorkStore(
         if (!string.Equals(currentRegistration, result.Registration, StringComparison.Ordinal))
         {
             var unchanged = new Dictionary<string, string?>(StringComparer.Ordinal);
-            return (unchanged, unchanged);
+            return (unchanged, unchanged, []);
         }
 
         var answered = caseDataFields
             .Where(item => item.ValueKind is CaseDataCodes.Fact or CaseDataCodes.Confirmed)
             .ToArray();
+        var replacedFacts = new List<ReplacedFact>();
 
         // Suggestion rows are no longer written, but an estate case looked up
         // before this change can still carry them. Clearing this case's
@@ -459,13 +516,32 @@ internal sealed class EfVehicleLookupWorkStore(
 
         void Fill(string fieldName, string valueType, string? value, string policyKey, int policyVersion)
         {
-            var hasFact = answered.Any(item =>
+            var fact = answered.SingleOrDefault(item =>
                 item.FieldName == fieldName && item.ValueKind == CaseDataCodes.Fact);
             var hasConfirmed = answered.Any(item =>
                 item.FieldName == fieldName && item.ValueKind == CaseDataCodes.Confirmed);
+            var factSource = fact is null
+                ? (CaseDataSourceKind?)null
+                : EfCaseDataStore.ParseSourceKind(fact.SourceKind);
             if (string.IsNullOrWhiteSpace(value)
-                || !VehicleLookupFillPolicy.Fills(hasFact, hasConfirmed))
+                || !VehicleLookupFillPolicy.Fills(fieldName, factSource, hasConfirmed, fact?.PolicyKey))
             {
+                return;
+            }
+
+            // Update in place rather than delete-and-insert: the primary key is
+            // (WorkId, FieldName, ValueKind) and the Worker's runtime role has
+            // UPDATE (with DELETE denied) on CaseDataFields.
+            if (fact is not null)
+            {
+                replacedFacts.Add(new(fieldName, fact.Value, fact.SourceKind, fact.PolicyKey));
+                fact.ValueType = valueType;
+                fact.Value = value;
+                fact.SourceKind = CaseDataCodes.VehicleLookup;
+                fact.SourceIdentity = sourceIdentity;
+                fact.SourceLabel = sourceLabel;
+                fact.PolicyKey = policyKey;
+                fact.PolicyVersion = policyVersion;
                 return;
             }
 
@@ -562,7 +638,7 @@ internal sealed class EfVehicleLookupWorkStore(
             }
         }
 
-        return (before, Values(assessmentRows));
+        return (before, Values(assessmentRows), replacedFacts);
 
         static Dictionary<string, string?> Values(IEnumerable<CaseAssessmentFieldEntity> rows) =>
             rows.ToDictionary(item => item.FieldPath, item => (string?)item.Value, StringComparer.Ordinal);
@@ -583,7 +659,8 @@ internal sealed class EfVehicleLookupWorkStore(
             Current(CaseDataFieldNames.VehicleMileageUnit),
             CaseVehicleMileageSourcePolicy.Resolve(
                 mileage is null ? null : EfCaseDataStore.ParseSourceKind(mileage.SourceKind),
-                mileage is not null));
+                mileage is not null,
+                mileage?.PolicyKey));
     }
 
     internal static VehicleLookupObservation MapObservation(VehicleLookupObservationEntity entity)
@@ -864,14 +941,19 @@ internal sealed class EfVehicleLookupWorkStore(
     /// The Case-data fields system work filled since <paramref name="sinceVersion"/>
     /// (<see cref="CaseWorkspacePolicy.KeepSystemCaseDataFills"/>): a lookup's
     /// own facts, named by its observation among <paramref name="fields"/>; the
-    /// fields a capture document, a photo link or a WhatsApp chat's contact named as filled; and the
+    /// fields a capture document, a photo link, a WhatsApp chat's contact or a
+    /// later instruction (<see cref="EfInstructionCaseFill"/>) named as filled; and the
     /// mileage and Inspection date an original report filled when it was
     /// recorded, named by the report's version among <paramref name="fields"/>
     /// (<see cref="OriginalReportPrefillWriter"/>); and the mileage
     /// a filed estimate's reading named as filled. With them, the Inspection
-    /// date an original report first replaced since then.
+    /// date an original report first replaced since then and each extracted
+    /// Case-data value a lookup first replaced since then.
     /// </summary>
-    internal static async Task<(IReadOnlySet<string> Names, DateOnly? ReplacedInspectionDate)> FilledCaseDataSinceAsync(
+    internal static async Task<(
+        IReadOnlySet<string> Names,
+        DateOnly? ReplacedInspectionDate,
+        IReadOnlyDictionary<string, string> ReplacedValues)> FilledCaseDataSinceAsync(
         PegasusDbContext context,
         Guid caseId,
         long sinceVersion,
@@ -885,6 +967,8 @@ internal sealed class EfVehicleLookupWorkStore(
                     || item.EventType == EfVehicleCaptureFill.EventType
                     || item.EventType == EfPhotoCaptureCaseWriter.FilledEventType
                     || item.EventType == EfWhatsAppPartyFillStore.EventType
+                    || item.EventType == Pegasus.Core.Intake.InstructionCaseFill.EventType
+                    || item.EventType == EfImageIntakeStore.MergedEventType
                     || item.EventType == EfDocumentCustodyStore.OriginalReportRecordedEventKind
                     || item.EventType == EfDocumentCustodyStore.EstimateReadEventKind)
                 && item.ResultJson != null)
@@ -892,11 +976,26 @@ internal sealed class EfVehicleLookupWorkStore(
             .Select(item => item.ResultJson!)
             .ToListAsync(cancellationToken);
         var filled = new HashSet<string>(StringComparer.Ordinal);
+        var replacedValues = new Dictionary<string, string>(StringComparer.Ordinal);
         DateOnly? replacedInspectionDate = null;
         var reportOccurrenceIds = new List<Guid>();
         foreach (var json in outcomes)
         {
             var history = JsonSerializer.Deserialize<FilledCaseDataHistory>(json, JsonOptions);
+            // Record the value the page showed at sinceVersion: if an earlier
+            // event since then already filled the field from empty, its pre-fill
+            // value at sinceVersion was empty, not the intermediate fill.
+            if (history?.ReplacedFacts is { } replaced)
+            {
+                foreach (var (fieldName, beforeValue) in replaced)
+                {
+                    if (!filled.Contains(fieldName))
+                    {
+                        replacedValues.TryAdd(fieldName, beforeValue);
+                    }
+                }
+            }
+
             if (history?.ObservationId is { } observationId)
             {
                 var identity = observationId.ToString("D");
@@ -934,12 +1033,14 @@ internal sealed class EfVehicleLookupWorkStore(
                 .Select(field => field.FieldName));
         }
 
-        return (filled, replacedInspectionDate);
+        return (filled, replacedInspectionDate, replacedValues);
     }
 
     /// <summary>
     /// One lookup outcome's history. <see cref="Filled"/> is each assessment
-    /// value the outcome changed, with its value before.
+    /// value the outcome changed, with its value before;
+    /// <see cref="ReplacedFacts"/> is each extracted Case-data fact the lookup
+    /// replaced, with its value before.
     /// </summary>
     private sealed record VehicleOutcomeHistory(
         Guid ObservationId,
@@ -947,7 +1048,9 @@ internal sealed class EfVehicleLookupWorkStore(
         int AttemptNumber,
         string Outcome,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        IReadOnlyDictionary<string, string?>? Filled = null);
+        IReadOnlyDictionary<string, string?>? Filled = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyDictionary<string, string>? ReplacedFacts = null);
 
     /// <summary>What <see cref="FilledSinceAsync"/> reads of a filling event's history.</summary>
     private sealed record FilledHistory(IReadOnlyDictionary<string, string?>? Filled);
@@ -962,5 +1065,6 @@ internal sealed class EfVehicleLookupWorkStore(
         Guid? ObservationId,
         IReadOnlyList<string>? Facts,
         Guid? DocumentOccurrenceId,
-        DateOnly? ReplacedInspectionDate);
+        DateOnly? ReplacedInspectionDate,
+        IReadOnlyDictionary<string, string>? ReplacedFacts);
 }

@@ -158,11 +158,18 @@ public static partial class StaffForwardBodyCleaner
     /// 2026). Empty when the body has no forwarded header; a part carrying no
     /// address is skipped.
     /// </summary>
-    public static (IReadOnlyList<string> To, IReadOnlyList<string> Cc) ForwardedRecipients(string body)
+    public static (IReadOnlyList<string> To, IReadOnlyList<string> Cc) ForwardedRecipients(
+        string body, string? originalSender = null)
     {
         ArgumentNullException.ThrowIfNull(body);
-        var boundary = ForwardedHeaderRegex().Match(body);
-        if (!boundary.Success)
+        var blocks = ForwardedHeaderRegex().Matches(body).Cast<Match>().ToArray();
+        var outsideSenders = blocks.SelectMany(match => HeaderAddresses(match.Groups["from"].Value))
+            .Where(address => !address.EndsWith("@collisionengineers.co.uk", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).Count();
+        var boundary = outsideSenders < 2 ? blocks.FirstOrDefault() : blocks.FirstOrDefault(match =>
+            originalSender is null || HeaderAddresses(match.Groups["from"].Value)
+                .Any(address => string.Equals(address, originalSender, StringComparison.OrdinalIgnoreCase)));
+        if (boundary is null)
         {
             return ([], []);
         }
@@ -171,6 +178,14 @@ public static partial class StaffForwardBodyCleaner
             HeaderAddresses(boundary.Groups["to"].Value),
             HeaderAddresses(string.Join(' ', boundary.Groups["cc"].Captures.Select(capture => capture.Value))));
     }
+
+    /// <summary>Whether a sender-like line is outside every readable forwarded header.</summary>
+    public static bool HasUnreadForwardedHeader(string body, MatchCollection blocks) =>
+        SenderHeaderLineRegex().Matches(body).Any(line =>
+            !blocks.Any(block => line.Index >= block.Index && line.Index < block.Index + block.Length));
+
+    [GeneratedRegex(@"(?im)^[^\S\r\n>*]*(?:[>*][^\S\r\n]*)*(?:(?:from|von|de)[^\S\r\n]*:|on\b[^\r\n]*(?:\r?\n[^\r\n]*)?\bwrote[^\S\r\n]*:)", RegexOptions.CultureInvariant)]
+    private static partial Regex SenderHeaderLineRegex();
 
     /// <summary>
     /// The distinct addresses on one header line, in first-seen order. It

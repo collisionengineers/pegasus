@@ -90,9 +90,10 @@ internal sealed partial class CachedDocumentContentStore(
     /// <summary>
     /// How long an original is kept after it was last read or filed. A file is
     /// cached when it is filed, so the first view of anything filed in the last
-    /// two weeks is a hit even if nobody has opened it since.
+    /// two weeks is a hit even if nobody has opened it since. A report's print
+    /// picture made from it is kept as long (<see cref="DocumentThumbnailCache"/>).
     /// </summary>
-    private static readonly TimeSpan IdleLifetime = TimeSpan.FromDays(14);
+    internal static readonly TimeSpan IdleLifetime = TimeSpan.FromDays(14);
 
     /// <summary>
     /// How long cleanup holds the entry it has claimed. Only cleanup takes
@@ -121,6 +122,61 @@ internal sealed partial class CachedDocumentContentStore(
     /// </summary>
     internal const string OriginalVariant = "";
 
+    /// <summary>The derived entries of this same cache, over the same container.</summary>
+    private DocumentThumbnailCache Derived => new(dbContextFactory, container, timeProvider);
+
+    public IReadOnlyDictionary<Guid, VersionDerivedCopies> DerivedCopiesOf(
+        ActionActor actor, IReadOnlyList<Guid> versionIds)
+    {
+        ArgumentNullException.ThrowIfNull(versionIds);
+        var ids = versionIds.Distinct().ToArray();
+        // One lookup for all of them, shared, and made by the first read. It
+        // runs without any one caller's token; each read waits with its own.
+        var entries = new Lazy<Task<ILookup<Guid, DocumentContentCacheEntryEntity>>>(async () =>
+            (await LoadReportEntriesAsync(ids, CancellationToken.None))
+                .ToLookup(entry => entry.DocumentVersionId!.Value));
+        return ids.ToDictionary(
+            id => id,
+            id => DerivedCopies(actor, id, async token => (await entries.Value.WaitAsync(token))[id]));
+    }
+
+    /// <summary>
+    /// One version's derived copies, read from entries the caller loads with
+    /// its other versions', so a copy that is not held costs no call of its own.
+    /// </summary>
+    private VersionDerivedCopies DerivedCopies(
+        ActionActor actor,
+        Guid versionId,
+        Func<CancellationToken, Task<IEnumerable<DocumentContentCacheEntryEntity>>> entries) => new(
+        async (variant, token) =>
+            (await entries(token)).FirstOrDefault(entry => entry.Variant == variant) is { } entry
+                ? await Derived.TryReadLoadedAsync(actor, entry, token)
+                : null,
+        async (variant, content, token) =>
+        {
+            if (!await Derived.WriteAsync(versionId, variant, content, token))
+            {
+                throw new IOException("The print picture could not be kept in the content cache.");
+            }
+        });
+
+    /// <summary>
+    /// The entries a report's photographs are served from, in one query: the
+    /// content itself and the print pictures kept beside it.
+    /// </summary>
+    private async Task<DocumentContentCacheEntryEntity[]> LoadReportEntriesAsync(
+        Guid[] versionIds,
+        CancellationToken cancellationToken)
+    {
+        var printPrefix = Reports.ReportPhotoPreparation.KeptPrefix;
+        await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        return await db.Set<DocumentContentCacheEntryEntity>().AsNoTracking()
+            .Where(value => (value.Variant == OriginalVariant || value.Variant.StartsWith(printPrefix))
+                && value.DocumentVersionId != null
+                && versionIds.Contains(value.DocumentVersionId.Value))
+            .ToArrayAsync(cancellationToken);
+    }
+
     public async Task<LogicalDocumentContent> OpenAsync(
         ReadLogicalDocumentVersionRequest request,
         CancellationToken cancellationToken)
@@ -142,6 +198,24 @@ internal sealed partial class CachedDocumentContentStore(
             var confirmed = ConfirmedIntakeSource(asset);
             return await ServeAsync(
                 request, confirmed, CachedReader(assetEntry, confirmed, request.Seekable), cancellationToken);
+        }
+        if (request.PendingCopy && request.VersionId is { } versionId)
+        {
+            DocumentVersionEntity version;
+            DocumentContentCacheEntryEntity? versionEntry;
+            string? caseRootRemoteId;
+            await using (var db = await dbContextFactory.CreateDbContextAsync(cancellationToken))
+            {
+                (version, versionEntry, caseRootRemoteId) =
+                    await LoadAuthorizedVersionAsync(db, versionId, request, cancellationToken);
+            }
+            if (version.CustodyStatus == DocumentCustodyStatus.Pending)
+            {
+                return await OpenPendingCopyAsync(request, version, cancellationToken);
+            }
+            var confirmed = ConfirmedVersionSource(version, caseRootRemoteId);
+            return await ServeAsync(
+                request, confirmed, CachedReader(versionEntry, confirmed, request.Seekable), cancellationToken);
         }
         var (source, entry) = await ResolveAuthorizedSourceAsync(request, cancellationToken);
         return await ServeAsync(
@@ -166,13 +240,31 @@ internal sealed partial class CachedDocumentContentStore(
                 "Durable custody has not confirmed the retained intake file and no retained copy is held.");
 
     /// <summary>
+    /// A read of a pending Case document version while its Box custody is not
+    /// yet confirmed: the recovery copy named in
+    /// <see cref="DocumentVersionEntity.PendingContentStorageKey"/>, verified
+    /// and handed over without a cache entry (the cache holds confirmed copies
+    /// only). No pending copy is the same refusal an unavailable version gets.
+    /// </summary>
+    private async Task<LogicalDocumentContent> OpenPendingCopyAsync(
+        ReadLogicalDocumentVersionRequest request,
+        DocumentVersionEntity version,
+        CancellationToken cancellationToken) =>
+        intakeArtifacts is not null
+            && await PendingVersionCopy.OpenAsync(intakeArtifacts, version, request, cancellationToken) is { } copy
+            ? copy
+            : throw new FileNotFoundException("The authorized document version is unavailable.");
+
+    /// <summary>
     /// The lookups for several versions of one Case in two SQL calls whatever
     /// their number: the authorised sources and the cache entries.
     /// Each handle then serves its own version as <see cref="OpenAsync"/> does,
     /// when it is opened, so a render holds only the few source images it is
     /// preparing at that moment (two, the renderer's bound). A version that
     /// cannot be served fails when its handle is opened, as a single read of it
-    /// would.
+    /// would. A cached original is read straight into memory: these handles
+    /// serve callers that hold the whole file. A handle offers derived copies
+    /// only for a version it would serve under the identity asked for.
     /// </summary>
     public async Task<IReadOnlyList<PreparedLogicalDocumentRead>> PrepareAsync(
         ActionActor actor,
@@ -206,7 +298,11 @@ internal sealed partial class CachedDocumentContentStore(
 
         var versionIds = requests.Select(request => request.VersionId!.Value).Distinct().ToArray();
         var authorized = await ResolveAuthorizedVersionsAsync(caseId, versionIds, cancellationToken);
-        var entries = await LoadOriginalEntriesAsync(versionIds, cancellationToken);
+        var loaded = await LoadReportEntriesAsync(versionIds, cancellationToken);
+        var entries = loaded.Where(value => value.Variant == OriginalVariant)
+            .ToDictionary(value => value.DocumentVersionId!.Value);
+        var kept = loaded.Where(value => value.Variant != OriginalVariant)
+            .ToLookup(value => value.DocumentVersionId!.Value);
 
         var prepared = new PreparedLogicalDocumentRead[requests.Length];
         for (var index = 0; index < requests.Length; index++)
@@ -233,9 +329,15 @@ internal sealed partial class CachedDocumentContentStore(
                 return await ServeAsync(
                     request,
                     source,
-                    CachedReader(entry, source),
+                    CachedReader(entry, source, inMemory: true),
                     token);
-            });
+            },
+            row is not null
+                && row.Version.DocumentId == request.DocumentId
+                && row.Version.ContentLength == request.ExpectedContentLength
+                && FixedHashEquals(row.Version.Sha256, request.ExpectedSha256)
+                    ? DerivedCopies(actor, row.Version.Id, _ => Task.FromResult(kept[row.Version.Id]))
+                    : null);
         }
         return prepared;
     }
@@ -399,7 +501,8 @@ internal sealed partial class CachedDocumentContentStore(
                     CancellationToken.None);
                 var removed = await missingDb.Set<DocumentContentCacheEntryEntity>()
                     .Where(value => value.Id == candidate.Id
-                        && value.ConcurrencyToken == cleanupToken)
+                        && value.ConcurrencyToken == cleanupToken
+                        && value.ExpiresAtUtc <= now)
                     .ExecuteDeleteAsync(CancellationToken.None);
                 if (removed == 1) Interlocked.Increment(ref deleted); else Interlocked.Increment(ref retained);
             }
@@ -420,7 +523,11 @@ internal sealed partial class CachedDocumentContentStore(
                 }
                 catch (RequestFailedException propertiesFailure) when (propertiesFailure.Status == 404)
                 {
-                    // The next cleanup pass can remove the now-missing object and row.
+                    // The store answers a guarded delete of an object that is not
+                    // there with 412 as well. The row has nothing to describe, and
+                    // left in place it would head every later pass.
+                    objectGone.Add(candidate.Id);
+                    return;
                 }
                 await using var conflictDb = await dbContextFactory.CreateDbContextAsync(
                     CancellationToken.None);
@@ -470,12 +577,14 @@ internal sealed partial class CachedDocumentContentStore(
                 Interlocked.Increment(ref failures);
             }
         });
-        // Every row whose object is gone leaves under the batch's own token; a
-        // row a publisher changed in the meantime has a new token and stays.
+        // Every row whose object is gone leaves under the batch's own token. A
+        // row a publisher changed in the meantime has a new token, or, once the
+        // batch's lease has lapsed, the same token and a new expiry; both stay.
         var removableIds = objectGone.ToArray();
         var rowsRemoved = await db.Set<DocumentContentCacheEntryEntity>()
             .Where(value => removableIds.Contains(value.Id)
-                && value.ConcurrencyToken == cleanupToken)
+                && value.ConcurrencyToken == cleanupToken
+                && value.ExpiresAtUtc <= now)
             .ExecuteDeleteAsync(cancellationToken);
         return new(
             candidates.Length,
@@ -491,10 +600,11 @@ internal sealed partial class CachedDocumentContentStore(
     private Func<CancellationToken, Task<Stream?>> CachedReader(
         DocumentContentCacheEntryEntity? entry,
         ResolvedSource source,
-        bool seekable = false) =>
+        bool seekable = false,
+        bool inMemory = false) =>
         entry is null
             ? _ => Task.FromResult<Stream?>(null)
-            : token => TryOpenCachedAsync(entry, source, seekable, timeProvider.GetUtcNow(), token);
+            : token => TryOpenCachedAsync(entry, source, seekable, inMemory, timeProvider.GetUtcNow(), token);
 
     /// <summary>
     /// One round trip: the intake asset, its cache entry, and whether its
@@ -566,6 +676,64 @@ internal sealed partial class CachedDocumentContentStore(
         && !string.IsNullOrWhiteSpace(asset.BoxFileId)
         && !string.IsNullOrWhiteSpace(asset.BoxVersionId)
         && !string.IsNullOrWhiteSpace(asset.BoxParentFolderId);
+
+    /// <summary>
+    /// One round trip for a <see cref="ReadLogicalDocumentVersionRequest.PendingCopy"/>
+    /// read: the version (Confirmed or Pending, not logically removed), its
+    /// cache entry and its Case custody folder.
+    /// </summary>
+    private static async Task<(
+        DocumentVersionEntity Version,
+        DocumentContentCacheEntryEntity? Entry,
+        string? CaseRootRemoteId)> LoadAuthorizedVersionAsync(
+        PegasusDbContext db,
+        Guid versionId,
+        ReadLogicalDocumentVersionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var row = await (
+            from documentVersion in db.Set<DocumentVersionEntity>().AsNoTracking()
+            join document in db.Set<CaseDocumentEntity>().AsNoTracking()
+                on documentVersion.DocumentId equals document.Id
+            join caseEntity in db.Cases.AsNoTracking()
+                on document.CaseId equals caseEntity.Id
+            where documentVersion.Id == versionId
+                && documentVersion.DocumentId == request.DocumentId
+                && document.CaseId == request.CaseId
+                && (documentVersion.CustodyStatus == DocumentCustodyStatus.Confirmed
+                    || documentVersion.CustodyStatus == DocumentCustodyStatus.Pending)
+                && !documentVersion.IsLogicallyRemoved
+            select new
+            {
+                Version = documentVersion,
+                Entry = db.Set<DocumentContentCacheEntryEntity>().AsNoTracking()
+                    .FirstOrDefault(entry => entry.Variant == OriginalVariant
+                        && entry.DocumentVersionId == documentVersion.Id),
+                // The document's own folder: the a. folder for an Audit report.
+                CaseRootRemoteId = CaseCustodyFolders.RootOf(
+                    document.CustodyFolder,
+                    document.CustodySubfolder,
+                    caseEntity.CustodyRootRemoteId,
+                    caseEntity.AuditCustodyRemoteId,
+                    caseEntity.MarketResearchCustodyRemoteId)
+            }).SingleOrDefaultAsync(cancellationToken)
+            ?? throw new FileNotFoundException("The authorized document version is unavailable.");
+        return (row.Version, row.Entry, row.CaseRootRemoteId);
+    }
+
+    private static ResolvedSource ConfirmedVersionSource(
+        DocumentVersionEntity version,
+        string? caseRootRemoteId) =>
+        ResolvedSource.Create(
+            version.Id,
+            intakeAssetId: null,
+            version.BoxFileId,
+            version.BoxVersionId,
+            version.Sha256,
+            version.ContentLength,
+            version.FileName,
+            version.MediaType,
+            caseRootRemoteId);
 
     /// <summary>
     /// The authorised source and, read in the same query, its cache entry
@@ -645,6 +813,7 @@ internal sealed partial class CachedDocumentContentStore(
         DocumentContentCacheEntryEntity entry,
         ResolvedSource source,
         bool seekable,
+        bool inMemory,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -654,7 +823,7 @@ internal sealed partial class CachedDocumentContentStore(
         }
         return seekable && await TryOpenRangesAsync(entry, source, cancellationToken) is { } ranges
             ? ranges
-            : await OpenCachedObjectAsync(entry, source, cancellationToken);
+            : await OpenCachedObjectAsync(entry, source, inMemory, cancellationToken);
     }
 
     /// <summary>
@@ -720,6 +889,7 @@ internal sealed partial class CachedDocumentContentStore(
     private async Task<Stream?> OpenCachedObjectAsync(
         DocumentContentCacheEntryEntity entry,
         ResolvedSource source,
+        bool inMemory,
         CancellationToken cancellationToken)
     {
         var response = await TryDownloadAsync(container, entry, cancellationToken);
@@ -728,8 +898,13 @@ internal sealed partial class CachedDocumentContentStore(
             return null;
         }
         await using var content = response.Value.Content;
-        return await ReadVerifiedToTemporaryAsync(
-            content, source.Length, source.Sha256, cancellationToken);
+        if (!inMemory)
+        {
+            return await ReadVerifiedToTemporaryAsync(
+                content, source.Length, source.Sha256, cancellationToken);
+        }
+        var bytes = await ReadVerifiedBytesAsync(content, source.Length, source.Sha256, cancellationToken);
+        return new MemoryStream(bytes, 0, bytes.Length, writable: false, publiclyVisible: true);
     }
 
     /// <summary>
@@ -1542,14 +1717,27 @@ internal sealed class DocumentThumbnailCache(
     /// </summary>
     internal static readonly TimeSpan PlainIdleLifetime = TimeSpan.FromDays(30);
 
-    /// <summary>How long an unused prepared-region rendering is kept.</summary>
+    /// <summary>
+    /// How long any other derived copy is kept unused: a prepared-region
+    /// thumbnail. A report's print picture
+    /// (<see cref="Reports.ReportPhotoPreparation.KeptPrefix"/>) is kept as
+    /// long as the cached original it is made from
+    /// (<see cref="CachedDocumentContentStore.IdleLifetime"/>), so a Case
+    /// reported again within that time prints without preparing it again.
+    /// </summary>
     internal static readonly TimeSpan PreparedIdleLifetime = TimeSpan.FromHours(24);
 
+    /// <summary>
+    /// The idle lifetime a variant is written with and pushed out by on a
+    /// read: one rule for both, so a touch never shortens a write.
+    /// </summary>
     private static TimeSpan IdleLifetimeOf(string variant) =>
         string.Equals(variant, Variant, StringComparison.Ordinal)
         || string.Equals(variant, CaseDocumentPreviews.RenditionVariant, StringComparison.Ordinal)
             ? PlainIdleLifetime
-            : PreparedIdleLifetime;
+            : variant.StartsWith(Reports.ReportPhotoPreparation.KeptPrefix, StringComparison.Ordinal)
+                ? CachedDocumentContentStore.IdleLifetime
+                : PreparedIdleLifetime;
 
     /// <summary>
     /// The cached rendering, or <c>null</c> when there is none to serve.
@@ -1572,9 +1760,31 @@ internal sealed class DocumentThumbnailCache(
         await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         var entry = await Query(db, versionId, variant).AsNoTracking()
             .SingleOrDefaultAsync(cancellationToken);
-        if (entry is null
-            || !await CachedDocumentContentStore.TryTouchAsync(
-                db, entry, IdleLifetimeOf(variant), now, cancellationToken))
+        return entry is null ? null : await ReadEntryAsync(db, entry, now, cancellationToken);
+    }
+
+    /// <summary>
+    /// A copy by an entry the caller loaded with its others. It reads no row of
+    /// its own, and is part of the caller's own stage rather than a timed one.
+    /// </summary>
+    public async Task<byte[]?> TryReadLoadedAsync(
+        ActionActor actor,
+        DocumentContentCacheEntryEntity entry,
+        CancellationToken cancellationToken)
+    {
+        CachedDocumentContentStore.RequireStaffRight(actor);
+        await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        return await ReadEntryAsync(db, entry, timeProvider.GetUtcNow(), cancellationToken);
+    }
+
+    private async Task<byte[]?> ReadEntryAsync(
+        PegasusDbContext db,
+        DocumentContentCacheEntryEntity entry,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (!await CachedDocumentContentStore.TryTouchAsync(
+                db, entry, IdleLifetimeOf(entry.Variant), now, cancellationToken))
         {
             return null;
         }
@@ -1605,15 +1815,20 @@ internal sealed class DocumentThumbnailCache(
 
     /// <summary>
     /// Records one rendering. Best effort: the caller already holds the bytes,
-    /// so a lost race writes nothing rather than failing the preview.
+    /// so a lost race writes nothing rather than failing the preview. False
+    /// when the store or the database refused it.
     /// </summary>
-    public async Task WriteAsync(
+    public async Task<bool> WriteAsync(
         Guid versionId,
         string variant,
         byte[] content,
         CancellationToken cancellationToken)
     {
-        using var cacheWrite = DocumentReadTelemetry.Start("document.thumbnail.cache.write");
+        // A report's print picture is no thumbnail, and is written after the
+        // render, so it is not timed as one.
+        using var cacheWrite = variant.StartsWith(Reports.ReportPhotoPreparation.KeptPrefix, StringComparison.Ordinal)
+            ? null
+            : DocumentReadTelemetry.Start("document.thumbnail.cache.write");
         var now = timeProvider.GetUtcNow();
         var identity = $"{CachedDocumentContentStore.CachePrefix}document-versions/{versionId:D}/{variant}";
         await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
@@ -1622,7 +1837,7 @@ internal sealed class DocumentThumbnailCache(
         {
             // A cleanup pass holds this entry and is about to remove the object
             // its row names, so publishing now would leave an orphan behind it.
-            return;
+            return true;
         }
         var hash = Sha256Hex(content);
         try
@@ -1663,18 +1878,37 @@ internal sealed class DocumentThumbnailCache(
                 entry.ConcurrencyToken = Guid.NewGuid();
             }
             await db.SaveChangesAsync(cancellationToken);
+            return true;
         }
         catch (DbUpdateException)
         {
             // A concurrent derivation recorded the same variant first. It named
             // the same object and the same bytes, so there is nothing to fix.
             db.ChangeTracker.Clear();
+            return false;
         }
         catch (RequestFailedException)
         {
             // The rendering is served from memory either way, and the next read
             // derives it again.
+            return false;
         }
+    }
+
+    /// <summary>
+    /// Whether a live entry of the variant stands for the version, one no
+    /// cleanup pass holds: what a rendering the Worker made must be before it
+    /// counts as made, because a refused write leaves the first view to ask
+    /// again.
+    /// </summary>
+    public async Task<bool> IsKeptAsync(Guid versionId, string variant, CancellationToken cancellationToken)
+    {
+        var now = timeProvider.GetUtcNow();
+        await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        return await Query(db, versionId, variant).AsNoTracking().AnyAsync(
+            entry => entry.ExpiresAtUtc > now
+                && (entry.ReadLeaseExpiresAtUtc == null || entry.ReadLeaseExpiresAtUtc <= now),
+            cancellationToken);
     }
 
     private static IQueryable<DocumentContentCacheEntryEntity> Query(
@@ -1812,8 +2046,14 @@ internal static partial class DerivedRenderings
             if (actor.Kind == ActorKind.SystemWorker)
             {
                 // The Worker's sweep exists to make the cached copy and counts
-                // what it made, so it waits for the write.
+                // what it made, so it waits for the write and counts a copy
+                // that was not kept (a refused upload, a cleanup in progress)
+                // as that version's failure; a viewer's read stays best effort.
                 await cache.WriteAsync(versionId, variant, rendered, cancellationToken);
+                if (!await cache.IsKeptAsync(versionId, variant, cancellationToken))
+                {
+                    throw new IOException("The rendering was made but could not be kept in the cache.");
+                }
             }
             else
             {

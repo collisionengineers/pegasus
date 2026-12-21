@@ -22,21 +22,26 @@ when it passes the MOT check.
 
 ## In short
 
-- Every Case carries vehicle identity and specification; where the
-  instruction omits them, the DVLA/DVSA lookup supplies them. A lookup fills
-  only empty fields and never overwrites what the instruction or a person
-  recorded; its mileage follows the
-  [mileage ladder](#what-fills-the-case-mileage).
+- Every Case carries vehicle identity and specification from the instruction
+  and the DVLA/DVSA lookup. Where the lookup answers with a make or a model, it
+  replaces an extracted value read from the instruction (operator, 14 December
+  2026: "extraction shouldn't superseded DVLA/DVSA on this matter"); a value a
+  person recorded is never replaced, and where the lookup gives no make or
+  model the instruction's value stands. Year fills only where empty; Engine,
+  Fuel, Colour, Tax expiry and MOT expiry follow each lookup answer, and
+  mileage follows the [mileage ladder](#what-fills-the-case-mileage).
 - The MOT answer can provide an exact or estimated mileage. A qualified
   range or an abstention does not fill a mileage.
 - Run Experian check writes approved wording into the Vehicle history text,
   which the report prints verbatim.
-- Get valuation asks a paid guide source once for each registration and
-  mileage, and again at an earlier mileage once the card has moved on to a
-  later answer; Glass's, Brego and Cazana also file their own
-  PDF report and fill an empty VIN, CAP files neither.
-- A plate read from a photograph is a suggestion until a person confirms
-  it, except a confident unambiguous read at the 0.80 bar.
+- Get valuation asks a guide source once for each registration and mileage,
+  and again at an earlier mileage once the card has moved on to a later
+  answer. Cazana and CAP lookups are paid; Glass's and Brego lookups are free.
+  Glass's, Brego and Cazana also file their own PDF report and fill an empty
+  VIN, CAP files neither.
+- A photograph's largest readable plate supplies its suggestion. A person
+  can confirm it. An unambiguous read counts automatically at or above
+  0.80 or with confirmation from a WhatsApp chat's linked Case.
 
 ## Vehicle lookup (DVLA and DVSA)
 
@@ -52,17 +57,32 @@ suggestion).
   registration has never been looked up. This is the recovery path for a
   lost creation-time request and the trigger for a corrected registration:
   each Case and registration pair is looked up once automatically.
-- When staff (or the Automation Actor) press **Look up DVLA & MOT** while
-  editing the Case. This needs casework rights and the Case's edit lease.
+- When staff press **Look up DVLA & MOT** while editing the Case. This needs
+  casework rights and the Case's edit lease. The press asks DVLA and DVSA at
+  once, for the registration typed in the box, records the answer and opens
+  [the lookup dialog](#the-lookup-dialog). It changes nothing on the Case. A
+  provider that does not answer is recorded as a failed lookup and is not
+  retried. Once the press is recorded the sweep skips that Case and
+  registration; while it is still in flight the sweep runs as it would.
+- When the Automation Actor asks for a lookup, which is queued and answered as
+  an automatic one.
 - A retryable failure or throttling is retried up to five attempts in all,
   at growing intervals (30 seconds up to 2 hours, or longer when the
   provider asks), then recorded as failed.
 
-**What an answer fills.**
+**What an answer fills.** This is what an automatic answer does: the one at
+Case creation, the Worker sweep's and the Automation Actor's. The answer to
+the button fills nothing; a person takes what they tick
+([the lookup dialog](#the-lookup-dialog)).
 
-- Make, Model and Year fill only where the Case holds neither an
-  extracted fact nor a confirmed value, including an earlier lookup's.
-  Mileage follows the ladder below. Filled values carry Lookup provenance.
+- Make and Model fill where empty and also replace an extracted value read from
+  the instruction; a value a person recorded or cleared, a value filled from a
+  separately paired vehicle-capture PDF, an earlier lookup's value, or any
+  other non-extraction provenance is never replaced, and where the lookup gives
+  no make or model the instruction's value stands. Year fills only where the
+  Case holds neither an extracted fact nor a confirmed value, including an
+  earlier lookup's. Mileage follows the ladder below. Filled values carry
+  Lookup provenance.
 - Model comes from DVSA's MOT history record (DVLA supplies none). Every
   other described member is DVLA's, else DVSA's.
 - Vehicle type follows [Vehicle type](#vehicle-type) and fills only where
@@ -86,14 +106,99 @@ suggestion).
   Not ready Case waits for, moves the Case on as any completion does
   ([cases](cases.md)).
 
-**Registration changes.** An answer changes the Case only when it is for the
-registration the Case's current work names. An answer for a registration
-staff have since changed is kept as an observation and fills nothing. A save
-that changes the registration removes Engine, Fuel, Colour, Tax expiry and
-MOT expiry and clears any Experian-recorded previous total loss pre-selection in
-the same transaction and marks a generated report stale; they return from the
-new registration's automatic lookup or from Look up DVLA & MOT, and
-pre-selection returns from a fresh Experian check.
+### The lookup dialog
+
+Every press of **Look up DVLA & MOT** opens a dialog titled "DVLA and DVSA
+lookup" with the registration, even when nothing differs and when the lookup
+failed or found no vehicle. The line under the title says what the lookup did,
+as on the Case. The press records its answer, its request and its action
+history, and the automatic lookup then treats that registration as asked, so it
+does not fill what the person left unticked.
+
+- **What is looked up.** The registration typed in the box. The press waits for
+  the box's own save, which asks first when the registration changed
+  ([Registration changes](#registration-changes)); when that is cancelled the
+  press does not run. The dialog never changes the registration.
+- **Rows.** Make, Model, Year, Vehicle type, Engine, Fuel, Colour, Tax expiry,
+  MOT expiry and Mileage: the Case's value with its source tag under **On the
+  Case** and DVLA and DVSA's value under **DVLA and DVSA**. A row that differs
+  has a tick box. A row the lookup gave no value for has no tick box and shows "—", or for
+  Mileage the reason ("No MOT history", "No recent MOT" or "MOT readings
+  disagree"). The lookup's MOT figure is an estimate and says so unless it is an
+  exact reading.
+- **What matches.** A row reads **Matches** and has no tick box when the Case
+  holds the value a tick would write: the same text, letter case included,
+  after surrounding spaces are trimmed; the mileage by number and unit, so the
+  same figure in kilometres is a difference. A Case filled by an ordinary lookup
+  and untouched since therefore reads as matching on every row. When nothing is
+  pickable and every value DVLA and DVSA gave equals the Case's, the dialog says
+  "Every value is an exact DVLA and DVSA match." A row they gave no value for
+  does not stop it.
+- **Select all and Use selected.** **Select all** ticks every row that differs.
+  **Use selected** writes only the ticked rows and nothing else, in one save of
+  the edit session, which keeps its lease. With nothing ticked it changes
+  nothing. **Cancel** closes the dialog: the answer stays recorded and the Case is
+  untouched. When nothing is pickable, and when the lookup failed or found no
+  vehicle, the foot is Cancel alone.
+- **What a tick writes.** A picked Make, Model or Year replaces what the Case
+  held, a typed value included, and is the person's value under Lookup
+  provenance; the history names them. A picked Vehicle type is the person's
+  value. Engine, Fuel, Colour, Tax expiry and MOT expiry stay the lookup's own
+  record. A picked Mileage records the MOT figure as a candidate and picks it, so
+  the Mileage source names the source picked and the report's sentence follows
+  it. The button offers no figure to the mileage ladder itself: nothing is
+  offered until the row is ticked. A generated report goes stale only when the
+  tick changed something it prints.
+- It is the dialog of the answer just recorded: a registration the Case no
+  longer holds, or another Case's answer, is refused.
+
+### Registration changes
+
+An answer changes the Case only when it is for the registration the Case's
+current work names. An answer for a registration staff have since changed is
+kept as an observation and fills nothing.
+
+**The question.** Changing the registration of a Case that has one, or emptying
+it, asks "Change the registration?" first: "Changing the registration will clear
+the vehicle details, valuations and Experian check. Do you want to proceed?",
+with **Change registration** and **Cancel**. Entering a Case's first
+registration is not a change and asks nothing. Cancel puts the saved
+registration back in the box and sends nothing. The Automation Actor says it
+accepts the clearing with `clearVehicleData` ([automation](automation.md)).
+
+**What a confirmed change clears,** in the save's own transaction, whoever
+recorded it (typed values included):
+
+- Make, Model and Year; Vehicle type, VIN, Body, Transmission, Engine, Fuel,
+  Colour, Tax expiry and MOT expiry.
+- The Valuation section: every guide card (Glass's, Brego, Super CAP, CAP and
+  Cazana) is blanked, its row staying; the chosen card; Retail, Trade and the
+  Engineer's Value; the previous-total-loss percentage, additions and condition
+  deduction; the PAV commentary. Market research and Engineer's Value cards are
+  not blanked, since a research card always carries its value. Every card and
+  saved calculation stays as the previous vehicle's history and no reader takes them
+  as the new vehicle's: not the cards, the connector's valuation list, the
+  report's guide sources nor Glass's use. A card recorded afterwards is a new
+  one, and AI research asked for the previous vehicle is not current whenever it
+  arrives. Each work keeps its own boundary; an Audit starts from the
+  Inspection's as it stood when the Audit was created.
+- The Experian check: the Vehicle history text and the previous-total-loss
+  pre-selection. A fresh check brings it back, and Experian's pre-selection
+  after a change is as on a new Case.
+- What the cleared fields held stays in the save's permanent before-and-after
+  record; the History line does not repeat it.
+
+Kept: the pre-incident condition, the outcome, the salvage category and a
+salvage value a person recorded (a Principal's matrix figure follows the
+matrix's rule: it goes with no band holding and returns when the new
+Engineer's Value lands in one). Mileage follows [A corrected
+registration](#what-fills-the-case-mileage). The Glass's repair estimate, lookup
+observations and paid answers are not touched. The Engine to MOT expiry facts
+return from the new registration's automatic lookup or from the dialog.
+
+**History.** One line: "Registration changed from {old} to {new}; vehicle
+details, valuations and Experian check cleared." with — for an emptied one, and below it the ordinary line for whatever else the same save
+changed. A generated report is marked stale.
 
 **Every answer is kept.** Each lookup records an observation with its
 providers and versions, retrieval time, effective time, response identity,
@@ -143,12 +248,30 @@ replaces”:
 
 1. A figure staff typed. The system never replaces it.
 2. Documents: the instruction, the Principal API, the original engineer's
-   report, a filed estimate and a capture PDF. An exact MOT reading for the
-   lookup's own day shares this rung (“With documents”).
+   report, an estimate filed from a repairer or another outside firm, and a
+   capture PDF. An exact MOT reading for the lookup's own day shares this
+   rung (“With documents”).
 3. A dashboard photo reading, when the dashboard reader is on. It is off
    unless the operator switches it on.
 4. The customer's typed figure on a photo link.
 5. The MOT estimate.
+6. Our own estimate: a filed estimate whose type is CE estimate, once the
+   estimate read has typed it from its header. It fills only an empty
+   mileage; it never changes a mileage, unit or source the Case already
+   has, and any other figure that arrives later replaces it (operator,
+   17 December 2026: “no, our own estimate should never replace the
+   mileage”).
+
+A file typed CE estimate by staff or the Automation Actor after its figure
+was read as an outside estimate's moves to rung 6: the figure that stood
+before it comes back, even when that was our own estimate too. A file typed External estimate is an outside firm's
+estimate, whatever it was typed before, so a figure read from it as ours moves
+to rung 2 and the mileage is decided again, as for any outside estimate. A
+change to any other type leaves the figure where it is. Either way a report
+the change puts out of date is marked so, and a work whose report was sent
+keeps its mileage and sentence. A figure read from our own estimate before
+this rule stays as it was recorded, on rung 2, and a later recalculation
+keeps it where it stands.
 
 Before the work's report is sent, a higher-ranked eligible candidate replaces
 a lower one whenever it arrives. Once the work has report-sent evidence, later
@@ -175,7 +298,8 @@ whatever left the field blank: conflicting readings, an earlier correction of
 the draft, or a reading that is not a number (“Yes: typed into a blank is
 staff's”).
 
-**A corrected registration.**
+**A corrected registration.** (A confirmed [registration
+change](#registration-changes) starts it.)
 
 - After a staff clear, every candidate already on the work stays set aside;
   only figures that arrive afterwards can fill, the new registration's lookup
@@ -282,8 +406,21 @@ When the latest lookup for the current registration finds no MOT test at
 all (a vehicle before its first MOT), the Mileage box reads "No MOT history"
 with the Lookup tag until a mileage is entered. When it gives no estimate
 because the newest usable MOT reading is more than 18 months old, the empty
-box reads "No recent MOT" the same way. Every other
-reason the history gives no estimate leaves the box reading "Not recorded".
+box reads "No recent MOT" the same way. When the MOT readings disagree (the
+latest reading rose faster than any vehicle can be driven, or a later reading
+dropped below an earlier one that nothing after it confirms) and the lookup
+gave a range, the empty box reads "MOT readings disagree: between {low} and
+{high} miles", or "MOT readings disagree: up to {high} miles" when the lower
+bound is 0, with the Lookup tag, as in "MOT readings disagree: between 50,550
+and 263,115 miles". Figures carry thousands separators and a range with a
+missing bound reads "Not recorded". The three lines show inside the read-mode
+box only and the box is blank while it is edited. With no mileage on the Case
+they take precedence in that order: "No MOT history", "No recent MOT", then
+the range. The lookup fills no figure, the Case stays Not ready until a
+mileage is typed, and a mileage already on the Case is never replaced. Every
+other reason the history gives no estimate (a range before the first reading or
+between two odometers, an abstention, a withheld estimate, a range stored with
+no reason) leaves the box reading "Not recorded".
 
 ### The MOT estimate
 
@@ -332,8 +469,8 @@ lifetime rate, or when its own range is wider than 100,000 miles. The rule is
 forward unchanged remains eligible inside the 18-month limit even when its
 range is wider: "A reading carried forward unchanged still fills while it is
 under 18 months old." The observation stores the package's no-fill reason.
-Existing Case mileage is not rewritten when this method changes. Pegasus shows
-no new mileage range or discrepancy wording.
+Existing Case mileage is not rewritten when this method changes. The empty
+Mileage box states a range only for the two disagreement reasons above.
 
 **Setting an estimate aside.** A save that replaces or clears a mileage the
 estimate filled records the set-aside estimate, the figure entered (none
@@ -349,6 +486,7 @@ including a figure staff picked from the Mileage source list.
 | Case mileage came from | Case page Mileage source | Report sentence code |
 | --- | --- | --- |
 | The instruction, a document supplied with it, or a recognised original report | its source tag | `principal` |
+| Our own estimate (a file typed CE estimate) | its source tag | `online_data` |
 | An exact MOT reading from the lookup | Lookup | `online_data` |
 | The MOT estimate | "Estimated" | `online_data` |
 | Typed by a person | "Custom" | `online_data` |
@@ -425,8 +563,8 @@ edit it afterwards. When Experian records at least one current write-off of
 any category, Pegasus also records that the latest check found a previous total
 loss so Valuation opens with Previous total loss pre-selected at −20 % while
 no valuation has been saved yet (applied only when staff or Automation save a
-valuation; a saved valuation is never changed behind staff's back, and changing
-the accepted registration clears that pre-selection).
+valuation; a saved valuation is never changed behind staff's back, and a confirmed change of
+the registration clears that pre-selection).
 
 - Nothing to report: "We confirm having checked this vehicle on the Experian
   database and there is no record of any adverse history."
@@ -467,6 +605,9 @@ the accepted registration clears that pre-selection).
   answer without it and without that refusal has no write-off records. Any
   other Experian message, including a refusal of another block, does not
   change the answer.
+
+An Experian answer changes the Case only when it is for the registration the
+work names at the write.
 
 **Automatic Experian check.** While its Automatic switch on Integrations is
 on ([administration](administration.md)), each new Case gets one request at
@@ -580,6 +721,9 @@ either work) are not asked again, as before.
 - A month after the current one counts as the current month's ask, and every
   CAP ask is the current month's; a card of such a month is tied to that ask.
   The month the provider is asked for is as it always was.
+- A guide answer changes the Case only when it is for the registration the
+  work names at the write. An answer for a registration since changed stays in
+  the ledger and its report is filed as usual; it fills no VIN or guide card.
 - Only an answer with figures uses the ask. A source that cannot answer, or
   cannot value the vehicle, may be asked again.
 - Two presses at once ask once: a work's source and month holds one claim at a
@@ -689,6 +833,12 @@ valuing takes that sentence's place.
   card's own month until a figure is typed or fetched. A changed CAP card is
   recorded for the current month; a CAP card with no figures records
   nothing.
+- When the Case holds an accepted incident date whose month differs from the
+  CAP card's effective month (its recorded guide month when present, otherwise
+  the current London month), the CAP card carries an amber warning note in
+  both read and edit modes, reading "CAP values as of today, not the incident
+  month." With no accepted incident date, or when the effective CAP month
+  matches the incident month, no note is shown.
 - CAP records figures only: no document is filed and the VIN is not touched.
 - A permission refusal (message 100 without 107), an answer naming no
   vehicle, and every other failure are the unavailable notice, logged with
@@ -762,11 +912,28 @@ beside the automatic lookup: one per source per Case, ever.
   of that source, a source that has already answered that month's ask, or a
   source not connected on the host.
 - The provider is asked once; whatever it answers settles the request. The
-  one exception is Glass's could not answer: that request is asked once more
-  2 minutes later, and whatever the second ask answers settles it ("Retry
-  'unavailable' once", "2 minutes", operator, 8 December 2026). A vehicle the
-  provider cannot value is not asked again, and Brego, Cazana, CAP and
-  Experian are asked once. The ask again waits on the request as any wait
+  one exception on a normal provider refusal is Glass's could not answer: that
+  request is asked once more 2 minutes later, and whatever the second ask
+  answers settles it ("Retry 'unavailable' once", "2 minutes", operator, 8
+  December 2026). A vehicle the provider cannot value is not asked again, and
+  Brego, Cazana, CAP and Experian are asked once on a normal unavailable
+  answer. On an unexpected failure after an automatic valuation has begun, or
+  when a host restart leaves a leased one in processing past its ten-minute
+  lease, the request is asked once more and then settled as unavailable ("Ask
+  once more, then end", operator, 11 December 2026): if the first ask already
+  committed its paid answer to the fetch ledger, the retry records that stored
+  answer on the card under the facts it was asked with and makes no second call
+  when the vehicle registration still matches (even if the month or mileage
+  changed in between); if the Case's registration changed since the first ask,
+  that stored answer is not put on the card, nobody is asked again, and the
+  request settles as unavailable so staff can ask for the corrected vehicle as
+  today; otherwise an
+  in-process unexpected failure waits the ten-minute claim duration before
+  asking again so any live asking claim has lapsed, and a second failure or
+  restart settles it as unavailable with no third ask. Any legacy processing
+  row with no lease, and any automatic Experian history check that fails
+  unexpectedly or expires in processing after ten minutes, settles directly as
+  unavailable with no second ask. The ask again waits on the request as any wait
   does, is marked on it so it is made only once, and spends none of the ten
   checks for the Case's files. A vehicle it cannot value, or a provider that
   cannot answer, records no card. The provider's typed reason for not valuing
@@ -791,13 +958,53 @@ connects none, so every card shows the unavailable notice and the Vehicle
 history panel says Experian is not connected. Each login is read from the
 database on every call ([administration](administration.md)).
 
+## Tools page
+
+`/Tools` asks about a registration without opening a Case. Every staff role
+uses it. Nothing it asks is recorded (no Case, work item, valuation card,
+record of the ask or filed report) and nothing is carried into a Case, so
+asking again asks again, and a paid source (Cazana, CAP) charges again.
+
+- **Look up.** Look up DVLA & MOT runs those two services only. The Web holds
+  their settings for this page and asks them in the request; a Case's creation
+  and sweep lookups stay with the Worker, while its button asks in the request
+  as well and records what it asked. It shows make, model, year, vehicle type, engine,
+  fuel, colour, tax expiry, MOT expiry and the MOT mileage estimate. Spaces
+  and punctuation in the registration are ignored. The lookup line, "No MOT
+  history", "No recent MOT" and "MOT readings disagree" read as on a Case. The
+  rest of the page is offered only when a service describes the vehicle. A
+  lookup is the only act a page load performs: the Experian check and each
+  valuation run only from their own button, one call per press.
+- **Vehicle history.** Run Experian check shows the wording a Case would
+  record. Under it, whether or not Experian is connected, is the Case
+  calculator's previous total loss: a tick box, then −10 % or −20 %, with the
+  amount taken off the chosen retail. Until staff set it, a check that finds a
+  write-off ticks −20 % and one that finds none leaves it unticked.
+- **Valuation.** Glass's, Brego, Cazana and CAP each have their own Get
+  valuation. It asks at the Mileage box's figure (whole miles, filled from the
+  MOT estimate when there is one) for the row's guide month, the current
+  London month unless changed; CAP is valued only as of today. Glass's saves
+  the vehicle to its stock list as it does for a Case. Super CAP is not
+  connected and is not listed. Each row says whether its lookup is free
+  (Glass's, Brego) or paid (Cazana, CAP).
+- **Percentage calculator.** It works out a repair cost to aim at. An answer
+  with a retail figure chooses its row as the basis, as a Case card is chosen,
+  and staff may choose any row with a retail figure. The Engineer's Value is
+  that retail after any previous total loss, worked out as on a Case. A typed
+  Target % of value, 1 to 100 with no default, gives that share of the
+  Engineer's Value, to the penny, as Repair cost inc VAT, and the same sum
+  without VAT at the estimate VAT percentage as Repair cost ex VAT.
+
+The sources a host connects are those in
+[where sources are connected](#where-sources-are-connected).
+
 ## Number plate reading (VRM recognition)
 
 Pegasus reads registrations from ordinary vehicle photographs inside its own
 process, with vendored, hash-pinned plate detection and reading models. No
-image leaves Pegasus and no external service is called. Reading a plate is
-not associating a record: what a confident read does to images and Cases is
-in [image-intake](image-intake.md).
+image leaves Pegasus and no external service is called.
+[Image intake](image-intake.md) describes how Pegasus uses a read when
+filing photographs.
 
 **Outcomes.** Each read is one of: a suggestion with its candidates and
 confidence; no readable result (no plate found, or a plate found but
@@ -815,14 +1022,16 @@ image content or raw candidate text.
 
 - A read that is digits alone (a taxi licence plate, for example) is never a
   registration.
-- The automatic bar is a confidence of **0.80**. Below it a read is only a
-  suggestion for staff.
-- Where one image's accepted reads disagree, the read from the largest plate
-  area wins and confidence breaks a tie; otherwise the most confident read.
+- The largest plate with a usable read speaks for each photograph. A plate
+  without bounds has zero area. Confidence breaks an area tie.
+- Apply the **0.80** bar to that read alone. Below it the read remains a
+  suggestion unless a [WhatsApp burst](image-intake.md#whatsapp-bursts)
+  has exactly one matching registration among the unarchived Cases linked
+  to messages in its chat. In that burst the confirmed registration counts.
 - A confident read contained in a longer confident read of the same receipt
   or group (`AK24` beside `AK24UYD`) is not a distinct registration.
 - Automatic action needs exactly one distinct registration across every
-  confident read of the receipt or group.
+  accepted read of the receipt or group.
 
 **Matching a read to a confirmed registration.**
 
@@ -834,7 +1043,7 @@ image content or raw candidate text.
   often read as an inserted `1`); a match this way assumes the confirmed
   registration is right.
 - A substituted character never matches.
-- Among several candidate Cases, exactly one exact match wins; otherwise only
+- When choosing a Case, exactly one exact match wins. Otherwise only
   a lone candidate may complete a near-miss read, and any other ambiguity
   matches nothing. A registration printed on a capture document matches only
   exactly.

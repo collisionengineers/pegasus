@@ -138,6 +138,10 @@ public static class IntakeLogPolicy
 
     public static bool IsRetryableFailure(IntakeLogOutcome outcome) => RetryableFailures.Contains(outcome);
 
+    /// <summary>Whether the file now stands on a Case, whatever failed on the way.</summary>
+    public static bool ReachedACase(IntakeLogOutcome outcome) =>
+        outcome is IntakeLogOutcome.CaseCreated or IntakeLogOutcome.AddedToCase;
+
     /// <summary>
     /// The outcome a receipt reads as. A receipt that currently stands on a
     /// Case reads Case created when it created that Case and Added to Case when

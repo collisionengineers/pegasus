@@ -22,15 +22,16 @@ public sealed class WorkerReadinessSweepTests
     /// <summary>
     /// A Case held only by an item its profile no longer asks for moves into
     /// Review, with one line by the system, whether or not its first filing is
-    /// done. One still missing an item, one being edited, one staff returned to
+    /// done. One still missing an item, one whose model was cleared, one being edited, one staff returned to
     /// Not ready and one whose storage failed do not.
     /// </summary>
     [Fact]
     public async Task ARelaxedRequirementMovesOnTheCasesItAloneHeld()
     {
         using var factory = CreateFactory();
-        var cases = await SeedWaitingCasesAsync(factory, 5);
-        var (incomplete, edited, returned, unstored, held) = (cases[0], cases[1], cases[2], cases[3], cases[4]);
+        var cases = await SeedWaitingCasesAsync(factory, 6);
+        var (incomplete, edited, returned, unstored, noModel, held) =
+            (cases[0], cases[1], cases[2], cases[3], cases[4], cases[5]);
         await ChangeAsync(factory, incomplete, (_, snapshot) =>
         {
             snapshot.Work.Case.InstructionComplete = false;
@@ -41,6 +42,8 @@ public sealed class WorkerReadinessSweepTests
             workflow.EditLeaseExpiresAtUtc = IntakeWebApplicationFactory.FixedUtcNow.AddMinutes(5));
         await ChangeAsync(factory, returned, (_, snapshot) => snapshot.CompletenessPolicySatisfied = true);
         await ChangeAsync(factory, unstored, (_, snapshot) => snapshot.Work.Case.CustodyState = "failed");
+        await ChangeAsync(factory, noModel, (_, snapshot) => CaseReadinessTestData.Set(
+            snapshot, CaseDataFieldNames.VehicleModel, CaseDataCodes.Confirmed, string.Empty));
         Assert.Equal(0, await MoveOnRelaxedAsync(factory));
 
         await ChangeStartingProfilesAsync(factory, profile => profile.RequireImages = false);

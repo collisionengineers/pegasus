@@ -89,7 +89,10 @@ public sealed record StreamedGroupedIntakeFile(int Ordinal, StreamedIntakeSource
 /// </param>
 public sealed record StreamedGroupedIntakeSubmissionRequest(string SubmissionToken, string Actor,
     DateTimeOffset ReceivedAtUtc, IReadOnlyList<StreamedGroupedIntakeFile> Files,
-    IntakeSourceChannel Channel, Guid? ParentReceiptId = null, Guid? DeclaredCaseId = null);
+    IntakeSourceChannel Channel, Guid? ParentReceiptId = null, Guid? DeclaredCaseId = null)
+{
+    public DateTimeOffset? ExpectedClaimedAtUtc { get; init; }
+}
 
 public sealed record GroupedIntakeSubmissionResult(
     IntakeSubmissionGroup Group,
@@ -142,7 +145,7 @@ public interface IIntakeSubmissionGroupStore
         string actor,
         DateTimeOffset receivedAtUtc,
         Guid? parentReceiptId,
-        CancellationToken cancellationToken = default);
+        DateTimeOffset? expectedClaimedAtUtc = null, CancellationToken cancellationToken = default);
 
     Task<IntakeSubmissionGroupMember> AddMemberAsync(
         Guid groupId,
@@ -266,13 +269,12 @@ public sealed class SubmitGroupedIntake(
         }
 
         var files = request.Files.OrderBy(file => file.Ordinal).ToArray();
-        var maximumFileCount = request.Channel switch
-        {
-            IntakeSourceChannel.ManualUpload => IntakeEnvelopeLimits.MaximumManualUploadFileCount,
-            IntakeSourceChannel.WhatsApp => IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount,
-            _ => throw new ArgumentOutOfRangeException(nameof(request), "Unsupported streamed intake channel.")
-        };
-        if (files.Length > maximumFileCount)
+        // A staff upload is capped by count. A WhatsApp set is not, whether
+        // staff chose it or the burst rule did ("a set is anything"); the
+        // bytes below are its one ceiling, and a burst too large for it is cut
+        // into several sets before it is claimed.
+        if (request.Channel == IntakeSourceChannel.ManualUpload
+            && files.Length > IntakeEnvelopeLimits.MaximumManualUploadFileCount)
         {
             throw new InvalidDataException("The upload batch exceeds its limit.");
         }
@@ -315,6 +317,7 @@ public sealed class SubmitGroupedIntake(
             request.Actor,
             request.ReceivedAtUtc == default ? timeProvider.GetUtcNow() : request.ReceivedAtUtc,
             request.ParentReceiptId,
+            request.ExpectedClaimedAtUtc,
             cancellationToken);
         var duplicates = new Dictionary<int, bool>(files.Length);
         var committed = new List<ReceivedIntake>(files.Length);
@@ -339,7 +342,9 @@ public sealed class SubmitGroupedIntake(
                 SourceIdentity = new(
                     request.Channel,
                     GroupedIntakeMemberToken.Create(request.SubmissionToken, file.Ordinal)),
-                DeclaredCaseId = request.DeclaredCaseId
+                DeclaredCaseId = request.DeclaredCaseId,
+                ExpectedSubmissionGroupId = request.ExpectedClaimedAtUtc is null ? null : group.Id,
+                ExpectedSubmissionToken = request.ExpectedClaimedAtUtc is null ? null : request.SubmissionToken
             };
             var received = await submission.ReceiveStreamedAsync(
                 source,
@@ -372,4 +377,9 @@ public sealed class SubmitGroupedIntake(
         IntakeSourceChannel.WhatsApp => "whatsapp",
         _ => throw new ArgumentOutOfRangeException(nameof(channel), channel, "Unsupported source channel.")
     };
+}
+
+/// <summary>A grouped submission no longer names the claim it started from.</summary>
+public sealed class IntakeSubmissionGroupSupersededException : Exception
+{
 }

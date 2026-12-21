@@ -26,6 +26,12 @@ public sealed class EfReportRecipientSuggestionQueries(
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await GetAsync(context, caseId, work, cancellationToken);
+    }
+
+    internal static async Task<ReportDispatchFacts?> GetAsync(PegasusDbContext context,
+        Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken)
+    {
         var row = await (from @case in context.Cases.AsNoTracking()
                          join principal in context.Principals.AsNoTracking() on @case.PrincipalId equals principal.Id
                          join receipt in context.Set<IntakeReceiptEntity>().AsNoTracking() on @case.OriginIntakeReceiptId equals receipt.Id into receipts
@@ -54,6 +60,12 @@ public sealed class EfReportRecipientSuggestionQueries(
                              principal.AuditReportNameInitial,
                              principal.SecondAuditReportNameFirst,
                              principal.SecondAuditReportNameResend,
+                             principal.InspectionAndAuditInspectionReportNameFirst,
+                             principal.InspectionAndAuditInspectionReportNameResend,
+                             principal.InspectionAndAuditAuditReportNameFirst,
+                             principal.InspectionAndAuditAuditReportNameResend,
+                             principal.AuditWithSecondAuditReportNameFirst,
+                             principal.AuditWithSecondAuditReportNameResend,
                              ReceiptChannel = receipt == null ? null : receipt.SourceChannel,
                              ReceiptToken = receipt == null ? null : receipt.ExternalReceiptToken,
                              // The route's own effective sender only: an unresolved
@@ -109,7 +121,7 @@ public sealed class EfReportRecipientSuggestionQueries(
                 var cc = StaffMailAnswer.OriginalSender(
                         retained.MailboxAddress, retained.SenderAddress, row.EffectiveSender) is null
                     ? JsonSerializer.Deserialize<string[]>(retained.CcAddressesJson, RetainedJsonOptions) ?? []
-                    : StaffForwardBodyCleaner.ForwardedRecipients(retained.BodyPlainText ?? string.Empty).Cc
+                    : StaffForwardBodyCleaner.ForwardedRecipients(retained.BodyPlainText ?? string.Empty, row.EffectiveSender).Cc
                         .Where(address => !string.Equals(
                             address, retained.SenderAddress?.Trim(), StringComparison.OrdinalIgnoreCase))
                         .ToArray();
@@ -199,6 +211,7 @@ public sealed class EfReportRecipientSuggestionQueries(
         {
             OriginalSender = row.EffectiveSender,
             CaseType = CaseTypeCodes.Parse(row.Type),
+            HasAuditWork = row.HasAuditWork,
             ReportNames = new(
                 row.InspectionReportNameFirst,
                 row.InspectionReportNameResend,
@@ -206,7 +219,13 @@ public sealed class EfReportRecipientSuggestionQueries(
                 row.AuditReportNameResend,
                 row.AuditReportNameInitial,
                 row.SecondAuditReportNameFirst,
-                row.SecondAuditReportNameResend),
+                row.SecondAuditReportNameResend,
+                row.InspectionAndAuditInspectionReportNameFirst,
+                row.InspectionAndAuditInspectionReportNameResend,
+                row.InspectionAndAuditAuditReportNameFirst,
+                row.InspectionAndAuditAuditReportNameResend,
+                row.AuditWithSecondAuditReportNameFirst,
+                row.AuditWithSecondAuditReportNameResend),
             ReportWork = workKind,
             ContactNames = names,
             FiledEstimates = await EfFiledEstimateAttachmentQueries.ReadAsync(context, caseId, cancellationToken),

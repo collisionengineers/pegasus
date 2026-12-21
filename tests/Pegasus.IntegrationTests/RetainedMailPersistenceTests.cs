@@ -3,6 +3,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Caching.Memory;
 using MimeKit;
 using Pegasus.Core.Actors;
 using Pegasus.Core.Cases;
@@ -997,6 +998,8 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
                 CaseId = caseId,
                 Source = "Mail",
                 IntakeReceiptId = linked.Id,
+                CategoryType = nameof(Pegasus.Core.Workflow.CaseQueryCategoryType.ClientQuery),
+                Category = nameof(Pegasus.Core.Workflow.CaseQueryCategory.Pav),
                 RaisedAtUtc = ReceivedAtUtc,
                 RaisedByKind = "SystemWorker",
                 RaisedBySubjectId = "system-worker:query-criteria",
@@ -1732,6 +1735,94 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
     }
 
     [Fact]
+    public async Task DismissedWindowUsesLatestDismissalAndSearchStillFindsOlderMail()
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var (caseId, _) = await SeedQueryCasesAsync(database);
+        var names = new[] { "retention-recent", "retention-boundary", "retention-older" };
+        foreach (var name in names)
+        {
+            var message = Message(name, subject: name);
+            await RetainAsync(database, message);
+            var receipt = await StoreClassifiedReceiptAsync(database, message,
+                MailClassificationResult.Unclassified([], "fixture", "test", 1));
+            await using var context = await database.CreateContextAsync();
+            context.IntakeSearchDocuments.Add(new()
+            {
+                Id = Guid.NewGuid(), IntakeReceiptId = receipt.Id, Ordinal = 0,
+                SourceLabel = "message body", Text = "retention search target"
+            });
+            if (name == "retention-older")
+            {
+                var entity = await context.IntakeReceipts.SingleAsync(item => item.Id == receipt.Id);
+                AddAssociation(context, entity, caseId, true);
+            }
+            await context.SaveChangesAsync();
+        }
+
+        var now = ReceivedAtUtc.AddDays(45);
+        var cutoff = now - RetainedMailDismissalPolicy.ListRetention;
+        Guid olderId;
+        await using (var context = await database.CreateContextAsync())
+        {
+            var rows = await context.RetainedMailboxMessages.Where(item => names.Contains(item.ImmutableMessageId)).ToArrayAsync();
+            foreach (var row in rows)
+            {
+                row.DismissedAtUtc = row.ImmutableMessageId switch
+                {
+                    "retention-recent" => cutoff.AddTicks(1),
+                    "retention-boundary" => cutoff,
+                    _ => cutoff.AddTicks(-1)
+                };
+                row.DismissedBySubjectId = "staff";
+            }
+            olderId = rows.Single(item => item.ImmutableMessageId == "retention-older").Id;
+            await context.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var clock = new RetentionClock { Now = now };
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var queries = new EfRetainedMailboxMessageStore(factory, cache, clock);
+        var dismissed = new MailWorkspaceScope(null, MailFolderScope.Inbox, DismissedOnly: true);
+        var rail = new[] { new MailWorkspaceScope(null, MailFolderScope.Inbox), dismissed };
+        var page = await queries.ListAsync(dismissed, 1, 25, CancellationToken.None);
+        Assert.Equal("retention-recent", Assert.Single(page.Items).Subject);
+        Assert.Equal(1, page.TotalCount);
+        Assert.Equal([0, 1], await queries.CountManyAsync(rail, CancellationToken.None));
+        Assert.Equal([1, 0], await queries.CountManyAsync(
+            [dismissed, new(null, MailFolderScope.Sent)], CancellationToken.None));
+        Assert.Single((await queries.ListByCursorAsync(dismissed, null, null, 25, CancellationToken.None)).Items);
+
+        var searched = dismissed with { SearchTerm = "retention search target" };
+        var searchedPage = await queries.ListAsync(searched, 1, 25, CancellationToken.None);
+        Assert.Equal(3, searchedPage.TotalCount);
+        Assert.Contains(searchedPage.Items, item => item.Id == olderId);
+        Assert.Equal([0, 3], await queries.CountManyAsync(
+            [rail[0] with { SearchTerm = searched.SearchTerm }, searched], CancellationToken.None));
+        await using (var context = await database.CreateContextAsync())
+        {
+            var correspondence = await EfCaseQueryStore.ReadCorrespondenceEmailsAsync(context, caseId, CancellationToken.None);
+            Assert.Contains(correspondence, item => item.RetainedMessageId == olderId);
+        }
+
+        var dismissal = new EfRetainedMailDismissalStore(factory, clock);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await dismissal.RestoreAsync(new(olderId, actor, "retention-restore"), CancellationToken.None);
+        Assert.Null((await queries.GetAsync(olderId, CancellationToken.None))!.Summary.DismissedAtUtc);
+        await dismissal.DismissAsync(new(olderId, actor, "retention-dismiss-again"), CancellationToken.None);
+        Assert.Contains((await queries.ListAsync(dismissed, 1, 25, CancellationToken.None)).Items, item => item.Id == olderId);
+        Assert.Equal(2, (await queries.CountManyAsync([dismissed], CancellationToken.None))[0]);
+    }
+
+    private sealed class RetentionClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; }
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
     public async Task CountManyMatchesEachInboxRailScopeAndKeepsDuplicateAndEmptyScopePositions()
     {
         var database = await shared.FreshAsync();
@@ -1915,7 +2006,9 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
                 "Fixture classification.",
                 "query-test",
                 1,
-                opensQuery);
+                opensQuery,
+                opensQuery ? Pegasus.Core.Workflow.CaseQueryCategoryType.ClientQuery : null,
+                opensQuery ? Pegasus.Core.Workflow.CaseQueryCategory.Pav : null);
         MailClassificationResult Cancellation() =>
             MailClassificationResult.Classified(
                 MailCategory.Cancellation,
@@ -2633,7 +2726,8 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         var forwarded = Message(
             "original-forwarded",
             senderAddress: "desk@collisionengineers.co.uk",
-            senderDisplayName: "Desk");
+            senderDisplayName: "Desk",
+            toAddresses: [MailboxAddress]);
         forwarded = forwarded with { Metadata = forwarded.Metadata with { HasHtmlBody = true } };
         await RetainAsync(database, forwarded);
         var sent = SentReply("original-sent", "Booked for Thursday.");
@@ -2964,6 +3058,67 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
     }
 
     [Fact]
+    public async Task PreChangeCorrectionHistoryWithOpensQueryAndNoCategoryReadsCleanly()
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var message = Message("message-prechange-history");
+        await RetainAsync(database, message);
+        var original = MailClassificationResult.Unclassified(
+            [new("pav-dispute", true, "Matched PAV dispute sentence.")],
+            "Matched pre-accident-value query criterion.",
+            "principal_mail_classification",
+            4,
+            opensQuery: true,
+            queryCategoryType: Pegasus.Core.Workflow.CaseQueryCategoryType.ClientQuery,
+            queryCategory: Pegasus.Core.Workflow.CaseQueryCategory.Pav);
+        await StoreClassifiedReceiptAsync(database, message, original);
+
+        Guid retainedId;
+        await using (var scope = database.CreateAsyncScope())
+        {
+            retainedId = Assert.Single((await scope.ServiceProvider
+                .GetRequiredService<IRetainedMailQueries>()
+                .ListAsync(
+                    new(null, MailFolderScope.Inbox, NoCaseFound: true),
+                    1,
+                    25,
+                    CancellationToken.None)).Items).Id;
+            var service = scope.ServiceProvider.GetRequiredService<CorrectRetainedMailClassification>();
+            await service.ExecuteAsync(
+                ActionActor.Staff(Guid.Parse("11111111-1111-1111-1111-111111111111"), [StaffRole.User]),
+                new(retainedId, 1, null, "Corrected from the Inbox."));
+        }
+
+        // Simulate a historical correction snapshot written before query categories existed.
+        const string preChangeBeforeJson =
+            """{"outcome":1,"category":null,"isReplyContext":false,"predicates":[{"key":"pav-dispute","matched":true,"detail":"Matched PAV dispute sentence."}],"reason":"Matched pre-accident-value query criterion.","policyKey":"principal_mail_classification","policyVersion":4,"caseType":null,"standaloneAuditReport":null,"opensQuery":true}""";
+        await using (var context = await database.CreateContextAsync())
+        {
+            var historyRow = await context.Set<IntakeMailClassificationHistoryEntity>().SingleAsync();
+            historyRow.BeforeJson = preChangeBeforeJson;
+            await context.SaveChangesAsync();
+        }
+
+        await using var readScope = database.CreateAsyncScope();
+        var dossier = Assert.IsType<MailClassificationDossier>(await readScope.ServiceProvider
+            .GetRequiredService<IRetainedMailClassificationStore>()
+            .GetClassificationAsync(retainedId, CancellationToken.None));
+        var historyEntry = Assert.Single(dossier.History);
+        Assert.True(historyEntry.Before.OpensQuery);
+        Assert.Null(historyEntry.Before.QueryCategoryType);
+        Assert.Null(historyEntry.Before.QueryCategory);
+
+        var detail = Assert.IsType<RetainedMailDetail>(await readScope.ServiceProvider
+            .GetRequiredService<IRetainedMailQueries>()
+            .GetAsync(retainedId, CancellationToken.None));
+        var detailEntry = Assert.Single(detail.Classification!.History);
+        Assert.True(detailEntry.Before.OpensQuery);
+        Assert.Null(detailEntry.Before.QueryCategoryType);
+        Assert.Null(detailEntry.Before.QueryCategory);
+    }
+
+    [Fact]
     public async Task ReevaluationNeverRemovesOrOverwritesACorrectedClassification()
     {
         var database = await shared.FreshAsync();
@@ -3232,6 +3387,147 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         Assert.Equal("Desk", summary.SenderDisplayName);
     }
 
+    /// <summary>
+    /// #2920: a staff forward with no stored route decision reads one sender
+    /// whichever way it is asked for. The forwarded header block starts well
+    /// after the first 600 characters the list carries of each body, and the
+    /// single message read it from the whole body, so the two disagreed.
+    /// </summary>
+    [Fact]
+    public async Task AForwardWithNoRouteDecisionReadsTheSameOriginalSenderInTheListAndTheMessage()
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var message = Message(
+            "message-late-header",
+            senderAddress: "desk@collisionengineers.co.uk",
+            senderDisplayName: "Desk",
+            toAddresses: [MailboxAddress],
+            bodyPlainText: new string('x', 1500) + "\n\n"
+                + "From: Original <original@qdosassist.co.uk>\n"
+                + "Sent: 08 July 2031 09:10\n"
+                + "To: intake@collisionengineers.co.uk\n"
+                + "Subject: Instruction\n\n"
+                + "Please inspect AB12CDE on Thursday.");
+        await RetainAsync(database, message);
+
+        await using var scope = database.CreateAsyncScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IRetainedMailQueries>();
+        var listed = Assert.Single((await queries.ListAsync(
+            new(null, MailFolderScope.Inbox), 1, 25, CancellationToken.None)).Items);
+        var detail = Assert.IsType<RetainedMailDetail>(await queries.GetAsync(listed.Id, CancellationToken.None));
+
+        Assert.Equal("original@qdosassist.co.uk", detail.Summary.EffectiveSenderAddress);
+        Assert.Equal(detail.Summary.EffectiveSenderAddress, listed.EffectiveSenderAddress);
+    }
+
+    /// <summary>
+    /// Before intake has read it, the list and the message take the same
+    /// sender from the message's own recipients: the quoted sender of a
+    /// forward, and the staff sender of a copy.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "original@qdosassist.co.uk")]
+    [InlineData(false, "desk@collisionengineers.co.uk")]
+    public async Task AStaffMessageNotYetReadShowsOneSenderInTheListAndTheMessage(bool inTo, string expected)
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        await RetainAsync(database, Message(
+            "message-not-yet-read",
+            senderAddress: "desk@collisionengineers.co.uk",
+            senderDisplayName: "Desk",
+            bodyPlainText: "Noted.\n\n"
+                + "From: Original <original@qdosassist.co.uk>\n"
+                + "Sent: 08 July 2031 09:10\n"
+                + "To: intake@collisionengineers.co.uk\n"
+                + "Subject: Instruction\n\n"
+                + "Please inspect AB12CDE on Thursday.",
+            toAddresses: [inTo ? MailboxAddress : "handler@qdosassist.co.uk"]));
+
+        await using var scope = database.CreateAsyncScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IRetainedMailQueries>();
+        var listed = Assert.Single((await queries.ListAsync(
+            new(null, MailFolderScope.Inbox), 1, 25, CancellationToken.None)).Items);
+        var detail = Assert.IsType<RetainedMailDetail>(await queries.GetAsync(listed.Id, CancellationToken.None));
+
+        // A pending copy shows no proved original; a copy's own sender is what stands.
+        Assert.Equal(expected, listed.EffectiveSenderAddress ?? listed.SenderAddress);
+        Assert.Equal(listed.EffectiveSenderAddress, detail.Summary.EffectiveSenderAddress);
+    }
+
+    /// <summary>
+    /// A stored route decision is the whole answer, including "no one original
+    /// sender proved": a forward carrying two originals that the route left for
+    /// sorting reads no effective sender in the list and in the message, and the
+    /// provisional unwrap (which would take the first header) is for a message
+    /// with no decision yet.
+    /// </summary>
+    [Fact]
+    public async Task AForwardWhoseRouteProvedNoSenderIsNotUnwrappedProvisionally()
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var message = Message(
+            "message-two-originals",
+            senderAddress: "desk@collisionengineers.co.uk",
+            senderDisplayName: "Desk",
+            toAddresses: [MailboxAddress],
+            bodyPlainText:
+                "From: Robin Anderson <randerson@qdosassist.co.uk>\n"
+                + "Sent: 21 August 2026 11:18 PM\n"
+                + "To: Desk <desk@collisionengineers.co.uk>\n"
+                + "Subject: Engineer Triage\n\n"
+                + "Forwarding the below.\n\n"
+                + "From: Alex Bruce <abruce@qdosassist.co.uk>\n"
+                + "Sent: 20 August 2026 09:00\n"
+                + "To: Robin Anderson <randerson@qdosassist.co.uk>\n"
+                + "Subject: Engineer Triage\n\n"
+                + "Original request.");
+        await RetainAsync(database, message);
+        await database.StoreAsync(new(
+            SourceFileName: "message-two-originals.eml",
+            MediaType: "message/rfc822",
+            SourceLength: 1,
+            SourceHash: new string('C', 64),
+            SourceIdentity: new(IntakeSourceChannel.Mailbox, message.ExternalReceiptToken),
+            ReceivedAtUtc: ReceivedAtUtc,
+            ProcessedAtUtc: ReceivedAtUtc,
+            Actor: "system-worker:approved-inbox-poller",
+            Decision: IntakeDecision.NeedsSorting,
+            DecisionReason: "Fixture evaluation.",
+            Evidence: [],
+            Fields: [],
+            InstructionDraft: null,
+            MissingFields: [],
+            FailureCode: null,
+            FailureReason: null,
+            SourceReaderKey: "protocol_reader",
+            SourceReaderVersion: "1",
+            ExtractionPolicyKey: "protocol_policy",
+            ExtractionPolicyVersion: 1,
+            Assets: [],
+            MailRouteDecision: new(
+                MailRouteDisposition.NeedsSorting,
+                null,
+                [],
+                "Two matching forwarded senders remain ambiguous.",
+                "qdos_mail_route",
+                1,
+                [new("desk@collisionengineers.co.uk", "transport")],
+                [new("randerson@qdosassist.co.uk", "inline forward"), new("abruce@qdosassist.co.uk", "inline forward")],
+                null)));
+
+        await using var scope = database.CreateAsyncScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IRetainedMailQueries>();
+        var listed = Assert.Single((await queries.ListAsync(
+            new(null, MailFolderScope.Inbox), 1, 25, CancellationToken.None)).Items);
+        var detail = Assert.IsType<RetainedMailDetail>(await queries.GetAsync(listed.Id, CancellationToken.None));
+
+        Assert.Null(listed.EffectiveSenderAddress);
+        Assert.Null(detail.Summary.EffectiveSenderAddress);
+    }
+
     [Fact]
     public async Task TheMailboxListIsKeptUntilAMailSettingsSaveEvictsIt()
     {
@@ -3462,7 +3758,8 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         string? internetMessageIdentity = null,
         string mailboxId = MailboxId,
         string mailboxAddress = MailboxAddress,
-        string? bodyPlainText = "Please inspect the vehicle.") => new(
+        string? bodyPlainText = "Please inspect the vehicle.",
+        IReadOnlyList<string>? toAddresses = null) => new(
         TestMailboxId.From(mailboxId),
         mailboxAddress,
         immutableMessageId,
@@ -3477,7 +3774,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
             [],
             senderAddress,
             senderDisplayName,
-            ["intake@collisionengineers.co.uk"],
+            toAddresses ?? ["intake@collisionengineers.co.uk"],
             ["copied@collisionengineers.co.uk"],
             ["reply@example.invalid"],
             subject,

@@ -436,6 +436,51 @@ public sealed class AzureBlobIntakeArtifactStoreTests
     }
 
     [Fact]
+    public async Task QuarantineBorrowsTheStagedFileAndStillChecksTheBlobBytes()
+    {
+        var bytes = "generated PDF"u8.ToArray();
+        var hash = Convert.ToHexString(SHA256.HashData(bytes));
+        var blob = StubFor($"sha256/{hash[..2]}/{hash}", hash, bytes.ToArray());
+        IIntakeQuarantineArtifactStore store = CreateStore(new StubBlobContainerClient(blob));
+        await using var staged = new MemoryStream(bytes, writable: false);
+
+        var artifact = await store.StoreStagedStreamAsync(staged, bytes.Length, default);
+
+        Assert.Same(staged, blob.UploadSource);
+        Assert.Equal(0, blob.UploadStart);
+        Assert.True(staged.CanRead);
+        Assert.Equal(hash, artifact.ContentHash);
+        Assert.Equal(bytes.Length, artifact.ContentLength);
+        await store.VerifyAsync(artifact, default);
+        Assert.Equal(1, blob.DownloadCount);
+
+        blob.Body[0] ^= 1;
+        await Assert.ThrowsAsync<IntakeArtifactIntegrityException>(() => store.VerifyAsync(artifact, default));
+        blob.UploadFailure = new RequestFailedException(412, "Blob exists.");
+        staged.Position = 0;
+        await Assert.ThrowsAsync<IntakeArtifactIntegrityException>(() =>
+            store.StoreStagedStreamAsync(staged, bytes.Length, default));
+        Assert.True(staged.CanRead);
+    }
+
+    [Fact]
+    public async Task AnIncompleteStagedStreamCannotCreateABlob()
+    {
+        var blob = StubFor(PromotedKey, PromotedHash, PromotedContent);
+        var store = CreateStore(new StubBlobContainerClient(blob));
+        await using var staged = new MemoryStream(PromotedContent, writable: false);
+
+        await Assert.ThrowsAsync<IntakeArtifactIntegrityException>(() =>
+            store.StoreStagedStreamAsync(staged, staged.Length + 1, default));
+        staged.Position = 1;
+        await Assert.ThrowsAsync<IntakeArtifactIntegrityException>(() =>
+            store.StoreStagedStreamAsync(staged, staged.Length, default));
+
+        Assert.True(staged.CanRead);
+        Assert.Equal(0, blob.UploadCount);
+    }
+
+    [Fact]
     public async Task QuarantineStoreOfANewBlobUploadsOnceAndDoesNotReadItBack()
     {
         var content = "quarantined bytes"u8.ToArray();
@@ -768,6 +813,8 @@ public sealed class AzureBlobIntakeArtifactStoreTests
         internal RequestFailedException? DownloadFailure { get; init; }
         internal int DownloadCount { get; private set; }
         internal int UploadCount { get; private set; }
+        internal Stream? UploadSource { get; private set; }
+        internal long UploadStart { get; private set; }
         internal RequestFailedException? UploadFailure { get; set; }
         internal byte[] Body { get; init; } = [];
 
@@ -974,6 +1021,8 @@ public sealed class AzureBlobIntakeArtifactStoreTests
         {
             Operations++;
             UploadCount++;
+            UploadSource = content;
+            UploadStart = content.CanSeek ? content.Position : -1;
             if (UploadFailure is not null)
             {
                 throw UploadFailure;

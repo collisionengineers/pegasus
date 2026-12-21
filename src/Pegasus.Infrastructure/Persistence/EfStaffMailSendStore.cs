@@ -45,6 +45,14 @@ internal sealed class EfStaffMailSendStore(
         // One lock orders these short preparation transactions before any
         // reads; it is released before attachment or provider work.
         await AcquireTransactionLockAsync(db, transaction, "staff-mail-prepare", cancellationToken);
+        if (command.ScheduleId is { } scheduleId &&
+            (command.ScheduleVersion is not { } scheduleVersion ||
+             !await EfScheduledMailStore.ForCommand(db, command).AnyAsync(row => row.Id == scheduleId
+                 && row.State == ScheduledMailState.Dispatching && row.Version == scheduleVersion, cancellationToken)))
+            throw new InvalidOperationException("The scheduled send claim is no longer current.");
+        if (command.Actor.Kind == ActorKind.Staff && await EfScheduledMailStore.ForCommand(db, command)
+            .AnyAsync(row => row.Id != command.ScheduleId, cancellationToken))
+            throw new ArgumentException("The send operation has expired. Reload the message and try again.");
         if (command.OriginalMessage is { } original)
         {
             var retained = await db.Set<RetainedMailboxMessageEntity>().AsNoTracking()
@@ -99,8 +107,8 @@ internal sealed class EfStaffMailSendStore(
             {
                 throw new InvalidOperationException("The case report generation is unavailable.");
             }
+            await EfScheduledReportGuard.CheckAsync(db, command, null, false, cancellationToken);
         }
-
         // The marker names the durable operation, not a separate random identity.
         var operationId = Guid.NewGuid();
         var entity = new StaffMailSendOperationEntity
@@ -169,7 +177,7 @@ internal sealed class EfStaffMailSendStore(
             .ToHashSet();
     }
 
-    private static async Task AcquireTransactionLockAsync(
+    internal static async Task AcquireTransactionLockAsync(
         PegasusDbContext db,
         IDbContextTransaction transaction,
         string resource,
@@ -311,12 +319,21 @@ internal sealed class EfStaffMailSendStore(
         string actorSubjectId, Guid operationId, long expectedVersion,
         StaffMailState state, StaffMailAttemptStage? stage, string? draftImmutableId,
         DateTimeOffset? submittedAtUtc, DateTimeOffset? observedSentAtUtc,
-        string? failureCode, CancellationToken cancellationToken)
+        string? failureCode, CancellationToken cancellationToken, ScheduledMailFence? schedule = null)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = schedule is null ? null : await db.Database.BeginReadCommittedAsync(cancellationToken);
+        if (transaction is not null)
+            await AcquireTransactionLockAsync(db, transaction, "staff-mail-prepare", cancellationToken);
         var entity = await db.Set<StaffMailSendOperationEntity>().SingleOrDefaultAsync(
             value => value.Id == operationId && value.ActorSubjectId == actorSubjectId,
             cancellationToken) ?? throw new KeyNotFoundException("The staff mail operation was not found.");
+        if (schedule is not null && (state != StaffMailState.Sending ||
+            !await db.Set<ScheduledMailEntity>().AnyAsync(row => row.Id == schedule.Id
+                && row.Version == schedule.Version && row.State == ScheduledMailState.Dispatching
+                && row.ActorSubjectId == entity.ActorSubjectId && row.MailboxId == entity.MailboxId
+                && row.OperationKey == entity.OperationKey, cancellationToken)))
+            throw new InvalidOperationException("The scheduled send claim is no longer current.");
         if (entity.Version != expectedVersion)
         {
             throw new InvalidOperationException("The staff mail operation changed concurrently.");
@@ -353,6 +370,7 @@ internal sealed class EfStaffMailSendStore(
         try
         {
             await db.SaveChangesAsync(cancellationToken);
+            if (transaction is not null) await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException exception)
         {
@@ -723,7 +741,7 @@ internal sealed class EfStaffMailSendStore(
         return summary.Length <= maximumLength ? summary : summary[..maximumLength];
     }
 
-    private static ActionHistoryEntity History(
+    internal static ActionHistoryEntity History(
         StaffMailSendOperationEntity entity, ActorKind actorKind, string actorSubjectId,
         IEnumerable<string> actorRoles, string eventKind,
         DateTimeOffset occurredAtUtc, string correlationId, string? reason,
@@ -860,7 +878,7 @@ internal sealed class EfStaffMailSendStore(
         }
     }
 
-    private static StaffMailOperation Map(StaffMailSendOperationEntity value) => new(
+    internal static StaffMailOperation Map(StaffMailSendOperationEntity value) => new(
         value.Id, value.State, value.AttemptStage, value.Version,
         value.CreatedAtUtc, value.SubmittedAtUtc, value.ObservedSentAtUtc,
         value.LastError, value.MailboxId, value.MailboxGeneration, value.PayloadHash,

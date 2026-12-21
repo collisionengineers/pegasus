@@ -1155,7 +1155,7 @@ public sealed class DashboardBoundaryTests
         var rows = snapshot.NeedsAttention
             .Where(item => item.Kind == NeedsAttentionKind.CaseChase)
             .ToDictionary(item => item.Id, item => (item.Title, item.Missing));
-        Assert.Equal(("Vehicle mileage incomplete", "Vehicle mileage and images"), rows[missing]);
+        Assert.Equal(("Vehicle mileage missing", "Vehicle mileage and images"), rows[missing]);
         Assert.Equal(("Chase the images", "Images"), rows[takenOver]);
         Assert.Equal(("Clearer photographs asked for", "Clearer photographs asked for"), rows[typed]);
         Assert.Equal(("Call the garage", "Clearer photographs asked for"), rows[typedAndTakenOver]);

@@ -409,12 +409,15 @@ public sealed class AutomaticVehicleLookupTests
             $"SELECT COUNT(*) FROM ExternalWorkItems WHERE CaseId = '{caseId:D}'"));
     }
 
+    private static readonly ActionActor ManualCreator =
+        ActionActor.Staff(Guid.Parse("7787b09c-675d-4acd-944a-7c82a4360d33"), [StaffRole.Administrator]);
+
     /// <summary>
-    /// WP8: a new Case enqueues its own lookup inside the creation
-    /// transaction and publishes it on commit, so DVLA/MOT evidence starts
-    /// arriving with the Case instead of on the next sweep. The
-    /// sweep must then find nothing left to do — both paths write the same
-    /// (CaseId, Registration) request under the same operation key.
+    /// WP8: a new Case enqueues its custody and lookup inside the creation
+    /// transaction and publishes custody before lookup on commit, so both start
+    /// arriving with the Case instead of on the next sweep; a replay publishes
+    /// neither again. The sweep must then find nothing left to do — both paths
+    /// write the same (CaseId, Registration) request under the same operation key.
     /// </summary>
     [Fact]
     public async Task ManualCreationEnqueuesAndPublishesOneLookupAndTheSweepAddsNone()
@@ -422,14 +425,19 @@ public sealed class AutomaticVehicleLookupTests
         var publisher = new RecordingExternalWorkPublisher();
         await using var database = await CreateDatabaseAsync(publisher);
         var principalCode = await SeedPrincipalAsync(database);
+        var operationKey = $"manual-create:{Guid.NewGuid():N}";
 
-        var caseId = await CreateManualCaseAsync(database, principalCode, "ab 12 cde");
+        var caseId = await CreateManualCaseAsync(database, principalCode, "ab 12 cde", operationKey);
+        var replayedCaseId = await CreateManualCaseAsync(database, principalCode, "ab 12 cde", operationKey);
 
+        Assert.Equal(caseId, replayedCaseId);
         Assert.Equal(1, await database.ScalarAsync<int>(
             $"SELECT COUNT(*) FROM VehicleLookupRequests WHERE CaseId = '{caseId:D}' AND Registration = 'AB12CDE' AND OperationKey = 'vehicle-lookup:auto:{caseId:N}:AB12CDE' AND RequestedByKind = 'Automation'"));
+        var custodyWorkId = await database.ScalarAsync<Guid>(
+            $"SELECT Id FROM ExternalWorkItems WHERE CaseId = '{caseId:D}' AND Kind = 'create_case_custody' AND State = 'pending'");
         var workItemId = await database.ScalarAsync<Guid>(
             $"SELECT Id FROM ExternalWorkItems WHERE CaseId = '{caseId:D}' AND Kind = 'vehicle_lookup' AND State = 'pending'");
-        Assert.Contains(workItemId, publisher.WorkItemIds);
+        Assert.Equal([custodyWorkId, workItemId], publisher.WorkItemIds);
 
         Assert.Equal(0, await SweepAsync(database));
         Assert.Equal(1, await database.ScalarAsync<int>(
@@ -470,7 +478,7 @@ public sealed class AutomaticVehicleLookupTests
 
     /// <summary>
     /// Where lookups are not composed the creation transaction enqueues
-    /// nothing and publishes nothing — the same silence the sweep keeps.
+    /// no lookup and publishes only its custody work, once.
     /// </summary>
     [Fact]
     public async Task ManualCreationEnqueuesNothingWhereLookupsAreNotComposed()
@@ -480,34 +488,67 @@ public sealed class AutomaticVehicleLookupTests
             configureServices: services =>
                 services.AddSingleton<ICommittedExternalWorkPublisher>(publisher));
         var principalCode = await SeedPrincipalAsync(database);
+        var operationKey = $"manual-create:{Guid.NewGuid():N}";
 
-        var caseId = await CreateManualCaseAsync(database, principalCode, "AB12CDE");
+        var caseId = await CreateManualCaseAsync(database, principalCode, "AB12CDE", operationKey);
+        var replayedCaseId = await CreateManualCaseAsync(database, principalCode, "AB12CDE", operationKey);
 
+        Assert.Equal(caseId, replayedCaseId);
         Assert.Equal(0, await database.ScalarAsync<int>(
             $"SELECT COUNT(*) FROM VehicleLookupRequests WHERE CaseId = '{caseId:D}'"));
         Assert.Equal(0, await database.ScalarAsync<int>(
             $"SELECT COUNT(*) FROM ExternalWorkItems WHERE CaseId = '{caseId:D}' AND Kind = 'vehicle_lookup'"));
-        Assert.Empty(publisher.WorkItemIds);
+        var custodyWorkId = await database.ScalarAsync<Guid>(
+            $"SELECT Id FROM ExternalWorkItems WHERE CaseId = '{caseId:D}' AND Kind = 'create_case_custody' AND State = 'pending'");
+        Assert.Equal([custodyWorkId], publisher.WorkItemIds);
+    }
+
+    /// <summary>
+    /// A manual Triage Case enqueues and publishes only its custody work on
+    /// first commit, and a replay publishes nothing.
+    /// </summary>
+    [Fact]
+    public async Task ManualTriageEnqueuesAndPublishesCustodyOnce()
+    {
+        var publisher = new RecordingExternalWorkPublisher();
+        await using var database = await CreateDatabaseAsync(publisher);
+        var principalCode = await SeedPrincipalAsync(database);
+        var operationKey = $"manual-triage:{Guid.NewGuid():N}";
+
+        var caseId = await CreateManualCaseAsync(database, principalCode, "AB12CDE", operationKey, CaseType.Triage);
+        var replayedCaseId = await CreateManualCaseAsync(database, principalCode, "AB12CDE", operationKey, CaseType.Triage);
+
+        Assert.Equal(caseId, replayedCaseId);
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM VehicleLookupRequests WHERE CaseId = '{caseId:D}'"));
+        var custodyWorkId = await database.ScalarAsync<Guid>(
+            $"SELECT Id FROM ExternalWorkItems WHERE CaseId = '{caseId:D}' AND Kind = 'create_case_custody' AND State = 'pending'");
+        Assert.Equal([custodyWorkId], publisher.WorkItemIds);
     }
 
     private static async Task<Guid> CreateManualCaseAsync(
         LocalDbTestDatabase database,
         string principalCode,
-        string registration)
+        string registration,
+        string? operationKey = null,
+        CaseType caseType = CaseType.Inspection)
     {
+        var data = caseType == CaseType.Triage
+            ? new CaseEditableData(VehicleRegistration: registration)
+            : new CaseEditableData(
+                ClaimantName: "Jane Doe",
+                ClaimNumber: "C-1",
+                VehicleRegistration: registration);
         await using var scope = database.CreateAsyncScope();
         var identity = await scope.ServiceProvider
             .GetRequiredService<ICreateManualCase>()
             .ExecuteAsync(
                 new(
-                    ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]),
-                    $"manual-create:{Guid.NewGuid():N}",
+                    ManualCreator,
+                    operationKey ?? $"manual-create:{Guid.NewGuid():N}",
                     principalCode,
-                    CaseType.Inspection,
-                    new(
-                        ClaimantName: "Jane Doe",
-                        ClaimNumber: "C-1",
-                        VehicleRegistration: registration)),
+                    caseType,
+                    data),
                 CancellationToken.None);
         return identity.CaseId;
     }

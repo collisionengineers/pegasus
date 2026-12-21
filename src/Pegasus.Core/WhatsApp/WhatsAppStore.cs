@@ -93,6 +93,14 @@ public interface IWhatsAppMediaStaging
     /// <summary>Checks whether a staged object exists without downloading its bytes.</summary>
     Task<bool> ExistsAsync(string storageKey, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The size of a staged file, or null when it is not there. A file is named
+    /// by its content, so its size never changes. A store that can tell
+    /// without downloading the bytes overrides this; the default reads them.
+    /// </summary>
+    async Task<long?> LengthAsync(string storageKey, CancellationToken cancellationToken) =>
+        (await ReadAsync(storageKey, cancellationToken))?.Length;
+
     /// <summary>Deletes the staged file; one already gone is not an error.</summary>
     Task DeleteAsync(string storageKey, CancellationToken cancellationToken);
 }

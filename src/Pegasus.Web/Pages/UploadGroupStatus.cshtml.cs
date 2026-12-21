@@ -26,7 +26,8 @@ public sealed class UploadGroupStatusModel(
     DiscardIntakeSubmissionGroup discardSubmission,
     IDeclineImageMatch declineImageMatch,
     GetUnidentifiedItemContext unidentifiedContexts,
-    TimeProvider timeProvider) : UploadReviewPageModel(caseDecision, unidentifiedContexts)
+    TimeProvider timeProvider,
+    IUploadImageReview images) : UploadReviewPageModel(caseDecision, unidentifiedContexts, images, group: true)
 {
     private readonly IUploadCaseDecision _caseDecision = caseDecision;
 
@@ -77,7 +78,7 @@ public sealed class UploadGroupStatusModel(
             // An uploaded image, or a photograph pulled out of a document, is
             // drawn once custody has confirmed it, so the page looks again
             // until it has.
-            if (Receipts.Values.Any(UploadReviewFile.AwaitsCustody))
+            if (Group.Discard is null && Receipts.Values.Any(AwaitsCustody))
             {
                 return UploadStatusRefresh.MinimumMilliseconds;
             }
@@ -257,7 +258,7 @@ public sealed class UploadGroupStatusModel(
             Group.Members.OrderBy(member => member.Ordinal).Select(member =>
             {
                 var status = Statuses.GetValueOrDefault(member.StagedReceiptId);
-                var (label, tone, retrying) = FileStatePresentation(member);
+                var (label, tone, retrying) = FileStatePresentation(member, polling: true);
                 return UploadStatusAnswerMember.Of(
                     member.StagedReceiptId,
                     status?.Status,
@@ -493,7 +494,12 @@ public sealed class UploadGroupStatusModel(
     private async Task BuildReviewAsync(Guid id, int? inspect, bool discard, bool register, CancellationToken cancellationToken)
     {
         var haveActor = TryGetActor(out var actor);
-        // The poll never draws the suggestions, so only a page that is drawn reads them.
+        // Neither the status poll nor checking a posted roster draws a
+        // review. Only the rendered page needs the offers and suggestions.
+        if (haveActor && Group.Channel == IntakeSourceChannel.ManualUpload)
+        {
+            await LoadPicturesAsync(id, actor!, cancellationToken);
+        }
         if (haveActor && OpenGroupDecision)
         {
             GroupSuggestedDestinations = await _caseDecision.GetSuggestionsForUploadsAsync(
@@ -584,6 +590,7 @@ public sealed class UploadGroupStatusModel(
             UploadCaseConfirmation?.Input.OperationId ?? UploadCaseDraft?.OperationId ?? Guid.NewGuid(),
             receiptVersions)
         {
+            Pictures = Pictures,
             NowUtc = timeProvider.GetUtcNow(),
             AutoRefreshMilliseconds = autoRefreshMilliseconds,
             StatusUrl = $"/Upload/Group/{id:D}?handler=Status",
@@ -643,20 +650,26 @@ public sealed class UploadGroupStatusModel(
     private static bool IsRetrying(QueuedIntakeStatus? status) =>
         status is { Status: QueuedIntakeStatusKind.Received or QueuedIntakeStatusKind.Processing, RetryDueAtUtc: not null };
 
-    private (string Label, string Tone, bool Retrying) FileStatePresentation(IntakeSubmissionGroupMember member)
+    private (string? Label, string? Tone, bool Retrying) FileStatePresentation(
+        IntakeSubmissionGroupMember member,
+        bool polling = false)
     {
         var status = Statuses.GetValueOrDefault(member.StagedReceiptId);
         var outcome = Outcomes.GetValueOrDefault(member.StagedReceiptId);
         var unreadable = member.CouldNotBeRead == true;
         var retrying = Group.Discard is null && IsRetrying(status);
-        var (label, tone) = (Group.Discard, status?.Status, outcome?.Kind) switch
+        (string? label, string? tone) = (Group.Discard, status?.Status, outcome?.Kind) switch
         {
             (not null, _, _) => (Labels.StateDiscarded, string.Empty),
+            _ when PictureOmitted(member.StagedReceiptId) => (OperatorLabels.DuplicateImageNotice, string.Empty),
             _ when retrying => (Labels.StateRetrying, "is-running"),
             (_, null or QueuedIntakeStatusKind.Received, _) => (Labels.StateReceived, "is-running"),
             (_, QueuedIntakeStatusKind.Processing, _) => (Labels.StateProcessing, "is-running"),
             (_, QueuedIntakeStatusKind.Failed, _) => (Labels.StateFailed, "is-error"),
             (_, _, UploadOutcomeKind.Working) => (Labels.StateProcessing, "is-running"),
+            (_, _, UploadOutcomeKind.Attached)
+                when polling && HasUnconfirmedImage(Receipts.GetValueOrDefault(member.StagedReceiptId)) =>
+                (null, null),
             (_, _, UploadOutcomeKind.Attached) => (unreadable ? Labels.StateAddedUnreadable : Labels.StateAdded, "is-done"),
             _ when unreadable => (Labels.StateCouldNotBeRead, "is-error"),
             _ => (Labels.StateReady, string.Empty)
@@ -680,8 +693,8 @@ public sealed class UploadGroupStatusModel(
             Labels.Kind(mediaType, member.SourceFileName),
             UploadReviewFile.ImageUrlOf(member.StagedReceiptId, mediaType, member.SourceHash),
             receipt is null ? null : $"/Received/{receipt.Id:D}/Source",
-            label,
-            tone,
+            label!,
+            tone!,
             unreadable)
         {
             Photographs = UploadReviewFile.PhotographsOf(receipt)

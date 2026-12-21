@@ -250,8 +250,8 @@ public sealed class ServiceHealthPersistenceTests
     }
 
     /// <summary>
-    /// The row's Area decides whether its service name is humanised: only a
-    /// Custody row naming an external-work kind code is. A mailbox address
+    /// The row's Area decides whether its service name is humanised: only an
+    /// external-work row naming a kind code is. A mailbox address
     /// keeps every "_", "-" and "." it was saved with (#1567).
     /// </summary>
     [Fact]
@@ -268,6 +268,12 @@ public sealed class ServiceHealthPersistenceTests
         Assert.Equal(
             ServiceHealthPolicy.ExternalWorkService,
             Pegasus.Web.Presentation.OperatorLabels.ServiceHealthServiceName(ServiceHealthArea.Custody, ServiceHealthPolicy.ExternalWorkService));
+        Assert.Equal(
+            "Vehicle lookup",
+            Pegasus.Web.Presentation.OperatorLabels.ServiceHealthServiceName(ServiceHealthArea.VehicleLookup, ExternalWorkKinds.VehicleLookup));
+        Assert.Equal(
+            "DVLA and DVSA",
+            Pegasus.Web.Presentation.OperatorLabels.ServiceHealthAreaName(ServiceHealthArea.VehicleLookup));
     }
 
     private sealed class IngressSwitch : IAutomationIngressStatusQueries

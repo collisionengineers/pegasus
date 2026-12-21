@@ -22,6 +22,7 @@ public sealed partial class WorkerTimerContractTests
     private static readonly Dictionary<string, string> ExpectedSchedules = new(StringComparer.Ordinal)
     {
         ["PendingWorkRecoverySchedule"] = "0 * * * * *",
+        ["ScheduledMailSchedule"] = "0 * * * * *",
         ["SentEvidencePollSchedule"] = "0 * * * * *",
         ["IntakeStagedArtifactReconciliationSchedule"] = "0 * * * * *"
     };
@@ -99,6 +100,7 @@ public sealed partial class WorkerTimerContractTests
         Assert.Equal(
             [
                 (nameof(PendingWorkRecoveryFunction), false),
+                (nameof(ScheduledMailFunction), false),
                 (nameof(SentEvidencePollFunction), false),
                 (nameof(StagedArtifactReconciliationFunction), false)
             ],

@@ -72,6 +72,19 @@ public sealed class CaseVehicleMileageSourcePolicyTests
     public void EveryOtherProvenanceCameThroughThePrincipal(CaseDataSourceKind provenance) =>
         Assert.Equal("principal", CaseVehicleMileageSourcePolicy.Resolve(provenance, hasMileage: true));
 
+    [Theory]
+    [InlineData(CaseDataSourceKind.IntakeEvidence)]
+    [InlineData(CaseDataSourceKind.StaffCorrection)]
+    public void AFigureFromOurOwnEstimatePrintsTheOnlineDataSentence(CaseDataSourceKind provenance)
+    {
+        Assert.Equal("online_data", CaseVehicleMileageSourcePolicy.Resolve(
+            provenance, hasMileage: true, CaseVehicleMileageSourcePolicy.OwnEstimatePolicyKey));
+        Assert.Equal("principal", CaseVehicleMileageSourcePolicy.Resolve(
+            CaseDataSourceKind.IntakeEvidence, hasMileage: true, "filed-estimate-mileage"));
+        Assert.Equal("tbc", CaseVehicleMileageSourcePolicy.Resolve(
+            provenance, hasMileage: false, CaseVehicleMileageSourcePolicy.OwnEstimatePolicyKey));
+    }
+
     [Fact]
     public void EveryResolvedCodeIsOneTheReportRenders()
     {

@@ -13,11 +13,12 @@ using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
+using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Custody;
 
 namespace Pegasus.Infrastructure.Persistence;
 
-internal sealed class EfDocumentCustodyStore(
+internal sealed partial class EfDocumentCustodyStore(
     IDbContextFactory<PegasusDbContext> dbContextFactory,
     IDocumentContentStore contentStore,
     TimeProvider timeProvider,
@@ -61,24 +62,51 @@ internal sealed class EfDocumentCustodyStore(
     {
         ValidateAddCommand(command);
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
-        return await ReadAddReplayAsync(context, command, cancellationToken);
+        return await ReadAddReplayAsync(context, command with { OperationKey = command.OperationKey.Trim() }, cancellationToken);
     }
+
+    private static string AddFingerprint(AddCaseDocumentCommand command) =>
+        CaseOperationReplay.Hash(JsonSerializer.Serialize(new
+        {
+            command.SemanticRole,
+            command.Source,
+            command.SourceOccurrenceIdentity,
+            FileName = GetSafeFileName(command.FileName),
+            MediaType = command.MediaType.Trim().ToUpperInvariant(),
+            command.FromWhatsApp
+        }));
 
     private static async Task<AddCaseDocumentResult?> ReadAddReplayAsync(
         PegasusDbContext context,
         AddCaseDocumentCommand command,
         CancellationToken cancellationToken)
     {
-        var replay = await (
-            from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
-            join version in context.Set<DocumentVersionEntity>().AsNoTracking()
-                on occurrence.VersionId equals version.Id
-            where occurrence.CaseId == command.CaseId && occurrence.OperationKey == command.OperationKey
-            select new { Occurrence = occurrence, Version = version })
+        var recorded = await context.Cases.AsNoTracking()
+            .Where(row => row.Id == command.CaseId)
+            .Select(row => new
+            {
+                Filed = (
+                    from occurrence in context.Set<DocumentOccurrenceEntity>()
+                    join version in context.Set<DocumentVersionEntity>() on occurrence.VersionId equals version.Id
+                    where occurrence.CaseId == row.Id && occurrence.OperationKey == command.OperationKey
+                    select new { Occurrence = occurrence, Version = version }).FirstOrDefault(),
+                Skipped = context.Set<CaseImageFilingEntity>().FirstOrDefault(item =>
+                    item.CaseId == row.Id && item.OperationKey == command.OperationKey
+                    && !item.OwnsHash && item.RequestFingerprint != null)
+            })
             .SingleOrDefaultAsync(cancellationToken);
-        if (replay is null)
+        if (recorded?.Filed is not { } replay)
         {
-            return null;
+            if (recorded?.Skipped is not { } skipped)
+            {
+                return null;
+            }
+            if (skipped.RequestFingerprint != AddFingerprint(command)
+                || skipped.Sha256 != ComputeSha256(command.Content.Span))
+            {
+                throw new InvalidOperationException("The document operation key was reused with different content or metadata.");
+            }
+            return new(null, null, true);
         }
 
         // A type changed since the add is compared as the add filed it.
@@ -93,7 +121,20 @@ internal sealed class EfDocumentCustodyStore(
         CancellationToken cancellationToken = default)
     {
         ValidateAddCommand(command);
+        var normalized = command with { OperationKey = command.OperationKey.Trim() };
+        try
+        {
+            return await AwaitImageClaimAsync(token => AddOnceAsync(normalized, token), cancellationToken);
+        }
+        catch (CaseImagePendingException) when (command.FromWhatsApp)
+        {
+            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
+        }
+    }
 
+    private async Task<AddCaseDocumentResult> AddOnceAsync(
+        AddCaseDocumentCommand command, CancellationToken cancellationToken)
+    {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
@@ -116,11 +157,29 @@ internal sealed class EfDocumentCustodyStore(
         {
             OriginalReportPolicy.RequireEligible(LifecycleStateOf(workflow), command.SemanticRole);
         }
+        var hash = ComputeSha256(command.Content.Span);
+        var decisions = await ReserveCaseImagesAsync(context, command.CaseId,
+            [new(command.OperationKey, command.SemanticRole, command.MediaType, hash)], now, cancellationToken);
+        var filing = decisions.ForImage(command.OperationKey);
+        if (filing is { OwnsHash: false })
+        {
+            filing.RequestFingerprint = AddFingerprint(command);
+            if (!command.FromWhatsApp)
+            {
+                await RecordDuplicateAsync(context, command.CaseId, command.OperationKey, now, cancellationToken);
+            }
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return new(null, null, false);
+        }
         var firstReport = await OriginalReportValueStore.FirstAsync(context, workflow.Case, cancellationToken);
-        var contentHash = ComputeSha256(command.Content.Span);
         var pending = await PrepareAddAsync(
-            context, contentStore, workflow, command, contentHash, now,
-            cancellationToken, quarantineArtifactStore);
+            context, contentStore, workflow, command, hash, now,
+            cancellationToken, quarantineArtifactStore, dbContextFactory);
+        if (filing is not null)
+        {
+            filing.VersionId = pending.Version.Id;
+        }
         var confirmed = pending.Version.CustodyStatus == DocumentCustodyStatus.Confirmed;
         try
         {
@@ -141,7 +200,7 @@ internal sealed class EfDocumentCustodyStore(
                         schemaVersion = 1,
                         command.CaseId,
                         command.OperationKey,
-                        contentHash
+                        contentHash = hash
                     })),
                     OriginalReportRolePolicyVersion, OriginalReportHistoryLine(pending.Version), now);
             }
@@ -282,7 +341,7 @@ internal sealed class EfDocumentCustodyStore(
             workflow.Version,
             string.Empty);
         var pending = await PrepareAddAsync(
-            context, contentStore, workflow, addCommand, contentHash, now, cancellationToken, quarantineArtifactStore);
+            context, contentStore, workflow, addCommand, contentHash, now, cancellationToken, quarantineArtifactStore, dbContextFactory);
         try
         {
             var beforeVersion = workflow.Version;
@@ -780,7 +839,12 @@ internal sealed class EfDocumentCustodyStore(
         }
     }
 
-    async Task ILogicallyRemoveDocument.ExecuteAsync(
+    Task ILogicallyRemoveDocument.ExecuteAsync(
+        LogicallyRemoveDocumentCommand command,
+        CancellationToken cancellationToken) =>
+        StoreConcurrencyRetry.ExecuteAsync(token => RemoveOnceAsync(command, token), cancellationToken);
+
+    private async Task RemoveOnceAsync(
         LogicallyRemoveDocumentCommand command,
         CancellationToken cancellationToken)
     {
@@ -1352,6 +1416,20 @@ internal sealed class EfDocumentCustodyStore(
             JsonSerializer.Serialize(new { occurrence.Id, SemanticRole = occurrence.SemanticRole.ToString() }),
             DocumentTypePolicyVersion,
             now);
+        if (command.NewRole == DocumentSemanticRole.CeEstimate)
+        {
+            // A figure first read from it as an outside estimate's becomes
+            // our own estimate's, and no longer stands over the Case's own.
+            await WorkMileageOwnEstimate.RetypeAsync(context, workflow, version.Id, ours: true, now, cancellationToken);
+        }
+        else if (command.NewRole == DocumentSemanticRole.ExternalEstimate)
+        {
+            // An outside firm's estimate, whatever the file was typed before:
+            // a figure read from it as ours stands on the documents rung. A
+            // change to a type that is not an estimate leaves the figure
+            // where it is.
+            await WorkMileageOwnEstimate.RetypeAsync(context, workflow, version.Id, ours: false, now, cancellationToken);
+        }
         if (command.NewRole == DocumentSemanticRole.Image
             && version.CustodyStatus == DocumentCustodyStatus.Confirmed
             && !workflow.Case.ImagesComplete)
@@ -1465,14 +1543,14 @@ internal sealed class EfDocumentCustodyStore(
 
         var beforeVersion = workflow.Version;
         var retyped = new List<(Guid Id, DocumentSemanticRole Before)>();
+        var occurrences = await context.Set<DocumentOccurrenceEntity>()
+            .Where(item => item.CaseId == candidate.CaseId && item.VersionId == version.Id)
+            .OrderBy(item => item.Ordinal)
+            .ToListAsync(cancellationToken);
         if (reading.HeaderType is { } headerType)
         {
             DocumentTypePolicy.RequireFilingType(headerType);
             var caseKey = candidate.CaseId.ToString("D");
-            var occurrences = await context.Set<DocumentOccurrenceEntity>()
-                .Where(item => item.CaseId == candidate.CaseId && item.VersionId == version.Id)
-                .OrderBy(item => item.Ordinal)
-                .ToListAsync(cancellationToken);
             foreach (var occurrence in occurrences.Where(item => item.SemanticRole != headerType))
             {
                 // A Change type by staff or the Automation Actor names the
@@ -1495,9 +1573,22 @@ internal sealed class EfDocumentCustodyStore(
         }
 
         var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+        // Our own estimate, judged on the type the file has after the read's
+        // own retype, fills only an empty mileage and prints the online data
+        // sentence (operator, 17 December 2026); any other estimate is a
+        // document like the rest.
+        var ownEstimate = IsOwnEstimate(occurrences);
+        if (ownEstimate && retyped.Count > 0)
+        {
+            // Any figure read from this version before, as an outside
+            // estimate's, moves to our own estimate's too.
+            await WorkMileageOwnEstimate.RetypeAsync(context, workflow, version.Id, ours: true, now, cancellationToken);
+        }
         var filled = await FillMileageAsync(
             context, workflow, workId, version, reading.Mileage, reading.MileageUnit, registration: null, reportDate: null, readerVersion: null, rawText: null, notReading: false,
-            FiledEstimateReading.MileagePolicyKey, FiledEstimateReading.MileagePolicyVersion,
+            ownEstimate ? MileageCandidateSource.OwnEstimate : MileageCandidateSource.Document,
+            ownEstimate ? CaseVehicleMileageSourcePolicy.OwnEstimatePolicyKey : FiledEstimateReading.MileagePolicyKey,
+            ownEstimate ? CaseVehicleMileageSourcePolicy.OwnEstimatePolicyVersion : FiledEstimateReading.MileagePolicyVersion,
             now, cancellationToken);
         if (retyped.Count > 0 || filled.Count > 0)
         {
@@ -1540,6 +1631,14 @@ internal sealed class EfDocumentCustodyStore(
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
+
+    /// <summary>
+    /// Whether a filed version is one of our own estimates on its Case: any of
+    /// its occurrences there is typed CeEstimate, so a figure it states never
+    /// replaces the Case's mileage.
+    /// </summary>
+    internal static bool IsOwnEstimate(IEnumerable<DocumentOccurrenceEntity> occurrences) =>
+        occurrences.Any(item => item.SemanticRole == DocumentSemanticRole.CeEstimate);
 
     /// <summary>The two types whose filing can end a Garage authorisation and invoice Audit's wait.</summary>
     internal static bool EndsGarageWait(DocumentSemanticRole role) =>
@@ -1790,6 +1889,7 @@ internal sealed class EfDocumentCustodyStore(
             context, workflow, workId, version, reading?.CandidateMileage ?? reading?.Mileage,
             reading?.CandidateMileageUnit ?? reading?.MileageUnit, reading?.Registration, reading?.ReportDate,
             reading?.MileageReaderVersion, reading?.MileageRawText, reading?.MileageNotReading ?? false,
+            MileageCandidateSource.Document,
             OriginalReportPrefillPolicy.MileagePolicyKey, OriginalReportPrefillPolicy.MileagePolicyVersion,
             now, cancellationToken);
 
@@ -1806,6 +1906,7 @@ internal sealed class EfDocumentCustodyStore(
         string? readerVersion,
         string? rawText,
         bool notReading,
+        MileageCandidateSource source,
         string policyKey,
         int policyVersion,
         DateTimeOffset now,
@@ -1836,7 +1937,7 @@ internal sealed class EfDocumentCustodyStore(
         var unitBefore = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
         var beforeVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(snapshot.Fields);
         var applied = await WorkMileageWriter.OfferAsync(context, workflow.CaseId, workId, snapshot.Fields,
-            new WorkMileageOffer(MileageCandidateSource.Document, reading, unit, CaseDataCodes.IntakeEvidence,
+            new WorkMileageOffer(source, reading, unit, CaseDataCodes.IntakeEvidence,
                 version.Id.ToString("D"), version.FileName, policyKey, policyVersion, observedAt, registration,
                 cameWithInstruction, now, Qualifier: DocumentMileage.Qualifier(reading, rawText, notReading),
                 RawText: rawText, ReaderVersion: readerVersion), cancellationToken);
@@ -2549,7 +2650,8 @@ internal sealed class EfDocumentCustodyStore(
         string contentHash,
         DateTimeOffset now,
         CancellationToken cancellationToken,
-        IIntakeQuarantineArtifactStore? quarantineArtifactStore = null)
+        IIntakeQuarantineArtifactStore? quarantineArtifactStore = null,
+        IDbContextFactory<PegasusDbContext>? dbContextFactory = null)
     {
         var staged = await StageAddAsync(
             context,
@@ -2566,16 +2668,40 @@ internal sealed class EfDocumentCustodyStore(
         {
             var pendingStorageKey = await StagePendingContentAsync(
                 quarantineArtifactStore, command.Content, contentHash, cancellationToken);
+            if (staged.IsOrdinaryCaseFolder)
+            {
+                staged.Version.CanFileBeforeInlineGrace = true;
+            }
             return staged.Deferred(pendingStorageKey);
         }
 
-        await EfCaseReportGenerationStore.SourceDocumentChangedAsync(
-            context, command.CaseId, command.OperationKey, now, cancellationToken);
-        return staged.Written(await contentStore.StoreVersionAsync(
-            staged.Address, command.Content, contentHash, cancellationToken));
+        var write = await contentStore.StoreVersionAsync(
+            staged.Address, command.Content, contentHash, cancellationToken);
+        if (write.Disposition == DocumentContentWriteDisposition.Deferred)
+        {
+            var pendingStorageKey = await StagePendingContentAsync(
+                quarantineArtifactStore, command.Content, contentHash, cancellationToken);
+            return staged.Deferred(pendingStorageKey);
+        }
+        try
+        {
+            await EfCaseReportGenerationStore.SourceDocumentChangedAsync(
+                context, command.CaseId, command.OperationKey, now, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            if (write.Disposition == DocumentContentWriteDisposition.Created && dbContextFactory is not null)
+            {
+                if (context.Database.CurrentTransaction is { } transaction) await transaction.RollbackAsync(CancellationToken.None);
+                await DocumentContentRollback.RemoveOrphanAsync(dbContextFactory, contentStore,
+                    command.CaseId, workflow.Case.Reference, staged.Version.Id, exception);
+            }
+            throw;
+        }
+        return staged.Written(write);
     }
 
-    private static async Task<string> StagePendingContentAsync(
+    internal static async Task<string> StagePendingContentAsync(
         IIntakeQuarantineArtifactStore? quarantineArtifactStore,
         ReadOnlyMemory<byte> content,
         string contentHash,
@@ -2691,14 +2817,17 @@ internal sealed class EfDocumentCustodyStore(
                 workflow.Case.Reference,
                 CaseCustodyFolders.RootOf(workflow.Case, document),
                 occurrence,
-                version));
+                version),
+            string.Equals(document.CustodyFolder, CaseCustodyFolders.Case, StringComparison.Ordinal)
+                && document.CustodySubfolder is null);
     }
 
     /// <summary>A document add whose rows are staged and whose bytes are not yet written.</summary>
     internal sealed record StagedDocumentAdd(
         DocumentOccurrenceEntity Occurrence,
         DocumentVersionEntity Version,
-        ManagedDocumentContentAddress Address)
+        ManagedDocumentContentAddress Address,
+        bool IsOrdinaryCaseFolder)
     {
         /// <summary>Records where the store filed the bytes.</summary>
         public PendingDocumentAdd Written(DocumentContentWriteResult contentWrite)

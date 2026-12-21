@@ -87,6 +87,7 @@ public sealed class CustodyModel(
         string operationKey,
         string reason,
         string editLeaseToken,
+        string? returnTab,
         CancellationToken cancellationToken) =>
         ExecuteTransportCommandAsync(
             id,
@@ -103,7 +104,9 @@ public sealed class CustodyModel(
                     editLeaseToken),
                 cancellationToken),
             "The document occurrence was logically removed; custody content and history were retained.",
-            RedirectToFiles,
+            string.Equals(returnTab, "images", StringComparison.Ordinal)
+                ? RedirectToDetailsFilesImages
+                : RedirectToFiles,
             keepEditing: true);
 
     public Task<IActionResult> OnPostMarkAsOriginalReportAsync(

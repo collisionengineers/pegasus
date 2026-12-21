@@ -23,7 +23,7 @@
         ? 1
         : (Model.ReceiptVersions.Count > 0 ? Model.ReceiptVersions.Count : files.Count);
     var attachedCount = files.Count(file => file.StateTone == "is-done");
-    if (attachedCount == 0)
+    if (attachedCount == 0 && !Model.Pictures.Any(item => !item.Overridden))
     {
         attachedCount = files.Count;
     }
@@ -148,7 +148,7 @@
                                 }
                                 <small>@string.Join(" · ", new[] { file.Size, file.Kind }.Where(part => part.Length > 0))</small>
                             </div>
-                            <span class="up-file-state @file.StateTone" data-upload-file-state>
+                            <span class="up-file-state @file.StateTone" data-upload-file-state @(file.StateLabel == OperatorLabels.DuplicateImageNotice ? Html.Raw("data-upload-file-notice") : null)>
                                 @if (file.StateTone == "is-error")
                                 {
                                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-circle")" /></svg>
@@ -184,6 +184,23 @@
                     <div><strong>@Labels.AlreadyReceived</strong></div>
                 </div>
             }
+            @foreach (var picture in Model.Pictures.Where(item => !item.Overridden))
+            {
+                <form method="post" asp-page-handler="Override" class="up-alert" data-upload-override>
+                    <input type="hidden" name="filingId" value="@picture.FilingId" />
+                    <input type="hidden" name="caseVersion" value="@picture.CaseVersion" />
+                    <div>
+                        <strong>@OperatorLabels.DuplicateImageNotice</strong>
+                        <p class="break-anywhere">@picture.FileName</p>
+                        <label>
+                            <input type="checkbox" name="confirmedCaseId" value="@picture.CaseId" required />
+                            @Labels.ConfirmAdd(picture.Reference)
+                        </label>
+                    </div>
+                    <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Adding"
+                            aria-label="@OperatorLabels.DuplicateImageOverride @picture.FileName @picture.Reference">@OperatorLabels.DuplicateImageOverride</button>
+                </form>
+            }
             @switch (Model.Phase)
             {
                 case UploadReviewPhase.Pending:
@@ -201,8 +218,15 @@
                     <div class="up-decision-head">
                         <div class="up-result-mark"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-check")" /></svg></div>
                         <p class="up-eyebrow">@Labels.CompleteEyebrow</p>
-                        <h2 id="up-decision-title">@Labels.AttachedTitle</h2>
-                        <p class="up-explainer">@Labels.AttachedSentence(attachedCount)</p>
+                        @if (attachedCount > 0)
+                        {
+                            <h2 id="up-decision-title">@Labels.AttachedTitle</h2>
+                            <p class="up-explainer">@Labels.AttachedSentence(attachedCount)</p>
+                        }
+                        else
+                        {
+                            <h2 id="up-decision-title">@Model.Destination?.Reference</h2>
+                        }
                         @if (Model.Destination is { } destination)
                         {
                             <partial name="Shared/_UploadDestinationCard" model="@destination" />

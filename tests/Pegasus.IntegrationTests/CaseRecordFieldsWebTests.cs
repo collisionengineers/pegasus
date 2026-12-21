@@ -101,13 +101,44 @@ public sealed class CaseRecordFieldsWebTests
         Assert.Matches("<option value=\"true\" selected=\"selected\">Yes</option>", select);
         Assert.Contains("<option value=\"\">Not told</option>", select, StringComparison.Ordinal);
         Assert.Contains("<option value=\"false\">No</option>", select, StringComparison.Ordinal);
-        var vatName = CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.SettlementClaimantVatRegistered);
+        const string vatName = "vatStatus";
         Assert.InRange(claim.IndexOf("id=\"f-in-hire\"", StringComparison.Ordinal), claim.IndexOf($"name=\"{vatName}\"", StringComparison.Ordinal), claim.Length);
 
         using var response = await SaveAsync(workspace, ("inHire", "false"));
 
         AssertPrg(response, store.CaseId);
         Assert.False(Assert.Single(store.Saves).Overview!.InHire);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClaimantVatIsOneClaimSelectAndAnOmittedValueKeepsTheFact(bool clear)
+    {
+        var store = new RecordingCaseDetailsStore();
+        var data = (await store.GetAsync(store.CaseId, CaseWorkSelector.Current, CancellationToken.None))!;
+        store.DataOverride = data with
+        {
+            Instruction = data.Instruction with
+            {
+                VatStatus = new(new(true, CaseDataValueKind.Fact,
+                    new(CaseDataSourceKind.IntakeEvidence, "receipt", "instruction", "policy", 1)), null, null)
+            }
+        };
+        var ports = new RecordGapPorts(store);
+        using var workspace = await EnterEditModeAsync(store, ports.Register);
+        var claim = Between(await workspace.GetWorkspaceAsync(), "id=\"section-claim\"", "id=\"section-settlement\"");
+        Assert.Equal(1, Regex.Count(claim, "name=\"vatStatus\""));
+        Assert.Contains("Claimant VAT registered", claim, StringComparison.Ordinal);
+        Assert.Contains("<option value=\"true\" selected=\"selected\">Yes</option>", claim, StringComparison.Ordinal);
+        Assert.DoesNotContain("settlement.claimant_vat_registered", claim, StringComparison.Ordinal);
+
+        using var response = clear
+            ? await SaveAsync(workspace, ("vatStatus", ""))
+            : await SaveAsync(workspace, ("claimantName", "VAT fixture"));
+        AssertPrg(response, store.CaseId);
+        if (clear) Assert.Null(Assert.Single(store.Saves).Overview!.VatStatus);
+        else Assert.True(Assert.Single(store.Saves).Overview!.VatStatus);
     }
 
     /// <summary>
@@ -652,6 +683,9 @@ public sealed class CaseRecordFieldsWebTests
 
         var settlement = SectionHtml(await workspace.GetWorkspaceAsync(), "settlement");
 
+        // A Principal without a salvage matrix hands the Salvage value nothing.
+        Assert.Contains("data-salvage-matrix=\"\"", settlement, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-salvage-matrix=\"[", settlement, StringComparison.Ordinal);
         Assert.DoesNotContain("awaiting review", settlement, StringComparison.Ordinal);
         var outcome = Regex.Match(
             settlement,
@@ -667,6 +701,91 @@ public sealed class CaseRecordFieldsWebTests
                     + "<span class=\"dl\">[^<]*<span class=\"src-tag src-tag--ai\" data-provenance-word=\"AI\">AI</span></span>",
                 RegexOptions.Singleline),
             settlement);
+    }
+
+    /// <summary>
+    /// The Principal's salvage matrix (15 December 2026) is handed to the
+    /// Salvage value while it edits, with whether the value the box opens
+    /// with is still the matrix's: empty or filled by it, not a figure a
+    /// person recorded; reading, nothing is handed over.
+    /// </summary>
+    [Fact]
+    public async Task ThePrincipalsSalvageMatrixIsHandedToTheSalvageValueWhileItEdits()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation,
+            CaseState = CaseLifecycleState.ReportPreparation
+        };
+        var ports = new RecordGapPorts(store);
+        ports.Staff(AssessmentVocabulary.Outcome, "total_loss");
+        ports.Staff(AssessmentVocabulary.SalvageCategory, "S");
+        ports.Staff(AssessmentVocabulary.ValueEngineer, "2000.00");
+        ports.Staff(AssessmentVocabulary.SalvageValue, "45.00");
+        var matrix = SalvageMatrix.Normalize(
+        [
+            new("S", 0.01m, 1000m, 0m),
+            new("S", 1000.01m, 9999999.99m, 2m)
+        ]);
+        void Register(IServiceCollection services)
+        {
+            ports.Register(services);
+            Substitute<IPrincipalSalvageMatrixQueries>(services, new FixedSalvageMatrix(matrix));
+        }
+
+        using (var workspace = await EnterEditModeAsync(store, Register))
+        {
+            var settlement = SectionHtml(await workspace.GetWorkspaceAsync(), "settlement");
+            var share = Regex.Match(settlement, "<div class=\"salvage-share\"[^>]*>", RegexOptions.Singleline).Value;
+            Assert.Equal(
+                """[{"category":"S","from":0.01,"to":1000,"percentage":0},{"category":"S","from":1000.01,"to":9999999.99,"percentage":2}]""",
+                WebUtility.HtmlDecode(Regex.Match(share, "data-salvage-matrix=\"(?<json>[^\"]*)\"").Groups["json"].Value));
+            // The Engineer recorded 45.00, so it is their own.
+            Assert.Contains("data-salvage-matrix-follows=\"false\"", share, StringComparison.Ordinal);
+        }
+
+        var reading = SectionHtml(await ReadCaseAsync(store, Register), "settlement");
+        Assert.Contains("data-salvage-matrix=\"\"", reading, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-salvage-matrix=\"[", reading, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A salvage value the matrix filled carries the "Matrix" source tag
+    /// (operator, 15 December 2026) and is still the matrix's to refill.
+    /// </summary>
+    [Fact]
+    public async Task ASalvageValueTheMatrixFilledIsTaggedMatrix()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation,
+            CaseState = CaseLifecycleState.ReportPreparation
+        };
+        var ports = new RecordGapPorts(store);
+        ports.Staff(AssessmentVocabulary.Outcome, "total_loss");
+        ports.Staff(AssessmentVocabulary.SalvageCategory, "S");
+        ports.Staff(AssessmentVocabulary.ValueEngineer, "2000.00");
+        ports.Matrix(AssessmentVocabulary.SalvageValue, "40.00");
+        var matrix = SalvageMatrix.Normalize([new("S", 0.01m, 9999999.99m, 2m)]);
+        void Register(IServiceCollection services)
+        {
+            ports.Register(services);
+            Substitute<IPrincipalSalvageMatrixQueries>(services, new FixedSalvageMatrix(matrix));
+        }
+
+        using (var workspace = await EnterEditModeAsync(store, Register))
+        {
+            var settlement = SectionHtml(await workspace.GetWorkspaceAsync(), "settlement");
+            var share = Regex.Match(settlement, "<div class=\"salvage-share\"[^>]*>", RegexOptions.Singleline).Value;
+            Assert.Contains("data-salvage-matrix-follows=\"true\"", share, StringComparison.Ordinal);
+        }
+
+        var reading = SectionHtml(await ReadCaseAsync(store, Register), "settlement");
+        var row = Regex.Match(
+            reading,
+            $"<div class=\"dec\" data-decision=\"{Regex.Escape(AssessmentVocabulary.SalvageValue)}\".*?<span class=\"dl\">(?<label>.*?)</span>\\s*<div",
+            RegexOptions.Singleline).Groups["label"].Value;
+        Assert.Contains("data-provenance-word=\"Matrix\"", row, StringComparison.Ordinal);
     }
 
     private static readonly DateTimeOffset DueClock = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
@@ -688,6 +807,12 @@ public sealed class CaseRecordFieldsWebTests
     private sealed class FixedClock(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;
+    }
+
+    private sealed class FixedSalvageMatrix(SalvageMatrix? matrix) : IPrincipalSalvageMatrixQueries
+    {
+        public Task<SalvageMatrix?> GetForCaseAsync(Guid caseId, CancellationToken cancellationToken) =>
+            Task.FromResult(matrix);
     }
 
     [Theory]
@@ -832,6 +957,9 @@ public sealed class CaseRecordFieldsWebTests
 
         public void Staff(string path, string value) =>
             Fields.Add(new(path, value, ActorKind.Staff, "recorded-engineer", At));
+
+        public void Matrix(string path, string value) =>
+            Fields.Add(new(path, value, ActorKind.Automation, SalvageMatrixFillPolicy.RecorderId, At));
 
         Task<AssessmentWorkspace?> IGetAssessmentWorkspace.ExecuteAsync(
             GetAssessmentWorkspaceQuery query, CancellationToken cancellationToken) =>

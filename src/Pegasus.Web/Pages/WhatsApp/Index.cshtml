@@ -649,6 +649,22 @@
                         <div data-wa-selected-inputs></div>
                         <button type="submit" class="btn btn--small" data-wa-bulk-mark="PrePegasusCase" data-busy-label="@OperatorLabels.Busy.Marking" disabled>@Wa.PrePegasus</button>
                     </form>
+                    <form method="post" asp-page-handler="SendToImageIntake" class="inline-form">
+                        <input type="hidden" name="Scope" value="@Model.Scope" />
+                        <input type="hidden" name="Contact" value="@Model.Contact" />
+                        <input type="hidden" name="Category" value="@Model.Category" />
+                        <input type="hidden" name="Search" value="@Model.Search" />
+                        <input type="hidden" name="ChatId" value="@Model.ChatId" />
+                        <input type="hidden" name="ChatSkip" value="@Model.ChatSkip" />
+                        @if (Model.BeforeUtc is { } sendBu)
+                        {
+                            <input type="hidden" name="BeforeUtc" value="@sendBu.ToString("O")" />
+                            <input type="hidden" name="BeforeId" value="@Model.BeforeId" />
+                        }
+                        <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                        <div data-wa-selected-inputs></div>
+                        <button type="submit" class="btn btn--small" data-wa-bulk-send data-busy-label="@OperatorLabels.Busy.Sending" disabled>@Wa.SendToImageIntake</button>
+                    </form>
                     <button type="button" class="btn btn--small" data-wa-clear-selection>@Wa.Clear</button>
                 </div>
             </div>
@@ -727,6 +743,8 @@
                                     0 => "wa-ack--pending",
                                     _ => string.Empty
                                 };
+                                var holders = threadItem.Messages.Select(x => x.Message.IntakeRecord)
+                                    .OfType<Pegasus.Core.Intake.AttachmentOutcomeRecord>().Distinct().ToList();
                                 var allCases = threadItem.IsAlbum
                                     ? threadItem.Messages
                                         .SelectMany(x => x.Message.Cases.Select(c => (MessageId: x.Message.MessageId, FileName: x.Message.FileName, Chip: c)))
@@ -759,7 +777,7 @@
                                     && threadItem.Messages.Any(x =>
                                         x.Message.FileKept
                                         && !string.IsNullOrWhiteSpace(x.Message.MimeType)
-                                        && x.Message.Cases.Any(c => c.PromotedCaseDocumentId is null));
+                                        && x.Message.Cases.Any(c => !c.IsFiledOnCase));
                                 var unchasedCases = !msg.Revoked && group.IsOutbound
                                     ? msg.Cases.Where(c => c.CaseManualChaseId is null && Model.CanRecordChase(c.CaseId)).ToList()
                                     : [];
@@ -767,7 +785,7 @@
                                     ? msg.Cases.Where(c => c.CaseQueryId is null && Model.CanOpenQuery(c.CaseId)).ToList()
                                     : [];
                                 var hasInlineActions = canInlineFile || unchasedCases.Count > 0 || unqueriedCases.Count > 0;
-                                var hasTags = allCases.Count > 0 || triageDecisions.Count > 0 || allEnded.Count > 0 || allRegs.Count > 0 || allReactions.Count > 0;
+                                var hasTags = holders.Count > 0 || allCases.Count > 0 || triageDecisions.Count > 0 || allEnded.Count > 0 || allRegs.Count > 0 || allReactions.Count > 0;
                                 var quoteTarget = Model.FindQuoteTarget(msg.QuotedStanzaId);
 
                                 <article id="wa-msg-@msg.MessageId"
@@ -838,7 +856,7 @@
                                                         var pName = string.IsNullOrWhiteSpace(pm.FileName) ? "Image" : pm.FileName;
                                                         if (pm.FileKept)
                                                         {
-                                                            var pFiled = pm.Cases.Any(c => c.PromotedCaseDocumentId is not null);
+                                                            var pFiled = pm.Cases.Any(c => c.IsFiledOnCase);
                                                             var viewHref = Url.Page("/WhatsApp/Media", new { messageId = pm.MessageId })!;
                                                             var dlHref = Url.Page("/WhatsApp/Media", new { messageId = pm.MessageId, download = true })!;
                                                             var mediaType = string.IsNullOrWhiteSpace(pm.MimeType) ? "image/jpeg" : pm.MimeType;
@@ -930,6 +948,10 @@
                                         {
                                             <div class="wa-msg-tags">
                                                 <div class="wa-chips">
+                                                    @foreach (var holder in holders)
+                                                    {
+                                                        <partial name="Shared/_WhatsAppIntakeChip" model="holder" />
+                                                    }
                                                     @foreach (var entry in allCases)
                                                     {
                                                         var chip = entry.Chip;
@@ -1245,6 +1267,12 @@
                 <div class="field">
                     <label class="req" for="wa-query-case">Case</label>
                     <select id="wa-query-case" name="caseId" required data-wa-query-cases>@if (Model.DialogFailure is { Kind: "query" } failedQuery) { <option value="@failedQuery.CaseId">@failedQuery.CaseReference</option> }</select>
+                </div>
+                <div class="field">
+                    <label class="req" for="wa-query-category">@CaseWorkspaceLabels.Queries.Category</label>
+                    <select id="wa-query-category" name="queryCategory" required data-wa-query-category>
+                        <partial name="Shared/_QueryCategoryOptions" model="@(Model.DialogFailure?.Kind == "query" ? Model.DialogFailure.QueryCategory : null)" />
+                    </select>
                 </div>
                 <div class="field">
                     <label for="wa-query-details">@CaseWorkspaceLabels.Frame.Details</label>

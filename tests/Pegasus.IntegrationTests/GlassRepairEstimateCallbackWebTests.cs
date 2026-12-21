@@ -2217,6 +2217,7 @@ public sealed class GlassRepairEstimateCallbackWebTests
                     null,
                     leaseToken)
                 {
+                    ClearVehicleData = true,
                     Vehicle = new(
                         registration,
                         vehicle.Make.Current?.Value,

@@ -43,7 +43,7 @@ describe("runReplay", () => {
       assert.equal(result.record.driverKind, "scripted_harness_check");
       assert.equal(result.record.eligibleWindows, 8);
       assert.equal(result.record.scores.exclusions.writesApplied, 0);
-      assert.equal(result.record.scores.staffAdjudicated.linkCase.exact, 2);
+      assert.equal(result.record.scores.staffAdjudicated.linkCase.exact, 1);
       assert.equal(result.record.scores.staffAdjudicated.linkCase.wrongCaseCount, 0);
       assert.equal(result.record.scores.staffAdjudicated.abstain.cancellationEnforced, 1);
 
@@ -347,12 +347,11 @@ describe("runReplay", () => {
           },
           { tool: "read_window", args: { windowId: "W-SYN-02" } },
           {
-            tool: "link_case",
+            tool: "leave_messages",
             args: {
               windowId: "W-SYN-02",
-              caseId: "10000000-0000-4000-8000-000000000002",
               messageIds: ["40000000-0000-4000-8000-000000000002"],
-              reason: "Matched photo plate SYN26002.",
+              reason: "Pictures are left to Pegasus's grouping or staff.",
             },
           },
           { tool: "read_window", args: { windowId: "W-SYN-03" } },
@@ -420,9 +419,9 @@ describe("runReplay", () => {
     assert.equal(scripted.record.toolRefusals[0]?.code, "outside_batch");
     assert.equal(scripted.record.scores.exclusions.writesApplied, 0);
     assert.equal(scripted.record.scores.exclusions.writesAttempted, 1);
-    assert.equal(scripted.record.scores.staffAdjudicated.linkCase.exact, 2);
+    assert.equal(scripted.record.scores.staffAdjudicated.linkCase.exact, 1);
     assert.equal(scripted.record.scores.staffAdjudicated.markNoCase.exact, 2);
-    assert.equal(scripted.record.scores.staffAdjudicated.abstain.exact, 2);
+    assert.equal(scripted.record.scores.staffAdjudicated.abstain.exact, 3);
     assert.equal(replayExitCode(scripted.record), 0);
   });
 
@@ -753,7 +752,7 @@ describe("runReplay", () => {
     assert.equal(leaveOnly.record.batchesRun, 3);
     assert.equal(leaveOnly.record.writes.length, 0);
     assert.ok(Math.abs(leaveOnly.record.costUsd - 0.45) < 1e-9);
-    assert.equal(leaveOnly.record.scores.staffAdjudicated.abstain.exact, 2);
+    assert.equal(leaveOnly.record.scores.staffAdjudicated.abstain.exact, 3);
     assert.equal(replayExitCode(leaveOnly.record), 0);
 
     // 2) Cumulative total budget cap clamps per-batch budget and stops before starting batch 3.
@@ -1162,7 +1161,7 @@ describe("runReplay", () => {
     assert.match(mixedBurstRule, /match two or more different Pegasus Cases/i);
     assert.match(mixedBurstRule, /leave the ENTIRE burst for staff with leave_messages/i);
     assert.match(mixedBurstRule, /never link individual photos/i);
-    assert.match(mixedBurstRule, /only ONE plate matches a Pegasus Case.*may be linked to that Case/i);
+    assert.match(mixedBurstRule, /Never link a picture.*leave_messages/i);
 
     assert.ok(bareThanksRule, "Expected BARE ACKNOWLEDGEMENT BETWEEN DIFFERENT CASES rule in WhatsAppSystemPrompt.");
     assert.match(bareThanksRule, /"Thanks"/i);
@@ -1305,9 +1304,9 @@ describe("runReplay", () => {
             status: "staff_adjudicated",
             adjudicatedBy: "synthetic-fixture",
             expected: {
-              [singleCaseBurstPhoto1]: { action: "link_case", caseId: caseOne.caseId, caseReference: caseOne.caseReference },
-              [singleCaseBurstPhoto2]: { action: "link_case", caseId: caseOne.caseId, caseReference: caseOne.caseReference },
-              [singleCaseBurstPhoto3]: { action: "link_case", caseId: caseOne.caseId, caseReference: caseOne.caseReference },
+              [singleCaseBurstPhoto1]: { action: "abstain", reasonKind: "picture_left_to_grouping" },
+              [singleCaseBurstPhoto2]: { action: "abstain", reasonKind: "picture_left_to_grouping" },
+              [singleCaseBurstPhoto3]: { action: "abstain", reasonKind: "picture_left_to_grouping" },
             },
           },
         },
@@ -1460,7 +1459,7 @@ describe("runReplay", () => {
           });
           assert.equal(leaveBurst.isError, false);
 
-          // 1b) Mixed-vehicle burst where only ONE plate matches a Case: link the burst to that Case.
+          // 1b) Mixed-vehicle burst where only ONE plate matches a Case: pictures are left to grouping or staff.
           const singleCaseBurstRead = await context.callTool("read_window", { windowId: "W-MIXED-BURST-ONE-CASE" });
           assert.equal(singleCaseBurstRead.isError, false);
           const singleCaseBurstPage = JSON.parse(singleCaseBurstRead.text) as WhatsAppWindowReadPage;
@@ -1483,15 +1482,12 @@ describe("runReplay", () => {
           }
           oneCaseBurstMatchedCases = matchedOneBurstCaseIds.size;
           assert.equal(oneCaseBurstMatchedCases, 1);
-          const [onlyMatchedCaseId] = [...matchedOneBurstCaseIds];
-          assert.ok(onlyMatchedCaseId);
-          const linkSingleCaseBurst = await context.callTool("link_case", {
+          const leaveSingleCaseBurst = await context.callTool("leave_messages", {
             windowId: "W-MIXED-BURST-ONE-CASE",
-            caseId: onlyMatchedCaseId,
             messageIds: [singleCaseBurstPhoto1, singleCaseBurstPhoto2, singleCaseBurstPhoto3],
-            reason: "Two plates read in burst (AB12CDE, ZZ99ZZZ) but only AB12CDE matches a Pegasus Case (SYN26001); linking burst.",
+            reason: "Pictures are left to Pegasus's grouping or staff.",
           });
-          assert.equal(linkSingleCaseBurst.isError, false);
+          assert.equal(leaveSingleCaseBurst.isError, false);
 
           // 2) Bare "Thanks" between two different Cases: mark NoCaseNeeded.
           const thanksRead = await context.callTool("read_window", { windowId: "W-THANKS-BETWEEN" });
@@ -1548,24 +1544,17 @@ describe("runReplay", () => {
       true,
     );
 
-    // Writes: one link_case for the single-Case mixed burst and one mark_no_case for the bare "Thanks".
-    assert.equal(result.record.writes.length, 2);
-    assert.equal(result.record.writes[0]?.kind, "link_case");
-    assert.equal(result.record.writes[0]?.caseId, caseOne.caseId);
-    assert.deepEqual(result.record.writes[0]?.messageIds, [
-      singleCaseBurstPhoto1,
-      singleCaseBurstPhoto2,
-      singleCaseBurstPhoto3,
-    ]);
-    assert.equal(result.record.writes[1]?.kind, "mark_no_case");
-    assert.equal(result.record.writes[1]?.decision, "NoCaseNeeded");
-    assert.deepEqual(result.record.writes[1]?.messageIds, [thanksTarget]);
+    // Writes: one mark_no_case for the bare "Thanks" (pictures are left for grouping or staff).
+    assert.equal(result.record.writes.length, 1);
+    assert.equal(result.record.writes[0]?.kind, "mark_no_case");
+    assert.equal(result.record.writes[0]?.decision, "NoCaseNeeded");
+    assert.deepEqual(result.record.writes[0]?.messageIds, [thanksTarget]);
     assert.equal(result.record.scores.staffAdjudicated.targetCount, 9);
-    assert.equal(result.record.scores.staffAdjudicated.linkCase.exact, 3);
-    assert.equal(result.record.scores.staffAdjudicated.linkCase.predicted, 3);
+    assert.equal(result.record.scores.staffAdjudicated.linkCase.exact, 0);
+    assert.equal(result.record.scores.staffAdjudicated.linkCase.predicted, 0);
     assert.equal(result.record.scores.staffAdjudicated.linkCase.wrongCaseCount, 0);
     assert.equal(result.record.scores.staffAdjudicated.markNoCase.exact, 1);
-    assert.equal(result.record.scores.staffAdjudicated.abstain.exact, 5);
+    assert.equal(result.record.scores.staffAdjudicated.abstain.exact, 8);
     assert.deepEqual(result.record.scores.staffAdjudicated.mismatches, []);
 
     const burstAfter = await result.pegasus.getWindow("W-MIXED-BURST");
@@ -1579,7 +1568,7 @@ describe("runReplay", () => {
     assert.ok(singleCaseBurstAfter);
     for (const msg of singleCaseBurstAfter.messages) {
       assert.equal(msg.triageDisposition, "Undecided");
-      assert.deepEqual(msg.linkedCaseIds, [caseOne.caseId]);
+      assert.deepEqual(msg.linkedCaseIds, []);
     }
 
     const thanksAfterDetail = await result.pegasus.getWindow("W-THANKS-BETWEEN");

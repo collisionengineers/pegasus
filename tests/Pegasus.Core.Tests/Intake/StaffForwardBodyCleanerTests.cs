@@ -22,6 +22,16 @@ public sealed class StaffForwardBodyCleanerTests
         "Please find attached the audit instruction for the vehicle.";
 
     [Fact]
+    public void OneOutsideSenderKeepsTheFirstHeadersRecipients()
+    {
+        const string body = "From: staff@collisionengineers.co.uk\nSent: today\nTo: first@example.com\nCc: first-copy@example.com\nSubject: Reply\n\n"
+            + "From: handler@qdosassist.co.uk\nSent: yesterday\nTo: second@example.com\nCc: second-copy@example.com\nSubject: Request";
+        var (to, cc) = StaffForwardBodyCleaner.ForwardedRecipients(body, "handler@qdosassist.co.uk");
+        Assert.Equal(["first@example.com"], to);
+        Assert.Equal(["first-copy@example.com"], cc);
+    }
+
+    [Fact]
     public void StripsContentIdTokens()
     {
         var cleaned = StaffForwardBodyCleaner.Clean(

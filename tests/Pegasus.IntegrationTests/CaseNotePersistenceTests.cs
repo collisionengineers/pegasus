@@ -1,9 +1,16 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Actors;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Web.Authentication;
 
 namespace Pegasus.IntegrationTests;
 
@@ -20,6 +27,26 @@ public sealed class CaseNotePersistenceTests
 {
     private static readonly DateTimeOffset FixedUtcNow =
         new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+
+    private static async Task<Guid> SeedStaffAsync(LocalDbTestDatabase database, string name, bool enabled)
+    {
+        await using var scope = database.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var role = await context.Roles.SingleAsync(item => item.Name == StaffRoleNames.User);
+        var user = new PegasusIdentityUser
+        {
+            Id = Guid.NewGuid(),
+            UserName = name,
+            NormalizedUserName = name.ToUpperInvariant(),
+            IsEnabled = enabled,
+            SecurityStamp = Guid.NewGuid().ToString("N"),
+            ConcurrencyStamp = Guid.NewGuid().ToString("N")
+        };
+        context.Users.Add(user);
+        context.UserRoles.Add(new Microsoft.AspNetCore.Identity.IdentityUserRole<Guid> { UserId = user.Id, RoleId = role.Id });
+        await context.SaveChangesAsync();
+        return user.Id;
+    }
 
     [Fact]
     public async Task AnOperatorNoteLandsOnTheTimelineTheNotesTabReads()
@@ -62,6 +89,99 @@ public sealed class CaseNotePersistenceTests
             .AsNoTracking()
             .Where(item => item.CaseId == caseId)
             .ToArrayAsync());
+    }
+
+    [Fact]
+    public async Task MergedNotesKeepTheirAuthorTimeAndIdentityAndPageWithCaseNotesWithoutCopies()
+    {
+        var (factory, services, detail) = await ImageIntakePersistenceTests.RegisteredRecordAsync("note-merge");
+        using var host = factory;
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        var token = CancellationToken.None;
+        var record = IntakeRecord.VehicleImages(detail.Record.Id);
+        var notes = services.GetRequiredService<IIntakeRecordTimelineStore>();
+        var caseNotes = services.GetRequiredService<ICaseQueryStore>();
+        var instruction = await services.GetRequiredService<ICreateManualCase>().ExecuteAsync(
+            new(actor, "case-for-note", "QDOS", CaseType.Inspection,
+                new(VehicleRegistration: "XY34ZZZ", ClaimantName: "Note Claimant", ClaimNumber: "NOTE-31")), token);
+        var caseId = instruction.CaseId;
+        await notes.AddAsync(new(record, actor, "on-images", "Photographs supplied by the garage."), FixedUtcNow, token);
+        var first = Assert.Single((await notes.ListNotesAsync(record, 1, token)).Items);
+        var sourceItem = await services.GetRequiredService<IUnidentifiedStore>()
+            .GetByOriginAsync(UnidentifiedOrigin.Receipt(detail.Record.Origin.ReceiptId), token);
+        Assert.NotNull(sourceItem);
+        var origin = IntakeRecord.Unidentified(sourceItem.Id);
+        var previousWriter = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await notes.AddAsync(new(origin, previousWriter, "on-images", "The garage supplied the claim number."),
+            FixedUtcNow.AddSeconds(-10), token);
+        var original = Assert.Single((await notes.ListNotesAsync(origin, 1, token)).Items);
+        var through = await notes.ListNotesAsync(record, 1, token);
+        Assert.Equal([first.EntryId, original.EntryId], through.Items.Select(item => item.EntryId));
+        Assert.Equal(sourceItem.Reference, through.Items[1].UnidentifiedReference);
+        await services.GetRequiredService<ICaseNoteStore>().AddAsync(
+            new(caseId, actor, "on-case", "The claimant called."), FixedUtcNow.AddMinutes(1), token);
+        var before = await caseNotes.ListTimelineAsync(caseId, 1, 1, token);
+        Assert.Equal("The claimant called.", Assert.Single(before.Notes.Items).Reason);
+
+        // The Case note and inherited note push two rows onto the next page.
+        await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
+        context.IntakeRecordNotes.AddRange(Enumerable.Range(1, CaseTimelinePage.Size - 1).Select(index =>
+            new IntakeRecordNoteEntity
+            {
+                Id = Guid.NewGuid(), ImageIntakeId = detail.Record.Id, Note = $"Earlier {index}",
+                ActorKind = first.ActorKind, ActorSubjectId = first.Actor, ActorRolesJson = "[]",
+                OccurredAtUtc = first.OccurredAtUtc.AddMinutes(-index),
+                OperationKey = $"earlier-{index}", RequestHash = new string('0', 64)
+            }));
+        await context.SaveChangesAsync(token);
+        var lease = await ImageIntakePersistenceTests.ClaimLeaseAsync(services, caseId, actor, "link-notes");
+        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(detail.Record.Origin.ReceiptId, token);
+        await services.GetRequiredService<ILinkIntake>().ExecuteAsync(
+            new(receipt!.Id, caseId, receipt.Version, lease.Version, lease.Token, actor, "link",
+                "Staff confirmed the photographs belong with this instruction."), token);
+
+        var after = await caseNotes.ListTimelineAsync(caseId, 1, 1, token);
+        Assert.Equal(CaseTimelinePage.Size + 2, after.Notes.Total);
+        Assert.Equal(CaseTimelinePage.Size, after.Notes.Items.Count);
+        Assert.Null(after.Notes.Items[0].ImageIntakeId);
+        var merged = after.Notes.Items[1];
+        Assert.Equal(detail.Record.Id, merged.ImageIntakeId);
+        Assert.Equal(detail.Record.ImageIntakeReference, merged.ImageIntakeReference);
+        Assert.Equal(first.EntryId, merged.EntryId);
+        Assert.Equal(first.Actor, merged.Actor);
+        Assert.Equal(first.OccurredAtUtc, merged.OccurredAtUtc);
+        Assert.Equal(first.Reason, merged.Reason);
+        var inherited = after.Notes.Items[2];
+        Assert.Equal(original.EntryId, inherited.EntryId);
+        Assert.Equal(previousWriter.SubjectId, inherited.Actor);
+        Assert.Equal(original.OccurredAtUtc, inherited.OccurredAtUtc);
+        Assert.Equal(original.Reason, inherited.Reason);
+        Assert.Equal(sourceItem.Id, inherited.UnidentifiedItemId);
+        Assert.Equal(sourceItem.Reference, inherited.UnidentifiedReference);
+        var second = await caseNotes.ListTimelineAsync(caseId, 2, 1, token);
+        Assert.Equal(2, second.Notes.Items.Count);
+        Assert.Equal($"Earlier {CaseTimelinePage.Size - 1}", second.Notes.Items[^1].Reason);
+        Assert.Equal(CaseTimelinePage.Size + 1, await context.IntakeRecordNotes.CountAsync(token));
+
+        var list = await services.GetRequiredService<ICaseListQueries>().GetAsync(
+            new(null, null, false, CaseListFacts.Activity, new HashSet<string>(), new HashSet<string>()), token);
+        Assert.Equal(after.Notes.Total, Assert.Single(list, row => row.CaseId == caseId).Activity.Notes);
+        Assert.Equal(1, await context.CaseWorkflowEvents.CountAsync(
+            row => row.CaseId == caseId && row.EventType == AddCaseNote.EventType, token));
+
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=notes");
+        Assert.Contains($"/VehicleImages/{detail.Record.Id:D}#record-notes", html, StringComparison.Ordinal);
+        Assert.DoesNotContain($"data-pin-note=\"{first.EntryId:D}\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain($"data-pin-note=\"{original.EntryId:D}\"", html, StringComparison.Ordinal);
+        Assert.Contains($"/Unidentified/{sourceItem.Id:D}#record-notes", html, StringComparison.Ordinal);
+        var source = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{detail.Record.Id:D}");
+        Assert.Contains("Photographs supplied by the garage.", source, StringComparison.Ordinal);
+        Assert.Contains($"/Unidentified/{sourceItem.Id:D}#record-notes", source, StringComparison.Ordinal);
+        Assert.Contains("The garage supplied the claim number.", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-record-note-form", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit record", source, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -191,17 +311,17 @@ public sealed class CaseNotePersistenceTests
 
         var acknowledge = services.GetRequiredService<AcknowledgeCaseAlert>();
         await acknowledge.ExecuteAsync(new(caseId, alert.AlertId, raiser, "ack-raiser"), CancellationToken.None);
-        Assert.Equal(Guid.Parse(raiser.SubjectId), Assert.Single(Assert.Single(await AlertsAsync()).AcknowledgedBy));
+        Assert.Equal(CaseActivityActor.Of(raiser), Assert.Single(Assert.Single(await AlertsAsync()).AcknowledgedBy));
         await acknowledge.ExecuteAsync(new(caseId, alert.AlertId, reader, "ack-one"), CancellationToken.None);
         await acknowledge.ExecuteAsync(new(caseId, alert.AlertId, reader, "ack-two"), CancellationToken.None);
-        Assert.Contains(readerId, Assert.Single(await AlertsAsync()).AcknowledgedBy);
+        Assert.Contains(CaseActivityActor.Staff(readerId), Assert.Single(await AlertsAsync()).AcknowledgedBy);
 
         await services.GetRequiredService<CancelCaseAlert>().ExecuteAsync(
             new(caseId, alert.AlertId, reader, "cancel"), CancellationToken.None);
         Assert.Empty(await AlertsAsync());
         var listed = Assert.Single((await services.GetRequiredService<ICaseAlertStore>()
             .ListAsync(caseId, CancellationToken.None)).Alerts);
-        Assert.Equal(readerId, listed.Cancellation?.CancelledByStaffId);
+        Assert.Equal(CaseActivityActor.Staff(readerId), listed.Cancellation?.CancelledBy);
 
         await using var context = await database.CreateContextAsync();
         var events = await context.CaseWorkflowEvents.AsNoTracking()
@@ -220,6 +340,196 @@ public sealed class CaseNotePersistenceTests
             (await ReadForPageAsync(database, caseId)).Alerts;
     }
 
+    /// <summary>
+    /// The Automation Actor takes alert, pin and urgency acts as a member of staff does, under its
+    /// own identity (operator, 21 December 2026: "Allow the Automation Actor"; "Itself alone,
+    /// migration approved (Recommended)"). Its acknowledgement is its own, by kind and subject:
+    /// every member of staff is still owed the alert, the count stays of enabled staff, and a
+    /// client whose id is shaped like a staff id is neither that person nor counted as one.
+    /// </summary>
+    [Fact]
+    public async Task TheAutomationActorsAcknowledgementIsItsOwnAndStaffAreStillOwedTheAlert()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var first = await SeedStaffAsync(database, "alert.first", enabled: true);
+        var second = await SeedStaffAsync(database, "alert.second", enabled: true);
+        await SeedStaffAsync(database, "alert.disabled", enabled: false);
+        var automation = ActionActor.Automation("automation-client");
+        var lookalike = ActionActor.Automation(first.ToString("D"));
+        var otherCasing = ActionActor.Automation("AUTOMATION-CLIENT");
+        var firstStaff = ActionActor.Staff(first, [StaffRole.User]);
+        var secondStaff = ActionActor.Staff(second, [StaffRole.User]);
+        await using var scope = database.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var store = services.GetRequiredService<ICaseAlertStore>();
+
+        // Raised by the Automation Actor: named as Automation, replayed once, a second alert by a person.
+        var raise = new RaiseCaseAlertRequest(caseId, automation, "automation-raise", "Ring the garage first.");
+        var alertId = await services.GetRequiredService<RaiseCaseAlert>().ExecuteAsync(raise, CancellationToken.None);
+        Assert.Equal(alertId, await services.GetRequiredService<RaiseCaseAlert>().ExecuteAsync(raise, CancellationToken.None));
+        var section = services.GetRequiredService<GetCaseAlertsSection>();
+        var read = await section.ExecuteAsync(new(caseId, firstStaff), CancellationToken.None);
+        var listed = Assert.Single(read!.Active);
+        Assert.Equal(ActorDisplayNames.Automation, listed.Alert.RaisedByName);
+        Assert.Equal(CaseActivityActor.Of(automation), listed.Alert.RaisedBy);
+        Assert.Equal(2, read.EnabledStaff);
+
+        // Its own acknowledgement counts for itself alone: once, whatever the key, and for no one else.
+        var acknowledge = services.GetRequiredService<AcknowledgeCaseAlert>();
+        await acknowledge.ExecuteAsync(new(caseId, alertId, automation, "automation-ack"), CancellationToken.None);
+        await acknowledge.ExecuteAsync(new(caseId, alertId, automation, "automation-ack-again"), CancellationToken.None);
+        await acknowledge.ExecuteAsync(new(caseId, alertId, lookalike, "lookalike-ack"), CancellationToken.None);
+        await acknowledge.ExecuteAsync(new(caseId, alertId, otherCasing, "other-casing-ack"), CancellationToken.None);
+        listed = Assert.Single((await store.ListAsync(caseId, CancellationToken.None)).Alerts);
+        Assert.Equal(3, listed.Alert.AcknowledgedBy.Count);
+        Assert.Contains(CaseActivityActor.Of(automation), listed.Alert.AcknowledgedBy);
+        Assert.Contains(CaseActivityActor.Of(otherCasing), listed.Alert.AcknowledgedBy);
+        Assert.Contains(CaseActivityActor.Of(lookalike), listed.Alert.AcknowledgedBy);
+        Assert.Equal(0, listed.AcknowledgedByEnabledStaff);
+
+        // Each person still owes theirs, independently of the others and of the Automation Actor.
+        await acknowledge.ExecuteAsync(new(caseId, alertId, firstStaff, "first-ack"), CancellationToken.None);
+        listed = Assert.Single((await store.ListAsync(caseId, CancellationToken.None)).Alerts);
+        Assert.Equal(1, listed.AcknowledgedByEnabledStaff);
+        Assert.DoesNotContain(CaseActivityActor.Staff(second), listed.Alert.AcknowledgedBy);
+        await acknowledge.ExecuteAsync(new(caseId, alertId, secondStaff, "second-ack"), CancellationToken.None);
+        listed = Assert.Single((await store.ListAsync(caseId, CancellationToken.None)).Alerts);
+        Assert.Equal(2, listed.AcknowledgedByEnabledStaff);
+        Assert.Equal(5, listed.Alert.AcknowledgedBy.Count);
+
+        // The Automation Actor cancels too, naming itself, and a cancelled alert takes no acknowledgement.
+        var cancel = services.GetRequiredService<CancelCaseAlert>();
+        await cancel.ExecuteAsync(new(caseId, alertId, automation, "automation-cancel"), CancellationToken.None);
+        await cancel.ExecuteAsync(new(caseId, alertId, firstStaff, "second-cancel"), CancellationToken.None);
+        var past = Assert.Single((await section.ExecuteAsync(new(caseId, firstStaff), CancellationToken.None))!.Past);
+        Assert.Equal(CaseActivityActor.Of(automation), past.Cancellation?.CancelledBy);
+        Assert.Equal(ActorDisplayNames.Automation, past.Cancellation?.CancelledByName);
+        var before = past.Alert.AcknowledgedBy.Count;
+        await acknowledge.ExecuteAsync(new(caseId, alertId, ActionActor.Automation("late-client"), "late-ack"), CancellationToken.None);
+        Assert.Equal(before, Assert.Single((await store.ListAsync(caseId, CancellationToken.None)).Alerts).Alert.AcknowledgedBy.Count);
+        Assert.Empty((await ReadForPageAsync(database, caseId)).Alerts);
+
+        await using var context = await database.CreateContextAsync();
+        var events = await context.CaseWorkflowEvents.AsNoTracking().Where(item => item.CaseId == caseId).ToArrayAsync();
+        Assert.Single(events, item => item.EventType == RaiseCaseAlert.EventType
+            && item.ActorKind == nameof(ActorKind.Automation));
+        Assert.Equal(5, events.Count(item => item.EventType == AcknowledgeCaseAlert.EventType));
+        Assert.Single(events, item => item.EventType == CancelCaseAlert.EventType);
+    }
+
+    /// <summary>The Automation Actor pins and unpins a note, and marks urgent, under its own identity.</summary>
+    [Fact]
+    public async Task TheAutomationActorPinsAndUnpinsANoteAndMarksUrgentUnderItsOwnIdentity()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var automation = ActionActor.Automation("automation-client");
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await using var scope = database.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+
+        await services.GetRequiredService<IAddCaseNote>().ExecuteAsync(
+            new(caseId, automation, "automation-note", "Garage will ring.") { Pin = true }, CancellationToken.None);
+        var pinned = Assert.Single((await ReadForPageAsync(database, caseId)).PinnedNotes);
+        Assert.Equal(nameof(ActorKind.Automation), pinned.ActorKind);
+        await using (var context = await database.CreateContextAsync())
+        {
+            var pin = await context.CaseNotePins.AsNoTracking().SingleAsync(item => item.CaseId == caseId);
+            Assert.Equal((nameof(ActorKind.Automation), "automation-client"), (pin.PinnedByActorKind, pin.PinnedByActorSubjectId));
+        }
+
+        var pins = services.GetRequiredService<SetCaseNotePin>();
+        await pins.ExecuteAsync(new(caseId, pinned.NoteId, staff, "staff-unpin", Pinned: false), CancellationToken.None);
+        Assert.Empty((await ReadForPageAsync(database, caseId)).PinnedNotes);
+        await pins.ExecuteAsync(new(caseId, pinned.NoteId, automation, "automation-pin", Pinned: true), CancellationToken.None);
+        await pins.ExecuteAsync(new(caseId, pinned.NoteId, automation, "automation-pin", Pinned: true), CancellationToken.None);
+        Assert.Single((await ReadForPageAsync(database, caseId)).PinnedNotes);
+
+        var urgency = services.GetRequiredService<SetCaseUrgency>();
+        await urgency.ExecuteAsync(new(caseId, automation, "automation-urgent", true, 1), CancellationToken.None);
+        Assert.Contains(caseId, await services.GetRequiredService<ICaseUrgencyStore>().FindUrgentAsync([caseId], CancellationToken.None));
+
+        await using var check = await database.CreateContextAsync();
+        var acts = await check.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.ActorKind == nameof(ActorKind.Automation))
+            .Select(item => item.EventType)
+            .ToArrayAsync();
+        Assert.Contains(SetCaseNotePin.PinnedEventType, acts);
+        Assert.Contains(SetCaseUrgency.MarkedEventType, acts);
+    }
+
+    /// <summary>
+    /// The conversion to actor kind and subject carries every existing row across as the member of
+    /// staff who acted, with the subject in the lower-case "D" form the code compares exactly, and
+    /// keeps an open alert's empty cancellation empty.
+    /// </summary>
+    [Fact]
+    public async Task TheActorIdentityMigrationCarriesExistingAlertsAcknowledgementsAndPinsAsStaff()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync(migrate: false);
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Database.GetService<IMigrator>().MigrateAsync("20261220221928_AddPrincipalReportFigureIndex");
+        }
+
+        // Ids with letters, so upper and lower case differ.
+        var raiser = Guid.Parse("abcdefab-cdef-4abc-8def-abcdefabcd01");
+        var canceller = Guid.Parse("abcdefab-cdef-4abc-8def-abcdefabcd02");
+        var acknowledger = Guid.Parse("abcdefab-cdef-4abc-8def-abcdefabcd03");
+        var pinner = Guid.Parse("abcdefab-cdef-4abc-8def-abcdefabcd04");
+        var cancelledAlertId = Guid.NewGuid();
+        var openAlertId = Guid.NewGuid();
+        var caseId = await SeedCaseAsync(database);
+        Guid noteId;
+        await using (var scope = database.CreateAsyncScope())
+        {
+            noteId = await scope.ServiceProvider.GetRequiredService<IAddCaseNote>().ExecuteAsync(
+                new(caseId, ActionActor.Staff(pinner, [StaffRole.User]), "seed-note", "Garage will ring."),
+                CancellationToken.None);
+        }
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Database.ExecuteSqlAsync($"""
+                INSERT INTO CaseAlerts (Id, CaseId, [Text], RaisedByStaffId, RaisedAtUtc, CancelledByStaffId, CancelledAtUtc)
+                VALUES ({cancelledAlertId}, {caseId}, {"Hold the figures."}, {raiser}, {FixedUtcNow}, {canceller}, {FixedUtcNow.AddMinutes(1)});
+                INSERT INTO CaseAlerts (Id, CaseId, [Text], RaisedByStaffId, RaisedAtUtc, CancelledByStaffId, CancelledAtUtc)
+                VALUES ({openAlertId}, {caseId}, {"Ring the garage."}, {raiser}, {FixedUtcNow.AddMinutes(2)}, NULL, NULL);
+                INSERT INTO CaseAlertAcknowledgements (AlertId, StaffId, AcknowledgedAtUtc)
+                VALUES ({openAlertId}, {acknowledger}, {FixedUtcNow.AddMinutes(3)});
+                INSERT INTO CaseNotePins (NoteId, CaseId, PinnedByStaffId, PinnedAtUtc)
+                VALUES ({noteId}, {caseId}, {pinner}, {FixedUtcNow.AddMinutes(4)});
+                """);
+        }
+
+        await database.MigrateAsync();
+
+        await using var result = await database.CreateContextAsync();
+        var cancelled = await result.CaseAlerts.AsNoTracking().SingleAsync(item => item.Id == cancelledAlertId);
+        Assert.Equal(("Staff", raiser.ToString("D")), (cancelled.RaisedByActorKind, cancelled.RaisedByActorSubjectId));
+        Assert.Equal(("Staff", canceller.ToString("D")), (cancelled.CancelledByActorKind, cancelled.CancelledByActorSubjectId));
+        Assert.Equal(FixedUtcNow.AddMinutes(1), cancelled.CancelledAtUtc);
+        var open = await result.CaseAlerts.AsNoTracking().SingleAsync(item => item.Id == openAlertId);
+        Assert.Equal(("Staff", raiser.ToString("D")), (open.RaisedByActorKind, open.RaisedByActorSubjectId));
+        Assert.Null(open.CancelledByActorKind);
+        Assert.Null(open.CancelledByActorSubjectId);
+        Assert.Null(open.CancelledAtUtc);
+        var acknowledgement = await result.CaseAlertAcknowledgements.AsNoTracking().SingleAsync(item => item.AlertId == openAlertId);
+        Assert.Equal(("Staff", acknowledger.ToString("D")), (acknowledgement.ActorKind, acknowledgement.ActorSubjectId));
+        Assert.Equal(FixedUtcNow.AddMinutes(3), acknowledgement.AcknowledgedAtUtc);
+        var pin = await result.CaseNotePins.AsNoTracking().SingleAsync(item => item.NoteId == noteId);
+        Assert.Equal(("Staff", pinner.ToString("D")), (pin.PinnedByActorKind, pin.PinnedByActorSubjectId));
+
+        // What the code reads is the person it was: their acknowledgement is still theirs.
+        await using var after = database.CreateAsyncScope();
+        var alerts = (await after.ServiceProvider.GetRequiredService<ICaseAlertStore>()
+            .ListAsync(caseId, CancellationToken.None)).Alerts;
+        Assert.Contains(
+            CaseActivityActor.Staff(acknowledger),
+            Assert.Single(alerts, item => item.Alert.AlertId == openAlertId).Alert.AcknowledgedBy);
+    }
+
     [Fact]
     public async Task AColleaguesEditSessionTakesAnAcknowledgementAndNoRaiseOrCancel()
     {
@@ -232,7 +542,7 @@ public sealed class CaseNotePersistenceTests
         var store = services.GetRequiredService<ICaseAlertStore>();
         await store.RaiseAsync(
             new(caseId, raiser, "raise", "Hold the figures."),
-            Guid.Parse(raiser.SubjectId), FixedUtcNow, CancellationToken.None);
+            FixedUtcNow, CancellationToken.None);
         var alertId = Assert.Single((await store.ListAsync(caseId, CancellationToken.None)).Alerts).Alert.AlertId;
         await using (var context = await database.CreateContextAsync())
         {
@@ -244,14 +554,14 @@ public sealed class CaseNotePersistenceTests
 
         var readerId = Guid.Parse(reader.SubjectId);
         await Assert.ThrowsAsync<CaseEditLeaseConflictException>(() => store.RaiseAsync(
-            new(caseId, reader, "raise-two", "Another."), readerId, FixedUtcNow, CancellationToken.None));
+            new(caseId, reader, "raise-two", "Another."), FixedUtcNow, CancellationToken.None));
         await Assert.ThrowsAsync<CaseEditLeaseConflictException>(() => store.CancelAsync(
-            new(caseId, alertId, reader, "cancel"), readerId, FixedUtcNow, CancellationToken.None));
+            new(caseId, alertId, reader, "cancel"), FixedUtcNow, CancellationToken.None));
         await store.AcknowledgeAsync(
-            new(caseId, alertId, reader, "ack"), readerId, FixedUtcNow, CancellationToken.None);
+            new(caseId, alertId, reader, "ack"), FixedUtcNow, CancellationToken.None);
 
         var listed = Assert.Single((await store.ListAsync(caseId, CancellationToken.None)).Alerts);
-        Assert.Contains(readerId, listed.Alert.AcknowledgedBy);
+        Assert.Contains(CaseActivityActor.Staff(readerId), listed.Alert.AcknowledgedBy);
     }
 
     [Fact]
@@ -346,7 +656,7 @@ public sealed class CaseNotePersistenceTests
     }
 
     [Fact]
-    public async Task UrgencyRequiresStaffAndAnOpenUnarchivedCase()
+    public async Task UrgencyRequiresCaseworkAndAnOpenUnarchivedCase()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var caseId = await SeedCaseAsync(database);
@@ -440,7 +750,7 @@ public sealed class CaseNotePersistenceTests
                 Reference = "NOTE31003",
                 Type = "audit",
                 InitialState = "NotReady",
-                CustodyState = "Pending",
+                CustodyState = "pending",
                 OriginIntakeReceiptId = receiptId,
                 CreatedAtUtc = FixedUtcNow,
                 Version = 1,

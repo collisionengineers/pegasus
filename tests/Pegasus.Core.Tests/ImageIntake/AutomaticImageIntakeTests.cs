@@ -591,6 +591,34 @@ public sealed class AutomaticImageIntakeTests
         Assert.Empty(harness.SuggestionStore.Records);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnEmailOfPhotographsWithAnInstructionInItsBodyRegistersNothing(bool instructionInBody)
+    {
+        var harness = new Harness(
+            sourceChannel: IntakeSourceChannel.Mailbox,
+            retainedAssets:
+            [
+                Asset("vehicle-images.eml", "message/rfc822", IntakeAssetKind.Source, IntakeAssetDisposition.Source),
+                Asset("vehicle.jpg", "image/jpeg", IntakeAssetKind.Attachment,
+                    IntakeAssetDisposition.Attachment, width: 800, height: 600)
+            ],
+            classification: MailClassificationResult.Unclassified([], "No category matched.", "test", 1),
+            evidence: instructionInBody
+                ?
+                [
+                    new(IntakeEvidenceSource.SystemDefault, IntakeEvidenceStrength.Strong,
+                        IntakeEvidenceFinding.Information, IntakeEvidenceSignals.InstructionInBody, "test")
+                ]
+                : null);
+        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+
+        await harness.ApplyAsync();
+
+        Assert.Equal(instructionInBody ? 0 : 1, harness.Register.Requests.Count);
+    }
+
     /// <summary>An e-mail whose only evidence is one photograph attached to it.</summary>
     private static Harness PhotosOnlyMail(MailClassificationResult classification) => new(
         sourceChannel: IntakeSourceChannel.Mailbox,
@@ -879,7 +907,7 @@ public sealed class AutomaticImageIntakeTests
     }
 
     [Fact]
-    public async Task ALargePlateBelowTheBarNeverOutranksAnAcceptedSmallPlate()
+    public async Task ALargePlateBelowTheBarLeavesItsOwnSuggestionAndTheSmallPlateCannotRegister()
     {
         var harness = new Harness();
         harness.Engine.Enqueue(Plates(
@@ -890,9 +918,9 @@ public sealed class AutomaticImageIntakeTests
 
         var suggestion = Assert.Single(harness.SuggestionStore.Records);
         Assert.Equal(VrmRecognitionOutcomeKind.Suggested, suggestion.Outcome);
-        Assert.Equal("AB12CDE", suggestion.SuggestedRegistration);
-        Assert.Equal(0.95, suggestion.Confidence);
-        Assert.Equal("AB12CDE", Assert.Single(harness.Register.Requests).NormalizedVehicleRegistration);
+        Assert.Equal("ZZ99ZZZ", suggestion.SuggestedRegistration);
+        Assert.Equal(0.60, suggestion.Confidence);
+        Assert.Empty(harness.Register.Requests);
     }
 
     [Fact]
@@ -1008,6 +1036,42 @@ public sealed class AutomaticImageIntakeTests
         Assert.Empty(harness.MutationStore.AutoLinks);
     }
 
+    /// <summary>
+    /// A WhatsApp set whose sender typed a registration for it reads as that
+    /// registration whatever its photographs show, and no plate is read.
+    /// </summary>
+    [Fact]
+    public async Task AWhatsAppSetTheSenderTypedARegistrationForRegistersItWithoutReadingAPlate()
+    {
+        var harness = new GroupHarness(memberCount: 2, sourceChannel: IntakeSourceChannel.WhatsApp);
+        harness.GroupStore.Group = harness.GroupStore.Group! with { DeclaredRegistration = "AB12CDE" };
+        harness.CaseCandidates.Candidates = [new(Guid.NewGuid(), "QDS26013", 1, "AB12CDE", DateTimeOffset.UnixEpoch)];
+
+        await harness.ApplyAsync(triggerOrdinal: 1);
+
+        var registration = Assert.Single(harness.Register.Requests);
+        Assert.Equal("AB12CDE", registration.NormalizedVehicleRegistration);
+        Assert.Equal(harness.GroupId, registration.SubmissionGroupId);
+        Assert.Equal("Automatic registration of the whole submission group from the registration typed in the chat.", registration.Reason);
+        Assert.Empty(harness.MutationStore.AutoLinks);
+        Assert.Equal(0, harness.Engine.Calls);
+    }
+
+    [Fact]
+    public async Task AWhatsAppSetIdentifiedByItsPlatesAndAPhotoLinkSetKeepTheReadSentence()
+    {
+        const string read = "Automatic registration of the whole submission group from a confident vehicle-registration read on its retained image evidence.";
+        var whatsApp = new GroupHarness(memberCount: 1, sourceChannel: IntakeSourceChannel.WhatsApp);
+        whatsApp.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+        await whatsApp.ApplyAsync(triggerOrdinal: 0);
+        Assert.Equal(read, Assert.Single(whatsApp.Register.Requests).Reason);
+
+        var photoLink = new GroupHarness(memberCount: 2, sourceChannel: IntakeSourceChannel.PhotoCapture);
+        photoLink.GroupStore.Group = photoLink.GroupStore.Group! with { DeclaredRegistration = "AB12CDE" };
+        await photoLink.ApplyAsync(triggerOrdinal: 1);
+        Assert.Equal(read, Assert.Single(photoLink.Register.Requests).Reason);
+    }
+
     [Fact]
     public async Task AWhatsAppBurstWhosePhotographsReadNoRegistrationIsOneUnidentifiedItem()
     {
@@ -1020,6 +1084,71 @@ public sealed class AutomaticImageIntakeTests
             outcome.UnidentifiedGroup);
         Assert.Equal(Pegasus.Core.Intake.Unidentified.UnidentifiedReasonCode.NoUsableIdentification, request.ReasonCode);
         Assert.Equal("group_no_accepted_vrm", request.SafeDetail);
+    }
+
+    [Fact]
+    public async Task AWhatsAppPartWhosePicturesReadNoPlateFilesForThePlateItsRunInheritedByItsPhotographs()
+    {
+        var harness = new GroupHarness(
+            memberCount: 2, sourceChannel: IntakeSourceChannel.WhatsApp, inheritedPlate: "AB12CDE");
+
+        await harness.ApplyAsync(triggerOrdinal: 1);
+
+        var registration = Assert.Single(harness.Register.Requests);
+        Assert.Equal("AB12CDE", registration.NormalizedVehicleRegistration);
+        Assert.Equal(
+            "Automatic registration of the whole submission group from a confident vehicle-registration read on its retained image evidence.",
+            registration.Reason);
+    }
+
+    [Fact]
+    public async Task EveryPartOfAnUnresolvedRunGoesToStaffWhateverItsOwnPicturesRead()
+    {
+        var harness = new GroupHarness(
+            memberCount: 2, sourceChannel: IntakeSourceChannel.WhatsApp, unresolvedRun: true);
+        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+
+        var outcome = await harness.ApplyAsync(triggerOrdinal: 1);
+
+        Assert.Empty(harness.Register.Requests);
+        var request = Assert.IsType<Pegasus.Core.Intake.Unidentified.RegisterUnidentifiedRequest>(
+            outcome.UnidentifiedGroup);
+        Assert.Equal(
+            Pegasus.Core.Intake.Unidentified.UnidentifiedReasonCode.TechnicalProcessingFailure, request.ReasonCode);
+    }
+
+    [Fact]
+    public async Task ASizeCutPartKeepsTheWholeAlbumsConflictingPlates()
+    {
+        var reads = new[]
+        {
+            new ImageIntakeGroupMemberRecognition(Guid.NewGuid(), true, VrmRecognitionOutcomeKind.Suggested, "AB12CDE", 0.95),
+            new ImageIntakeGroupMemberRecognition(Guid.NewGuid(), true, VrmRecognitionOutcomeKind.Suggested, "EF34GHI", 0.95),
+        };
+        var harness = new GroupHarness(memberCount: 2, sourceChannel: IntakeSourceChannel.WhatsApp, runRecognitions: reads);
+        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+
+        var outcome = await harness.ApplyAsync(triggerOrdinal: 1);
+
+        Assert.Empty(harness.Register.Requests);
+        var request = Assert.IsType<Pegasus.Core.Intake.Unidentified.RegisterUnidentifiedRequest>(outcome.UnidentifiedGroup);
+        Assert.Equal(Pegasus.Core.Intake.Unidentified.UnidentifiedReasonCode.ConflictingIdentification, request.ReasonCode);
+        Assert.Equal("conflicting_vrms", request.SafeDetail);
+    }
+
+    [Fact]
+    public async Task AWhatsAppPartWithAFailedReadTakesNoInheritedPlate()
+    {
+        var harness = new GroupHarness(
+            memberCount: 2, sourceChannel: IntakeSourceChannel.WhatsApp, inheritedPlate: "AB12CDE");
+        harness.Engine.Enqueue(new VrmRecognitionResult(
+            VrmRecognitionOutcomeKind.TechnicalFailure, [], "engine", "1", "hash", "failed", "The read failed."));
+
+        await harness.ApplyAsync(triggerOrdinal: 1);
+
+        Assert.Empty(harness.Register.Requests);
     }
 
     [Fact]
@@ -1690,6 +1819,7 @@ public sealed class AutomaticImageIntakeTests
                     ReceiptQueries),
                 TimeProvider.System,
                 AssociationStore,
+                NoSourceReads(),
                 inGroup ? GroupStore : null,
                 triageQueries: TriageQueries,
                 captureReadings: printedRegistration is null
@@ -2543,6 +2673,16 @@ public sealed class AutomaticImageIntakeTests
         }
     }
 
+    private static IImageIntakeSourceReads NoSourceReads(string? inheritedPlate = null, bool unresolvedRun = false,
+        IReadOnlyList<ImageIntakeGroupMemberRecognition>? runRecognitions = null)
+    {
+        var forwarder = Forwarder.For<IImageIntakeSourceReads>(null);
+        forwarder.Overrides["ReadSplitRunAsync"] = _ => Task.FromResult<ImageIntakeSplitRun?>(
+            inheritedPlate is null && !unresolvedRun && runRecognitions is null ? null
+                : new ImageIntakeSplitRun(inheritedPlate, unresolvedRun) { RunRecognitions = runRecognitions });
+        return (IImageIntakeSourceReads)forwarder.Proxy;
+    }
+
     /// <summary>Forwards to a target, recording method names; named methods can be overridden.</summary>
     public class Forwarder : System.Reflection.DispatchProxy
     {
@@ -2628,7 +2768,7 @@ public sealed class AutomaticImageIntakeTests
             string actor,
             DateTimeOffset receivedAtUtc,
             Guid? parentReceiptId,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            DateTimeOffset? expectedClaimedAtUtc = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
         public Task<IntakeSubmissionGroupMember> AddMemberAsync(
             Guid groupId,
@@ -2661,7 +2801,10 @@ public sealed class AutomaticImageIntakeTests
             IntakeSourceChannel sourceChannel = IntakeSourceChannel.ManualUpload,
             DateTimeOffset? receivedAtUtc = null,
             ImageMatchDeclined? imageMatchDeclined = null,
-            string? firstMemberPrintedRegistration = null)
+            string? firstMemberPrintedRegistration = null,
+            string? inheritedPlate = null,
+            bool unresolvedRun = false,
+            IReadOnlyList<ImageIntakeGroupMemberRecognition>? runRecognitions = null)
         {
             const string submissionToken = "group-token";
             var captureAnalyses = new VehicleCaptureFixture.Analyses();
@@ -2789,6 +2932,7 @@ public sealed class AutomaticImageIntakeTests
                     ReceiptQueries),
                 TimeProvider.System,
                 AssociationStore,
+                NoSourceReads(inheritedPlate, unresolvedRun, runRecognitions),
                 GroupStore,
                 captureReadings: firstMemberPrintedRegistration is null
                     ? null

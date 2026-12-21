@@ -13,13 +13,14 @@ $expectedWorkerDisabledSettings = @(
     'AzureWebJobs.UnifiedWorkFunction.Disabled',
     'AzureWebJobs.UnifiedWorkPoisonFunction.Disabled',
     'AzureWebJobs.StagedArtifactReconciliationFunction.Disabled',
+    'AzureWebJobs.ScheduledMailFunction.Disabled',
     'AzureWebJobs.SentEvidencePollFunction.Disabled'
 )
 $actualWorkerDisabledSettings = @(Get-PegasusWorkerDisabledSettingNames)
 if ($actualWorkerDisabledSettings.Count -ne $expectedWorkerDisabledSettings.Count -or
     @($actualWorkerDisabledSettings | Where-Object { $_ -notin $expectedWorkerDisabledSettings }).Count -ne 0 -or
     @($actualWorkerDisabledSettings | Select-Object -Unique).Count -ne $actualWorkerDisabledSettings.Count) {
-    throw 'Worker Disabled setting producer must return the exact distinct five-name census.'
+    throw 'Worker Disabled setting producer must return the exact distinct six-name census.'
 }
 # #2165: the release route reads the Web host's Production required
 # keys and the Web App's settings as text, at two SHAs. Both readers are held
@@ -55,6 +56,43 @@ resource workerApp 'Microsoft.Web/sites@2024-04-01' = {
 "@
 if ($settingsProbe.Count -ne 1 -or [string]$settingsProbe['A__B'] -cne "'@Microsoft.KeyVault(SecretUri=`${aSecretUri})'") {
     throw 'The Web App settings reader must return each webApp setting with its value expression as written.'
+}
+
+# WhatsApp readers in infra/: unset emits zero references; set projects each reader id
+# onto its hyphenated Key Vault secret name and rejects malformed or colliding ids.
+$mainBicepRaw = Get-Content -Raw -LiteralPath (Join-Path $repositoryRoot 'infra/main.bicep')
+$mainParamsRaw = Get-Content -Raw -LiteralPath (Join-Path $repositoryRoot 'infra/main.parameters.json')
+$platformBicepRaw = Get-Content -Raw -LiteralPath (Join-Path $repositoryRoot 'infra/modules/platform.bicep')
+$baseAzdValues = @{
+    AZURE_KEY_VAULT_NAME = 'pegasusprodkv252ow37g'
+    GRAPH_CHANGE_NOTIFICATION_CLIENT_STATE_SECRET_URI = 'https://pegasusprodkv252ow37g.vault.azure.net/secrets/graph-state/1'
+    BOX_CONFIG_JSON_SECRET_URI = 'https://pegasusprodkv252ow37g.vault.azure.net/secrets/box-config/1'
+    BOX_CLIENT_SECRET_SECRET_URI = 'https://pegasusprodkv252ow37g.vault.azure.net/secrets/box-secret/1'
+    GITHUB_PROBLEM_REPORT_TOKEN_SECRET_URI = 'https://pegasusprodkv252ow37g.vault.azure.net/secrets/gh-token/1'
+    AUTOMATION_MCP_CLIENT_SECRET_URI = 'https://pegasusprodkv252ow37g.vault.azure.net/secrets/mcp-secret/1'
+    AUTOMATION_MCP_SIGNING_CERTIFICATE_SECRET_URIS = 'https://pegasusprodkv252ow37g.vault.azure.net/secrets/sign-cert/1'
+    AUTOMATION_MCP_ENCRYPTION_CERTIFICATE_SECRET_URIS = 'https://pegasusprodkv252ow37g.vault.azure.net/secrets/enc-cert/1'
+}
+$refsUnset = @(Get-PegasusTemplateSecretReferences -MainTemplateText $mainBicepRaw -MainParametersText $mainParamsRaw -ModuleTemplateText $platformBicepRaw -ModuleName 'platform' -ResourceName 'webApp' -AzdValues $baseAzdValues)
+if (@($refsUnset | Where-Object { $_.SettingName -like 'WhatsApp__Readers__*' }).Count -ne 0) {
+    throw 'Unset PEGASUS_WHATSAPP_READERS must emit zero WhatsApp secret references.'
+}
+$withReadersValues = $baseAzdValues.Clone()
+$withReadersValues['PEGASUS_WHATSAPP_READERS'] = 'cealex_may25, ce_lisa_oct2025'
+$refsSet = @(Get-PegasusTemplateSecretReferences -MainTemplateText $mainBicepRaw -MainParametersText $mainParamsRaw -ModuleTemplateText $platformBicepRaw -ModuleName 'platform' -ResourceName 'webApp' -AzdValues $withReadersValues)
+$whatsAppRefs = @($refsSet | Where-Object { $_.SettingName -like 'WhatsApp__Readers__*' })
+if ($whatsAppRefs.Count -ne 2 -or
+    $whatsAppRefs[0].SettingName -cne 'WhatsApp__Readers__cealex_may25__Token' -or
+    $whatsAppRefs[0].SecretName -cne 'whatsapp-reader-cealex-may25-token' -or
+    $whatsAppRefs[1].SettingName -cne 'WhatsApp__Readers__ce_lisa_oct2025__Token' -or
+    $whatsAppRefs[1].SecretName -cne 'whatsapp-reader-ce-lisa-oct2025-token') {
+    throw 'PEGASUS_WHATSAPP_READERS must map each reader id to its hyphenated Key Vault secret name.'
+}
+foreach ($badReaders in @('cealex_may25,,ce_lisa_oct2025', 'BadUpper', 'double__under', 'trailing_', 'dup_one,dup_one', 'ce-alex')) {
+    $threw = $false
+    try { [void](Get-PegasusWhatsAppReaderDefinitions -RawValue $badReaders) }
+    catch { $threw = $true }
+    if (-not $threw) { throw "Get-PegasusWhatsAppReaderDefinitions accepted invalid value '$badReaders'." }
 }
 # The release identity is the newest migration source and nothing else that
 # shares the folder: not a Designer file, the snapshot, or an .editorconfig.
@@ -526,10 +564,10 @@ try {
     }
     $web = Split-PegasusLocalSettings -Settings $settings -HostKind Web
     $worker = Split-PegasusLocalSettings -Settings $settings -HostKind Worker
-    if ($web.Contains('Dvla__ApiKey') -or $web.Contains('DocumentIntelligence__Endpoint') -or -not $web.Contains('Glass__RepairProfileId') -or -not $web.Contains('Graph__TenantId') -or
+    if (-not $web.Contains('Dvla__ApiKey') -or $web.Contains('DocumentIntelligence__Endpoint') -or -not $web.Contains('Glass__RepairProfileId') -or -not $web.Contains('Graph__TenantId') -or
         -not $web.Contains('DevelopmentOffline__AdministratorPassword') -or -not $web.Contains('Box__ConfigJson') -or
         -not $web.Contains('Experian__BaseUri') -or -not $web.Contains('WhatsApp__Readers__office1__Token')) {
-        throw 'The Web split must carry Features, Box, Glass, Experian, Graph, GitHub, DevelopmentOffline, AutomationMcp and WhatsApp keys only.'
+        throw 'The Web split must carry Features, Box, Glass, Dvla, Dvsa, Experian, Graph, GitHub, DevelopmentOffline, AutomationMcp and WhatsApp keys only.'
     }
     if ($worker.Contains('Glass__RepairProfileId') -or $worker.Contains('DevelopmentOffline__AdministratorPassword') -or
         $worker.Contains('Experian__BaseUri') -or

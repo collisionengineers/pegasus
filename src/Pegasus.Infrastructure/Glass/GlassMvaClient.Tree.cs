@@ -78,8 +78,8 @@ internal sealed partial class GlassMvaClient
 
     /// <summary>
     /// The vehicles the filters leave, as Glass's lists them, valued at the
-    /// Case's mileage as the portal values them. A read; call it only when
-    /// <see cref="TreeCountAsync"/> found no more than Pegasus lists.
+    /// Case's mileage as the portal values them. Read only when the picker
+    /// has decided to list the result of <see cref="TreeCountAsync"/>.
     /// </summary>
     public async Task<IReadOnlyList<GlassTreeRow>> TreeRowsAsync(
         GlassTreeQuery query, long mileageMiles, CancellationToken cancellationToken)
@@ -202,8 +202,10 @@ internal sealed partial class GlassMvaClient
     /// it does not know; fifth read). An option with no key is asked for by its
     /// words: Glass's lists an electric car's engine size as <c>"":"0.0"</c>,
     /// and <c>engine_size=0.0</c> narrows to those cars where the empty key
-    /// narrows nothing (sixth read, 10 December 2026). Anything else is not an
-    /// answer this adapter knows.
+    /// narrows nothing (sixth read, 10 December 2026). An option with neither a
+    /// key nor words (<c>"":""</c>, as Glass's lists in the motorcycle engine
+    /// filter when Model is Any) offers nothing to choose and is left out; any
+    /// keyed option with blank words or any other shape is refused.
     /// </summary>
     internal static IReadOnlyList<GlassTreeOption> TreeOptionsOf(JsonElement answer)
     {
@@ -219,6 +221,12 @@ internal sealed partial class GlassMvaClient
         var options = new List<GlassTreeOption>();
         foreach (var property in answer.EnumerateObject())
         {
+            if (property.Name.Length == 0
+                && property.Value.ValueKind == JsonValueKind.String
+                && string.IsNullOrWhiteSpace(property.Value.GetString()))
+            {
+                continue;
+            }
             var label = property.Value.ValueKind switch
             {
                 JsonValueKind.String => property.Value.GetString(),

@@ -26,6 +26,10 @@
                         <tr>
                             <td>
                                 <strong>@OperatorLabels.ServiceHealthServiceName(row.Area, row.Service)</strong>
+                                @if (!string.IsNullOrWhiteSpace(row.CaseReference))
+                                {
+                                    <small class="admin-service-area">@row.CaseReference</small>
+                                }
                                 <small class="admin-service-area">@OperatorLabels.ServiceHealthAreaName(row.Area)</small>
                             </td>
                             <td>

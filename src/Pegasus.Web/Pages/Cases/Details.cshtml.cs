@@ -16,6 +16,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
@@ -70,6 +71,7 @@ public sealed partial class DetailsModel(
     IEnumerable<IEstimateDocumentParser> estimateParsers,
     IRepairSpecificationSnapshotStore specificationSnapshots,
     IUnroadworthyReasonBankStore unroadworthyReasonBank,
+    IPrincipalSalvageMatrixQueries principalSalvageMatrices,
     ICaseAssetPreparationQueries caseAssetPreparationQueries,
     IMarkedOriginalReportQueries originalReportQueries,
     CaseEditLeases leases,
@@ -680,12 +682,23 @@ public sealed partial class DetailsModel(
             OpenDialog ??= tasksOpen
                 ? "tasks"
                 : alertsOpen ? "alerts"
-                : dialog is "hold" or "close" ? dialog : null;
+                : dialog is "hold" or "close" or VehicleLookupDialogKey
+                    // The question is asked only with what was proposed: an
+                    // address without it never offers a change to nothing.
+                    || (dialog == RegistrationChangeDialogKey
+                        && (!string.IsNullOrEmpty(Request.Query[ProposedRegistrationQuery].ToString())
+                            || Request.Query[EmptiedRegistrationQuery] == "true"))
+                    ? dialog
+                    : null;
+            ProposedRegistration = OpenDialog == RegistrationChangeDialogKey
+                ? ProposedRegistrationOf(Request.Query[ProposedRegistrationQuery].ToString())
+                : null;
             using (DocumentReadTelemetry.Start("web.case.extras"))
             {
                 await LoadExtrasAsync(id, actor, cancellationToken);
                 AvailableClosureOutcomes = DescribeClosureOutcomes(Case.Workflow, actor);
                 RestoreProposedValues(id);
+                await LoadVehicleLookupAsync(id, cancellationToken);
             }
             return Page();
         }
@@ -786,6 +799,9 @@ public sealed partial class DetailsModel(
         });
         var cards = reads.Start(token => labourRateCards.ListAsync(actor, token));
         var bankWordings = reads.Start(unroadworthyReasonBank.ListAsync);
+        var salvageMatrix = CanEditEngineering
+            ? reads.Start(token => principalSalvageMatrices.GetForCaseAsync(id, token))
+            : null;
         var reportInputs = reads.Start(token => reportSnapshotSource.GetAsync(id, actor, work, reuse, token));
         var currentGeneration = reads.Start(token =>
             reportGenerations.GetCurrentAsync(actor, id, work, token));
@@ -804,6 +820,7 @@ public sealed partial class DetailsModel(
         LabourRateCards = await cards;
         ApplyEstimateSelection(estimate);
         UnroadworthyReasonWordings = [.. (await bankWordings).Select(item => item.Text)];
+        PrincipalSalvageMatrix = salvageMatrix is null ? null : await salvageMatrix;
         var inputs = await reportInputs;
         snapshotSignOffEngineers = inputs?.Readiness.EligibleSignOffEngineers;
         NextReportIsInitial = inputs?.Projection.InitialReport == true;
@@ -884,7 +901,7 @@ public sealed partial class DetailsModel(
                 ConfirmedArtifacts =
                 [
                     .. CurrentReportGeneration?.Artifacts
-                        .Where(artifact => artifact.Status == CaseReportArtifactStatus.Confirmed)
+                        .Where(CaseReportDeliveryPolicy.IsDeliverable)
                         .Select(artifact => artifact.Kind) ?? []
                 ],
                 InitialReport = CurrentReportGeneration?.IsInitial == true
@@ -895,7 +912,8 @@ public sealed partial class DetailsModel(
             ? CaseReportDeliveryPolicy.AddressBook(addressBook)
             : [];
         ReportSenders = senders is null ? ReportSenders : await senders;
-        ReportSentEvidenceMatches = CurrentReportGeneration is { State: CaseReportGenerationState.Confirmed, IsInitial: false } generation
+        ReportSentEvidenceMatches = CurrentReportGeneration is { IsInitial: false } generation
+            && CaseReportDeliveryPolicy.IsDeliverable(generation)
             && availableSentEvidence is not null
                 ? await availableSentEvidence.ListMatchingReportAsync(id, work, generation.Id, cancellationToken)
                 : [];
@@ -1550,6 +1568,7 @@ public sealed partial class DetailsModel(
         GuideEntryForm[]? guideEntries,
         ValuationSelectionForm? selection,
         string? section,
+        bool confirmRegistrationChange,
         CancellationToken cancellationToken)
     {
         // A commit made by the page script is answered with the parts it swaps;
@@ -1584,6 +1603,8 @@ public sealed partial class DetailsModel(
         string? bankError = null;
         string? savedEstimate = null;
         CaseDataProjection? savedData = null;
+        var operationConflict = false;
+        var unconfirmedRegistration = false;
         var result = await ExecuteCaseCommandAsync(
             id,
             editLeaseToken,
@@ -1819,6 +1840,9 @@ public sealed partial class DetailsModel(
                     // Save as you go: the session's lease is kept and its
                     // next token issued inside the save.
                     ContinuesSession = true,
+                    // A changed registration clears the previous vehicle only
+                    // when the person accepted that.
+                    ClearVehicleData = confirmRegistrationChange,
                     MileageTyped = Posted(nameof(vehicleMileage))
                         && (mileageTyped || (!mileageScriptRan && mileageOpenedPresent && vehicleMileage != mileageOpened)),
                     MileageUnchangedSinceOpen = Posted(nameof(vehicleMileage)) && mileageOpenedPresent && !mileageTyped
@@ -1840,7 +1864,11 @@ public sealed partial class DetailsModel(
                         Submitted(nameof(claimNumber), claimNumber, Accepted(data.Claim.Number)?.Value),
                         Submitted(nameof(incidentDate), incidentDate, Accepted(data.Accident.IncidentDate)?.Value),
                         Submitted(nameof(accidentCircumstances), accidentCircumstances, Accepted(data.Accident.Circumstances)?.Value),
-                        Submitted(nameof(vatStatus), vatStatus, Accepted(data.Instruction.VatStatus)?.Value),
+                        Submitted(nameof(vatStatus),
+                            string.IsNullOrWhiteSpace(vatStatus) ? (bool?)null :
+                                ClaimantVatPolicy.TryParseFlag(vatStatus, out var vatFlag) ? vatFlag :
+                                throw new InvalidOperationException(UnreadableValueMessage()),
+                            Accepted(data.Instruction.VatStatus)?.Value),
                         linkedRepairer?.Address
                             ?? Submitted(nameof(repairerAddress), repairerAddress,
                                 Accepted(data.Inspection.RepairerAddress)?.Value),
@@ -1923,12 +1951,33 @@ public sealed partial class DetailsModel(
             // save keeps the lease and issues its next token itself;
             // the reclaim stays for a replay that handed no lease back. Done
             // releases it.
-            caseId => RedirectToSection(caseId, section, savedEstimate),
+            caseId => unconfirmedRegistration && !AnswersInPlace
+                // Without script the refused save asks the question.
+                ? RedirectToPage("/Cases/Details", new
+                {
+                    id = caseId,
+                    view = ReturnView,
+                    section = "vehicle",
+                    dialog = RegistrationChangeDialogKey,
+                    // The proposal travels with the address, apart from the
+                    // refused form's retained values: a full form drops
+                    // those, and a reload consumes them. An emptied registration
+                    // is a proposal too and has its own mark, since link
+                    // generation leaves an empty value out of the address.
+                    proposed = ProposedRegistrationOf(vehicleRegistration) is { Length: > 0 } text ? text : null,
+                    emptied = ProposedRegistrationOf(vehicleRegistration).Length == 0 ? "true" : null
+                })
+                : RedirectToSection(caseId, section, savedEstimate),
             keepEditing: true,
             // A refusal names its own reason (a field's value, a spec line, a
             // valuation figure); a lost lease or a changed Case keeps the
             // shared one.
-            refusal: SaveRefusalMessage);
+            refusal: exception =>
+            {
+                operationConflict = exception is CaseOperationConflictException;
+                unconfirmedRegistration = exception is RegistrationChangeNotConfirmedException;
+                return unconfirmedRegistration ? exception.Message : SaveRefusalMessage(exception);
+            });
 
         if (bankError is not null)
         {
@@ -1940,10 +1989,50 @@ public sealed partial class DetailsModel(
             Say(StatusTempDataKey, bankStatus);
         }
 
+        if (AnswersInPlace && operationConflict)
+        {
+            Response.Headers["X-Pegasus-Save-Conflict"] = "true";
+        }
+        if (AnswersInPlace && heldEditorCommit is not null && result is RedirectToPageResult
+            && Request.Headers.Accept.Any(value => value?.Contains("application/json", StringComparison.OrdinalIgnoreCase) == true))
+        {
+            // A normal answer is the same small partial as before. Only a
+            // failed redraw or an ended session needs a separate receipt, and
+            // an accepted registration change: it clears values across the
+            // record, so the page reads the Case again before anything else
+            // is sent.
+            var rendered = confirmRegistrationChange
+                ? result
+                : await AnswerCommitAsync(id, section, preparationEdits is { Length: > 0 }, savedData, result, cancellationToken);
+            if (rendered is PartialViewResult) return rendered;
+            var token = PeekGuid(LeaseCaseIdKey) == id ? PeekLeaseToken() : null;
+            return new JsonResult(new
+            {
+                editor = "case-edit-form", operationKey, expectedVersion,
+                version = heldEditorCommitVersion, leaseToken = token,
+                nextOperationKey = NewOperationKey(), editing = token is not null,
+                estimateLineIdentities = savedEstimateLineIdentities,
+                writtenEstimateId = savedEstimateId, bankError, bankStatus
+            });
+        }
+
         // The command ran (a refusal redirects too); only Forbid has nothing to answer.
         return AnswersInPlace && result is RedirectToPageResult
             ? await AnswerCommitAsync(id, section, preparationEdits is { Length: > 0 }, savedData, result, cancellationToken)
             : result;
+    }
+
+    public async Task<IActionResult> OnPostSaveReceiptAsync(
+        Guid id, string operationKey, [FromServices] FindCaseWorkspaceSave findSave, CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor)) return Forbid();
+        if (id == Guid.Empty || string.IsNullOrWhiteSpace(operationKey)) return BadRequest();
+        var version = await findSave.ExecuteAsync(id, operationKey, actor, cancellationToken);
+        // The save's Set-Cookie may have been lost with its answer. Discard
+        // the spent browser token; the ordinary page read resumes only the
+        // same actor's current lease, or leaves the Case in read mode.
+        if (version is not null && PeekGuid(LeaseCaseIdKey) == id) ClearLeaseState();
+        return new JsonResult(new { operationKey, version, nextOperationKey = NewOperationKey() });
     }
 
     private bool Posted(string field) => Request.HasFormContentType && Request.Form.ContainsKey(field);
@@ -2190,6 +2279,10 @@ public sealed partial class DetailsModel(
     /// </summary>
     private static string SaveRefusalMessage(Exception exception)
     {
+        if (exception is StaleVehicleAnswerException)
+        {
+            return GlassLabels.CaseChanged;
+        }
         if (exception is not ArgumentException argument || exception is ArgumentNullException)
         {
             return MutationRefusalMessage(exception, string.Empty);
@@ -2447,7 +2540,7 @@ public sealed partial class DetailsModel(
             "dueBy" => (Case?.Workflow.DueWork?.DueBy
                     ?? Accepted(data.Inspection.Deadline)?.Value)
                 ?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            "vatStatus" => Accepted(data.Instruction.VatStatus)?.Value,
+            "vatStatus" => Accepted(data.Instruction.VatStatus)?.Value is { } vat ? (vat ? "Yes" : "No") : null,
             "inHire" => FrameLabels.InHireValue(Pegasus.Core.Cases.CaseInHire.Of(data.Workspace?.InHire)),
             "inspectionDate" => Accepted(data.Inspection.InspectionDate)?.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             "inspectionDeadline" => Accepted(data.Inspection.Deadline)?.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),

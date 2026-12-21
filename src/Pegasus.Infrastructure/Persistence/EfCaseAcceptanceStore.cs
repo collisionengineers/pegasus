@@ -253,13 +253,22 @@ public sealed class EfCaseAcceptanceStore(
                 : AuditAssessmentCode.ToCode(standaloneAuditAssessment.Value),
             StandaloneAuditEvidenceId = standaloneAuditEvidence?.Id,
             AcceptedInspectionDeadline = request.AcceptedInspectionDeadline,
-            InstructionComplete = request.Completeness.InstructionComplete,
             ImagesComplete = request.Completeness.ImagesComplete,
             CreatedAtUtc = acceptedAtUtc,
             Version = 0
         };
         context.Cases.Add(caseEntity);
-        NewCaseAssessmentDefaults.Apply(context, caseId, principal, acceptedAtUtc);
+        // Only a receipt with a draft has a review-field envelope.
+        InstructionReviewField[] reviewFields = receipt.InstructionDraft is null
+            ? []
+            : EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson);
+        var reportDateField = reviewFields.FirstOrDefault(field => field.Name == "Report date");
+        var instructionReportDate = receipt.ExtractionPolicyKey == MpInstructionExtractionPolicy.Key
+            && principal.Code == MpInstructionExtractionPolicy.SupportedPrincipalCode
+            && CaseDataSnapshotFactory.HasClearSource(receipt, reportDateField)
+                ? MpInstructionExtractionPolicy.ReportDate(reviewFields)
+                : null;
+        NewCaseAssessmentDefaults.Apply(context, caseId, principal, acceptedAtUtc, instructionReportDate);
         Pegasus.Core.Assessment.OriginalReportReading? reportReading = null;
         if (standaloneAuditEvidence is not null)
         {
@@ -297,12 +306,9 @@ public sealed class EfCaseAcceptanceStore(
             await CaseDataSnapshotFactory.EstablishClaimSourceAsync(
                 context, receipt, principal.Code, instructionText, cancellationToken),
             await CaseDataSnapshotFactory.EstablishRepairerAsync(
-                context, receipt, principal.Code, instructionText, cancellationToken));
-        // The review fields are read only for an item with an instruction
-        // draft, as the snapshot reads them.
-        InstructionReviewField[] reviewFields = receipt.InstructionDraft is null
-            ? []
-            : EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson);
+                context, receipt, principal.Code, instructionText, cancellationToken),
+            await CaseDataSnapshotFactory.EstablishInspectionContactAddressAsync(
+                context, receipt, cancellationToken));
         var mileageSource = CaseDataFieldValues.AcceptedField(dataSnapshot.Fields, CaseDataFieldNames.VehicleMileage);
         var printedMileageRegistration = receipt.ExtractionPolicyKey == QdosInstructionExtractionPolicy.Key
             && mileageSource is { SourceKind: CaseDataCodes.IntakeEvidence }
@@ -356,15 +362,10 @@ public sealed class EfCaseAcceptanceStore(
                         RawText: reportReading.MileageRawText, ReaderVersion: reportReading.MileageReaderVersion), cancellationToken);
             }
         }
-        // A Case without its claimant name or claim number starts with its
-        // instruction incomplete on every route, the automatic one included.
-        // The accepted data answers it, not the command.
-        caseEntity.InstructionComplete = request.Completeness.InstructionComplete
-            && CaseInstructionCompleteness.MissingClaimFacts(dataSnapshot, principal).Count == 0;
-        // The accepted data decides where the Case starts, by its Principal's
-        // workflow profile. The automatic route's waiver covers neither the
-        // registration nor the mileage, so a Case asked for either and holding
-        // none starts Not ready on every route.
+        // Every route stands on the accepted fields, including any values
+        // supplied by the Principal's inspection mode or the original report,
+        // and starts where its Principal's workflow profile puts it.
+        caseEntity.InstructionComplete = CaseInstructionCompleteness.Missing(dataSnapshot, principal).Count == 0;
         var readiness = CaseReadiness.Evaluate(await CaseReadinessReads.FactsAsync(
             context, caseEntity, dataSnapshot, state: null, cancellationToken));
         var initialState = readiness.NothingHolds ? CaseInitialState.Review : CaseInitialState.NotReady;

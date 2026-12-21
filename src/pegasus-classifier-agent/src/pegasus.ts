@@ -414,7 +414,12 @@ export class PegasusMail {
     return this.call("pegasus_mail_correct_classification", args);
   }
 
-  openQuery(args: { messageId: string; operationKey: string }): Promise<{ queryId: string }> {
+  openQuery(args: {
+    messageId: string;
+    operationKey: string;
+    categoryType: string;
+    category?: string;
+  }): Promise<{ queryId: string }> {
     return this.call("pegasus_mail_open_query", args);
   }
 

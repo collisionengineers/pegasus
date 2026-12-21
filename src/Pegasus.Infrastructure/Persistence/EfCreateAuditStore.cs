@@ -488,7 +488,10 @@ public sealed partial class EfCreateAuditStore(
         Guid auditWorkId,
         CancellationToken cancellationToken)
     {
-        var valuations = await context.CaseValuations.AsNoTracking()
+        // The Audit takes the current vehicle's valuations and calculations:
+        // the previous vehicle's stay on the Case's own work.
+        var valuations = await VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations)
+            .AsNoTracking()
             .Where(item => item.WorkId == sourceWorkId)
             .ToListAsync(cancellationToken);
         var ids = new Dictionary<Guid, Guid>();
@@ -531,7 +534,8 @@ public sealed partial class EfCreateAuditStore(
         IReadOnlyDictionary<Guid, Guid> guideValuationIds,
         CancellationToken cancellationToken)
     {
-        var applied = await context.Set<AppliedValuationSnapshotEntity>().AsNoTracking()
+        var applied = await VehicleRegistrationChanges
+            .CurrentSnapshots(context, context.Set<AppliedValuationSnapshotEntity>().AsNoTracking())
             .Where(item => item.WorkId == sourceWorkId)
             .ToListAsync(cancellationToken);
         foreach (var source in applied)

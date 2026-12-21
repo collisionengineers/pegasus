@@ -74,19 +74,17 @@
         Url.Page("/Cases/Details", "GetValuation", new { id = caseId, source, view = Model.ViewRoute })!;
     string Figure(decimal? value) => value?.ToString("0.00", CultureInfo.InvariantCulture) ?? string.Empty;
     string Month(DateOnly? month) => month?.ToString("MMM yyyy", CultureInfo.InvariantCulture) ?? ValuationLabels.AbsentGuideMonth;
+    var today = Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow);
+    var incidentDate = (section?.Data.Accident.IncidentDate.Confirmed ?? section?.Data.Accident.IncidentDate.Fact)?.Value;
     // The accident month a guide card offers when it holds no month: only on a
     // Case with an accepted accident date, and as Get valuation asks it.
-    string? AccidentMonth(ValuationSource source)
-    {
-        var incident = section?.Data.Accident.IncidentDate;
-        return section is not null && (incident?.Confirmed ?? incident?.Fact) is not null
-            ? GuideValuationFetchPolicy.DefaultMonth(
-                source, section.Data, Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow))
+    string? AccidentMonth(ValuationSource source) =>
+        section is not null && incidentDate is not null
+            ? GuideValuationFetchPolicy.DefaultMonth(source, section.Data, today)
                 .ToString("yyyy-MM", CultureInfo.InvariantCulture)
             : null;
-    }
     // The month a card valued only as it stands today is recorded for.
-    var currentMonth = Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow).ToString("yyyy-MM", CultureInfo.InvariantCulture);
+    var currentMonth = today.ToString("yyyy-MM", CultureInfo.InvariantCulture);
 
     // What a recorded research card was asked with: its month, mileage and date.
     string CardMeta(CaseValuation valuation) =>
@@ -208,6 +206,18 @@
                         var automaticNotValued = automatic is { Outcome: AutomaticRequestOutcome.NotValued, NotValuedReason: { } automaticReason }
                             ? ValuationLabels.NotValued(source, automaticReason)
                             : null;
+                    }
+                    @* A source valued only as it stands today (CAP), on a Case whose
+                       accepted incident month is another month: the sentence stands
+                       on the card as a warning note, in read and edit modes. The
+                       script's own notices carry data-valuation-notice; this one
+                       does not, so no fetch hides it. *@
+                    @if (ValuationPolicy.IsTodayOnlyIncidentMonthMismatch(source, incidentDate, recorded?.Details.GuideMonth, today))
+                    {
+                        <div class="notice notice--warning valuation-card-note" data-valuation-month-mismatch>
+                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+                            <span>@ValuationLabels.TodayOnlyIncidentMonthMismatch(source)</span>
+                        </div>
                     }
                     @* The card's own answer to Get valuation (operator-approved
                        wording, 23 September 2026): standing where no provider is

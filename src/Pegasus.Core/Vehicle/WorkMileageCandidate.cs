@@ -28,7 +28,15 @@ public enum MileageCandidateSource
     UnlabelledPhoto,
     ExactMot,
     PhotoLink,
-    MotEstimate
+    MotEstimate,
+
+    /// <summary>
+    /// A figure read from one of our own estimates (a file typed CeEstimate).
+    /// It fills only an empty mileage, and every other source ranks above it
+    /// (operator, 17 December 2026: "our own estimate should never replace
+    /// the mileage").
+    /// </summary>
+    OwnEstimate
 }
 
 public enum MileageCandidateQualifier

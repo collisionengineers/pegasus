@@ -461,7 +461,7 @@ public sealed class EfTriageStore(
     /// creation that loses a concurrency race first looks for its own committed
     /// replay, then tries again.
     /// </summary>
-    public async Task<TriageRecord> CreateAsync(
+    public async Task<CreateTriageOutcome> CreateAsync(
         CreateTriageFromIntakeRequest request,
         CancellationToken cancellationToken)
     {
@@ -484,7 +484,7 @@ public sealed class EfTriageStore(
         var committed = await FindCommittedCreationAsync(operationKey, requestHash, cancellationToken);
         if (committed is not null)
         {
-            return committed;
+            return new(committed, null);
         }
 
         var origin = new TriageCaseOrigin(
@@ -499,7 +499,9 @@ public sealed class EfTriageStore(
                 $"Created from accepted Triage matcher {matcherKey} v{acceptedMatch.MatcherVersion} ({matchSignal})",
                 token),
             cancellationToken,
-            findCommitted: token => FindCommittedCreationAsync(operationKey, requestHash, token));
+            findCommitted: async token => await FindCommittedCreationAsync(operationKey, requestHash, token) is { } replay
+                ? new CreateTriageOutcome(replay, null)
+                : null);
     }
 
     private async Task<TriageRecord?> FindCommittedCreationAsync(
@@ -518,7 +520,7 @@ public sealed class EfTriageStore(
         return await MapReplayAsync(probeContext, committed, cancellationToken);
     }
 
-    private async Task<TriageRecord> CreateOnceAsync(
+    private async Task<CreateTriageOutcome> CreateOnceAsync(
         CreateTriageFromIntakeRequest request,
         TriageCaseOrigin origin,
         string vrm,
@@ -558,7 +560,7 @@ public sealed class EfTriageStore(
         if (replay is not null)
         {
             EnsureReplay(replay, TriageCaseRows.CreatedEventType, requestHash);
-            return await MapReplayAsync(context, replay, cancellationToken);
+            return new(await MapReplayAsync(context, replay, cancellationToken), null);
         }
 
         var existing = await context.Triage.AsNoTracking()
@@ -577,7 +579,7 @@ public sealed class EfTriageStore(
                 throw new IntakeSourceIdentityConflictException();
             }
 
-            return Map(existing);
+            return new(Map(existing), null);
         }
 
         var receipt = await context.IntakeReceipts.AsNoTracking().SingleOrDefaultAsync(
@@ -617,7 +619,7 @@ public sealed class EfTriageStore(
                 "The originating intake receipt has no established Principal.");
         }
 
-        var entity = TriageCaseRows.Add(
+        var (entity, custodyWorkId) = TriageCaseRows.Add(
             context,
             principal,
             allocated,
@@ -630,7 +632,7 @@ public sealed class EfTriageStore(
             now);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return Map(entity);
+        return new(Map(entity), custodyWorkId);
     }
 
     /// <inheritdoc />
@@ -1261,14 +1263,15 @@ public sealed class EfTriageStore(
     /// rejected.
     /// </remarks>
     public async Task<TriageListSlice> ListPageAsync(
-        TriageState? state,
+        IReadOnlyCollection<TriageState>? states,
+        string? reference,
         TriageListPosition? after,
         int limit,
         CancellationToken cancellationToken)
     {
-        if (state is not null && !Enum.IsDefined(state.Value))
+        if (states is not null && states.Any(state => !Enum.IsDefined(state)))
         {
-            throw new ArgumentOutOfRangeException(nameof(state));
+            throw new ArgumentOutOfRangeException(nameof(states));
         }
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
         if (after is { } position && position.CaseId == Guid.Empty)
@@ -1279,15 +1282,21 @@ public sealed class EfTriageStore(
         }
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var stateCode = state is null ? null : ToCode(state.Value);
+        var stateCodes = ToCodes(states);
         // The filter, the keyset bound, the order and the limit are all
         // expressed on the Triage entity itself, before the instruction-draft
         // join and the projection: EF cannot order by a member of a
         // constructed row type, and the database must do the paging anyway.
         var triage = context.Triage.AsNoTracking();
-        if (stateCode is not null)
+        if (stateCodes is not null)
         {
-            triage = triage.Where(item => item.State == stateCode);
+            triage = triage.Where(item => stateCodes.Contains(item.State));
+        }
+        if (reference is not null)
+        {
+            // The t. reference is the Case's own, so the filter is on its Case row.
+            triage = triage.Where(item => context.Cases.Any(
+                caseRow => caseRow.Id == item.CaseId && caseRow.Reference == reference));
         }
         if (after is { } cursor)
         {
@@ -1932,6 +1941,20 @@ public sealed class EfTriageStore(
         string requestHash,
         long? beforeVersion = null)
     {
+        AppendHistoryAt(context, triage, eventType, actor, operationKey, reason, requestHash, UtcNow(), beforeVersion);
+    }
+
+    internal static void AppendHistoryAt(
+        PegasusDbContext context,
+        TriageEntity triage,
+        string eventType,
+        ActionActor actor,
+        string operationKey,
+        string reason,
+        string requestHash,
+        DateTimeOffset now,
+        long? beforeVersion = null)
+    {
         var before = beforeVersion ?? triage.Version;
         if (beforeVersion is null)
         {
@@ -1949,7 +1972,7 @@ public sealed class EfTriageStore(
             Reason = reason,
             OperationKey = operationKey,
             RequestHash = requestHash,
-            OccurredAtUtc = UtcNow(),
+            OccurredAtUtc = now,
             BeforeVersion = before,
             AfterVersion = triage.Version,
             AfterState = triage.State,
@@ -1957,7 +1980,6 @@ public sealed class EfTriageStore(
             AfterLinkedInstructionCaseId = triage.LinkedInstructionCaseId
         });
     }
-
 
     private static void EnsureVersion(TriageEntity triage, long expectedVersion)
     {

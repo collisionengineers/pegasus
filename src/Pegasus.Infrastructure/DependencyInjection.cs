@@ -107,6 +107,7 @@ public static class DependencyInjection
         services.TryAddSingleton<IDocumentContentCacheCleanup, NoDocumentContentCacheCleanup>();
         services.TryAddSingleton<IDocumentContentCachePublisher, NoDocumentContentCachePublisher>();
         services.TryAddSingleton<IListDocumentThumbnailCandidates, NoDocumentThumbnailCandidates>();
+        services.TryAddSingleton<IListReportPrintPictureCandidates, NoReportPrintPictureCandidates>();
         services.TryAddSingleton(VehicleLookupAvailability.Unavailable);
         services.AddScoped<EfIntakeReceiptStore>();
         services.AddScoped<EfIntakeSubmissionGroupStore>();
@@ -116,6 +117,7 @@ public static class DependencyInjection
         services.AddScoped<ICaseFilingReplayStore, EfCaseFilingReplayStore>();
         services.AddScoped<IThreadSiblingAssociationCandidates, EfThreadSiblingAssociationCandidates>();
         services.AddScoped<IQueuedIntakeStatusQueries, EfQueuedIntakeStatusQueries>();
+        services.AddScoped<IUploadImageReview, EfUploadImageReview>();
         services.AddScoped<IIntakeReceiptStore>(provider => provider.GetRequiredService<EfIntakeReceiptStore>());
         services.AddScoped<IIntakeReceiptQueries>(provider => provider.GetRequiredService<EfIntakeReceiptStore>());
         // Composed once for both hosts: the audit writer, the intake work store
@@ -130,6 +132,9 @@ public static class DependencyInjection
             provider.GetService<ILogger<IntakeProcessingFailureLog>>() ?? NullLogger<IntakeProcessingFailureLog>.Instance));
         services.AddSingleton<IIncomingArtifactHandOverLog>(provider => new IncomingArtifactHandOverLog(
             provider.GetService<ILogger<IncomingArtifactHandOverLog>>() ?? NullLogger<IncomingArtifactHandOverLog>.Instance));
+        services.AddSingleton<IAutomaticRequestLog>(provider => new Pegasus.Infrastructure.Assessment.AutomaticRequestLog(
+            provider.GetService<ILogger<Pegasus.Infrastructure.Assessment.AutomaticRequestLog>>()
+                ?? NullLogger<Pegasus.Infrastructure.Assessment.AutomaticRequestLog>.Instance));
         services.AddScoped<IStagedArtifactAuthority>(provider => provider.GetRequiredService<EfIntakeWorkStore>());
         services.AddScoped(provider => new DispatchPendingIntakeWork(
             provider.GetRequiredService<IIntakeWorkStore>(),
@@ -202,9 +207,11 @@ public static class DependencyInjection
         services.AddScoped<ILinkIntake, LinkIntake>();
         services.AddScoped<IReverseIntakeLink, ReverseIntakeLink>();
         services.AddScoped<EfImageIntakeStore>();
+        services.AddScoped<ILinkedWhatsAppBurstStore>(provider => provider.GetRequiredService<EfImageIntakeStore>());
         services.AddScoped<IImageIntakeStore>(provider => provider.GetRequiredService<EfImageIntakeStore>());
         services.AddScoped<IImageIntakeQueries>(provider => provider.GetRequiredService<EfImageIntakeStore>());
         services.AddScoped<ListAwaitingImageIntakesByCursor>();
+        services.AddScoped<FindImageIntakesByCursor>();
         services.AddScoped<IImageIntakeOriginResolver, EfImageIntakeOriginResolver>();
         services.AddScoped<IImageIntakeCaseCandidates, EfImageIntakeCaseCandidates>();
         services.AddScoped<IRegisterImageIntake, RegisterImageIntake>();
@@ -223,6 +230,11 @@ public static class DependencyInjection
         // The Image Source of a record's photographs, read from the chats its
         // messages came from: for both hosts, as the WhatsApp reads are.
         services.AddScoped<IImageIntakeSourceReads, EfImageIntakeSourceReads>();
+        services.AddScoped<Pegasus.Core.WhatsApp.IWhatsAppPlateReads, EfWhatsAppPlateReads>();
+        services.AddScoped<IIntakeRecordTimelineStore, EfIntakeRecordTimelineStore>();
+        services.AddScoped<AddIntakeRecordNote>();
+        services.AddScoped<IIntakeRecordCorrespondence, EfIntakeRecordCorrespondence>();
+        services.AddScoped<GetIntakeRecordCorrespondence>();
         services.AddScoped<CorrectImageIntakeRegistration>();
         // Photo links. Registered for both hosts: the Web gates its
         // endpoints and pages, the Worker its settle sweep.
@@ -304,6 +316,7 @@ public static class DependencyInjection
         services.AddScoped<ITriageCasePairing, TriageCasePairing>();
         services.AddScoped<IAssignTriage, AssignTriage>();
         services.AddScoped<AddTriageNote>();
+        services.AddScoped<FindTriageReplay>();
         services.AddScoped<UnassignTriage>();
         services.AddScoped<IAwaitTriageInformation, AwaitTriageInformation>();
         services.AddScoped<IRecordTriageFinding, RecordTriageFinding>();
@@ -383,6 +396,7 @@ public static class DependencyInjection
         services.AddScoped<RecordThirdPartyReportReading>();
         services.AddScoped<RecordedVehicleCaptureReading>();
         services.AddScoped<IFillCaseFromVehicleCapture, EfVehicleCaptureFill>();
+        services.AddScoped<IFillCaseFromInstruction, EfInstructionCaseFill>();
         services.AddScoped<FillCaseFromVehicleCapture>();
         services.AddScoped<AnalyzeRetainedInstruction>();
         services.AddScoped<IAnalyzeRetainedInstruction>(provider =>
@@ -404,6 +418,7 @@ public static class DependencyInjection
         services.AddScoped<ICaseInstructionEmailQueries, EfCaseInstructionEmailQueries>();
         services.AddScoped<ResolveCaseMailSender>();
         services.AddScoped<ICaseChaserRecipientQueries, EfCaseChaserRecipientQueries>();
+        services.AddScoped<IPrincipalSalvageMatrixQueries, EfPrincipalSalvageMatrixQueries>();
         services.AddScoped<ICaseReportSendHistoryQueries, EfCaseReportSendHistoryQueries>();
         services.AddScoped<IFiledEstimateAttachmentQueries, EfFiledEstimateAttachmentQueries>();
         // UserManager-free: safe for hosts (the Worker; Infrastructure-only test
@@ -446,9 +461,13 @@ public static class DependencyInjection
         services.AddScoped<IPrincipalAttachmentAdmission, PrincipalAttachmentAdmission>();
         services.AddScoped<SubmitPrincipalInstruction>();
         services.AddScoped<GetPrincipalSubmissionResult>();
+        services.AddScoped<IPrincipalCaseReadStore, EfPrincipalCaseReadStore>();
+        services.AddScoped<ListPrincipalCases>();
+        services.AddScoped<GetPrincipalCase>();
         services.AddScoped<IGetPrincipal, GetPrincipal>();
         services.AddScoped<IReplacePrincipal, ReplacePrincipal>();
         services.AddScoped<IUpdatePrincipalReportSettings, UpdatePrincipalReportSettings>();
+        services.AddScoped<IUpdatePrincipalSalvageMatrix, UpdatePrincipalSalvageMatrix>();
         services.AddScoped<IUpdatePrincipalReportSending, UpdatePrincipalReportSending>();
         services.AddScoped<EfStandaloneAuditEvidenceStore>();
         services.AddScoped<IRecordAutomaticStandaloneAuditEvidence>(
@@ -474,6 +493,8 @@ public static class DependencyInjection
         services.AddScoped<ReconcileAutomaticVehicleLookups>();
         services.AddScoped<ReconcilePrincipalSubmissions>();
         services.AddScoped<IRequestVehicleLookup, RequestVehicleLookup>();
+        services.AddScoped<IVehicleLookupPressStore, EfVehicleLookupPressStore>();
+        services.AddScoped<ApplyVehicleLookupPicks>();
         services.AddScoped<IVehicleLookupWorkStore, EfVehicleLookupWorkStore>();
         services.AddScoped<EfOperationsStore>();
         services.AddScoped<IRequestOperationsProjectionStore>(
@@ -542,6 +563,8 @@ public static class DependencyInjection
         services.AddScoped<UndoGarageAuthorisation>();
         services.AddScoped<ReconcileGarageWaits>();
         services.AddScoped<PlaceRepairInvoiceHold>();
+        services.AddScoped<IScheduledMailStore, EfScheduledMailStore>();
+        services.AddScoped<ScheduleMail>();
         services.AddScoped<IRelaxedRequirementStore>(provider => provider.GetRequiredService<EfCaseWorkflowStore>());
         services.AddScoped<ReconcileRelaxedRequirements>();
         services.AddScoped<IAutomationSwitchStore, EfAutomationSwitchStore>();
@@ -557,6 +580,8 @@ public static class DependencyInjection
         services.AddScoped<IWhatsAppContactLinks, EfWhatsAppContactLinks>();
         services.AddScoped<IWhatsAppCaseAssociationStore, EfWhatsAppCaseAssociationStore>();
         services.AddScoped<IWhatsAppBurstStore, EfWhatsAppBurstStore>();
+        services.AddScoped<IWhatsAppChosenBurstStore, EfWhatsAppBurstStore>();
+        services.AddScoped<SendWhatsAppMessagesToImageIntake>();
         services.AddScoped<IWhatsAppPartyFillStore, EfWhatsAppPartyFillStore>();
         services.AddScoped<IWhatsAppReads, EfWhatsAppReads>();
         services.AddScoped<IWhatsAppTriageStore, EfWhatsAppTriageStore>();
@@ -639,6 +664,7 @@ public static class DependencyInjection
         services.AddScoped<GetCaseAlertsSection>();
         services.AddScoped<ICaseWorkspaceStore, EfCaseWorkspaceStore>();
         services.AddScoped<ISaveCaseWorkspace, SaveCaseWorkspace>();
+        services.AddScoped<FindCaseWorkspaceSave>();
         services.AddScoped<IRepairSpecificationStore, EfRepairSpecificationStore>();
         services.AddScoped<IRepairSpecificationSnapshotStore, EfRepairSpecificationSnapshotStore>();
         services.AddScoped<IUnroadworthyReasonBankStore, EfUnroadworthyReasonBankStore>();
@@ -787,6 +813,7 @@ public static class DependencyInjection
         services.AddScoped<IMarkCaseQueryDone, MarkCaseQueryDone>();
         services.AddScoped<IReopenCaseQuery, ReopenCaseQuery>();
         services.AddScoped<IAssignCaseQuery, AssignCaseQuery>();
+        services.AddScoped<IChangeCaseQueryCategory, ChangeCaseQueryCategory>();
         services.AddScoped<IArchiveCase, ArchiveCase>();
         services.AddScoped<IRecordManualCaseChase, RecordManualCaseChase>();
 
@@ -898,6 +925,11 @@ public static class DependencyInjection
             // The Worker's sweep makes plain thumbnails through that same
             // reader before the first view.
             services.AddScoped<PrepareDocumentThumbnails>();
+            services.AddScoped<IKeepReportPrintPicture, ReportPrintPictureKeeper>();
+            services.AddScoped<PrepareReportPrintPictures>();
+            // ...and the Word documents' PDF renderings, through the viewer's
+            // own renderer, one per run.
+            services.AddScoped<PrepareWordPreviews>();
             // The Worker reads each filed version once for whether it is an
             // estimate; the Files row offers the import only where it is.
             // One candidate list per process, because it remembers deferrals.
@@ -1038,14 +1070,7 @@ public static class DependencyInjection
         services.AddSingleton<IEstimateDocumentRenderer, QuestPdfEstimateDocumentRenderer>();
         services.AddSingleton<IWarmReportRenderer, QuestPdfReportWarmer>();
         services.AddScoped<GenerateAssessmentReportDraft>();
-        services.AddScoped<EfAssessmentReportProjectionSource>();
-        services.AddScoped<IAssessmentReportProjectionSource>(provider =>
-            provider.GetRequiredService<EfAssessmentReportProjectionSource>());
-        services.AddScoped<ICaseReportSnapshotSource>(provider =>
-            provider.GetRequiredService<EfAssessmentReportProjectionSource>());
-        services.AddScoped<EfCaseReportGenerationStore>();
-        services.AddScoped<ICaseReportGenerationStore>(provider =>
-            provider.GetRequiredService<EfCaseReportGenerationStore>());
+        AddReportDelivery(services);
         services.AddScoped<IGeneratedCaseArtifactStore>(provider =>
             provider.GetRequiredService<EfCaseReportGenerationStore>());
         services.AddScoped<IEstimateDocumentPresentationStore>(provider =>
@@ -1053,8 +1078,6 @@ public static class DependencyInjection
         services.AddScoped<ICaseReportContentSource, EfCaseReportContentSource>();
         services.AddScoped<IGenerateCaseReport, GenerateCaseReport>();
         services.AddScoped<CaseReportActs>();
-        services.AddScoped<IReportSendReadiness, ReportSendReadiness>();
-        services.AddScoped<ISendCaseReport, SendCaseReport>();
         services.AddScoped<GenerateCaseAssessmentReportDraft>();
         services.AddScoped<IRenderCaseEstimateDocument, RenderCaseEstimateDocument>();
         return services;
@@ -1080,7 +1103,10 @@ public static class DependencyInjection
         ArgumentNullException.ThrowIfNull(optionsFactory);
         services.AddSingleton<LocalApprovedSentOptions>(optionsFactory);
         services.AddSingleton<IApprovedSentSource, LocalDurableApprovedSentSource>();
+        services.AddSingleton<IApprovedSentCheckSource, UnavailableSentCheckSource>();
         services.AddScoped<ISentEvidencePollStore, EfSentEvidencePollStore>();
+        services.AddScoped<ISentEvidenceCheckLeaseStore>(provider => (EfSentEvidencePollStore)provider.GetRequiredService<ISentEvidencePollStore>());
+        services.AddScoped<ICheckScheduledMail, CheckScheduledMail>();
         services.AddScoped<PollSentEvidence>();
         return services;
     }
@@ -1146,6 +1172,10 @@ public static class DependencyInjection
             new EfDocumentThumbnailCandidates(
                 provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
                 provider.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<IListReportPrintPictureCandidates>(provider =>
+            new EfReportPrintPictureCandidates(
+                provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                provider.GetRequiredService<TimeProvider>()));
         return services.AddProductionBoxCustody(boxOptions);
     }
 
@@ -1192,8 +1222,18 @@ public static class DependencyInjection
             provider.GetRequiredService<IIntakeArtifactStore>(),
             provider.GetRequiredService<BoxContentClient>(),
             provider.GetService<ILogger<BoxCaseCustody>>()));
+        // The timer can publish an existing hold without resolving Box secrets;
+        // a recheck resolves the Box adapter only when that work is due.
+        services.AddSingleton(provider => new EfCaseFolderHold(
+            provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+            () => provider.GetRequiredService<ICaseCustody>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetService<ILogger<EfCaseFolderHold>>() ?? NullLogger<EfCaseFolderHold>.Instance,
+            provider.GetService<ICaseFolderHoldSignal>(),
+            async (folderId, token) => { await provider.GetRequiredService<BoxContentClient>().ProveFolderAsync(folderId, cancellationToken: token); }));
+        services.AddSingleton<IProcessCaseFolderHold>(provider => provider.GetRequiredService<EfCaseFolderHold>());
         services.AddSingleton<IDocumentContentStore>(provider => new BoxDocumentContentStore(
-            provider.GetRequiredService<BoxContentClient>()));
+            provider.GetRequiredService<BoxContentClient>(), provider.GetRequiredService<EfCaseFolderHold>()));
         // The old-system folder search behind pegasus_old_system_folder_search:
         // Unavailable until Box:OldSystemRootFolderId names the folder.
         services.Replace(ServiceDescriptor.Singleton<IOldSystemCaseFolderSearch>(provider =>
@@ -1476,9 +1516,11 @@ public static class DependencyInjection
         // confirmed report send answered and the Case's received e-mails
         // after a ticked send. Web composes no mover.
         services.Replace(ServiceDescriptor.Singleton<IRetainedMessageMover, GraphRetainedMessageMover>());
-        // The Sent-evidence poll settles the Web's Submitted sends against the
-        // Sent folder; the send itself is the Web's (AddProductionApprovedMailboxResolver).
-        AddStaffMailSendStore(services);
+        // Scheduled staff sends use the same readiness and provider pipeline as Web.
+        AddReportDelivery(services);
+        services.AddScoped<IStaffMailUploadProgress, ScheduledMailUploadProgress>();
+        AddStaffMailSending(services);
+        services.AddScoped<DispatchScheduledMail>();
         return services;
     }
 
@@ -1503,9 +1545,13 @@ public static class DependencyInjection
             provider.GetRequiredService<GraphApprovedMailboxOptions>().BaseUri,
             provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(GraphMailClient))));
         services.AddSingleton<IApprovedInboxSource, GraphApprovedInboxSource>();
-        services.AddSingleton<IApprovedSentSource, GraphApprovedSentSource>();
+        services.AddSingleton<GraphApprovedSentSource>();
+        services.AddSingleton<IApprovedSentSource>(provider => provider.GetRequiredService<GraphApprovedSentSource>());
+        services.AddSingleton<IApprovedSentCheckSource>(provider => provider.GetRequiredService<GraphApprovedSentSource>());
         services.AddScoped<IApprovedInboxPollStore, EfApprovedInboxPollStore>();
         services.AddScoped<ISentEvidencePollStore, EfSentEvidencePollStore>();
+        services.AddScoped<ISentEvidenceCheckLeaseStore>(provider => (EfSentEvidencePollStore)provider.GetRequiredService<ISentEvidencePollStore>());
+        services.AddScoped<ICheckScheduledMail, CheckScheduledMail>();
         services.AddSingleton<IOwnReplyDropLog>(provider => new OwnReplyDropLog(
             provider.GetService<ILogger<OwnReplyDropLog>>() ?? NullLogger<OwnReplyDropLog>.Instance));
         services.AddScoped<PollApprovedInbox>();
@@ -1524,12 +1570,25 @@ public static class DependencyInjection
         DvlaDvsaProductionOptions vehicleOptions)
     {
         ArgumentNullException.ThrowIfNull(services);
+        services.AddSingleton(VehicleLookupAvailability.ProductionLive);
+        return services.AddLiveVehicleLookupAdapter(vehicleOptions);
+    }
+
+    /// <summary>
+    /// The live DVLA/DVSA adapter without the availability of Case lookups. The
+    /// Web composes this for the Tools page, which asks in the request; a
+    /// Case's lookup is still a work item the Worker answers.
+    /// </summary>
+    public static IServiceCollection AddLiveVehicleLookupAdapter(
+        this IServiceCollection services,
+        DvlaDvsaProductionOptions vehicleOptions)
+    {
+        ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(vehicleOptions);
 
         services.AddSingleton(vehicleOptions);
         services.AddHttpClient(nameof(DvlaDvsaProductionAdapter), client =>
             client.Timeout = TimeSpan.FromSeconds(100));
-        services.AddSingleton(VehicleLookupAvailability.ProductionLive);
         services.AddSingleton<IVehicleLookupAdapter>(provider => new DvlaDvsaProductionAdapter(
             provider.GetRequiredService<DvlaDvsaProductionOptions>(),
             provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(DvlaDvsaProductionAdapter)),
@@ -1581,6 +1640,7 @@ public static class DependencyInjection
         services.AddGraphApprovedMailboxReads(graphBaseUri);
         // Web sends and reads; the Sent-evidence poll that settles Submitted
         // into Sent is the Worker's alone (AddProductionExternalAdapters).
+        services.AddScoped<IStaffMailUploadProgress, EfStaffMailUploadProgress>();
         AddStaffMailSending(services);
         return services;
     }
@@ -1665,11 +1725,29 @@ public static class DependencyInjection
         services.AddScoped<IApprovedStaffSendMailboxQueries>(provider => provider.GetRequiredService<EfStaffMailSendStore>());
     }
 
+    private static void AddReportDelivery(IServiceCollection services)
+    {
+        services.AddScoped<EfAssessmentReportProjectionSource>();
+        services.AddScoped<IAssessmentReportProjectionSource>(provider =>
+            provider.GetRequiredService<EfAssessmentReportProjectionSource>());
+        services.AddScoped<ICaseReportSnapshotSource>(provider =>
+            provider.GetRequiredService<EfAssessmentReportProjectionSource>());
+        services.AddScoped<EfCaseReportGenerationStore>();
+        services.AddScoped<ICaseReportGenerationStore>(provider =>
+            provider.GetRequiredService<EfCaseReportGenerationStore>());
+        services.AddScoped<IReportSendReadiness, ReportSendReadiness>();
+        services.AddScoped<SendCaseReport>();
+        services.AddScoped<ISendCaseReport>(provider => provider.GetRequiredService<SendCaseReport>());
+    }
+
     private static void AddStaffMailSending(IServiceCollection services)
     {
         AddStaffMailSendStore(services);
-        services.AddScoped<IStaffMailUploadProgress, EfStaffMailUploadProgress>();
         services.AddScoped<IStaffMailExecutionLock, SqlStaffMailExecutionLock>();
+        services.AddSingleton<StaffMailPreSendFaultLog>(provider => StaffMailPreSendLog.Writer(
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Pegasus.Infrastructure.Email.StaffMailPreSend")));
+        services.AddSingleton<StaffMailContentRefusalLog>(provider => StaffMailPreSendLog.ContentRefusalWriter(
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Pegasus.Infrastructure.Email.StaffMailPreSend")));
         services.AddScoped<StaffMailSend>();
         services.AddScoped<IStaffMailSend>(provider => provider.GetRequiredService<StaffMailSend>());
         services.AddScoped<IStaffReportSend>(provider => new StaffReportSend(

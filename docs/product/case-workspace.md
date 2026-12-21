@@ -10,6 +10,9 @@ Lifecycle is in [cases](cases.md), findings in
 [estimates](estimates.md) and sending in
 [reports-and-sending](reports-and-sending.md).
 
+A Case with outstanding scheduled emails has a **Scheduled emails** link
+and count in its ribbon, opening Files → Correspondence.
+
 ## In short
 
 - One scrolling page of sections, Queries last; every section can always be
@@ -51,7 +54,7 @@ A Triage Case at the same address renders the Triage Case page instead
   field and centres it only when it lies more than half a screen down its
   section, so the page never backs into the section before.
 - Reading and editing show the same fields in the same places. Each value
-  carries its source tag (Extracted, AI, E-mail, Lookup, Principal,
+  carries its source tag (Extracted, AI, E-mail, Lookup, Matrix, Principal,
   Principal API, Automatic, Photo link, Triage) in both modes, a staff value none, and keeps it until staff
   change the value ([intake](intake.md) owns provenance).
 
@@ -107,8 +110,10 @@ report's own, a Held Case included; otherwise the first that applies:
 3. Review, or With Engineer with no Engineer: Assign Engineer, opening the
    Actions menu's dialog, with Take beside it while Unassigned; named with
    no control where the menu does not offer it.
-4. Not ready: the first thing the Case is missing
-   ([cases](cases.md#readiness-not-ready-to-review)), else the state's
+4. In Not ready the step names only the first thing the Case is missing
+   ([cases](cases.md#readiness-not-ready-to-review)), for example “Claim
+   reference missing”. Saving that field advances the step to the next
+   missing item. With nothing missing the state gives its
    own step. Held: the hold, whatever requirement is outstanding: the state
    chip's text with its review date ("Held · review on 24 Sep"), the reason
    the hold was placed with beneath it, and Release Hold, opening the
@@ -123,24 +128,28 @@ report's own, a Held Case included; otherwise the first that applies:
    Audit With Engineer with an Engineer, Authorise garage comes first, with
    one Mark done that posts at once with no dialog or reason (named without
    it while a colleague edits).
-7. Generate report until the report is stored; "Waiting for the report to
-   be stored" while it files to Box. It reads Generate initial report while
-   the report the Case would make next is an
+7. Generate report until the report is stored or storing. It reads
+   Generate initial report while the report the Case would make next is an
    [initial report](reports-and-sending.md#the-initial-report).
-8. Once stored, **Send report** or **Send initial report**. Where the
-   [Create audit prompt](cases.md#create-audit) applies, **Create audit**
+8. Once stored or storing, **Send report** or **Send initial report**. Where
+   the [Create audit prompt](cases.md#create-audit) applies, **Create audit**
    is the step with Send report beside it. While editing
    Send report opens its dialog; reading, it jumps to Report. Where the
    Case's Claim Source withholds the Audit ([cases](cases.md#create-audit)),
    Create audit is not the step: Send report is, with one line beneath it,
    "Audit not produced — {Claim Source} rule (no audit on Total loss)." or
    "(no audit on any Case).".
-9. An accepted send or a current report-sent mark ends that delivery
-   step. Actions still offers Create audit under the Case rules.
+9. A send accepted since the Case last came back to the engineer ends the
+   send step for that work, even before the Sent poll links it. A linked
+   Sent item or an active report-sent mark also ends the step. [Return to
+   Engineer](cases.md#report-sent) clears the current work's link and leaves
+   a mark in place. With the revised report stored and no mark, the Case
+   offers Send report again.
+   Actions still offers Create audit under the Case rules.
 
 - A requirement step names the item and its one control goes to where it is
   cleared; a blocker step shows what is missing, its source and why, with one
-  control the same. One that names a field outlines it and focuses it while
+  control the same. A link to a field outlines it and focuses it while
   editing.
 - The Damage markers step has **View images** beside its control once an
   image can be read, opening the window Pop out opens.
@@ -155,18 +164,20 @@ report's own, a Held Case included; otherwise the first that applies:
 ### Report not ready
 
 - Lists everything outstanding, the step's item included: everything the
-  Case is missing, a link each with its section's name under it, then every
-  report blocker under the section that clears it, each as a link with its
-  source and why. Never a count or percentage. Past Not ready the Case's
-  missing items are listed the same way. They never send it back, but some
-  still refuse an assignment ([cases](cases.md#what-review-needs)).
+  [Case is missing](cases.md#readiness-not-ready-to-review), a link each with
+  its section's name under it, then the remaining report blockers under the
+  section that clears each, each as a link with its source and why. A field
+  missing from both appears once, as a missing item. Never a count or
+  percentage. Past Not ready the Case's missing items are listed the same
+  way. They never send it back, but some still refuse an assignment
+  ([cases](cases.md#what-review-needs)).
 - Headed "Report not ready" while a blocker remains, else "Outstanding
   requirements".
 - Rows run in page order, section by section, then by where the clearing
   field sits; a blocker no section clears comes last under Accounts (a link
   only for an Administrator).
 - Document storage failed, Original report missing and External estimate
-  incomplete link to Files, and Images incomplete to its Images tab; each
+  missing link to Files, and Images missing to its Images tab; each
   other item to its own field, in the section that records it: on a Case with
   two reports, in the first report's
   [view](#inspection-and-audit-views). A missing
@@ -191,8 +202,8 @@ report's own, a Held Case included; otherwise the first that applies:
 | Export case | Always; no lease ([documents](documents.md)) | |
 | Tasks | Always | |
 | Case alerts | Not closed or archived, and no colleague editing; no lease ([Case alerts](#case-alerts)) | Alert text |
-| Mark report sent | With Engineer, assigned Engineer and confirmed report generation; either the current or primary report view | Channel; approved sending mailbox for E-mail; choose among matching detected e-mails when several exist |
-| Log query | Report sent | Channel (E-mail, Phone, WhatsApp, Other), details |
+| Mark report sent | With Engineer, assigned Engineer and a current report stored or storing; either the current or primary report view | Channel; approved sending mailbox for E-mail; choose among matching detected e-mails when several exist |
+| Log query | Report sent | Channel (E-mail, Phone, WhatsApp, Other), Category (TPI Query: PAV, Salvage, Repair Costs, Consistency; Client Query: PAV, Salvage, Repair Costs; Miscellaneous), details |
 | Return to Review | With Engineer, Report sent | Reason |
 | Return to Engineer | Report sent | Reason |
 | Undo garage authorisation | Authorised Garage authorisation & invoice Audit, not closed or Held; a current initial report goes stale | Reason |
@@ -221,7 +232,7 @@ report's own, a Held Case included; otherwise the first that applies:
   of its own, and an unchanged spec or card is not rewritten.
 - One save is in flight at a time; a change made meanwhile saves when it
   lands. An action (Done included) or a link away waits for it; Refresh
-  during a save is declined; a refused or lost save stops what waited. A
+  during a save is declined. A refused or unconfirmed save stops what waited. A
   value the browser cannot accept is not sent; the status word says so.
 - A save's answer redraws the ribbon, notices, aside and dialogs and carries
   the version, token and key the next save sends; nothing reloads. A save
@@ -230,6 +241,21 @@ report's own, a Held Case included; otherwise the first that applies:
   save's own version on every form, so the next save reconciles what system
   work changed meanwhile, and the page catches up, aside included, once the
   Case reads as it stands.
+- The server acknowledges a save separately from its page redraw. If the
+  redraw fails, the save stays confirmed. If the answer is lost, the page
+  checks the save's operation key up to four times. It never resends that
+  save. After confirmation it reads the Case once to catch up. If the check
+  was inconclusive or the read failed, the next change needs a fresh Case
+  read before it can save. The heartbeat continues after those checks end.
+  If the heartbeat or edit watch reports a lease change, the page reads the
+  Case once. If someone took over, editing ends and the values stay on
+  screen to copy.
+- If the answer to a changed Repair Spec is lost, the page cannot match
+  the posted rows to saved lines. It marks the estimate unconfirmed and
+  leaves it out of later saves, including on tab close. Other sections can
+  still save. Anything waiting for that save stops. Pressing Done again
+  ends editing and discards any unsent estimate changes. Edit then draws
+  the saved estimate and allows changes again.
 - Done ends editing and releases the lease; there is no Save or Cancel.
   Leaving the Case by a link lands any unsent change, ends edit mode and
   releases the lease; a link within the Case keeps editing. Closing the tab,
@@ -337,9 +363,10 @@ report's own, a Held Case included; otherwise the first that applies:
 
 ### Claim
 
-The Claimant: name, contact, address and Claimant VAT status (the
-instruction's words, not the repairer's), with the Engineer's decision on the
-claimant's VAT registration beside them, and **In hire**: whether the
+The Claimant: name, contact, address and **Claimant VAT registered** (—, Yes
+or No). Anyone who can edit the Claim can set it. An instruction's recognised
+VAT wording fills the choice; unrecognised e-mailed wording leaves it empty.
+The same choice supplies the Valuation calculation. **In hire** records whether the
 claimant's vehicle is in hire. Staff set it with the other Case facts (Not
 told, Yes or No); it carries no source tag, a Case never set reads Not told,
 and it is read-only wherever Case facts are. Sending rules read it
@@ -349,8 +376,9 @@ and it is read-only wherever Case facts are. Sending rules read it
 insurer's name (Hastings is the one recognised) and the source tag of the
 instruction it came from. An insurer not recognised, or none, leaves it empty.
 Staff neither type nor change it, in or out of an edit session, and no tool
-writes it; `pegasus_case_get` reads it ([automation](automation.md)). Nothing
-else uses it: no report prints it and no workflow depends on it.
+writes it; `pegasus_case_get` reads it ([automation](automation.md)).
+Create audit reads it on every Case: Hastings withholds the Audit
+([cases](cases.md#create-audit)). No report prints it.
 
 ### Original report
 
@@ -468,9 +496,17 @@ roadworthiness are also the Audit's own:
   ([mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage)). A unit chosen with no
   mileage saves nothing but stays chosen; a typed mileage saves both, and a
   reload before then returns to Miles.
-- Lookup-only facts are read-only, and a save changing the registration
-  clears them
-  ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md)).
+- Lookup-only facts are read-only. **Look up DVLA & MOT** opens a dialog
+  comparing the Case with DVLA and DVSA, row by row, and changes nothing until
+  **Use selected**. A press looks up the registration typed in the box and waits
+  for that box's save; the dialog is answered in place, and without script by
+  `?dialog=vehicle-lookup`.
+- Leaving the registration cell with a changed value asks "Change the
+  registration?" before the save is sent: Change registration saves it and
+  clears the vehicle details, valuations and Experian check, Cancel puts the
+  saved registration back and stops anything that waited for it. Without script
+  the Save refuses the change and the page asks, by `?dialog=registration-change`
+  ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md#the-lookup-dialog)).
 - Damage's Incident narrative is read-only. A markers blocker jumps to the
   plan, an impacts blocker to the impact rows.
 - Get valuation fills its card in place. Clicking a card holding a retail
@@ -507,9 +543,17 @@ roadworthiness are also the Audit's own:
 - Image use, order, rotation and crop live on the image tiles in Files.
 - The card reads "No generation yet.", then "Generated" with date and time
   and one chip: Stored, Storing, Storage failed, Not confirmed or Not
-  generated. Once stored it offers Open report (opened in the viewer by
-  itself once after Generate report) and, once confirmed, Open fee note.
-  While filing it warns "The report is still being filed to Box."
+  generated. Once stored or storing it offers Open report (opened in the
+  viewer by itself once after Generate report) and Open fee note.
+- A document recorded on its way to Box is treated as a stored one for
+  everything the page offers and says after a press (operator, 19 December
+  2026: "Yes, as before"); only its chip reads Storing. The press reads
+  "The report was generated." (or "The Repair Spec was generated.", "The
+  images were generated."), and Generate Repair Spec, Generate images and
+  Generate report's follow-on for an outstanding fee note, ULA Invoice or
+  required companion are offered as for a stored report. Only a press with
+  a document custody could not account for warns "The report is still being
+  filed to Box."
 - Generate report is offered in and out of edit mode when nothing blocks;
   while something blocks the head reads "Not ready".
 - For an [initial report](reports-and-sending.md#the-initial-report) the
@@ -522,13 +566,22 @@ roadworthiness are also the Audit's own:
 - Documents, Images and Correspondence tabs, all in the page; when WhatsApp is
   configured, a fourth **WhatsApp · N** tab loads linked messages and the
   **All from contact** feed lazily, each message with its delivery, edit and
-  reaction marks as on the WhatsApp page; on a non-archived standard Case, that
-  feed's **Link to Case** carries an unticked **File ready media to Case**
+  reaction marks as on the WhatsApp page. A picture still held by a Vehicle
+  images record or Unidentified item links to its reference. On a
+  non-archived standard Case that feed's **Link to Case** carries an unticked **File ready media to Case**
   choice (tickable while editing an open, non-Held Case, with a ready-file
   count line and outcome notice; shown disabled without an edit session or on a
   closed or Held Case; omitted on Triage;
   [whatsapp](whatsapp.md)). Add evidence
-  opens Upload for this Case ([intake](intake.md)).
+  opens Upload for this Case. When a picture was left out, follow the
+  Files notice to [review each picture on Upload](intake.md#duplicate-pictures-on-upload).
+- When one or more [pictures already on the Case](documents.md#images-already-on-the-case)
+  arrive by e-mail, photo link, Vehicle images or an Unidentified item,
+  History shows “A duplicate image was found.” once for the arrival.
+  The same applies to a Triage copy, Automation and Principal API filing.
+  The line appears on the destination's own timeline, including a Triage
+  Case's History. A merge started by staff has the same line and no
+  Upload controls. WhatsApp leaves out repeats silently.
 - **Retry storage** stands beside the folder chip "Document storage failed",
   and beside the Audit folder's own chip when that failed, with no reason
   asked. While the retry runs the chip reads "Box case folder: preparing"
@@ -542,19 +595,32 @@ roadworthiness are also the Audit's own:
 - Images: while the lease is held a tile offers In report (posted at once,
   so readiness reads it without a save), order, Tag, Crop, Rotate and Print
   on its own page. Crop is never offered on an archived Case.
+- After [Vehicle images merges](image-intake.md#pairing-and-merge),
+  Images keeps a link by Image reference and a Summary with the record's
+  registration, Registered time, Principal and source. Read the original
+  and its custody, the chat's contacts, senders and Suggested Principal,
+  or the photo link's firm and customer there. Follow the reference for
+  the record's own History. Once filed, the prepared photographs appear
+  once in the Case gallery. Other files go to Documents.
+- A linked source e-mail, including an uploaded .eml, appears in
+  Correspondence. The record's [linked chat](whatsapp.md#case-links)
+  appears under WhatsApp, including messages around the photographs.
+  These messages have the same paging and actions as any other link.
 - Take snapshot: on a Case that is not closed or archived, a confirmed MP4
   or MOV in the viewer offers Take snapshot, in or out of Edit mode, without
   waiting on or ending any lease. The frame files as a JPEG Image, in the
   report by default, named `{video-stem}-frame-{mm}m{ss}s.jpg`; the video
   stays open, and the page says "Snapshot added to Images." or "The video
-  snapshot could not be saved."
+  snapshot could not be saved." Taking a snapshot is a deliberate filing.
+  The frame counts in later checks for duplicate pictures.
 - Pop out opens the images in one window per Case, `/Cases/{id}/Images`; it
   holds no lease and posts nothing. Zoom is exactly twice the fitted displayed
   image or selected crop.
 - Correspondence lists every e-mail linked to the Case; the subject opens
   the message dialog over the Case, where Reply, Reply all and Forward
   compose. Once the report is sent a received row with no query offers Open
-  query ([mailbox](mailbox.md)).
+  query (opening a compact dialog that asks for the query's category;
+  [mailbox](mailbox.md)).
 
 ### Notes
 
@@ -562,6 +628,14 @@ roadworthiness are also the Audit's own:
   entry, report downloads and previews included), each with its count. The
   note box sits above the tabs, needs no session, is offered unless
   archived, and the section opens on Notes. A chase reads back on History.
+- Notes includes entries from every Vehicle images record merged into
+  the Case and the Unidentified item each came from. An Unidentified
+  item linked straight to the Case contributes its notes while that link
+  stands. Each note keeps its writer, time and text. The Image or
+  Unidentified reference opens its source at Notes. The Case reads the
+  originals alongside its own entries before counting and paging. A group
+  with several receipts contributes each note once. No note is copied.
+  Only a Case's own notes can be pinned.
 - Newest first, a heading per day, each entry's time, actor and words. A
   reason equal to its label is printed once; no label is rewritten. An entry
   by the Automation Actor carries the AI tag; actor names are unchanged.
@@ -570,12 +644,14 @@ roadworthiness are also the Audit's own:
   show.
 - Notes has no Record chase button: it is an
   [Actions menu](#actions-menu) item.
-- A note can be pinned as it is added (**Pin to sidebar**, beside Add Case
+- A Case note can be pinned as it is added (**Pin to sidebar**, beside Add Case
   note), or pinned and unpinned by the pin at the end of its row, without a
   session. The pin is filled while the note is pinned; its word, **Pin** or
   **Unpin**, names it and shows when it is pointed at or focused. A pinned row
   carries a navy bar and the word **Pinned**. A closed or archived Case takes
-  no pin or unpin. History records each, with the note's text.
+  no pin or unpin. History records each, with the note's text. The Automation
+  Actor pins and unpins through its tool and adds a note pinned (operator,
+  21 December 2026: "Allow the Automation Actor").
 - While a note is pinned, **Pinned notes** is the first card in the right
   sidebar, standing out by a navy edge and a pale navy heading (no amber and
   no warning triangle, which are the alerts'), newest pinned first. Each note
@@ -603,7 +679,9 @@ roadworthiness are also the Audit's own:
 ### Urgent mark
 
 Case Actions offers **Mark as urgent** or **Clear urgent mark** to staff under
-the same conditions as Case alerts, without taking an edit lease. A marked
+the same conditions as Case alerts, without taking an edit lease. The
+Automation Actor marks and clears the mark through its tool under the same
+conditions. A marked
 Case has a persistent **Urgent** banner. History says **Case marked as urgent**
 or **Urgent mark cleared**. When the report is sent the mark clears with the
 existing sent entry, with no extra line. The Cases list shows the marker and
@@ -611,10 +689,17 @@ has an **Urgent** filter.
 
 ### Case alerts
 
-- Any member of staff raises, acknowledges or cancels an alert (up to 500
-  characters); none takes a lease. An active alert is owed to each person,
-  the raiser included, until that person acknowledges it. Cancel removes it
-  for everyone, on one press.
+- Any member of staff, and the Automation Actor through its tool, raises,
+  acknowledges or cancels an alert (up to 500 characters); none takes a lease.
+  An active alert is owed to each person, the raiser included, until that
+  person acknowledges it. Cancel removes it for everyone, on one press.
+- The Automation Actor's acknowledgement counts for itself alone (operator,
+  21 December 2026: "Itself alone, migration approved (Recommended)"): it is
+  kept by actor kind and subject, so its own `acknowledgedByYou` is true across
+  the sessions of that client, and it never acknowledges for a person. Every
+  member of staff is still shown the alert until they acknowledge it or it is
+  cancelled, and "{n} of {m} staff" counts enabled staff only. A connector or
+  Pegasus Desktop acknowledges for the signed-in person.
 - Opening a Case with an active alert the signed-in person has not
   acknowledged opens the **Case alert** pop-up on page load (oldest first,
   initial focus on the heading, amber banner, **Cancel alert** and
@@ -676,9 +761,20 @@ has an **Urgent** filter.
 
 - Every non-withdrawn query, open first. With none open: "No active queries
   on this case".
-- Each row shows State (Query or Done), Raised, Raised by, Channel, Message,
-  Assigned to (opening the assign dialog, with Take when the viewer does not
-  hold it) and Done.
+- Each row shows State (Query or Done, with the completion time and person
+  below the Done chip once resolved), Category (category type and category
+  together; clicking it on any non-archived Case opens the Change category
+  dialog), Message, Raised (time and who raised it together), Assigned to
+  (opening the assign dialog, with Take when the viewer does not hold it),
+  and its actions.
+- The Message column shows what raised the query:
+  - for an e-mail query: the E-mail tag, sender, received time, the subject
+    link (opening the Inbox e-mail dialog over the Case), and the opening
+    excerpt of its cleaned text;
+  - for a query opened from a WhatsApp message: the WhatsApp tag, chat name,
+    sender, message time, message text (plus any typed details), and an
+    **Open in WhatsApp** link to that message in `/WhatsApp`;
+  - for a staff-logged query: its channel tag and details.
 - Reply and Mark done on an open mail query while staff mail is available;
   Mark done on any other open query; Reopen on a Done query unless the Case
   is archived or closed. No edit session is needed.
@@ -785,21 +881,21 @@ the Inspection or a standalone Audit Case's first Audit.
 - The Automation Actor never resumes: each session claims and is refused
   while a lease is live unless it asks. A write without a token claims for
   one command; a write under its lease keeps it until released or lapsed.
-- A connector's lease is its person's and follows the staff rules: a call
-  resumes the lease they hold or claims a free Case, is refused while someone
-  else holds it, and asking waits for the colleague with no Take over anyway
-  and no Automation takeover. A write through it keeps the lease, so one token
-  carries several, until it is ended or lapses, which ends the person's own window's
-  edit too. That window, when
-  it read the Case before the connector's last write, is refused as changed
-  and reloads. Stopping the automation client refuses the connector and leaves
-  its person's leases alone.
-- Staff signed in from Pegasus Desktop follow the staff rules: a call
-  resumes their own lease or claims a free Case for one command, is refused
-  while someone else holds it, and asking waits for the colleague with no
-  Take over anyway and no Automation takeover. A write ends their lease, so
-  a token carries one write; a refused command leaves a resumed lease as it
-  was. Stopping the automation client leaves their leases alone.
+- Staff through a connector or signed in from Pegasus Desktop (operator,
+  21 December 2026: "make desktop follow the connector lease rule"): the
+  lease is its person's and follows the staff rules. A call resumes the
+  lease they hold or claims a free Case for one command, and is refused
+  while someone else holds it; asking waits for the colleague with no Take
+  over anyway and no Automation takeover. A begin on a Case resumes the
+  lease whatever version it sends; a begin on a Triage Case or Vehicle
+  images record resumes the scope they hold with the version checked. A
+  write through either keeps the lease, so one token carries several, until
+  it is ended or lapses, which ends the person's own window's edit too.
+  That window, when it read the Case before the last such write, is refused
+  as changed and reloads; a write from the person's own page still ends the
+  lease. A refused command leaves a resumed lease as it was. Stopping the
+  automation client refuses the connector and leaves its person's leases
+  alone; it leaves a Desktop sign-in's leases alone.
 
 ### System work
 
@@ -817,10 +913,12 @@ the Inspection or a standalone Audit Case's first Audit.
 
 ### Triage and Image Intake scopes
 
-- An Image Intake record opens read-only; Edit claims a scope on that
-  record, five minutes with a one-minute heartbeat. Save checks token and
-  version, applies and releases in one transaction; Cancel releases and
-  changes nothing; leaving releases by beacon. A new record has no scope.
+- While a Vehicle images record awaits instruction, Edit claims a scope
+  for five minutes with a one-minute heartbeat. Save checks the token and
+  version, applies and releases in one transaction. Cancel releases and
+  changes nothing. Leaving releases by beacon. A new record has no scope.
+  A merged or closed record takes no edit or hand-over. Adding a
+  [record note](image-intake.md#the-two-record-pages) needs no scope.
 - A Triage Case has no Edit and no Case lease: each change claims its Triage
   scope for that one save, wherever a Case would need a lease (custody and
   upload association included), and releases it. A save posted against a

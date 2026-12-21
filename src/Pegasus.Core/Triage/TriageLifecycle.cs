@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -11,7 +12,8 @@ namespace Pegasus.Core.Triage;
 public sealed class CreateTriageFromIntake(
     ITriageStore store,
     ITriageCasePairing pairing,
-    IImageIntakeCasePairing imageIntakePairing) : ICreateTriageFromIntake
+    IImageIntakeCasePairing imageIntakePairing,
+    ICommittedExternalWorkPublisher committedExternalWorkPublisher) : ICreateTriageFromIntake
 {
     private readonly ITriageStore _store = store ?? throw new ArgumentNullException(nameof(store));
 
@@ -23,7 +25,12 @@ public sealed class CreateTriageFromIntake(
         // Open the Triage by hand is refused for a Principal API submission;
         // the system worker opens a declared Triage request's Case.
         IntakeChannelPolicy.RequireSortableBy(request.Actor, request.Origin.SourceIdentity);
-        var created = await _store.CreateAsync(request, cancellationToken);
+        var outcome = await _store.CreateAsync(request, cancellationToken);
+        if (outcome.CustodyWorkId is { } custodyWorkId)
+        {
+            await committedExternalWorkPublisher.PublishAsync(custodyWorkId, cancellationToken);
+        }
+        var created = outcome.Record;
         var result = await pairing.PairTriageAsync(created.CaseId, cancellationToken);
         Activity.Current?.SetTag("triage.pairing_failures", result.Failures);
         Activity.Current?.SetTag("triage.failure_type", result.FirstFailure);
@@ -176,6 +183,13 @@ public sealed class AddTriageNote(ITriageStore store)
         return await _store.AddNoteAsync(request, cancellationToken);
     }
 
+    /// <summary>Finds an identical committed note before an ingress claims a lease.</summary>
+    public Task<TriageOperationReplay?> FindReplayAsync(AddTriageNoteRequest request, CancellationToken cancellationToken)
+    {
+        TriageLifecycleRules.ValidateNote(request);
+        return _store.ProbeAddNoteReplayAsync(request, cancellationToken);
+    }
+
     /// <summary>
     /// A note system work writes, a photo link's customer note on a Triage
     /// Case: no member of staff
@@ -212,6 +226,36 @@ public sealed class UnassignTriage(ITriageStore store)
         var current = await TriageLifecycleRules.GetRequiredAsync(_store, request.CaseId, cancellationToken);
         TriageLifecycleRules.RequireMutable(current, "unassign");
         return await _store.UnassignAsync(mutation, cancellationToken);
+    }
+}
+
+/// <summary>Reads the existing full-request Triage replay probes before a lease claim.</summary>
+public sealed class FindTriageReplay(ITriageStore store)
+{
+    public Task<TriageOperationReplay?> StateAsync(TriageMutationRequest request, TriageState state, CancellationToken token)
+    {
+        TriageLifecycleRules.ValidateMutation(request);
+        return store.ProbeStateChangeReplayAsync(request, state, token);
+    }
+
+    public Task<TriageOperationReplay?> FindingAsync(RecordTriageFindingRequest request, CancellationToken token)
+    {
+        var superseding = request.SupersedesFindingId is not null;
+        TriageLifecycleRules.ValidateFinding(request, superseding);
+        return superseding ? store.ProbeSupersedeFindingReplayAsync(request, token)
+            : store.ProbeRecordFindingReplayAsync(request, token);
+    }
+
+    public Task<TriageOperationReplay?> LinkAsync(TriageResponseEvidenceLinkRequest request, CancellationToken token)
+    {
+        TriageLifecycleRules.ValidateResponseEvidence(request);
+        return store.ProbeLinkResponseEvidenceReplayAsync(request, token);
+    }
+
+    public Task<TriageOperationReplay?> UnlinkAsync(TriageResponseEvidenceUnlinkRequest request, CancellationToken token)
+    {
+        TriageLifecycleRules.ValidateResponseEvidence(request);
+        return store.ProbeUnlinkResponseEvidenceReplayAsync(request, token);
     }
 }
 
@@ -717,6 +761,21 @@ public static class TriageLifecycleRules
 
     public static void ValidateCaseLink(TriageCaseLinkRequest request)
     {
+        ValidateCaseLinkArguments(request);
+        RequireText(
+            request.CaseEditLeaseToken,
+            "An active case edit lease token is required.",
+            128,
+            nameof(request));
+    }
+
+    /// <summary>
+    /// Everything <see cref="ValidateCaseLink"/> checks except the Case edit
+    /// lease token, for a caller that obtains the token only after this check
+    /// (the Automation connector's one-command edit).
+    /// </summary>
+    public static void ValidateCaseLinkArguments(TriageCaseLinkRequest request)
+    {
         ArgumentNullException.ThrowIfNull(request);
         ValidateIdAndVersion(request.CaseId, request.ExpectedTriageVersion);
         if (request.InstructionCaseId == Guid.Empty)
@@ -735,11 +794,6 @@ public static class TriageLifecycleRules
         StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
         ValidateActorAndOperation(request.Actor, request.OperationKey);
         RequireText(request.Reason, "A reason is required.", 500, nameof(request));
-        RequireText(
-            request.CaseEditLeaseToken,
-            "An active case edit lease token is required.",
-            128,
-            nameof(request));
     }
 
     public static void RequireMutable(TriageRecord triage, string action)

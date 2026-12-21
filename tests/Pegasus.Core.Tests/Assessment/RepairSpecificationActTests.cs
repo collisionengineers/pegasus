@@ -780,11 +780,12 @@ public sealed class RepairSpecificationActTests
         public Task<IReadOnlyList<RepairSpecificationVersion>> ListEstimatesAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
         public Task<IReadOnlyList<CaseEstimatePageItem>> ListByCursorAsync(
-            Guid caseId, int? afterVersion, Guid? afterId, int fetchCount, CancellationToken cancellationToken) =>
+            Guid caseId, CaseWorkSelector work, int? afterVersion, Guid? afterId, int fetchCount, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
         // Replay belongs to the import route (PR 793); these acts never take it.
         public Task<EstimateImportResult?> ProbeSourceHashReplayAsync(
             Guid caseId,
+            CaseWorkSelector work,
             string operationKey,
             string sourceSha256,
             CancellationToken cancellationToken) =>
@@ -792,6 +793,7 @@ public sealed class RepairSpecificationActTests
 
         public Task<EstimateImportResult> BindSourceHashReplayAsync(
             Guid caseId,
+            CaseWorkSelector work,
             string operationKey,
             string sourceSha256,
             Guid estimateId,

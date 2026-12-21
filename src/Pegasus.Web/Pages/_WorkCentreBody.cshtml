@@ -53,6 +53,10 @@
     {
         refreshFields.Add(new("sysPage", Model.SystemActionsPage.ToString(System.Globalization.CultureInfo.InvariantCulture)));
     }
+    if (Model.ScheduledEmailsPage > 1)
+    {
+        refreshFields.Add(new("schedPage", Model.ScheduledEmailsPage.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+    }
     if (Model.DividerUtc is { } refreshSince)
     {
         refreshFields.Add(new("since", refreshSince.ToString("O", System.Globalization.CultureInfo.InvariantCulture)));
@@ -241,6 +245,49 @@
             <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-search")" /></svg>
             <input id="wc-search" type="search" name="q" value="@Model.Search" placeholder="@Labels.FindWorkCentrePlaceholder" aria-label="@Labels.FindInWorkCentre" autocomplete="off" data-wc-search />
         </form>
+    </div>
+
+    <div role="tabpanel" id="wc-panel-scheduled-emails" aria-labelledby="wc-tab-scheduled-emails"
+         data-wc-refresh-section="scheduled-emails" data-wc-refresh-state="@(Model.ScheduledEmailsUnavailable ? "unavailable" : "current")"
+         hidden="@(Model.Tab != IndexModel.ScheduledEmailsTab || !Model.ShowScheduledEmails)">
+        @if (Model.ScheduledEmailsUnavailable)
+        {
+            <div class="notice notice--warning" role="status"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg><span>@Labels.ScheduledEmailsUnavailable</span></div>
+        }
+        else if (Model.ScheduledEmails is { } scheduled)
+        {
+            @if (scheduled.Items.Count == 0)
+            {
+                <div class="wc-none" data-wc-empty>@Labels.NoMatches</div>
+            }
+            else
+            {
+                <div class="wc-table">
+                    <table class="table wc-ledger-table" aria-label="@Labels.ScheduledEmails">
+                        <thead><tr><th scope="col">Case</th><th scope="col">Subject</th><th scope="col">Owner</th><th scope="col">Due</th><th scope="col">Status</th><th scope="col">Reason</th></tr></thead>
+                        <tbody>
+                        @foreach (var mail in scheduled.Items)
+                        {
+                            <tr>
+                                <td><a asp-page="/Cases/Details" asp-route-id="@mail.CaseId" asp-route-section="files" asp-fragment="case-files-correspondence">@mail.CaseReference</a></td>
+                                <td>@mail.Subject</td><td>@mail.Owner</td>
+                                <td>@Pegasus.Core.LondonCalendar.TimeAt(mail.DueUtc).ToString("dd MMM yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture)</td>
+                                <td>@ScheduledMailPresentation.Status(mail.State)</td>
+                                <td>@foreach (var reason in mail.Reasons) { @if (ScheduledMailPresentation.Reason(reason) is { } text) { <div>@text</div> } }</td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <div class="pagination" data-wc-paging>
+                <span>@Labels.AttentionPaging(scheduled.Page, scheduled.PageCount)</span>
+                <div class="button-row">
+                    @if (scheduled.Page > 1) { <a class="btn btn--small" href="@Model.PageUrl(schedPage: scheduled.Page - 1, tab: IndexModel.ScheduledEmailsTab)">@Labels.Previous</a> }
+                    @if (scheduled.Page < scheduled.PageCount) { <a class="btn btn--small" href="@Model.PageUrl(schedPage: scheduled.Page + 1, tab: IndexModel.ScheduledEmailsTab)">@Labels.Next</a> }
+                </div>
+            </div>
+        }
     </div>
 
     <div role="tabpanel" id="wc-panel-attention" aria-labelledby="wc-tab-attention" data-wc-attention

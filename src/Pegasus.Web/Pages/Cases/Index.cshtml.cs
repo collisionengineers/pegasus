@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.WebUtilities;
 using Pegasus.Core.Actors;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
-using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -59,6 +58,7 @@ public sealed class IndexModel(
     ICaseWorkflowConfiguration workflowConfiguration,
     ICaseEngineerChoices engineerChoices,
     Pegasus.Core.Tasks.ICaseTaskQueries caseTasks,
+    ScheduleMail scheduleMail,
     TimeProvider timeProvider) : UploadConfirmationPageModel(caseDecision)
 {
     private const int PageSize = 25;
@@ -123,6 +123,8 @@ public sealed class IndexModel(
         workflowConfiguration ?? throw new ArgumentNullException(nameof(workflowConfiguration));
     private readonly ICaseTaskQueries _caseTasks =
         caseTasks ?? throw new ArgumentNullException(nameof(caseTasks));
+    private readonly ScheduleMail _scheduleMail =
+        scheduleMail ?? throw new ArgumentNullException(nameof(scheduleMail));
     private readonly TimeProvider _timeProvider =
         timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 
@@ -138,6 +140,8 @@ public sealed class IndexModel(
     /// </summary>
     private IReadOnlyDictionary<Guid, CaseReadinessEvaluation> _readiness =
         new Dictionary<Guid, CaseReadinessEvaluation>();
+    private IReadOnlyDictionary<Guid, IReadOnlyList<ScheduledMail>> _openReportBookings =
+        new Dictionary<Guid, IReadOnlyList<ScheduledMail>>();
 
     /// <summary>One rail entry: its key, label and icon.</summary>
     public sealed record Tab(string Key, string Label, string Icon);
@@ -277,7 +281,10 @@ public sealed class IndexModel(
     /// One table cell: its text, how it renders, for a chip or a Missing dot its
     /// tone, and a line beneath the reference naming who is editing.
     /// </summary>
-    public sealed record Cell(string Text, CellKind Kind = CellKind.Text, string? Tone = null, string? Note = null, string? Detail = null)
+    public sealed record ScheduledReportTag(string Text, string Tone, string Icon, DateTimeOffset DueUtc);
+
+    public sealed record Cell(string Text, CellKind Kind = CellKind.Text, string? Tone = null, string? Note = null,
+        string? Detail = null, ScheduledReportTag? ReportTag = null)
     {
         public static Cell Empty => new("—");
 
@@ -387,8 +394,11 @@ public sealed class IndexModel(
     public IReadOnlyList<CaseEngineerChoice> EngineerOptions { get; private set; } = [];
 
     /// <summary>Whether a filter is narrowing the open Case queue.</summary>
-    public bool HasFilters =>
-        ListsCases(Queue) && (PrincipalFilter is not null || FindFilter is not null || EngineerFilter is not null || UrgentOnly);
+    public bool HasFilters => OffersClear || (ListsCases(Queue) && UrgentOnly);
+
+    /// <summary>Whether Clear shows: never for Urgent alone, whose own button turns it off.</summary>
+    public bool OffersClear =>
+        ListsCases(Queue) && (PrincipalFilter is not null || FindFilter is not null || EngineerFilter is not null);
 
     /// <summary>
     /// The open row's quick detail. A Case carries its outstanding requirements;
@@ -589,6 +599,13 @@ public sealed class IndexModel(
         if (ListsCases(Queue) && Rows.Count > 0)
         {
             var ids = Rows.Select(row => row.Id).Distinct().ToArray();
+            if (Queue == "with_engineer")
+            {
+                var bookings = await _scheduleMail.ListOpenReportsAsync(actor, ids, cancellationToken);
+                _openReportBookings = bookings
+                    .GroupBy(item => item.CaseId)
+                    .ToDictionary(group => group.Key, group => (IReadOnlyList<ScheduledMail>)group.ToArray());
+            }
             var updates = await _caseQueryStore.GetLastStaffUpdatesAsync(ids, cancellationToken);
             Rows = Rows.Select(row =>
             {
@@ -599,7 +616,11 @@ public sealed class IndexModel(
                     ? new Cell(value.Text, CellKind.LastUpdate,
                         Note: OperatorLabels.OfficeTime(value.AtUtc),
                         Detail: CaseLastUpdateLabels.Date(value.AtUtc, _timeProvider.GetUtcNow()))
-                    : Cell.Empty;
+                    : new Cell("—", CellKind.LastUpdate);
+                if (Queue == "with_engineer" && SelectScheduledReport(_openReportBookings.GetValueOrDefault(row.Id)) is { } booking)
+                {
+                    cell = cell with { ReportTag = ScheduledReport(booking, _timeProvider.GetUtcNow()) };
+                }
                 return row with { Cells = [.. row.Cells.Take(6), cell, .. row.Cells.Skip(6)] };
             }).ToArray();
         }
@@ -989,16 +1010,23 @@ public sealed class IndexModel(
         }
 
         var vehicle = string.Join(" ", new[] { summary.VehicleMake, summary.VehicleModel }.Where(part => !string.IsNullOrWhiteSpace(part)));
+        var facts = new List<(string Label, string Value)>
+        {
+            ("Vehicle", vehicle.Length > 0 ? vehicle : "Not recorded"),
+            ("Type", OperatorLabels.CaseTypeName(summary.CaseType))
+        };
+        if (Queue == "with_engineer" && SelectScheduledReport(_openReportBookings.GetValueOrDefault(row.Id)) is { } scheduledReport)
+        {
+            facts.Add(("Scheduled report", $"{ScheduledReportFactStatus(scheduledReport)} · {OperatorLabels.OfficeTime(scheduledReport.DueUtc)}"));
+        }
+
         return new(
             RowKind.Case,
             OperatorLabels.SourceChannel(summary.Origin),
             row.Title,
             row.DetailHref,
             "Open full Case",
-            [
-                ("Vehicle", vehicle.Length > 0 ? vehicle : "Not recorded"),
-                ("Type", OperatorLabels.CaseTypeName(summary.CaseType))
-            ],
+            facts,
             outstanding,
             Work: work,
             StateChip: row.Chip,
@@ -1028,6 +1056,44 @@ public sealed class IndexModel(
             StateTone: row.ChipTone,
             Notice: row.Notice,
             NoticeTone: row.NoticeTone);
+
+    private static ScheduledMail? SelectScheduledReport(IReadOnlyList<ScheduledMail>? bookings)
+    {
+        if (bookings is not { Count: > 0 }) return null;
+        var ordered = bookings.OrderBy(item => item.DueUtc).ThenBy(item => item.Id);
+        return ordered.FirstOrDefault(item => item.State is ScheduledMailState.Review or ScheduledMailState.Unknown)
+            ?? ordered.FirstOrDefault(item => item.State == ScheduledMailState.Dispatching)
+            ?? ordered.FirstOrDefault(item => item.State == ScheduledMailState.Pending);
+    }
+
+    private static ScheduledReportTag ScheduledReport(ScheduledMail booking, DateTimeOffset nowUtc)
+    {
+        var (text, tone, icon) = booking.State switch
+        {
+            ScheduledMailState.Pending => ($"Scheduled · {ScheduledReportShortTime(booking.DueUtc, nowUtc)}", "blue", "icon-clock"),
+            ScheduledMailState.Dispatching => ("Sending", "blue", "icon-send"),
+            ScheduledMailState.Review => ("Send · Review required", "amber", "icon-alert-triangle"),
+            ScheduledMailState.Unknown => ("Send outcome unknown", "amber", "icon-alert-triangle"),
+            _ => throw new InvalidOperationException($"'{booking.State}' is not an open scheduled report state.")
+        };
+        return new(text, tone, icon, booking.DueUtc);
+    }
+
+    private static string ScheduledReportShortTime(DateTimeOffset dueUtc, DateTimeOffset nowUtc)
+    {
+        var dueLocal = Pegasus.Core.LondonCalendar.TimeAt(dueUtc);
+        var currentUkYear = Pegasus.Core.LondonCalendar.TimeAt(nowUtc).Year;
+        return dueLocal.ToString(dueLocal.Year == currentUkYear ? "d MMM HH:mm" : "d MMM yyyy HH:mm", CultureInfo.InvariantCulture);
+    }
+
+    private static string ScheduledReportFactStatus(ScheduledMail booking) => booking.State switch
+    {
+        ScheduledMailState.Pending => "Scheduled",
+        ScheduledMailState.Dispatching => "Sending",
+        ScheduledMailState.Review => "Review required",
+        ScheduledMailState.Unknown => "Send outcome unknown",
+        _ => throw new InvalidOperationException($"'{booking.State}' is not an open scheduled report state.")
+    };
 
     /// <summary>"Held · review on 24 Sep" when a held Case has a review date; otherwise the D3 stage name.</summary>
     public static string StateChipText(CaseSearchItem item) =>
@@ -1164,7 +1230,7 @@ public sealed class IndexModel(
             new Cell(OperatorLabels.OfficeTime(row.ReceivedAtUtc), CellKind.Received),
             new Cell(OperatorLabels.UnidentifiedMediaKind(row.MediaKind)),
             new Cell(OperatorLabels.UnidentifiedReason(row.ReasonCode)),
-            new Cell(Handle(row))
+            new Cell(Source(row))
         ],
         row.ReceivedAtUtc,
         $"/Unidentified/{row.Id:D}",
@@ -1172,7 +1238,8 @@ public sealed class IndexModel(
             ("Reference", row.Reference),
             ("Material", OperatorLabels.UnidentifiedMediaKind(row.MediaKind)),
             ("Received", OperatorLabels.OfficeTime(row.ReceivedAtUtc)),
-            ("Source", Handle(row))
+            ("Source", Source(row)),
+            .. HandleFacts(row)
         ],
         Notice: OperatorLabels.UnidentifiedReason(row.ReasonCode),
         NoticeTone: "warning");
@@ -1189,7 +1256,7 @@ public sealed class IndexModel(
                 new Cell(OperatorLabels.OfficeTime(row.ReceivedAtUtc), CellKind.Received),
                 new Cell(OperatorLabels.UnidentifiedMediaKind(row.MediaKind)),
                 new Cell(outcome),
-                new Cell(Handle(row))
+                new Cell(Source(row))
             ],
             row.ReceivedAtUtc,
             $"/Unidentified/{row.Id:D}",
@@ -1197,7 +1264,8 @@ public sealed class IndexModel(
                 ("Reference", row.Reference),
                 ("Material", OperatorLabels.UnidentifiedMediaKind(row.MediaKind)),
                 ("Received", OperatorLabels.OfficeTime(row.ReceivedAtUtc)),
-                ("Source", Handle(row))
+                ("Source", Source(row)),
+                .. HandleFacts(row)
             ],
             Notice: outcome,
             NoticeTone: "success");
@@ -1222,15 +1290,23 @@ public sealed class IndexModel(
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     /// <summary>
-    /// The operator-meaningful handle for an Unidentified row: the original
-    /// filename for an image or document, or the subject and sender for an
-    /// e-mail (formatted by the one shared rule,
-    /// <see cref="OperatorLabels.EmailHandle"/>, that the Unidentified detail
-    /// page also uses). Never a GUID or internal reference.
+    /// The origin channel in the same operator wording as the Unidentified
+    /// detail page. A missing origin uses that page's existing unavailable
+    /// label.
     /// </summary>
-    private static string Handle(UnidentifiedQueueRow row) => row.MediaKind switch
+    private static string Source(UnidentifiedQueueRow row) => row.SourceChannel is { } channel
+        ? OperatorLabels.SourceChannel(channel)
+        : "Not available";
+
+    private static (string Label, string Value)[] HandleFacts(UnidentifiedQueueRow row) => row.MediaKind switch
     {
-        UnidentifiedMediaKind.Email => OperatorLabels.EmailHandle(row.EmailSubject, row.EmailSender),
-        _ => row.FileName ?? "Not available"
+        UnidentifiedMediaKind.Email when !string.IsNullOrWhiteSpace(row.EmailSubject) =>
+            [(OperatorLabels.CaseWorkspace.Subject, OperatorLabels.EmailHandle(row.EmailSubject, row.EmailSender))],
+        UnidentifiedMediaKind.Email when !string.IsNullOrWhiteSpace(row.EmailSender) =>
+            [(OperatorLabels.CaseWorkspace.Sender, row.EmailSender)],
+        UnidentifiedMediaKind.Email => [],
+        _ when !string.IsNullOrWhiteSpace(row.FileName) =>
+            [(OperatorLabels.PrincipalAdministration.FileField, row.FileName)],
+        _ => []
     };
 }

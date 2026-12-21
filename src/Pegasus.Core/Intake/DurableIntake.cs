@@ -44,7 +44,11 @@ public sealed record IntakeStagedReceipt(
     string StorageKey,
     DateTimeOffset StagedAtUtc,
     Guid? DeclaredCaseId = null,
-    DocumentSemanticRole? DeclaredDocumentType = null);
+    DocumentSemanticRole? DeclaredDocumentType = null)
+{
+    public Guid? ExpectedSubmissionGroupId { get; init; }
+    public string? ExpectedSubmissionToken { get; init; }
+}
 
 public sealed record IntakeWorkItem(
     Guid Id,
@@ -206,7 +210,10 @@ public sealed record DeclaredCaseUploadStatus(
 {
     public static readonly DeclaredCaseUploadStatus None = new(0, 0, 0);
 
-    public bool HasNotice => PendingCount > 0 || RetainedUnlinkedCount > 0 || FailedCount > 0;
+    public IReadOnlyList<Guid> DuplicateUploadIds { get; init; } = [];
+
+    public bool HasNotice => PendingCount > 0 || RetainedUnlinkedCount > 0 || FailedCount > 0
+        || DuplicateUploadIds.Count > 0;
 }
 
 /// <summary>
@@ -565,6 +572,18 @@ public sealed class ReceiveIntake(
             cancellationToken);
         if (existing is not null)
         {
+            if (source.ExpectedSubmissionGroupId is not null)
+            {
+                var fenced = existing with
+                {
+                    SourceHash = hash,
+                    ExpectedSubmissionGroupId = source.ExpectedSubmissionGroupId,
+                    ExpectedSubmissionToken = source.ExpectedSubmissionToken
+                };
+                var result = await workStore.ReceiveAsync(fenced, operationKey, cancellationToken);
+                RequireSameDeclaredDestination(existing, source.DeclaredCaseId, source.DeclaredDocumentType);
+                return result;
+            }
             if (!string.Equals(existing.SourceHash, hash, StringComparison.Ordinal))
             {
                 throw new IntakeSourceIdentityConflictException(existing.SourceHash, hash);
@@ -605,7 +624,11 @@ public sealed class ReceiveIntake(
             staged.StorageKey,
             now,
             source.DeclaredCaseId,
-            source.DeclaredDocumentType);
+            source.DeclaredDocumentType)
+        {
+            ExpectedSubmissionGroupId = source.ExpectedSubmissionGroupId,
+            ExpectedSubmissionToken = source.ExpectedSubmissionToken
+        };
         return await workStore.ReceiveAsync(receipt, operationKey, cancellationToken);
     }
 
@@ -990,7 +1013,8 @@ public sealed class ProcessQueuedIntake(
     IIntakeMutationStore? mutationStore = null,
     PhotoCapture.IPhotoCaptureStore? photoCaptures = null,
     Pegasus.Core.ImageIntake.IImageIntakeStore? imageIntakeStore = null,
-    IIntakeProcessingFailureLog? failureLog = null) : IProcessQueuedIntake
+    IIntakeProcessingFailureLog? failureLog = null,
+    IApprovedMailboxStore? approvedMailboxes = null) : IProcessQueuedIntake
 {
     private const string SystemActor = "system-worker:intake-processing";
 
@@ -1173,8 +1197,23 @@ public sealed class ProcessQueuedIntake(
                 // Unidentified) here rather than deferred to a retry that will
                 // never happen.
                 var isFinalAttempt = workItem.AttemptCount >= RetryDelays.Length;
+                // A WhatsApp set the sender named a registration for says so
+                // in its Intake log reason.
+                var declaredRegistration = submissionGroups is not null
+                    && stagedReceipt.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp
+                    && stagedReceipt.DeclaredCaseId is null
+                    ? (await submissionGroups.FindForMemberSourceAsync(
+                        stagedReceipt.SourceIdentity, cancellationToken))?.DeclaredRegistration
+                    : null;
+                // Which mailbox a message arrived in decides whether a staff
+                // message forwards anything.
+                var arrivedInMailbox = approvedMailboxes is not null
+                    && stagedReceipt.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
+                    ? await PollApprovedInbox.ArrivalMailboxAsync(
+                        approvedMailboxes, stagedReceipt.SourceIdentity.ExternalReceiptToken, cancellationToken)
+                    : null;
                 processed = await processIntake.ExecuteRetainedAsync(
-                    new(
+                    new IntakeSource(
                         stagedReceipt.SourceFileName,
                         stagedReceipt.MediaType,
                         content,
@@ -1182,7 +1221,11 @@ public sealed class ProcessQueuedIntake(
                         stagedReceipt.Actor,
                         stagedReceipt.SourceIdentity,
                         stagedReceipt.DeclaredCaseId,
-                        stagedReceipt.DeclaredDocumentType),
+                        stagedReceipt.DeclaredDocumentType)
+                    {
+                        DeclaredRegistration = declaredRegistration,
+                        ArrivedInMailbox = arrivedInMailbox
+                    },
                     durableStorageKey,
                     workItem.IsReevaluation,
                     isFinalAttempt,
@@ -1776,6 +1819,13 @@ public sealed class ProcessQueuedIntake(
         IntakeEvaluationRevision evaluation,
         CancellationToken cancellationToken)
     {
+        // A source that broke a reader bound allocates nothing, a Triage Case
+        // included (intake.md): staff sort it.
+        if (ProcessIntake.CarriesIncompleteRead(receipt))
+        {
+            return TriageCreationOutcome.NotQualifying;
+        }
+
         var registration = receipt.InstructionDraft?.VehicleRegistration;
         var acceptedMatches = receipt.Evidence
             .Where(evidence => evidence.Finding == IntakeEvidenceFinding.AcceptedTriageMatch)
@@ -2145,6 +2195,20 @@ public sealed class LinkIntake(
         await NotifyAndPairAsync(request.CaseId, request.ReceiptId, request.Actor, cancellationToken);
         await ResolveUnidentifiedAsync(request.ReceiptId, cancellationToken);
         await HandFilingToWorkerAsync(request.ReceiptId, cancellationToken);
+    }
+
+    public async Task<bool> IsRecordedAsync(
+        LinkIntakeRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        IntakeCommandValidation.RequireStaffLinkMutation(
+            request.ReceiptId,
+            request.ExpectedIntakeVersion,
+            request.Actor,
+            request.OperationKey,
+            request.Reason);
+        return await store.IsLinkRecordedAsync(request, cancellationToken);
     }
 
     public async Task ExecuteGroupAsync(

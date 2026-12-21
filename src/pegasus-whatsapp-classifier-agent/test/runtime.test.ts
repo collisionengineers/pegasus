@@ -737,7 +737,7 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
     class VersionBumpPegasus extends FixtureWhatsAppPegasus {
       override async getWindow(windowId: string) {
         const detail = await super.getWindow(windowId);
-        if (detail && windowId === "W-SYN-02" && detail.messages[0]) {
+        if (detail && windowId === "W-SYN-01" && detail.messages[0]) {
           detail.messages[0].version = bumped ? 2 : 1;
         }
         return detail;
@@ -762,12 +762,12 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
       )(args, {});
       return { text: res.content.map((b) => b.text ?? "").join(""), isError: res.isError === true };
     };
-    await staleCall("read_window", { windowId: "W-SYN-02" });
+    await staleCall("read_window", { windowId: "W-SYN-01" });
     bumped = true;
     const staleLink = await staleCall("link_case", {
-      windowId: "W-SYN-02",
-      caseId: "10000000-0000-4000-8000-000000000002",
-      messageIds: ["40000000-0000-4000-8000-000000000002"],
+      windowId: "W-SYN-01",
+      caseId: "10000000-0000-4000-8000-000000000001",
+      messageIds: ["40000000-0000-4000-8000-000000000001"],
       reason: "Attempt write after concurrent edit.",
     });
     assert.equal(staleLink.isError, true);

@@ -7,6 +7,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Operations;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.Triage;
 using Pegasus.Core.Workflow;
@@ -219,6 +220,12 @@ public sealed record CaseHistoryEntry(
     /// </summary>
     public Guid EntryId { get; init; }
 
+    /// <summary>On a merged record's note, the record that still owns it.</summary>
+    public Guid? ImageIntakeId { get; init; }
+    public string? ImageIntakeReference { get; init; }
+    public Guid? UnidentifiedItemId { get; init; }
+    public string? UnidentifiedReference { get; init; }
+
     /// <summary>The member of staff did it through their connector.</summary>
     public bool ViaConnector { get; init; }
 
@@ -247,13 +254,36 @@ public sealed record CaseCorrespondenceEmail(
     /// resolved reads Done. Absent when the message holds no such query.
     /// </summary>
     public CaseQuerySummary? Query { get; init; }
+
+    /// <summary>The cleaned opening excerpt of the message body, as retained mail previews produce it.</summary>
+    public string? BodyExcerpt { get; init; }
 }
+
+/// <summary>
+/// The WhatsApp message a query was opened from, read through the message's
+/// link so the Queries section shows what raised it and links back to it.
+/// </summary>
+public sealed record CaseQueryWhatsAppMessage(
+    Guid MessageId,
+    Guid ChatId,
+    string ChatName,
+    bool FromMe,
+    bool IsCollisionEngineersSender,
+    string? SenderName,
+    string? SenderPhone,
+    DateTimeOffset TimestampUtc,
+    string MessageType,
+    string? Body,
+    string? Caption,
+    string? FileName,
+    bool Revoked);
 
 /// <summary>
 /// One query on a Case (see docs/product/cases.md): a linked e-mail,
 /// shown through its message, or a staff-logged query with its channel and
-/// details. Open while <see cref="ClosedAs"/> is null. A new query is
-/// Unassigned until taken or assigned.
+/// details (including one opened from a linked WhatsApp message). Every query
+/// carries its category type and, when required, its category. Open while
+/// <see cref="ClosedAs"/> is null. A new query is Unassigned until taken or assigned.
 /// </summary>
 public sealed record CaseQueryItem(
     Guid Id,
@@ -267,7 +297,9 @@ public sealed record CaseQueryItem(
     CaseQueryClosure? ClosedAs,
     DateTimeOffset? ClosedAtUtc,
     string? ClosedByKind,
-    string? ClosedBy)
+    string? ClosedBy,
+    CaseQueryCategoryType CategoryType,
+    CaseQueryCategory? Category)
 {
     public bool IsOpen => ClosedAs is null;
 
@@ -280,6 +312,9 @@ public sealed record CaseQueryItem(
 
     /// <summary>That person's name, resolved on read; null while Unassigned.</summary>
     public string? AssignedTo { get; init; }
+
+    /// <summary>The WhatsApp message that raised this query, when opened from one.</summary>
+    public CaseQueryWhatsAppMessage? WhatsAppMessage { get; init; }
 }
 
 /// <summary>
@@ -290,9 +325,14 @@ public sealed record CaseOpenQueryRoute(Guid QueryId, CaseQuerySource Source, Gu
 
 /// <summary>
 /// A message's non-withdrawn query, as Correspondence and the Inbox read it:
-/// open or done, and who holds it.
+/// open or done, who holds it, and its category.
 /// </summary>
-public sealed record CaseQuerySummary(Guid Id, bool IsOpen, string? AssignedTo);
+public sealed record CaseQuerySummary(
+    Guid Id,
+    bool IsOpen,
+    string? AssignedTo,
+    CaseQueryCategoryType CategoryType,
+    CaseQueryCategory? Category);
 
 /// <summary>
 /// The record-level notes shown read-only on a Case's Overview beside the Case's own:
@@ -334,6 +374,7 @@ public sealed record CaseSectionFrame(
     CaseWorkSet? Works = null,
     Guid? StandaloneAuditEvidenceId = null)
 {
+    public int ScheduledEmailCount { get; init; }
     /// <summary>
     /// The request to edit standing against <see cref="ActiveEditLease"/>,
     /// read with the lease; null when none stands.
@@ -597,6 +638,8 @@ public sealed record CaseFilesSection(
     /// read only when the Case Files panel asks for them.
     /// </summary>
     public DeclaredCaseUploadStatus DeclaredUploads { get; init; } = DeclaredCaseUploadStatus.None;
+    public IReadOnlyList<ScheduledMail> ScheduledEmails { get; init; } = [];
+    public bool CaseFolderHoldActive { get; init; }
 }
 
 /// <summary>
@@ -662,7 +705,7 @@ public interface ICaseQueryStore
 
     /// <summary>
     /// Reads the Notes section's two tabs, each newest first and
-    /// <see cref="CaseTimelinePage.Size"/> at a time: the Case notes, and
+    /// <see cref="CaseTimelinePage.Size"/> at a time: the Case and merged Vehicle images notes, and
     /// every other entry of the timeline. A page past the end reads the last.
     /// </summary>
     Task<CaseTimeline> ListTimelineAsync(
@@ -705,7 +748,9 @@ public interface ICaseQueryStore
     /// The keyset-paged sibling of <see cref="SearchAsync"/>. The
     /// after-values are the decoded cursor's sort position: <paramref
     /// name="afterReceivedAtUtc"/> for the two received-date orders,
-    /// <paramref name="afterSortText"/> for every text-column order; both
+    /// <paramref name="afterSortText"/> for every text-column order (null with
+    /// an identifier, for a registration or claimant order, stands among the
+    /// Cases that have none, which come last either way); both
     /// null on the first page. <paramref name="fetchCount"/> is the caller's
     /// limit plus one, so it can tell whether another page follows.
     /// </summary>
@@ -873,7 +918,10 @@ public sealed record CaseFilesSectionData(
     IReadOnlyList<CaseCorrespondenceEmail> CorrespondenceEmails,
     Guid? StandaloneAuditEvidenceId = null,
     CaseCustodyState? AuditCustodyState = null,
-    string? AuditCustodyFolderRemoteId = null);
+    string? AuditCustodyFolderRemoteId = null)
+{
+    public bool CaseFolderHoldActive { get; init; }
+}
 
 public interface IGetCaseVehicleSection
 {
@@ -964,7 +1012,7 @@ public sealed class GetCasePageFrame(
             ? Task.FromResult<IReadOnlyDictionary<Guid, string>>(new Dictionary<Guid, string>())
             : ActorDisplayNames.ResolveStaffNamesAsync(
                 staffAccounts,
-                frame.Alerts.Select(alert => alert.RaisedByStaffId)
+                CaseAlertRequests.StaffIds(frame.Alerts.Select(alert => alert.RaisedBy))
                     .Concat(frame.PinnedNotes
                         .Where(note => note.ActorKind == nameof(ActorKind.Staff) && Guid.TryParse(note.Actor, out _))
                         .Select(note => Guid.Parse(note.Actor))),
@@ -984,7 +1032,7 @@ public sealed class GetCasePageFrame(
         {
             Alerts = [.. frame.Alerts.Select(alert => alert with
             {
-                RaisedByName = CaseAlertRequests.Name(alert.RaisedByStaffId, names)
+                RaisedByName = CaseAlertRequests.Name(alert.RaisedBy, names)
             })],
             PinnedNotes = [.. frame.PinnedNotes.Select(note => note with
             {
@@ -1177,23 +1225,23 @@ public sealed class GetCaseTasksSection(
 
         var listed = await tasks.ListAsync(query.CaseId, cancellationToken);
         var assigneeIds = new HashSet<Guid>();
-        var anyOpen = false;
+        var anyAssignable = false;
         foreach (var task in listed)
         {
             if (task.AssigneeId is { } assigneeId)
             {
                 assigneeIds.Add(assigneeId);
             }
-            anyOpen |= task.State == CaseTaskState.Open;
+            anyAssignable |= task.State is CaseTaskState.Open or CaseTaskState.Scheduled;
         }
 
-        // The enabled staff are an open task's Assign choices and the only
+        // The enabled staff are an open or Scheduled task's Assign choices and the only
         // names an assignee reads as, so a task held by an account no longer
         // enabled reads Unassigned and has no option of its own (operator,
         // 22 October 2026). They are read once, and only when an Assign form
-        // can render (a task is open and the actions are offered) or a task
+        // can render (an open or Scheduled task and actions are offered) or a task
         // names an assignee.
-        var assignOffered = anyOpen && CaseTaskActions.MayChange(frame.Workflow, query.ColleagueIsEditing);
+        var assignOffered = anyAssignable && CaseTaskActions.MayChange(frame.Workflow, query.ColleagueIsEditing);
         IReadOnlyList<CaseEngineerChoice> enabled = assignOffered || assigneeIds.Count > 0
             ? await enabledStaff.GetAsync(query.Actor, cancellationToken)
             : [];
@@ -1212,7 +1260,8 @@ public sealed class GetCaseTasksSection(
 public sealed class GetCaseFilesSection(
     ICaseQueryStore store,
     IQueuedIntakeStatusQueries? queuedIntakeStatuses = null,
-    TimeProvider? timeProvider = null) : IGetCaseFilesSection
+    TimeProvider? timeProvider = null,
+    ScheduleMail? schedule = null) : IGetCaseFilesSection
 {
     public async Task<CaseFilesSection?> ExecuteAsync(GetCaseSectionQuery query, CancellationToken cancellationToken)
     {
@@ -1228,7 +1277,10 @@ public sealed class GetCaseFilesSection(
                 (timeProvider ?? TimeProvider.System).GetUtcNow().AddHours(-1),
                 cancellationToken)
             : Task.FromResult(DeclaredCaseUploadStatus.None);
-        await Task.WhenAll(bodyTask, declaredTask);
+        var scheduled = schedule is not null && query.Actor.Kind == ActorKind.Staff && !query.Actor.ViaConnector
+            ? schedule.ListAsync(query.Actor, query.CaseId, cancellationToken)
+            : Task.FromResult<IReadOnlyList<ScheduledMail>>([]);
+        await Task.WhenAll(bodyTask, declaredTask, scheduled);
         var body = bodyTask.Result;
         if (body is null)
         {
@@ -1240,7 +1292,9 @@ public sealed class GetCaseFilesSection(
             body.StandaloneAuditEvidenceId,
             body.AuditCustodyState, body.AuditCustodyFolderRemoteId)
         {
-            DeclaredUploads = declaredTask.Result
+            ScheduledEmails = scheduled.Result,
+            DeclaredUploads = declaredTask.Result,
+            CaseFolderHoldActive = body.CaseFolderHoldActive
         };
     }
 }
@@ -1603,6 +1657,13 @@ public sealed record SearchCasesCursorQuery(
 /// </summary>
 public sealed class SearchCasesByCursor(ICaseQueryStore store, ICursorProtector protector)
 {
+    private static readonly string[] TriageScopePart = ["triage"];
+    private static readonly string[] OpenQueryScopePart = ["open-query"];
+    private static readonly string[] NoOpenQueryScopePart = ["no-open-query"];
+    private static readonly string[] UnassignedScopePart = ["unassigned"];
+    private static readonly string[] UrgentScopePart = ["urgent"];
+    private static readonly string[] NoScopePart = [];
+
     private readonly ICaseQueryStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly ICursorProtector _protector = protector ?? throw new ArgumentNullException(nameof(protector));
 
@@ -1623,19 +1684,27 @@ public sealed class SearchCasesByCursor(ICaseQueryStore store, ICursorProtector 
         var scope = CursorPaging.CreateScope(
             "SearchCases",
             query.Actor,
-            filters.CaseReference,
-            filters.Registration,
-            filters.Claimant,
-            filters.ClaimNumber,
-            filters.Principal,
-            filters.States is { } states ? string.Join(",", states) : null,
-            filters.EngineerId?.ToString(),
-            InvariantDate(filters.ReceivedDate),
-            InvariantDate(filters.FromDate),
-            InvariantDate(filters.ToDate),
-            filters.Origin,
-            filters.Query,
-            query.Order.ToString());
+            [
+                filters.CaseReference,
+                filters.Registration,
+                filters.Claimant,
+                filters.ClaimNumber,
+                filters.Principal,
+                filters.States is { } states ? string.Join(",", states) : null,
+                filters.EngineerId?.ToString(),
+                InvariantDate(filters.ReceivedDate),
+                InvariantDate(filters.FromDate),
+                InvariantDate(filters.ToDate),
+                filters.Origin,
+                filters.Query,
+                query.Order.ToString(),
+                // Triage Cases are part of the filter: a page that holds them continues only with them.
+                .. filters.IncludeTriage ? TriageScopePart : NoScopePart,
+                // So are the open-query mark, "or unassigned" and urgent-only: a cursor never continues another list.
+                .. filters.HasOpenQuery switch { true => OpenQueryScopePart, false => NoOpenQueryScopePart, _ => NoScopePart },
+                .. filters.Unassigned ? UnassignedScopePart : NoScopePart,
+                .. filters.UrgentOnly ? UrgentScopePart : NoScopePart,
+            ]);
 
         DateTimeOffset? afterReceivedAtUtc = null;
         string? afterSortText = null;
@@ -1646,6 +1715,18 @@ public sealed class SearchCasesByCursor(ICaseQueryStore store, ICursorProtector 
             if (IsReceivedDateOrder(query.Order))
             {
                 afterReceivedAtUtc = CursorPaging.DecodeUtcTimestamp(position.SortKey);
+            }
+            else if (MissingLast(query.Order))
+            {
+                // A Case without the sorted value comes last either way, so a
+                // cursor stands in the group of Cases that have one or in the
+                // group that have none (afterSortText null).
+                afterSortText = position.SortKey switch
+                {
+                    MissingSortKey => null,
+                    { Length: > 1 } key when key[0] == PresentSortKeyPrefix => key[1..],
+                    _ => throw new CursorRejectedException()
+                };
             }
             else
             {
@@ -1671,14 +1752,30 @@ public sealed class SearchCasesByCursor(ICaseQueryStore store, ICursorProtector 
     private static bool IsReceivedDateOrder(CaseSearchOrder order) =>
         order is CaseSearchOrder.ReceivedAsc or CaseSearchOrder.ReceivedDesc;
 
+    /// <summary>
+    /// The orders on a value a Case may lack: such a Case comes last in either
+    /// direction ([work-centre](docs/product/work-centre.md): "A Case without a
+    /// value for the sorted column comes last either way").
+    /// </summary>
+    private static bool MissingLast(CaseSearchOrder order) =>
+        order is CaseSearchOrder.RegistrationAsc or CaseSearchOrder.RegistrationDesc
+            or CaseSearchOrder.ClaimantAsc or CaseSearchOrder.ClaimantDesc;
+
+    private const string MissingSortKey = "0";
+    private const char PresentSortKeyPrefix = '1';
+
     private static string SortTextOf(CaseSearchItem item, CaseSearchOrder order) => order switch
     {
         CaseSearchOrder.ReferenceAsc or CaseSearchOrder.ReferenceDesc => item.Reference,
-        CaseSearchOrder.RegistrationAsc or CaseSearchOrder.RegistrationDesc => item.Registration ?? string.Empty,
-        CaseSearchOrder.ClaimantAsc or CaseSearchOrder.ClaimantDesc => item.Claimant ?? string.Empty,
+        CaseSearchOrder.RegistrationAsc or CaseSearchOrder.RegistrationDesc => MissingLastKey(item.Registration),
+        CaseSearchOrder.ClaimantAsc or CaseSearchOrder.ClaimantDesc => MissingLastKey(item.Claimant),
         CaseSearchOrder.PrincipalAsc or CaseSearchOrder.PrincipalDesc => item.Principal,
         _ => throw new ArgumentOutOfRangeException(nameof(order), order, "Unsupported cursor sort order.")
     };
+
+    /// <summary>"0" for a Case without the value, else the value after "1": a bounded key a cursor can carry.</summary>
+    private static string MissingLastKey(string? value) =>
+        string.IsNullOrEmpty(value) ? MissingSortKey : PresentSortKeyPrefix + value;
 
     private static string? InvariantDate(DateOnly? value) =>
         value?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);

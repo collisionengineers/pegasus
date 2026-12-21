@@ -2,7 +2,7 @@ using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
-using Pegasus.Core.Notifications;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -23,7 +23,7 @@ namespace Pegasus.Infrastructure.Persistence;
 internal sealed class EfCaseNoteStore(IDbContextFactory<PegasusDbContext> contextFactory)
     : ICaseNoteStore
 {
-    public async Task AddAsync(
+    public async Task<Guid> AddAsync(
         AddCaseNoteRequest request,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken)
@@ -48,12 +48,12 @@ internal sealed class EfCaseNoteStore(IDbContextFactory<PegasusDbContext> contex
             .Where(
                 item => item.CaseId == request.CaseId
                     && item.OperationKey == request.OperationKey)
-            .Select(item => item.RequestHash)
+            .Select(item => new { item.Id, item.RequestHash })
             .SingleOrDefaultAsync(cancellationToken);
         if (replay is not null)
         {
-            EnsureExactReplay(replay, requestHash);
-            return;
+            EnsureExactReplay(replay.RequestHash, requestHash);
+            return replay.Id;
         }
 
         // A note records itself and changes nothing about the case, so the
@@ -71,7 +71,7 @@ internal sealed class EfCaseNoteStore(IDbContextFactory<PegasusDbContext> contex
         {
             // A closed or archived Case takes the note but no pin.
             CaseMutationGuard.RequireMutable(workflow);
-            context.CaseNotePins.Add(Pin(entry, StaffNotificationPolicy.StaffId(request.Actor), occurredAtUtc));
+            context.CaseNotePins.Add(Pin(entry, request.Actor, occurredAtUtc));
             context.CaseWorkflowEvents.Add(CaseRecordEvents.Entry(
                 workflow,
                 request.Actor,
@@ -97,19 +97,20 @@ internal sealed class EfCaseNoteStore(IDbContextFactory<PegasusDbContext> contex
                 .Where(
                     item => item.CaseId == request.CaseId
                         && item.OperationKey == request.OperationKey)
-                .Select(item => item.RequestHash)
+                .Select(item => new { item.Id, item.RequestHash })
                 .SingleOrDefaultAsync(cancellationToken);
             if (concurrentReplay is null)
             {
                 throw;
             }
-            EnsureExactReplay(concurrentReplay, requestHash);
+            EnsureExactReplay(concurrentReplay.RequestHash, requestHash);
+            return concurrentReplay.Id;
         }
+        return entry.Id;
     }
 
     public Task SetPinnedAsync(
         SetCaseNotePinRequest request,
-        Guid staffId,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken) =>
         CaseRecordEvents.ActAsync(
@@ -138,7 +139,7 @@ internal sealed class EfCaseNoteStore(IDbContextFactory<PegasusDbContext> contex
 
                 if (pin is null)
                 {
-                    context.CaseNotePins.Add(Pin(note, staffId, occurredAtUtc));
+                    context.CaseNotePins.Add(Pin(note, request.Actor, occurredAtUtc));
                 }
                 else
                 {
@@ -149,12 +150,13 @@ internal sealed class EfCaseNoteStore(IDbContextFactory<PegasusDbContext> contex
             },
             cancellationToken);
 
-    private static CaseNotePinEntity Pin(CaseWorkflowEventEntity note, Guid? staffId, DateTimeOffset occurredAtUtc) =>
+    private static CaseNotePinEntity Pin(CaseWorkflowEventEntity note, ActionActor actor, DateTimeOffset occurredAtUtc) =>
         new()
         {
             NoteId = note.Id,
             CaseId = note.CaseId,
-            PinnedByStaffId = staffId ?? throw new InvalidOperationException("Only a member of staff pins a Case note."),
+            PinnedByActorKind = actor.Kind.ToString(),
+            PinnedByActorSubjectId = CaseActivityActor.Of(actor).SubjectId,
             PinnedAtUtc = occurredAtUtc
         };
 

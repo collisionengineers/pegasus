@@ -132,6 +132,24 @@ public sealed class VehicleHistoryCheckTests
             field.Value);
     }
 
+    /// <summary>
+    /// The registration as typed, in small letters and with a space, is the one the
+    /// Case holds with a space: the provider is asked for it as DVLA writes it.
+    /// </summary>
+    [Fact]
+    public async Task ATypedRegistrationEquivalentToTheSavedOneIsCheckedAsNormalised()
+    {
+        var store = new RecordingAssessmentStore();
+        var provider = new CapturingProvider(VehicleHistoryCheckResult.Found([]));
+        var check = new RunVehicleHistoryCheck([provider], new FixedCaseData("AB12 CDE"), new SaveAssessment(store));
+
+        var outcome = await check.ExecuteAsync(
+            new(Guid.NewGuid(), 7, Engineer, "op-typed", "lease-1", "ab12 cde"), default);
+
+        Assert.Equal(VehicleHistoryCheckOutcome.Recorded, outcome);
+        Assert.Equal("AB12CDE", Assert.Single(provider.Asked));
+    }
+
     [Fact]
     public async Task APlateChangeOnRecordIsRecordedWithTheVehicleHistory()
     {
@@ -347,6 +365,47 @@ public sealed class VehicleHistoryCheckTests
         Assert.Equal([$"defer:{Now + AutomaticRequestPolicy.Wait:O}"], store.Steps);
     }
 
+    /// <summary>
+    /// An unexpected failure in the automatic Experian history check settles
+    /// the request as Unavailable immediately and releases the edit lease:
+    /// a paid history check is never asked twice.
+    /// </summary>
+    [Fact]
+    public async Task AnUnexpectedHistoryCheckFailureSettlesUnavailableAndIsNeverAskedTwice()
+    {
+        var caseId = Guid.NewGuid();
+        var failure = new InvalidOperationException("Unexpected history fault.");
+        var provider = new ThrowingProvider(failure);
+        var saves = new RecordingAssessmentStore();
+        var leases = new ScriptedCaseLeases();
+        var store = new RecordingAutomaticStore(AutomaticRequestDoubles.Open());
+        var runner = AutomaticCheck(provider, saves, store, leases);
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.VehicleHistoryCheck), default));
+
+        Assert.Same(failure, thrown);
+        Assert.Equal(1, provider.Calls);
+        Assert.Empty(saves.Saves);
+        Assert.Equal(["begin", "complete:Unavailable"], store.Steps);
+        Assert.Single(leases.Releases);
+
+        var second = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.VehicleHistoryCheck), default);
+        Assert.Equal(AutomaticRequestOutcome.NotRecorded, second);
+        Assert.Equal(1, provider.Calls);
+    }
+
+    private sealed class ThrowingProvider(Exception failure) : IVehicleHistoryCheckProvider
+    {
+        public int Calls { get; private set; }
+
+        public Task<VehicleHistoryCheckResult> CheckAsync(string registration, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromException<VehicleHistoryCheckResult>(failure);
+        }
+    }
+
     private static readonly Guid WorkItem = Guid.NewGuid();
 
     private static RunAutomaticRequest AutomaticCheck(
@@ -371,6 +430,17 @@ public sealed class VehicleHistoryCheckTests
 
     private static RunVehicleHistoryCheckRequest Request() =>
         new(Guid.NewGuid(), 7, Engineer, "op-1", "lease-1", "AB12CDE");
+
+    private sealed class CapturingProvider(VehicleHistoryCheckResult result) : IVehicleHistoryCheckProvider
+    {
+        public List<string> Asked { get; } = [];
+
+        public Task<VehicleHistoryCheckResult> CheckAsync(string registration, CancellationToken cancellationToken)
+        {
+            Asked.Add(registration);
+            return Task.FromResult(result);
+        }
+    }
 
     private sealed class AnsweringProvider(VehicleHistoryCheckResult result) : IVehicleHistoryCheckProvider
     {
@@ -413,7 +483,7 @@ public sealed class VehicleHistoryCheckTests
                     number,
                     text),
                 new(date, text),
-                new(new DateOnly(1970, 1, 1), text),
+                new(new DateOnly(1970, 1, 1), new CaseField<bool>(null, null, null)),
                 new(date, date, text, new(null, null, null))));
         }
     }

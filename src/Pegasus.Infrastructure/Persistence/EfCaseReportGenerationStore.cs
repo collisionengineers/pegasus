@@ -57,6 +57,15 @@ public sealed class EfCaseReportGenerationStore(
         StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Reason);
         var operationKey = ValidateOperationKey(request.OperationKey);
+        if (request.FeeNoteOperationKey is not null && request.Kind != CaseReportArtifactKind.AssessmentReport)
+        {
+            throw new ArgumentException("Only a report can carry a fee note operation key.", nameof(request));
+        }
+        var feeNoteKey = request.FeeNoteOperationKey is null ? null : ValidateOperationKey(request.FeeNoteOperationKey);
+        if (feeNoteKey is not null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.FeeNoteReason);
+        }
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
 
@@ -70,10 +79,8 @@ public sealed class EfCaseReportGenerationStore(
                 return null;
             }
 
-            await RequireReplayIdentityAsync(context, request, replay, cancellationToken)
+            var replayed = await ReadReplayAsync(context, request, replay, cancellationToken)
                 .ConfigureAwait(false);
-            var replayed = await RequireRecordAsync(
-                context, request.CaseId, replay.GenerationId, cancellationToken).ConfigureAwait(false);
             return new(
                 replay.State == nameof(CaseReportArtifactStatus.Confirmed)
                     ? CaseReportFreezeOutcome.AlreadyConfirmed
@@ -86,9 +93,16 @@ public sealed class EfCaseReportGenerationStore(
         // Replay identity is resolved from the stored command before any
         // current report facts or dates are sampled. The transactional check
         // below closes the race with a concurrent first application.
-        if (await ResolveReplayAsync().ConfigureAwait(false) is { } resolvedReplay)
+        using (var lookupTiming = DocumentReadTelemetry.StartReportPhase("report.freeze.lookup"))
         {
-            return resolvedReplay;
+            try
+            {
+                if (await ResolveReplayAsync().ConfigureAwait(false) is { } resolvedReplay)
+                {
+                    return resolvedReplay;
+                }
+            }
+            catch { lookupTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
         }
 
         if (request.Kind == CaseReportArtifactKind.AssessmentReport
@@ -110,14 +124,21 @@ public sealed class EfCaseReportGenerationStore(
         {
             // The version is re-read and required under the lock below, so the
             // source's own closing re-read of it is skipped (#1952).
-            inputs = await snapshotSource
-                .GetAsync(
-                    request.CaseId,
-                    request.Actor,
-                    request.Work,
-                    new ReportProjectionReuse(request.Work) { CallerRechecksVersion = true },
-                    cancellationToken)
-                .ConfigureAwait(false);
+            using (var inputTiming = DocumentReadTelemetry.StartReportPhase("report.freeze.inputs"))
+            {
+                try
+                {
+                    inputs = await snapshotSource
+                        .GetAsync(
+                            request.CaseId,
+                            request.Actor,
+                            request.Work,
+                            new ReportProjectionReuse(request.Work) { CallerRechecksVersion = true },
+                            cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch { inputTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+            }
             if (inputs is null)
             {
                 return new(CaseReportFreezeOutcome.NotFound, null, null, []);
@@ -125,12 +146,35 @@ public sealed class EfCaseReportGenerationStore(
         }
 
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (await ResolveReplayAsync().ConfigureAwait(false) is { } concurrentReplay)
+        using (var lockTiming = DocumentReadTelemetry.StartReportPhase("report.freeze.lock"))
         {
-            return concurrentReplay;
+            try
+            {
+                await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch { lockTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+        }
+
+        var feeNoteKeyExists = false;
+        using (var replayTiming = DocumentReadTelemetry.StartReportPhase("report.freeze.replay"))
+        {
+            try
+            {
+                var existingKeys = await context.Set<GeneratedCaseArtifactEntity>()
+                    .Where(item => item.OperationKey == operationKey || (feeNoteKey != null && item.OperationKey == feeNoteKey))
+                    .Select(item => new { Artifact = item, IsReportKey = item.OperationKey == operationKey })
+                    .ToListAsync(cancellationToken).ConfigureAwait(false);
+                if (existingKeys.FirstOrDefault(item => item.IsReportKey)?.Artifact is { } replay)
+                {
+                    var replayed = await ReadReplayAsync(context, request, replay, cancellationToken).ConfigureAwait(false);
+                    return new(replay.State == nameof(CaseReportArtifactStatus.Confirmed)
+                        ? CaseReportFreezeOutcome.AlreadyConfirmed : CaseReportFreezeOutcome.Frozen,
+                        replayed, replay.Id, []);
+                }
+                feeNoteKeyExists = existingKeys.Count != 0 || string.Equals(operationKey, feeNoteKey, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { replayTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
         }
 
         var workflow = await context.CaseWorkflows
@@ -171,18 +215,25 @@ public sealed class EfCaseReportGenerationStore(
         // Case's workflow lock, which custody's confirmation also takes, so a
         // newly confirmed or removed source cannot slip between the outside
         // projection and the frozen snapshot.
-        var confirmed = await EfAssessmentReportProjectionSource.ConfirmedDocumentsAsync(
-            context, request.CaseId, cancellationToken);
-        var currentSources = EfAssessmentReportProjectionSource.ReportSources(confirmed);
-        var currentImages = EfAssessmentReportProjectionSource.ConfirmedImageSources(confirmed);
-        if (!currentSources.SequenceEqual(reportInputs.Projection.Sources)
-            || currentImages.Count != reportInputs.Readiness.ConfirmedImageSources.Count
-            || currentImages.Any(pair =>
-                !reportInputs.Readiness.ConfirmedImageSources.TryGetValue(pair.Key, out var captured)
-                || pair.Value != captured))
+        using (var sourcesTiming = DocumentReadTelemetry.StartReportPhase("report.freeze.sources"))
         {
-            throw new InvalidOperationException(
-                "The source evidence changed while report inputs were being read; generate again.");
+            try
+            {
+                var confirmed = await EfAssessmentReportProjectionSource.ConfirmedDocumentsAsync(
+                    context, request.CaseId, cancellationToken);
+                var currentSources = EfAssessmentReportProjectionSource.ReportSources(confirmed);
+                var currentImages = EfAssessmentReportProjectionSource.ConfirmedImageSources(confirmed);
+                if (!currentSources.SequenceEqual(reportInputs.Projection.Sources)
+                    || currentImages.Count != reportInputs.Readiness.ConfirmedImageSources.Count
+                    || currentImages.Any(pair =>
+                        !reportInputs.Readiness.ConfirmedImageSources.TryGetValue(pair.Key, out var captured)
+                        || pair.Value != captured))
+                {
+                    throw new InvalidOperationException(
+                        "The source evidence changed while report inputs were being read; generate again.");
+                }
+            }
+            catch { sourcesTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
         }
 
         var readiness = CaseReportReadiness.Evaluate(reportInputs.Readiness);
@@ -209,6 +260,7 @@ public sealed class EfCaseReportGenerationStore(
             .Select(item => new
             {
                 item.Type,
+                HasAuditWork = context.ActiveCaseWorks.Any(work => work.CaseId == item.Id && work.Kind == CaseWorkKinds.Audit),
                 item.Principal.InspectionReportNameFirst,
                 item.Principal.InspectionReportNameResend,
                 item.Principal.AuditReportNameFirst,
@@ -216,6 +268,12 @@ public sealed class EfCaseReportGenerationStore(
                 item.Principal.AuditReportNameInitial,
                 item.Principal.SecondAuditReportNameFirst,
                 item.Principal.SecondAuditReportNameResend,
+                item.Principal.InspectionAndAuditInspectionReportNameFirst,
+                item.Principal.InspectionAndAuditInspectionReportNameResend,
+                item.Principal.InspectionAndAuditAuditReportNameFirst,
+                item.Principal.InspectionAndAuditAuditReportNameResend,
+                item.Principal.AuditWithSecondAuditReportNameFirst,
+                item.Principal.AuditWithSecondAuditReportNameResend,
             })
             .SingleAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -233,19 +291,37 @@ public sealed class EfCaseReportGenerationStore(
                     naming.AuditReportNameResend,
                     naming.AuditReportNameInitial,
                     naming.SecondAuditReportNameFirst,
-                    naming.SecondAuditReportNameResend),
+                    naming.SecondAuditReportNameResend,
+                    naming.InspectionAndAuditInspectionReportNameFirst,
+                    naming.InspectionAndAuditInspectionReportNameResend,
+                    naming.InspectionAndAuditAuditReportNameFirst,
+                    naming.InspectionAndAuditAuditReportNameResend,
+                    naming.AuditWithSecondAuditReportNameFirst,
+                    naming.AuditWithSecondAuditReportNameResend),
                 CaseTypeCodes.Parse(naming.Type),
-                reportInputs.WorkKind) + CaseReportDeliveryNaming.Extension,
+                reportInputs.WorkKind,
+                naming.HasAuditWork) + CaseReportDeliveryNaming.Extension,
             // The guide the Engineer's Value came from, as the Original
             // report card names it.
             EngineerValueGuide = reportInputs.EngineerValueGuide,
         };
-        var profiles = await EfStaffAccountQueries.ListSignOffEngineersAsync(context, cancellationToken).ConfigureAwait(false);
-        if (!await SignatoryMatchesAsync(context, snapshot, CaseSignOffEngineerResolver.Resolve(
-                workflow.SignOffEngineerId, workflow.AssignedEngineerId, profiles), [], cancellationToken).ConfigureAwait(false))
+        using (var signatoryTiming = DocumentReadTelemetry.StartReportPhase("report.freeze.signatory"))
         {
-            throw new InvalidOperationException(
-                "The sign-off Engineer changed while report inputs were being read; generate again.");
+            try
+            {
+                var (profiles, signature) = await EfStaffAccountQueries.ReadSignOffEngineersAsync(
+                    context, snapshot.SignatoryStaffId, cancellationToken).ConfigureAwait(false);
+                var signatory = CaseSignOffEngineerResolver.Resolve(
+                    workflow.SignOffEngineerId, workflow.AssignedEngineerId, profiles);
+                if (signatory is null || !ProfileMatches(snapshot, signatory)
+                    || signature is null || !string.Equals(snapshot.SignatureSha256,
+                        Convert.ToHexStringLower(SHA256.HashData(signature)), StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        "The sign-off Engineer changed while report inputs were being read; generate again.");
+                }
+            }
+            catch { signatoryTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
         }
         var snapshotHash = HashOf(MaterialOf(snapshot));
 
@@ -261,6 +337,7 @@ public sealed class EfCaseReportGenerationStore(
                     && item.State != nameof(CaseReportGenerationState.Stale),
                 cancellationToken)
             .ConfigureAwait(false);
+        var newGeneration = generation is null;
         if (generation is null)
         {
             generation = new CaseReportGenerationEntity
@@ -294,10 +371,15 @@ public sealed class EfCaseReportGenerationStore(
                 throw new CaseOperationConflictException(request.CaseId, operationKey);
             }
 
+            if (generation.CaseId != request.CaseId)
+            {
+                throw new InvalidOperationException("The case report generation is unavailable.");
+            }
+
             // The same kind of the same frozen snapshot: reuse the artifact
             // row and its recorded operation key, never a second render
             // identity for the same bytes.
-            var record = await RequireRecordAsync(context, request.CaseId, generation.Id, cancellationToken)
+            var record = await LoadRecordAsync(context, generation, cancellationToken)
                 .ConfigureAwait(false);
             return new(
                 existing.State == nameof(CaseReportArtifactStatus.Confirmed)
@@ -337,12 +419,44 @@ public sealed class EfCaseReportGenerationStore(
                 snapshot.ReportDate,
             })));
 
+        if (newGeneration && feeNoteKey is not null && !feeNoteKeyExists)
+        {
+            var feeNote = new GeneratedCaseArtifactEntity
+            {
+                Id = Guid.NewGuid(),
+                GenerationId = generation.Id,
+                Kind = nameof(CaseReportArtifactKind.FeeNote),
+                State = nameof(CaseReportArtifactStatus.Pending),
+                OperationKey = feeNoteKey,
+            };
+            context.Set<GeneratedCaseArtifactEntity>().Add(feeNote);
+            context.ActionHistory.Add(DocumentActionHistory.Succeeded(
+                "case", request.CaseId.ToString("D"), FrozenEventKind, request.Actor, now,
+                feeNoteKey, request.FeeNoteReason!,
+                afterJson: DocumentActionHistory.Serialize(new
+                {
+                    GenerationId = generation.Id,
+                    ArtifactId = feeNote.Id,
+                    Kind = nameof(CaseReportArtifactKind.FeeNote),
+                    SnapshotHash = snapshotHash,
+                    CaseVersion = workflow.Version,
+                    snapshot.TemplateVersion,
+                    snapshot.RendererVersion,
+                    snapshot.ReportDate,
+                })));
+        }
+
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
-        var frozen = await RequireRecordAsync(context, request.CaseId, generation.Id, cancellationToken)
-            .ConfigureAwait(false);
-        return new(CaseReportFreezeOutcome.Frozen, frozen, artifact.Id, []);
+        using var recordTiming = DocumentReadTelemetry.StartReportPhase("report.freeze.record");
+        try
+        {
+            var frozen = await RequireRecordAsync(context, request.CaseId, generation.Id, cancellationToken)
+                .ConfigureAwait(false);
+            return new(CaseReportFreezeOutcome.Frozen, frozen, artifact.Id, []);
+        }
+        catch { recordTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
     }
 
     private static async Task<CaseReportFreezeResult> FreezeCompanionAsync(
@@ -374,24 +488,23 @@ public sealed class EfCaseReportGenerationStore(
         }
 
         var snapshot = DeserializeSnapshot(generation);
-        var report = await context.Set<GeneratedCaseArtifactEntity>()
-            .SingleOrDefaultAsync(
-                item => item.GenerationId == generation.Id
-                    && item.Kind == nameof(CaseReportArtifactKind.AssessmentReport),
-                cancellationToken)
+        var kind = request.Kind.ToString();
+        var artifacts = await context.Set<GeneratedCaseArtifactEntity>()
+            .AsNoTracking()
+            .Where(item => item.GenerationId == generation.Id
+                && (item.Kind == nameof(CaseReportArtifactKind.AssessmentReport) || item.Kind == kind))
+            .ToArrayAsync(cancellationToken)
             .ConfigureAwait(false);
-        if (generation.State != nameof(CaseReportGenerationState.Confirmed)
-            || report?.State != nameof(CaseReportArtifactStatus.Confirmed))
+        // The documents of one press of Generate report are made together
+        // from the one frozen generation, so a companion is made for a current
+        // generation that carries its report whether or not the report's own
+        // filing is confirmed yet.
+        if (!artifacts.Any(item => item.Kind == nameof(CaseReportArtifactKind.AssessmentReport)))
         {
             throw new InvalidOperationException("The case report generation is unavailable.");
         }
 
-        var kind = request.Kind.ToString();
-        var existing = await context.Set<GeneratedCaseArtifactEntity>()
-            .SingleOrDefaultAsync(
-                item => item.GenerationId == generation.Id && item.Kind == kind,
-                cancellationToken)
-            .ConfigureAwait(false);
+        var existing = artifacts.SingleOrDefault(item => item.Kind == kind);
         if (existing is not null)
         {
             if (!string.Equals(existing.OperationKey, operationKey, StringComparison.Ordinal))
@@ -399,8 +512,8 @@ public sealed class EfCaseReportGenerationStore(
                 throw new CaseOperationConflictException(request.CaseId, operationKey);
             }
 
-            var record = await RequireRecordAsync(
-                context, request.CaseId, generation.Id, cancellationToken).ConfigureAwait(false);
+            var record = await LoadRecordAsync(context, generation, cancellationToken, snapshot)
+                .ConfigureAwait(false);
             return new(
                 existing.State == nameof(CaseReportArtifactStatus.Confirmed)
                     ? CaseReportFreezeOutcome.AlreadyConfirmed
@@ -441,43 +554,61 @@ public sealed class EfCaseReportGenerationStore(
 
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        var frozen = await RequireRecordAsync(
-            context, request.CaseId, generation.Id, cancellationToken).ConfigureAwait(false);
-        return new(CaseReportFreezeOutcome.Frozen, frozen, artifact.Id, []);
+        using var recordTiming = DocumentReadTelemetry.StartReportPhase("report.freeze.record");
+        try
+        {
+            var frozen = await RequireRecordAsync(
+                context, request.CaseId, generation.Id, cancellationToken).ConfigureAwait(false);
+            return new(CaseReportFreezeOutcome.Frozen, frozen, artifact.Id, []);
+        }
+        catch { recordTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
     }
 
-    private static async Task RequireReplayIdentityAsync(
+    private static async Task<CaseReportGenerationRecord> ReadReplayAsync(
         PegasusDbContext context,
         FreezeCaseReportGenerationRequest request,
         GeneratedCaseArtifactEntity replay,
         CancellationToken cancellationToken)
     {
-        // The Principal's Report images is read with the generation, in the
-        // same command: whether the report carries vehicle images is decided
-        // by it, not by the request.
+        // The Principal's Report images and fee note bank details are read with
+        // the generation, in the same command: whether the report carries
+        // vehicle images and its fee note the Payment Details grid are decided
+        // by them, not by the request.
         var row = await (
                 from item in context.Set<CaseReportGenerationEntity>().AsNoTracking()
                 join @case in context.Cases.AsNoTracking() on item.CaseId equals @case.Id
                 where item.Id == replay.GenerationId
-                select new { Generation = item, @case.Principal.ReportImages })
+                select new
+                {
+                    Generation = item,
+                    @case.Principal.ReportImages,
+                    @case.Principal.FeeNoteBankDetails
+                })
             .SingleAsync(cancellationToken)
             .ConfigureAwait(false);
         var generation = row.Generation;
         var targetMatches = request.Kind == CaseReportArtifactKind.AssessmentReport
             ? request.TargetGenerationId is null
             : request.TargetGenerationId == generation.Id;
-        // A report replayed after its Principal's image setting changed would be
-        // a different report from the one frozen under this key.
-        var imagesMatch = request.Kind != CaseReportArtifactKind.AssessmentReport
-            || DeserializeSnapshot(generation).Report.IncludeVehicleImages
-                == row.ReportImages;
+        // A report replayed after its Principal's image setting or fee note bank
+        // details changed would be a different report from the one frozen under
+        // this key.
+        var snapshot = request.Kind == CaseReportArtifactKind.AssessmentReport
+            ? DeserializeSnapshot(generation)
+            : null;
+        var frozenReport = snapshot?.Report;
+        var settingsMatch = frozenReport is null
+            || (frozenReport.IncludeVehicleImages == row.ReportImages
+                && !frozenReport.OmitFeeNoteBankDetails == row.FeeNoteBankDetails);
         if (generation.CaseId != request.CaseId
             || !string.Equals(replay.Kind, request.Kind.ToString(), StringComparison.Ordinal)
             || !targetMatches
-            || !imagesMatch)
+            || !settingsMatch)
         {
             throw new CaseOperationConflictException(request.CaseId, replay.OperationKey);
         }
+
+        return await LoadRecordAsync(context, generation, cancellationToken, snapshot).ConfigureAwait(false);
     }
 
     public async Task<CaseReportGenerationRecord> ConfirmArtifactAsync(
@@ -505,8 +636,15 @@ public sealed class EfCaseReportGenerationStore(
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken)
-            .ConfigureAwait(false);
+        using (var lockTiming = DocumentReadTelemetry.StartReportPhase("report.confirm.lock"))
+        {
+            try
+            {
+                await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch { lockTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+        }
 
         if (await ConfirmArtifactAsync(context, request, cancellationToken).ConfigureAwait(false))
         {
@@ -532,9 +670,17 @@ public sealed class EfCaseReportGenerationStore(
         CancellationToken cancellationToken)
     {
         var caseKey = request.CaseId.ToString("D");
-        var (generation, artifact) = await RequireArtifactAsync(
-            context, request.CaseId, request.GenerationId, request.ArtifactId, cancellationToken)
+        await LockGenerationAsync(context, request.GenerationId, cancellationToken).ConfigureAwait(false);
+        var generation = await RequireGenerationAsync(
+            context, request.CaseId, request.GenerationId, cancellationToken).ConfigureAwait(false);
+        // The workflow lock covers the whole set. The selected row is the
+        // same tracked instance we confirm and compare with its siblings.
+        var siblings = await context.Set<GeneratedCaseArtifactEntity>()
+            .Where(item => item.GenerationId == generation.Id)
+            .ToArrayAsync(cancellationToken)
             .ConfigureAwait(false);
+        var artifact = siblings.SingleOrDefault(item => item.Id == request.ArtifactId)
+            ?? throw new InvalidOperationException("The generated artifact is unavailable.");
 
         if (artifact.State == nameof(CaseReportArtifactStatus.Confirmed))
         {
@@ -575,21 +721,19 @@ public sealed class EfCaseReportGenerationStore(
                 request.BoxVersionId,
             })));
 
-        var siblings = await context.Set<GeneratedCaseArtifactEntity>()
-            .Where(item => item.GenerationId == generation.Id)
-            .ToArrayAsync(cancellationToken)
-            .ConfigureAwait(false);
-        var everyArtifactConfirmed = siblings
-            .All(item => item.Id == artifact.Id || item.State == nameof(CaseReportArtifactStatus.Confirmed));
-        if (everyArtifactConfirmed && generation.State == nameof(CaseReportGenerationState.Pending))
+        // The generation is Confirmed when its report is: a companion made
+        // with it stands or fails on its own, whether its filing is confirmed
+        // before the report's, after it, or never.
+        var confirmsReport = artifact.Kind == nameof(CaseReportArtifactKind.AssessmentReport);
+        if (confirmsReport && generation.State == nameof(CaseReportGenerationState.Pending))
         {
             generation.State = nameof(CaseReportGenerationState.Confirmed);
         }
 
         // A06: custody confirmation alone is never "ready". The generation
-        // becomes ready only when every artifact it was asked for is
-        // confirmed and no material change has staled it in the meantime.
-        if (everyArtifactConfirmed && generation.State != nameof(CaseReportGenerationState.Stale))
+        // becomes ready only when its report is confirmed and no material
+        // change has staled it in the meantime.
+        if (confirmsReport && generation.State != nameof(CaseReportGenerationState.Stale))
         {
             var snapshot = DeserializeSnapshot(generation);
             var alreadyReady = await context.ActionHistory
@@ -644,9 +788,13 @@ public sealed class EfCaseReportGenerationStore(
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken)
             .ConfigureAwait(false);
 
-        var (generation, artifact) = await RequireArtifactAsync(
-            context, request.CaseId, request.GenerationId, request.ArtifactId, cancellationToken)
-            .ConfigureAwait(false);
+        var generation = await RequireGenerationAsync(
+            context, request.CaseId, request.GenerationId, cancellationToken).ConfigureAwait(false);
+        var artifact = await context.Set<GeneratedCaseArtifactEntity>()
+            .SingleOrDefaultAsync(
+                item => item.Id == request.ArtifactId && item.GenerationId == request.GenerationId, cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The generated artifact is unavailable.");
         if (artifact.State == nameof(CaseReportArtifactStatus.Confirmed))
         {
             throw new InvalidOperationException(
@@ -723,12 +871,7 @@ public sealed class EfCaseReportGenerationStore(
         {
             throw new InvalidOperationException("The case report generation is unavailable.");
         }
-        CaseReportDeliveryPolicy.RequireDeliverable(
-            generation.Id,
-            generation.State,
-            generation.SupersededById is null,
-            generation.Version,
-            request.ExpectedGenerationVersion);
+        CaseReportDeliveryPolicy.RequireDeliverable(generation, request.ExpectedGenerationVersion);
         CaseMutationGuard.Require(
             workflow, request.Actor, request.ExpectedCaseVersion, request.LeaseToken, timeProvider.GetUtcNow());
         return generation;
@@ -1079,6 +1222,12 @@ public sealed class EfCaseReportGenerationStore(
         }
     }
 
+    private static bool ProfileMatches(CaseReportGenerationSnapshot snapshot, SignOffEngineerProfile profile) =>
+        snapshot.SignatoryStaffId == profile.StaffId
+        && string.Equals(snapshot.Report.Signatory.PrintedName, profile.PrintedName, StringComparison.Ordinal)
+        && string.Equals(snapshot.Report.Signatory.Qualifications, profile.Qualifications, StringComparison.Ordinal)
+        && string.Equals(snapshot.SignatureContentType, SignOffSignaturePolicy.MediaType, StringComparison.Ordinal);
+
     /// <summary>
     /// Whether the frozen signatory is still the resolved one. The signature
     /// bytes are read only once the cheaper fields already agree, and their
@@ -1091,11 +1240,7 @@ public sealed class EfCaseReportGenerationStore(
         Dictionary<Guid, string?> signatureHashes,
         CancellationToken cancellationToken)
     {
-        if (profile is null
-            || snapshot.SignatoryStaffId != profile.StaffId
-            || !string.Equals(snapshot.Report.Signatory.PrintedName, profile.PrintedName, StringComparison.Ordinal)
-            || !string.Equals(snapshot.Report.Signatory.Qualifications, profile.Qualifications, StringComparison.Ordinal)
-            || !string.Equals(snapshot.SignatureContentType, SignOffSignaturePolicy.MediaType, StringComparison.Ordinal))
+        if (profile is null || !ProfileMatches(snapshot, profile))
         {
             return false;
         }
@@ -1115,14 +1260,52 @@ public sealed class EfCaseReportGenerationStore(
         ActionActor actor, Guid caseId, Guid generationId, Guid artifactId,
         CancellationToken cancellationToken)
     {
+        var opened = await OpenArtifactAsync(actor, caseId, generationId, artifactId, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await RecordArtifactDownloadedAsync(actor, caseId, opened.Record, opened.Artifact, cancellationToken).ConfigureAwait(false);
+            return opened.Content;
+        }
+        catch
+        {
+            await opened.Content.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    public async Task<LogicalDocumentContent> OpenForDeliveryAsync(
+        ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken) =>
+        (await OpenArtifactAsync(actor, caseId, generationId, artifactId, cancellationToken).ConfigureAwait(false)).Content;
+
+    public async Task RecordDeliveredAsync(
+        ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken)
+    {
         var record = await GetAsync(actor, caseId, generationId, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The case report generation is unavailable.");
         var artifact = record.Artifacts.SingleOrDefault(item => item.Id == artifactId)
             ?? throw new InvalidOperationException("The generated artifact is unavailable.");
-        if (artifact.Status != CaseReportArtifactStatus.Confirmed)
+        await RecordArtifactDownloadedAsync(actor, caseId, record, artifact, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<(LogicalDocumentContent Content, CaseReportGenerationRecord Record, CaseReportArtifactRecord Artifact)> OpenArtifactAsync(
+        ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken)
+    {
+        var record = await GetAsync(actor, caseId, generationId, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The case report generation is unavailable.");
+        var artifact = record.Artifacts.SingleOrDefault(item => item.Id == artifactId)
+            ?? throw new InvalidOperationException("The generated artifact is unavailable.");
+        var isConfirmed = artifact.Status == CaseReportArtifactStatus.Confirmed;
+        var canOpenPending = artifact is
+        {
+            Filing: CaseReportArtifactFiling.BeingStored,
+            DocumentId: not null,
+            VersionId: not null,
+        }
+            && !string.IsNullOrWhiteSpace(artifact.Sha256);
+        if (!isConfirmed && !canOpenPending)
         {
             throw new InvalidOperationException(
-                "Only a confirmed generated artifact can be reopened; nothing is regenerated on read.");
+                "Only a confirmed generated artifact or a pending one with a recorded version can be reopened; nothing is regenerated on read.");
         }
 
         var content = await documentReader.OpenAsync(
@@ -1134,12 +1317,17 @@ public sealed class EfCaseReportGenerationStore(
                 caseId,
                 IntakeReceiptId: null,
                 artifact.Sha256!,
-                artifact.ContentLength ?? 0),
+                artifact.ContentLength ?? 0,
+                PendingCopy: canOpenPending),
             cancellationToken).ConfigureAwait(false);
 
-        // Recorded only once the confirmed artifact's bytes are actually
-        // reopened — a completed download, never a regeneration
-        // attempt or a failed read.
+        return (content, record, artifact);
+    }
+
+    private async Task RecordArtifactDownloadedAsync(
+        ActionActor actor, Guid caseId, CaseReportGenerationRecord record,
+        CaseReportArtifactRecord artifact, CancellationToken cancellationToken)
+    {
         var occurredAtUtc = timeProvider.GetUtcNow();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -1149,7 +1337,7 @@ public sealed class EfCaseReportGenerationStore(
             CaseReportPresentationEvents.ArtifactDownloaded,
             OperationKeyOf(
                 "case-report-artifact-downloaded",
-                artifactId.ToString("D"),
+                artifact.Id.ToString("D"),
                 artifact.Kind.ToString(),
                 actor,
                 occurredAtUtc),
@@ -1166,7 +1354,6 @@ public sealed class EfCaseReportGenerationStore(
             occurredAtUtc,
             cancellationToken).ConfigureAwait(false);
 
-        return content;
     }
 
     /// <summary>
@@ -1373,22 +1560,40 @@ public sealed class EfCaseReportGenerationStore(
             .ConfigureAwait(false);
     }
 
-    private static async Task<(CaseReportGenerationEntity Generation, GeneratedCaseArtifactEntity Artifact)>
-        RequireArtifactAsync(
-            PegasusDbContext context, Guid caseId, Guid generationId, Guid artifactId,
-            CancellationToken cancellationToken)
+    /// <summary>
+    /// Takes the generation's row <c>XLOCK, HOLDLOCK</c> for the rest of the
+    /// caller's transaction, before the confirmation reads it. A signatory
+    /// change stales generations in the account change's own transaction (a
+    /// Serializable one, which keeps a shared lock on every generation it reads)
+    /// and holds no Case lock (<see cref="MarkChangedSignatoriesStaleAsync"/>), so
+    /// this row is where the two meet: the change either committed first, and
+    /// the confirmation reads the generation Stale and writes no ready event,
+    /// or it waits for the confirmation to commit and then stales it. The lock
+    /// is exclusive, not an update lock, so a change that already holds its
+    /// shared lock on the row is not left waiting to convert it against the
+    /// confirmation's: the confirmation waits for it instead, and neither
+    /// is a deadlock victim.
+    /// </summary>
+    private static async Task LockGenerationAsync(
+        PegasusDbContext context, Guid generationId, CancellationToken cancellationToken)
     {
-        var generation = await context.Set<CaseReportGenerationEntity>()
+        if (!context.Database.IsSqlServer())
+        {
+            return;
+        }
+
+        await context.Database.ExecuteSqlAsync($"""
+            DECLARE @locked uniqueidentifier;
+            SELECT @locked = [Id] FROM [CaseReportGenerations] WITH (XLOCK, HOLDLOCK) WHERE [Id] = {generationId};
+            """, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<CaseReportGenerationEntity> RequireGenerationAsync(
+        PegasusDbContext context, Guid caseId, Guid generationId, CancellationToken cancellationToken) =>
+        await context.Set<CaseReportGenerationEntity>()
             .SingleOrDefaultAsync(item => item.Id == generationId && item.CaseId == caseId, cancellationToken)
             .ConfigureAwait(false)
             ?? throw new InvalidOperationException("The case report generation is unavailable.");
-        var artifact = await context.Set<GeneratedCaseArtifactEntity>()
-            .SingleOrDefaultAsync(
-                item => item.Id == artifactId && item.GenerationId == generationId, cancellationToken)
-            .ConfigureAwait(false)
-            ?? throw new InvalidOperationException("The generated artifact is unavailable.");
-        return (generation, artifact);
-    }
 
     private static async Task<CaseReportGenerationRecord> RequireRecordAsync(
         PegasusDbContext context, Guid caseId, Guid generationId, CancellationToken cancellationToken) =>
@@ -1407,9 +1612,16 @@ public sealed class EfCaseReportGenerationStore(
             return null;
         }
 
-        var artifacts = await ArtifactsByGenerationAsync(context, [generationId], cancellationToken)
+        return await LoadRecordAsync(context, generation, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<CaseReportGenerationRecord> LoadRecordAsync(
+        PegasusDbContext context, CaseReportGenerationEntity generation,
+        CancellationToken cancellationToken, CaseReportGenerationSnapshot? snapshot = null)
+    {
+        var artifacts = await ArtifactsByGenerationAsync(context, [generation.Id], cancellationToken)
             .ConfigureAwait(false);
-        return Map(generation, artifacts);
+        return Map(generation, artifacts, snapshot);
     }
 
     /// <summary>
@@ -1434,7 +1646,10 @@ public sealed class EfCaseReportGenerationStore(
                     artifact.State,
                     artifact.OperationKey,
                     artifact.VersionId,
+                    // A document recorded on its way to Box carries its hash on
+                    // its version until the confirmation writes it here.
                     ArtifactSha256 = artifact.Sha256,
+                    VersionSha256 = (string?)version.Sha256,
                     artifact.FailureCode,
                     DocumentId = (Guid?)version.DocumentId,
                     ContentLength = (long?)version.ContentLength,
@@ -1456,7 +1671,7 @@ public sealed class EfCaseReportGenerationStore(
                 row.OperationKey,
                 row.DocumentId,
                 row.VersionId,
-                row.ArtifactSha256,
+                row.ArtifactSha256 ?? row.VersionSha256,
                 row.ContentLength,
                 row.FileName,
                 row.MediaType,
@@ -1468,14 +1683,15 @@ public sealed class EfCaseReportGenerationStore(
     }
 
     private static CaseReportGenerationRecord Map(
-        CaseReportGenerationEntity generation, ILookup<Guid, CaseReportArtifactRecord> artifacts) =>
+        CaseReportGenerationEntity generation, ILookup<Guid, CaseReportArtifactRecord> artifacts,
+        CaseReportGenerationSnapshot? snapshot = null) =>
         new(
             generation.Id,
             generation.CaseId,
             generation.CaseVersion,
             generation.Version,
             generation.SnapshotHash,
-            DeserializeSnapshot(generation),
+            snapshot ?? DeserializeSnapshot(generation),
             generation.TemplateVersion,
             generation.RendererVersion,
             Enum.Parse<CaseReportGenerationState>(generation.State),
@@ -1566,7 +1782,9 @@ public sealed class EfCaseReportContentSource(
             .Select((image, index) => new ReportImageEvidence(
                 image.FileName,
                 image.ContentType,
-                ReportImageContent.Opened(token => OpenAsync(image, lookups, index, token)),
+                ReportImageContent.Opened(
+                    token => OpenAsync(image, lookups, index, token),
+                    DerivedCopiesOf(lookups, index)),
                 image.Sha256,
                 image.Role,
                 image.Order,
@@ -1591,6 +1809,25 @@ public sealed class EfCaseReportContentSource(
     }
 
     /// <summary>
+    /// One pinned image's derived copies, from the same lookups as its bytes:
+    /// none where its handle offers none.
+    /// </summary>
+    private static VersionDerivedCopies DerivedCopiesOf(
+        Lazy<Task<IReadOnlyList<PreparedLogicalDocumentRead>>> lookups, int index) =>
+        new(
+            async (variant, token) =>
+                (await lookups.Value.WaitAsync(token).ConfigureAwait(false))[index].DerivedCopies is { } copies
+                    ? await copies.ReadAsync(variant, token).ConfigureAwait(false)
+                    : null,
+            async (variant, content, token) =>
+            {
+                if ((await lookups.Value.WaitAsync(token).ConfigureAwait(false))[index].DerivedCopies is { } copies)
+                {
+                    await copies.KeepAsync(variant, content, token).ConfigureAwait(false);
+                }
+            });
+
+    /// <summary>
     /// One pinned image's bytes. The version is opened at its frozen length,
     /// so its bytes are read once into an array of exactly that length. Its
     /// lookups were made with every other image's, the first time any opened.
@@ -1603,6 +1840,14 @@ public sealed class EfCaseReportContentSource(
     {
         var prepared = (await lookups.Value.WaitAsync(cancellationToken).ConfigureAwait(false))[index];
         await using var content = await prepared.OpenAsync(cancellationToken).ConfigureAwait(false);
+        // A cached original is already one array of exactly this length.
+        if (content.Content is MemoryStream held
+            && held.TryGetBuffer(out var buffer)
+            && buffer.Offset == 0
+            && buffer.Array!.LongLength == image.ContentLength)
+        {
+            return buffer.Array;
+        }
         var bytes = new byte[image.ContentLength];
         await content.Content.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
         return bytes;

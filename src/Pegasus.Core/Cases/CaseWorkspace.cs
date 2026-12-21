@@ -229,7 +229,7 @@ public sealed record CaseWorkspaceOverview(
     string? ClaimNumber,
     DateOnly? IncidentDate,
     string? AccidentCircumstances,
-    string? VatStatus,
+    bool? VatStatus,
     string? RepairerAddress,
     CaseWorkspaceClaimSource? ClaimSource,
     CaseWorkspaceRepairer? Repairer = null,
@@ -251,6 +251,18 @@ public sealed record CaseWorkspaceInspection(
     string? Notes,
     decimal? StoragePerDay,
     decimal? RecoveryCharge);
+
+/// <summary>Vehicle values a save can carry unchanged from the Case itself.</summary>
+[Flags]
+public enum CaseVehicleValues
+{
+    None = 0,
+    Make = 1,
+    Model = 2,
+    Year = 4,
+    Odometer = 8,
+    OdometerUnit = 16
+}
 
 public sealed record CaseWorkspaceVehicle(
     string? Registration,
@@ -399,6 +411,34 @@ public sealed record SaveCaseWorkspaceRequest(
     /// </summary>
     public bool ContinuesSession { get; init; }
 
+    /// <summary>
+    /// The person, or the calling Automation, accepted that changing the
+    /// registration clears the vehicle details, valuations and Experian
+    /// check. A save that changes the registration is refused without it.
+    /// </summary>
+    public bool ClearVehicleData { get; init; }
+
+    /// <summary>
+    /// The vehicle values this request holds only because its caller did not
+    /// send them: the Case's own, which a registration change alters. A repeat
+    /// of the change is not compared on them.
+    /// </summary>
+    public CaseVehicleValues VehicleValuesFromCase { get; init; }
+
+    /// <summary>
+    /// The make, model and year a connector sent with a registration change:
+    /// they are the new registration's, so the change's clearing leaves them.
+    /// A request that does not say so loses all three, as the Case page's
+    /// does, because it posts every box.
+    /// </summary>
+    public CaseVehicleValues VehicleValuesSent { get; init; }
+
+    /// <summary>
+    /// The unit the caller sent with a connector's mileage, apart from the unit
+    /// the save derives; compared when a request is repeated.
+    /// </summary>
+    public CaseOdometerUnit? MileageUnitSent { get; init; }
+
     /// <summary>The person explicitly edited the mileage control.</summary>
     public bool MileageTyped { get; init; }
 
@@ -487,6 +527,19 @@ public sealed record SaveCaseWorkspaceResult(
 /// </summary>
 public sealed record CaseSessionLease(string Token, DateTimeOffset ExpiresAtUtc);
 
+/// <summary>Reads the committed version of a staff member's own Case save.</summary>
+public sealed class FindCaseWorkspaceSave(ICaseWorkspaceStore store)
+{
+    public Task<long?> ExecuteAsync(Guid caseId, string operationKey, ActionActor actor, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationKey);
+        StaffAuthorization.Require(actor, StaffAccessRight.AccessStaffApplication);
+        if (actor.Kind != ActorKind.Staff) return Task.FromResult<long?>(null);
+        return store.FindSaveAsync(caseId, operationKey.Trim(), actor, cancellationToken);
+    }
+}
+
 public interface ICaseWorkspaceStore
 {
     /// <summary>
@@ -498,6 +551,8 @@ public interface ICaseWorkspaceStore
         SaveCaseWorkspaceRequest request,
         CancellationToken cancellationToken,
         IReadOnlyList<SignOffEngineerProfile>? signOffProfiles = null);
+
+    Task<long?> FindSaveAsync(Guid caseId, string operationKey, ActionActor actor, CancellationToken cancellationToken);
 }
 
 public interface ISaveCaseWorkspace
@@ -506,6 +561,14 @@ public interface ISaveCaseWorkspace
         SaveCaseWorkspaceRequest request,
         CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// A save changes the Case's registration and did not say that the person
+/// accepts what the change clears. Nothing was saved.
+/// </summary>
+public sealed class RegistrationChangeNotConfirmedException()
+    : InvalidOperationException(
+        "Changing the registration will clear the vehicle details, valuations and Experian check. Do you want to proceed?");
 
 public sealed class SaveCaseWorkspace(
     ICaseWorkspaceStore store,
@@ -563,6 +626,19 @@ public static class CaseWorkspaceChangeSummary
     public const int MaximumLength = 2000;
 
     private const string NoFieldChanged = "No field changed";
+    private const string RegistrationClearedSuffix = "; vehicle details, valuations and Experian check cleared.";
+
+    /// <summary>
+    /// The History line of a save that changed the Case's registration, and
+    /// below it the ordinary line for whatever else the same save changed.
+    /// </summary>
+    public static string RegistrationChanged(
+        string before, string? after, string? reason, IReadOnlyList<string>? otherParts = null)
+    {
+        var line = WithReason($"Registration changed from {before} to {after ?? "—"}{RegistrationClearedSuffix}", reason);
+        return Bound(otherParts is { Count: > 0 } ? $"{line}\n{string.Join(PartSeparator, otherParts)}" : line);
+    }
+
     private const string PartSeparator = ", ";
     private const string ReasonSeparator = " · ";
     private const string ClaimSourcePrefix = "Claim source: ";
@@ -676,7 +752,9 @@ public static class CaseWorkspaceChangeSummary
                 continue;
             }
 
-            parts.Add(Humanise(property.Name));
+            parts.Add(property.Name == nameof(CaseEditableData.VatStatus)
+                ? "Claimant VAT registered"
+                : Humanise(property.Name));
         }
 
         foreach (var name in beforeFields.Keys.Union(afterFields.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal))
@@ -854,6 +932,46 @@ public static class CaseWorkspacePolicy
     public const string PolicyKey = "case-workspace-save";
     public const int PolicyVersion = 1;
 
+    /// <summary>
+    /// The assessment facts that describe the vehicle the registration named,
+    /// its valuations and its Experian check: a registration change clears
+    /// them, whoever recorded them. The pre-incident condition is the
+    /// Engineer's judgement and stays, as do the outcome and salvage. The
+    /// Case's make, model and year, the guide cards and the Experian
+    /// previous-total-loss pre-selection are cleared with them.
+    /// </summary>
+    public static IReadOnlySet<string> RegistrationChangeClears { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        AssessmentVocabulary.VehicleType,
+        AssessmentVocabulary.VehicleVin,
+        AssessmentVocabulary.VehicleBody,
+        AssessmentVocabulary.VehicleTransmission,
+        AssessmentVocabulary.VehicleEngineCc,
+        AssessmentVocabulary.VehicleFuel,
+        AssessmentVocabulary.VehicleColour,
+        AssessmentVocabulary.VehicleTaxExpiry,
+        AssessmentVocabulary.VehicleMotExpiry,
+        AssessmentVocabulary.HistoryCheck,
+        AssessmentVocabulary.ValueRetail,
+        AssessmentVocabulary.ValueTrade,
+        AssessmentVocabulary.ValueFromMarketResearch,
+        AssessmentVocabulary.ValueEngineer,
+        AssessmentVocabulary.ReportValuationCommentary,
+        AssessmentVocabulary.ReportValuationCommentaryText
+    };
+
+    /// <summary>
+    /// Whether a save changes the registration the Case holds, ignoring spacing
+    /// and case. Recording a Case's first registration changes none.
+    /// </summary>
+    public static bool ChangesRegistration(string? held, string? saved)
+    {
+        static string Compact(string? value) =>
+            (value ?? string.Empty).Replace(" ", string.Empty, StringComparison.Ordinal).ToUpperInvariant();
+        var before = Compact(held);
+        return before.Length > 0 && before != Compact(saved);
+    }
+
     public static SaveCaseWorkspaceRequest ValidateAndNormalize(SaveCaseWorkspaceRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -862,6 +980,11 @@ public static class CaseWorkspacePolicy
         {
             throw new InvalidOperationException(
                 "Only a staff member or the Automation actor can save the Case workspace.");
+        }
+
+        if (request.Overview is not null)
+        {
+            StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
         }
 
         if (request.IsEmpty)
@@ -1061,33 +1184,48 @@ public static class CaseWorkspacePolicy
     /// <summary>
     /// The same reconciliation for the Case's own values. An emptied
     /// box records that staff cleared it, but a box the page showed empty
-    /// before system work filled it posts empty too, and that is not staff
-    /// emptying it: the fill stands. A value staff typed is theirs, as on any
+    /// (or holding the extracted value the fill replaced) before system work
+    /// filled it posts that pre-fill value too, and that is not staff editing
+    /// it: the fill stands. A value staff typed is theirs, as on any
     /// save. <paramref name="filledFieldNames"/> names each Case-data field
     /// system work filled since the page's version; <paramref name="persisted"/>
-    /// is the Case's values as they stand.
+    /// is the Case's values as they stand; <paramref name="replacedValues"/>
+    /// maps each replaced field to the value the page showed before the first
+    /// replacement since its version.
     /// </summary>
     public static CaseEditableData KeepSystemCaseDataFills(
         CaseEditableData requested,
         CaseEditableData persisted,
-        IReadOnlySet<string> filledFieldNames)
+        IReadOnlySet<string> filledFieldNames,
+        IReadOnlyDictionary<string, string>? replacedValues = null)
     {
         ArgumentNullException.ThrowIfNull(requested);
         ArgumentNullException.ThrowIfNull(persisted);
         ArgumentNullException.ThrowIfNull(filledFieldNames);
         bool Kept(string fieldName, object? posted) =>
             posted is null && filledFieldNames.Contains(fieldName);
+        bool KeptText(string fieldName, string? posted)
+        {
+            if (!filledFieldNames.Contains(fieldName))
+            {
+                return false;
+            }
+
+            var replaced = replacedValues?.GetValueOrDefault(fieldName);
+            var expectedBefore = string.IsNullOrWhiteSpace(replaced) ? null : replaced.Trim();
+            return string.Equals(posted, expectedBefore, StringComparison.Ordinal);
+        }
 
         var kept = requested;
         if (Kept(CaseDataFieldNames.VehicleRegistration, kept.VehicleRegistration))
         {
             kept = kept with { VehicleRegistration = persisted.VehicleRegistration };
         }
-        if (Kept(CaseDataFieldNames.VehicleMake, kept.VehicleMake))
+        if (KeptText(CaseDataFieldNames.VehicleMake, kept.VehicleMake))
         {
             kept = kept with { VehicleMake = persisted.VehicleMake };
         }
-        if (Kept(CaseDataFieldNames.VehicleModel, kept.VehicleModel))
+        if (KeptText(CaseDataFieldNames.VehicleModel, kept.VehicleModel))
         {
             kept = kept with { VehicleModel = persisted.VehicleModel };
         }
@@ -1116,6 +1254,40 @@ public static class CaseWorkspacePolicy
         {
             kept = kept with { IncidentDate = persisted.IncidentDate };
         }
+        // A later instruction fills these as well.
+        if (Kept(CaseDataFieldNames.ClaimNumber, kept.ClaimNumber))
+        {
+            kept = kept with { ClaimNumber = persisted.ClaimNumber };
+        }
+        if (Kept(CaseDataFieldNames.AccidentCircumstances, kept.AccidentCircumstances))
+        {
+            kept = kept with { AccidentCircumstances = persisted.AccidentCircumstances };
+        }
+        if (Kept(CaseDataFieldNames.ClaimantAddress, kept.ClaimantAddress))
+        {
+            kept = kept with { ClaimantAddress = persisted.ClaimantAddress };
+        }
+        if (Kept(CaseDataFieldNames.VatStatus, kept.VatStatus))
+        {
+            kept = kept with { VatStatus = persisted.VatStatus };
+        }
+        // The address was filled with its mode, and the two come back
+        // together or not at all: a mode staff chose keeps its own address.
+        // Only what a fill wrote comes back; a detail the page showed before
+        // it and staff cleared stays cleared.
+        if (GroupKept(
+                InspectionGroup,
+                Same(kept.InspectionAddress, persisted.InspectionAddress)
+                && Same(kept.InspectionMode, persisted.InspectionMode)))
+        {
+            kept = kept with
+            {
+                InspectionAddress = Filled(CaseDataFieldNames.InspectionAddress, kept.InspectionAddress, persisted.InspectionAddress),
+                InspectionMode = kept.InspectionMode is null && filledFieldNames.Contains(CaseDataFieldNames.InspectionMode)
+                    ? persisted.InspectionMode
+                    : kept.InspectionMode
+            };
+        }
         // A WhatsApp chat's contact filled the party with its version, name
         // and contact details.
         if (Kept(CaseDataFieldNames.ClaimSourceId, kept.ClaimSourceId) && kept.ClaimSourceName is null)
@@ -1129,18 +1301,54 @@ public static class CaseWorkspacePolicy
                 ClaimSourceContactEmailAddress = kept.ClaimSourceContactEmailAddress ?? persisted.ClaimSourceContactEmailAddress
             };
         }
-        if (Kept(CaseDataFieldNames.RepairerId, kept.RepairerId) && kept.RepairerName is null)
+        // The Repairer is one garage: its record, name and address come back
+        // together, and only when the Save left the Repairer as the page
+        // showed it. A garage staff chose or typed keeps none of the filled one.
+        if (GroupKept(
+                RepairerGroup,
+                Same(kept.RepairerId, persisted.RepairerId)
+                && Same(kept.RepairerName, persisted.RepairerName)
+                && Same(kept.RepairerAddress, persisted.RepairerAddress)))
         {
+            // The record brings its version and name with it.
+            var record = kept.RepairerId is null && filledFieldNames.Contains(CaseDataFieldNames.RepairerId);
             kept = kept with
             {
-                RepairerId = persisted.RepairerId,
-                RepairerVersion = persisted.RepairerVersion,
-                RepairerName = persisted.RepairerName
+                RepairerId = record ? persisted.RepairerId : kept.RepairerId,
+                RepairerVersion = record ? persisted.RepairerVersion : kept.RepairerVersion,
+                RepairerName = record && string.IsNullOrWhiteSpace(kept.RepairerName)
+                    ? persisted.RepairerName
+                    : Filled(CaseDataFieldNames.RepairerName, kept.RepairerName, persisted.RepairerName),
+                RepairerAddress = Filled(CaseDataFieldNames.RepairerAddress, kept.RepairerAddress, persisted.RepairerAddress)
             };
         }
 
         return kept;
+
+        // A detail a fill wrote, posted empty, comes back.
+        string? Filled(string fieldName, string? posted, string? persistedValue) =>
+            string.IsNullOrWhiteSpace(posted) && filledFieldNames.Contains(fieldName) ? persistedValue : posted;
+
+        // A filled group whose every posted detail is empty or the value it
+        // holds: nothing in it was staff's change.
+        bool GroupKept(string[] fieldNames, bool unchanged) =>
+            unchanged && fieldNames.Any(filledFieldNames.Contains);
     }
+
+    private static readonly string[] InspectionGroup =
+        [CaseDataFieldNames.InspectionAddress, CaseDataFieldNames.InspectionMode];
+
+    private static readonly string[] RepairerGroup =
+        [CaseDataFieldNames.RepairerId, CaseDataFieldNames.RepairerName, CaseDataFieldNames.RepairerAddress];
+
+    /// <summary>A posted detail that is empty or the value the Case holds.</summary>
+    private static bool Same(string? posted, string? persisted) =>
+        string.IsNullOrWhiteSpace(posted)
+        || string.Equals(posted.Trim(), persisted?.Trim(), StringComparison.Ordinal);
+
+    private static bool Same<T>(T? posted, T? persisted)
+        where T : struct =>
+        posted is null || EqualityComparer<T?>.Default.Equals(posted, persisted);
 
     /// <summary>
     /// Every assessment path this save writes, normalized once. A path belongs

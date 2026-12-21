@@ -53,7 +53,8 @@ public sealed class RegisterUnidentifiedSubmissionGroup(
             && memberList.Count > 0)
         {
             var requireFullGroupCoverage = request.Origin.Kind == UnidentifiedOriginKind.SubmissionGroup
-                && string.Equals(request.SafeDetail.Trim(), "group_processing_incomplete", StringComparison.Ordinal);
+                && string.Equals(request.SafeDetail.Trim(),
+                    ImageIntakeGroupRoutingPolicy.ProcessingIncomplete, StringComparison.Ordinal);
             if (await imageIntakeStore.TrySettleManualUploadAsync(
                 memberList[0].SourceIdentity,
                 ActionActor.SystemWorker(ImageIntakeAutomation.ActorId),

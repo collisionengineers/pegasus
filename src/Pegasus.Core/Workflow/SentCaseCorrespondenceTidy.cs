@@ -15,7 +15,12 @@ public sealed record SentCaseCorrespondenceCandidate(
     long OperationVersion,
     Guid CaseId,
     DateTimeOffset PreparedAtUtc,
-    int Attempts);
+    int Attempts,
+    ScheduledTidyEligibility? BookingEligibility = null);
+
+public sealed record ScheduledTidyEligibility(
+    IReadOnlyList<CaseCorrespondenceMessage> Messages,
+    IReadOnlyList<UnretainedForwardOriginal> UnretainedOriginals);
 
 /// <summary>
 /// One received e-mail of the Case, or the original a staff forward among them
@@ -256,6 +261,11 @@ public sealed class TidySentCaseCorrespondence(
             candidate.CaseId, candidate.PreparedAtUtc, cancellationToken);
         var originals = await store.ListUnretainedForwardOriginalsAsync(
             candidate.CaseId, candidate.PreparedAtUtc, cancellationToken);
+        if (candidate.BookingEligibility is { } eligibility)
+        {
+            messages = messages.Where(message => eligibility.Messages.Contains(message)).ToArray();
+            originals = originals.Where(original => eligibility.UnretainedOriginals.Contains(original)).ToArray();
+        }
         var moved = 0;
         var alreadyMoved = 0;
         var missing = 0;

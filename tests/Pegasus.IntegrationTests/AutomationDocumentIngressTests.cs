@@ -354,6 +354,109 @@ public sealed class AutomationDocumentIngressTests
     }
 
     [Fact]
+    public async Task FilesOnFirstReadySweep()
+    {
+        using var box = new PendingCaseBoxHandler();
+        var boxClient = CreateBoxClient(box);
+        var sweepClock = new MutableClock(DateTimeOffset.UtcNow);
+        using var factory = new IntakeWebApplicationFactory(sweepClock);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IDocumentContentStore>();
+                services.AddSingleton<IDocumentContentStore>(_ => new BoxDocumentContentStore(boxClient));
+            }));
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(
+            mcpFactory,
+            completeness: new(true, false));
+        var database = await factory.DatabaseAsync;
+        await database.ExecuteAsync(
+            $"UPDATE Cases SET CustodyRootRemoteId = NULL, CustodyState = N'pending', CustodyConfirmedAtUtc = NULL WHERE Id = '{caseId:D}'");
+
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(
+            client,
+            AutomationMcpTestSupport.AllScopes);
+        var caseVersion = await AutomationMcpTestSupport.GetWorkflowVersionAsync(mcpFactory, caseId);
+        var png = GreyPixelPng();
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(png));
+        var operationKey = $"mcp:early-filing-{Guid.NewGuid():N}";
+        var uploadId = await StageSinglePartUploadAsync(
+            client, token, png, sha256, $"mcp:upload-early-{Guid.NewGuid():N}");
+        var addArguments = new
+        {
+            caseId,
+            fileName = "rear.png",
+            mediaType = "image/png",
+            semanticRole = "Image",
+            expectedCaseVersion = caseVersion,
+            operationKey,
+            uploadId
+        };
+
+        Guid occurrenceId;
+        Guid versionId;
+        using (var response = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(161, "pegasus_document_add", addArguments)))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var added = await AutomationMcpTestSupport.ReadStructuredContentAsync(response);
+            Assert.False(added.GetProperty("isReplay").GetBoolean());
+            Assert.Equal("Pending", added.GetProperty("custodyState").GetString());
+            occurrenceId = added.GetProperty("occurrenceId").GetGuid();
+            versionId = added.GetProperty("versionId").GetGuid();
+        }
+
+        Assert.Equal(0, box.FileCount);
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT CAST(CanFileBeforeInlineGrace AS int) FROM DocumentVersions WHERE Id = '{versionId:D}'"));
+
+        // Still inside grace and before the folder arrives: candidate is skipped without consuming early proof.
+        sweepClock.Advance(TimeSpan.FromSeconds(30));
+        await using (var missingScope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var waiting = await CreateReconciler(missingScope.ServiceProvider, sweepClock)
+                .ExecuteAsync(10, CancellationToken.None);
+            Assert.Equal(0, waiting.Candidates);
+        }
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT CAST(CanFileBeforeInlineGrace AS int) FROM DocumentVersions WHERE Id = '{versionId:D}'"));
+
+        // Once the Case folder arrives, the next sweep inside grace files it immediately.
+        await database.ExecuteAsync(
+            $"UPDATE Cases SET CustodyRootRemoteId = N'case-root', CustodyState = N'confirmed', CustodyConfirmedAtUtc = SYSUTCDATETIME() WHERE Id = '{caseId:D}'");
+        sweepClock.Advance(TimeSpan.FromSeconds(15));
+        await using (var confirmScope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var reconciled = await CreateReconciler(confirmScope.ServiceProvider, sweepClock)
+                .ExecuteAsync(10, CancellationToken.None);
+            Assert.Equal(1, reconciled.Confirmed);
+            Assert.Equal(0, reconciled.Failures);
+        }
+
+        Assert.Equal(1, box.FileCount);
+        Assert.Equal("Confirmed", await database.ScalarAsync<string>(
+            $"SELECT CustodyStatus FROM DocumentVersions WHERE Id = '{versionId:D}'"));
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT CAST(CanFileBeforeInlineGrace AS int) FROM DocumentVersions WHERE Id = '{versionId:D}'"));
+
+        using (var replayResponse = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(162, "pegasus_document_add", addArguments)))
+        {
+            var replayed = await AutomationMcpTestSupport.ReadStructuredContentAsync(replayResponse);
+            Assert.True(replayed.GetProperty("isReplay").GetBoolean());
+            Assert.Equal("Confirmed", replayed.GetProperty("custodyState").GetString());
+            Assert.Equal(occurrenceId, replayed.GetProperty("occurrenceId").GetGuid());
+            Assert.Equal(versionId, replayed.GetProperty("versionId").GetGuid());
+        }
+        Assert.Equal(1, box.FileCount);
+    }
+
+    [Fact]
     public async Task ConfirmingASupersededPendingImageDoesNotCompleteTheCasesImages()
     {
         using var box = new PendingCaseBoxHandler();
@@ -701,8 +804,9 @@ public sealed class AutomationDocumentIngressTests
                     && block.GetProperty("text").GetString()!.Contains("Estimate total 1234.56", StringComparison.Ordinal));
         }
 
+        byte[] rearPhotograph = [.. photograph, 1];
         var (secondImageOccurrence, secondImageVersion) = await AddWithoutLeaseAsync(
-            client, token, caseId, 2, "photo-rear.jpg", "image/jpeg", photograph, "Image", "mcp:add-photo-rear");
+            client, token, caseId, 2, "photo-rear.jpg", "image/jpeg", rearPhotograph, "Image", "mcp:add-photo-rear");
         var (noteOccurrence, noteVersion) = await AddWithoutLeaseAsync(
             client, token, caseId, 3, "note.txt", "text/plain", "batch note text"u8.ToArray(), "Other", "mcp:add-note");
 
@@ -763,7 +867,7 @@ public sealed class AutomationDocumentIngressTests
                 CancellationToken.None);
             Assert.Equal(first.Image!.Content, ImageBytes(content[1]));
             var rear = await renderer.RenderAsync(
-                photograph,
+                rearPhotograph,
                 AutomationFileContent.LongestEdge,
                 ImageBound(AutomationFileContent.DefaultInlineBytes - InlineContentBytes(content[..4]), content[4]),
                 CancellationToken.None);
@@ -1579,6 +1683,35 @@ public sealed class AutomationDocumentIngressTests
             "Review",
             await (await factory.DatabaseAsync).ScalarAsync<string>(
                 $"SELECT State FROM CaseWorkflows WHERE CaseId = '{caseId:D}'"));
+    }
+
+    [Fact]
+    public async Task DuplicateImageReturnsTheOmittedNameAndOneHistoryLineEvenOnReplay()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(client, AutomationMcpTestSupport.AllScopes);
+        var picture = GreyPixelPng();
+        await AddWithoutLeaseAsync(client, token, caseId, 0, "first.png", "image/png", picture, "Image", "mcp:first");
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            using var response = await AutomationMcpTestSupport.PostMcpAsync(client, token,
+                AutomationMcpTestSupport.ToolCallPayload(101 + attempt, "pegasus_document_add", new
+                {
+                    caseId, fileName = "again.png", mediaType = "image/png", semanticRole = "Image",
+                    contentBase64 = Convert.ToBase64String(picture), expectedCaseVersion = 1, operationKey = "mcp:again"
+                }));
+            var result = await AutomationMcpTestSupport.ReadStructuredContentAsync(response);
+            Assert.Equal("again.png", Assert.Single(result.GetProperty("filesAlreadyHeld").EnumerateArray()).GetString());
+            Assert.Equal("AlreadyHeld", result.GetProperty("custodyState").GetString());
+            Assert.Equal(attempt > 0, result.GetProperty("isReplay").GetBoolean());
+        }
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        Assert.Single(await db.Set<DocumentOccurrenceEntity>().Where(item => item.CaseId == caseId).ToListAsync());
+        Assert.Single(await db.CaseWorkflowEvents.Where(item =>
+            item.CaseId == caseId && item.EventType == CaseImageFiling.DuplicateEvent).ToListAsync());
     }
 
     private static async Task<(Guid OccurrenceId, Guid VersionId)> AddWithoutLeaseAsync(

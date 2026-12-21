@@ -53,8 +53,9 @@ public static class StaffAuthorization
 
             StaffAccessRight.ExecuteSystemWork => actor.Kind == ActorKind.SystemWorker,
             // The Principal API actor may only submit its own
-            // Principal's instructions and read its own receipts; every staff,
-            // management and system-work right above stays denied for it.
+            // Principal's instructions and read its own receipts and eligible
+            // Cases; every staff, management and system-work right above stays
+            // denied for it.
             StaffAccessRight.SubmitPrincipalInstruction => actor.Kind == ActorKind.Principal,
             _ => false
         };

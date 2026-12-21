@@ -133,8 +133,20 @@ public sealed partial class CaseAlertsWebTests
         Assert.Contains(openCaseId.ToString("D"), urgentFind, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(closedCaseId.ToString("D"), urgentFind, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("data-auto-submit-results=\"cases-table\"", urgentFind, StringComparison.Ordinal);
-        Assert.Contains("status status--amber\">Urgent", urgentFind, StringComparison.Ordinal);
-        Assert.Contains("name=\"urgent\" value=\"true\" data-auto-submit-native", urgentFind, StringComparison.Ordinal);
+        // Urgent alone turns off on its own button, so only another filter brings Clear.
+        const string hiddenClearPattern = "data-auto-submit-results=\"cases-clear\"[^>]*\\shidden";
+        Assert.Matches(hiddenClearPattern, urgentList);
+        Assert.DoesNotMatch(hiddenClearPattern, urgentFind);
+        Assert.Contains("status status--urgent status--plain", urgentFind, StringComparison.Ordinal);
+        Assert.Contains("Urgent</span>", urgentFind, StringComparison.Ordinal);
+        const string urgentTogglePattern = "<button\\b(?=[^>]*\\bid=\"queue-urgent\")[^>]*>";
+        Assert.Matches(urgentTogglePattern, urgentFind);
+        var urgentToggle = Regex.Match(urgentFind, urgentTogglePattern).Value;
+        Assert.Contains("id=\"queue-urgent\"", urgentToggle, StringComparison.Ordinal);
+        Assert.Contains("formaction=\"/Cases#queue-urgent\"", urgentToggle, StringComparison.Ordinal);
+        Assert.Contains("value=\"false\"", urgentToggle, StringComparison.Ordinal);
+        Assert.Contains("aria-pressed=\"true\"", urgentFind, StringComparison.Ordinal);
+        Assert.Contains("name=\"urgent\" value=\"true\"", urgentFind, StringComparison.Ordinal);
         var centre = await GetHtmlAsync(readerClient, "/?tab=new-cases");
         Assert.Contains("status status--amber\">Urgent", centre, StringComparison.Ordinal);
         var refreshedCentre = await GetHtmlAsync(readerClient, "/?handler=Refresh&tab=new-cases");
@@ -292,6 +304,34 @@ public sealed partial class CaseAlertsWebTests
         Assert.Contains("class=\"note is-pinned\"", withPinHtml, StringComparison.Ordinal);
         Assert.Contains("data-more=\"Show more\"", withPinHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("is-clamped", withPinHtml, StringComparison.Ordinal);
+
+        // The Automation Actor's alert and pinned note are named on the page, and
+        // its acknowledgement is not the reader's: the pop-up still opens for them.
+        Guid automationCaseId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var automation = ActionActor.Automation("c1-automation-client");
+            automationCaseId = (await scope.ServiceProvider.GetRequiredService<ICreateManualCase>().ExecuteAsync(
+                new(admin, "c1-automation-case-1", "QDOS", CaseType.Inspection,
+                    new(ClaimantName: "Joan Doe", ClaimNumber: "C1-3", VehicleRegistration: "EF56GHJ")),
+                CancellationToken.None)).CaseId;
+            var automationAlertId = await scope.ServiceProvider.GetRequiredService<RaiseCaseAlert>().ExecuteAsync(
+                new(automationCaseId, automation, "c1-automation-alert", "Check the claimant address"),
+                CancellationToken.None);
+            await scope.ServiceProvider.GetRequiredService<AcknowledgeCaseAlert>().ExecuteAsync(
+                new(automationCaseId, automationAlertId, automation, "c1-automation-ack"),
+                CancellationToken.None);
+            await scope.ServiceProvider.GetRequiredService<IAddCaseNote>().ExecuteAsync(
+                new(automationCaseId, automation, "c1-automation-note", "Images requested again") { Pin = true },
+                CancellationToken.None);
+        }
+
+        var automationHtml = await GetHtmlAsync(readerClient, $"/Cases/{automationCaseId:D}?section=notes");
+        Assert.Contains("data-popup-ack-alert=", automationHtml, StringComparison.Ordinal);
+        Assert.Contains("Raised by Automation ", automationHtml, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"pin-who\"><b>Automation</b>", automationHtml, StringComparison.Ordinal);
+        var automationAlerts = await GetHtmlAsync(readerClient, $"/Cases/{automationCaseId:D}?dialog=alerts");
+        Assert.Contains("<td class=\"muted\">Automation ", automationAlerts, StringComparison.Ordinal);
 
         // Closed Case: no pop-up, no Pin/Unpin, no Pin to sidebar checkbox.
         await using (var scope = factory.Services.CreateAsyncScope())

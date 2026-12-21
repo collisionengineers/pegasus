@@ -13,26 +13,55 @@ public sealed class CaseQueryLifecycleTests
     private static readonly Guid CaseId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
     private static readonly ActionActor Actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
 
+    private static readonly CaseQueryCategory[] ExpectedTpiCategories =
+    [
+        CaseQueryCategory.Pav,
+        CaseQueryCategory.Salvage,
+        CaseQueryCategory.RepairCosts,
+        CaseQueryCategory.Consistency
+    ];
+
+    private static readonly CaseQueryCategory[] ExpectedClientCategories =
+    [
+        CaseQueryCategory.Pav,
+        CaseQueryCategory.Salvage,
+        CaseQueryCategory.RepairCosts
+    ];
+
     [Fact]
     public async Task OpenReturnsTheQueryIdTheStoreRecorded()
     {
         var store = new QueryStore();
-        var request = new OpenCaseQueryRequest(CaseId, Actor, "open-phone", null, CaseQueryChannel.Phone, "Called.");
+        var request = new OpenCaseQueryRequest(
+            CaseId, Actor, "open-phone", null, CaseQueryChannel.Phone, "Called.",
+            CaseQueryCategoryType.TpiQuery, CaseQueryCategory.RepairCosts);
         var id = await new OpenCaseQuery(store).ExecuteAsync(request, default);
         Assert.Equal(store.OpenedId, id);
         Assert.Equal(request, store.Opened);
     }
 
     [Fact]
-    public void ExistingOpenRequestSerializationAndReplayMaterialAreUnchanged()
+    public void ExistingOpenRequestSerializationAndReplayMaterialIncludeCategoryAndOmitNullWhatsApp()
     {
-        var request = new OpenCaseQueryRequest(CaseId, Actor, "open-phone", null, CaseQueryChannel.Phone, "Called.");
-        var previousShape = new { request.CaseId, request.Actor, request.OperationKey, request.RetainedMessageId, request.Channel, request.Details };
-        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(previousShape), System.Text.Json.JsonSerializer.Serialize(request));
+        var request = new OpenCaseQueryRequest(
+            CaseId, Actor, "open-phone", null, CaseQueryChannel.Phone, "Called.",
+            CaseQueryCategoryType.Miscellaneous, null);
+        var expectedShape = new
+        {
+            request.CaseId,
+            request.Actor,
+            request.OperationKey,
+            request.RetainedMessageId,
+            request.Channel,
+            request.Details,
+            request.CategoryType,
+            request.Category
+        };
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(expectedShape), System.Text.Json.JsonSerializer.Serialize(request));
     }
 
     [Fact]
-    public async Task MarkDoneReopenAndAssignReachTheStoreWithoutALease()
+    public async Task MarkDoneReopenAssignAndChangeCategoryReachTheStoreWithoutALease()
     {
         var store = new QueryStore();
         var queryId = Guid.NewGuid();
@@ -41,9 +70,68 @@ public sealed class CaseQueryLifecycleTests
         await new ReopenCaseQuery(store).ExecuteAsync(act, default);
         var assign = new AssignCaseQueryRequest(queryId, Actor, "assign", null);
         await new AssignCaseQuery(store).ExecuteAsync(assign, default);
+        var changeCategory = new ChangeCaseQueryCategoryRequest(
+            queryId, Actor, "change-cat", CaseQueryCategoryType.ClientQuery, CaseQueryCategory.Pav);
+        await new ChangeCaseQueryCategory(store).ExecuteAsync(changeCategory, default);
         Assert.Equal(act, store.Marked);
         Assert.Equal(act, store.Reopened);
         Assert.Equal(assign, store.Assigned);
+        Assert.Equal(changeCategory, store.CategoryChanged);
+    }
+
+    [Fact]
+    public void AllowedCategoriesMatchTheOperatorLists()
+    {
+        Assert.Equal(ExpectedTpiCategories, CaseQueryRules.AllowedCategories(CaseQueryCategoryType.TpiQuery));
+        Assert.Equal(ExpectedClientCategories, CaseQueryRules.AllowedCategories(CaseQueryCategoryType.ClientQuery));
+        Assert.Empty(CaseQueryRules.AllowedCategories(CaseQueryCategoryType.Miscellaneous));
+    }
+
+    [Theory]
+    [InlineData("tpi-pav", CaseQueryCategoryType.TpiQuery, CaseQueryCategory.Pav, true)]
+    [InlineData("tpi-salvage", CaseQueryCategoryType.TpiQuery, CaseQueryCategory.Salvage, true)]
+    [InlineData("tpi-repair-costs", CaseQueryCategoryType.TpiQuery, CaseQueryCategory.RepairCosts, true)]
+    [InlineData("tpi-consistency", CaseQueryCategoryType.TpiQuery, CaseQueryCategory.Consistency, true)]
+    [InlineData("tpi-none", CaseQueryCategoryType.TpiQuery, null, false)]
+    [InlineData("client-pav", CaseQueryCategoryType.ClientQuery, CaseQueryCategory.Pav, true)]
+    [InlineData("client-salvage", CaseQueryCategoryType.ClientQuery, CaseQueryCategory.Salvage, true)]
+    [InlineData("client-repair-costs", CaseQueryCategoryType.ClientQuery, CaseQueryCategory.RepairCosts, true)]
+    [InlineData("client-consistency", CaseQueryCategoryType.ClientQuery, CaseQueryCategory.Consistency, false)]
+    [InlineData("client-none", CaseQueryCategoryType.ClientQuery, null, false)]
+    [InlineData("misc-none", CaseQueryCategoryType.Miscellaneous, null, true)]
+    [InlineData("misc-pav", CaseQueryCategoryType.Miscellaneous, CaseQueryCategory.Pav, false)]
+    public void CategoryValidationEnforcesEachTypesAllowedCategories(
+        string key, CaseQueryCategoryType type, CaseQueryCategory? category, bool allowed)
+    {
+        Assert.NotEmpty(key);
+        Assert.Equal(allowed, CaseQueryRules.IsAllowedCategory(type, category));
+        if (allowed)
+        {
+            CaseQueryRules.ValidateCategory(type, category);
+        }
+        else
+        {
+            Assert.Throws<ArgumentException>(() => CaseQueryRules.ValidateCategory(type, category));
+        }
+    }
+
+    [Theory]
+    [InlineData("open-active", true, false, true)]
+    [InlineData("archived", true, true, false)]
+    [InlineData("withdrawn", false, false, false)]
+    public void CanChangeCategoryRequiresNonWithdrawnQueryOnNonArchivedCase(
+        string key, bool notWithdrawn, bool archived, bool allowed)
+    {
+        Assert.NotEmpty(key);
+        Assert.Equal(allowed, CaseQueryRules.CanChangeCategory(notWithdrawn, archived));
+        if (allowed)
+        {
+            CaseQueryRules.RequireCanChangeCategory(notWithdrawn, archived);
+        }
+        else
+        {
+            Assert.Throws<InvalidOperationException>(() => CaseQueryRules.RequireCanChangeCategory(notWithdrawn, archived));
+        }
     }
 
     [Theory]
@@ -67,7 +155,9 @@ public sealed class CaseQueryLifecycleTests
     public void WhatsAppSourceRequiresThatChannelAndCannotAlsoBeMail()
     {
         var source = Guid.NewGuid();
-        var valid = new OpenCaseQueryRequest(CaseId, Actor, "wa-query", null, CaseQueryChannel.WhatsApp, "details") { WhatsAppMessageId = source };
+        var valid = new OpenCaseQueryRequest(
+            CaseId, Actor, "wa-query", null, CaseQueryChannel.WhatsApp, "details",
+            CaseQueryCategoryType.ClientQuery, CaseQueryCategory.Salvage) { WhatsAppMessageId = source };
         CaseQueryRules.ValidateOpen(valid);
         Assert.Throws<ArgumentException>(() => CaseQueryRules.ValidateOpen(valid with { Channel = CaseQueryChannel.Phone }));
         Assert.Throws<ArgumentException>(() => CaseQueryRules.ValidateOpen(valid with { WhatsAppMessageId = Guid.Empty }));
@@ -80,7 +170,7 @@ public sealed class CaseQueryLifecycleTests
         var store = new QueryStore();
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             new OpenCaseQuery(store).ExecuteAsync(
-                new(CaseId, Actor, "bad-channel", null, (CaseQueryChannel)99, "A query."),
+                new(CaseId, Actor, "bad-channel", null, (CaseQueryChannel)99, "A query.", CaseQueryCategoryType.Miscellaneous, null),
                 default).GetAwaiter().GetResult());
         Assert.Null(store.Opened);
     }
@@ -101,6 +191,7 @@ public sealed class CaseQueryLifecycleTests
         public CaseQueryActRequest? Marked { get; private set; }
         public CaseQueryActRequest? Reopened { get; private set; }
         public AssignCaseQueryRequest? Assigned { get; private set; }
+        public ChangeCaseQueryCategoryRequest? CategoryChanged { get; private set; }
 
         public Task<Guid> OpenQueryAsync(OpenCaseQueryRequest request, CancellationToken cancellationToken)
         {
@@ -123,6 +214,12 @@ public sealed class CaseQueryLifecycleTests
         public Task<CaseWorkflowRecord> AssignQueryAsync(AssignCaseQueryRequest request, CancellationToken cancellationToken)
         {
             Assigned = request;
+            return Task.FromResult(Record());
+        }
+
+        public Task<CaseWorkflowRecord> ChangeQueryCategoryAsync(ChangeCaseQueryCategoryRequest request, CancellationToken cancellationToken)
+        {
+            CategoryChanged = request;
             return Task.FromResult(Record());
         }
 

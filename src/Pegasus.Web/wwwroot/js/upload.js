@@ -580,7 +580,7 @@
                 var row = review.querySelector('[data-upload-file="' + member.id + '"]');
                 if (!row) { return; }
                 var cell = row.querySelector('[data-upload-file-state]');
-                if (!cell) { return; }
+                if (!cell || cell.hasAttribute('data-upload-file-notice')) { return; }
                 var tone = member.tone || '';
                 cell.className = tone ? 'up-file-state ' + tone : 'up-file-state';
                 cell.replaceChildren();

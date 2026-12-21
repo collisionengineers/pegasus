@@ -102,10 +102,12 @@ public sealed class ImageIntakeAutomation(
     IImageIntakeCasePairing casePairing,
     TimeProvider timeProvider,
     IAutomaticCaseAssociationStore associationStore,
+    IImageIntakeSourceReads sourceReads,
     IIntakeSubmissionGroupStore? groupStore = null,
     ICaseStaffNotifier? caseNotifier = null,
     RecordedVehicleCaptureReading? captureReadings = null,
-    Pegasus.Core.Triage.ITriageQueries? triageQueries = null) : IImageIntakeAutomation
+    Pegasus.Core.Triage.ITriageQueries? triageQueries = null,
+    Pegasus.Core.WhatsApp.IWhatsAppPlateReads? whatsAppPlateReads = null) : IImageIntakeAutomation
 {
     public const string ActorId = "image-intake-automation";
     public const string MatchPolicyKey = "image_registration_match";
@@ -404,7 +406,7 @@ public sealed class ImageIntakeAutomation(
         if (group is null
             || (!group.HasSiblingMembers
                 && group.Channel != IntakeSourceChannel.WhatsApp
-                && !PhotoCapture.PhotoCaptureIntakeRules.UsesDeclaredRegistration(group)))
+                && !ImageIntakeLifecycleRules.UsesDeclaredRegistration(group)))
         {
             // Every manual upload is a submission group, but this
             // decision table scopes itself to a submission with more than
@@ -457,7 +459,7 @@ public sealed class ImageIntakeAutomation(
         // A photo link's batch carries the registration its sender typed:
         // every member, each a photograph, reads as that
         // registration and no plate is read.
-        var declared = PhotoCapture.PhotoCaptureIntakeRules.UsesDeclaredRegistration(group);
+        var declared = ImageIntakeLifecycleRules.UsesDeclaredRegistration(group);
         var imageReceipts = declared
             ? receipts.ToArray()
             : receipts
@@ -517,9 +519,52 @@ public sealed class ImageIntakeAutomation(
             }
         }
 
+        // A burst already declared to a Case never asks the chat to
+        // identify it. Reuse the recorded reads and ask once for the set.
+        var linkedRegistrations = group.Channel == IntakeSourceChannel.WhatsApp
+            && !receipt.HasDeclaredDestination
+            && recognitions.Any(VrmRecognitionProvisionalBar.NeedsConfirmation)
+            ? await sourceReads.ReadLinkedRegistrationsAsync(
+                group.SubmissionToken, timeProvider.GetUtcNow(), cancellationToken)
+            : null;
         var routing = ImageIntakeGroupRoutingPolicy.Evaluate(
             recognitions,
-            imageReceipts.Length);
+            imageReceipts.Length,
+            linkedRegistrations);
+        if (group.Channel == IntakeSourceChannel.WhatsApp
+            && !declared
+            && !receipt.HasDeclaredDestination
+            && routing.Decision is (ImageIntakeGroupRoutingDecision.HandOffToImageIntake
+                or ImageIntakeGroupRoutingDecision.RouteToUnidentified)
+            && await sourceReads.ReadSplitRunAsync(group.SubmissionToken, cancellationToken) is { } splitRun)
+        {
+            if (splitRun.Unresolved)
+            {
+                // A plate read of the run this part was cut from failed, so
+                // its vehicles were never told apart: every part goes to staff
+                // as the whole run would have, whatever its own pictures read.
+                routing = new(ImageIntakeGroupRoutingDecision.TechnicalFailure, null, "group_recognition_failure");
+            }
+            else if (splitRun.RunRecognitions is { Count: > 0 } runReads)
+            {
+                if (linkedRegistrations is null && runReads.Any(VrmRecognitionProvisionalBar.NeedsConfirmation))
+                    linkedRegistrations = await sourceReads.ReadLinkedRegistrationsAsync(
+                        group.SubmissionToken, timeProvider.GetUtcNow(), cancellationToken);
+                var wholeRun = ImageIntakeGroupRoutingPolicy.Evaluate(runReads, runReads.Count, linkedRegistrations);
+                if (wholeRun.ReasonCode == "conflicting_vrms") routing = wholeRun;
+                else if (routing.ReasonCode == "group_no_accepted_vrm" && splitRun.InheritedPlate is { } inherited)
+                    routing = ImageIntakeGroupRoutingPolicy.Evaluate(recognitions, imageReceipts.Length, linkedRegistrations, inherited);
+            }
+            else if (routing.ReasonCode == "group_no_accepted_vrm" && splitRun.InheritedPlate is { } inheritedPlate)
+            {
+                routing = ImageIntakeGroupRoutingPolicy.Evaluate(
+                    recognitions,
+                    imageReceipts.Length,
+                    linkedRegistrations,
+                    inheritedPlate);
+            }
+        }
+
         if (routing.Decision is ImageIntakeGroupRoutingDecision.WaitingForMembers
             or ImageIntakeGroupRoutingDecision.WaitingForRecognition)
         {
@@ -584,7 +629,7 @@ public sealed class ImageIntakeAutomation(
 
         var finalReceipt = await receiptQueries.GetAsync(receipt.Id, cancellationToken) ?? receipt;
         var pending = !registered && finalReceipt.Decision == IntakeDecision.NeedsSorting;
-        // A group with a confident registration never supplies a GroupReading
+        // A group with an accepted registration never supplies a GroupReading
         // for the incomplete-group Unidentified escape: if registration did
         // not complete, a later retry registers Vehicle images rather than
         // escaping to Unidentified.
@@ -654,7 +699,9 @@ public sealed class ImageIntakeAutomation(
                     routing.NormalizedRegistration!,
                     actor,
                     $"image-intake-register:group:{group.Id:N}",
-                    "Automatic registration of the whole submission group from a confident vehicle-registration read on its retained image evidence.",
+                    group.Channel == IntakeSourceChannel.WhatsApp && group.DeclaredRegistration is not null
+                        ? Pegasus.Core.WhatsApp.WhatsAppBurstIntake.TypedRegistrationHistoryReason
+                        : "Automatic registration of the whole submission group from a confident vehicle-registration read on its retained image evidence.",
                     SubmissionGroupId: group.Id,
                     AllowManualDuplicateSettlement: group.Channel == IntakeSourceChannel.ManualUpload),
                 cancellationToken);
@@ -781,25 +828,27 @@ public sealed class ImageIntakeAutomation(
                 continue;
             }
 
-            var result = await RecognizeAsync(asset, cancellationToken);
-            var best = VrmRecognitionProvisionalBar.OfferedCandidate(result.Candidates
-                .Where(candidate => IsUsableRegistration(candidate.NormalizedRegistration))
-                .ToArray());
+            var carried = receipt.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp
+                && whatsAppPlateReads is not null
+                ? await whatsAppPlateReads.FindAsync(
+                    receipt.SourceIdentity.ExternalReceiptToken, asset.ContentHash, cancellationToken)
+                : null;
+            // A WhatsApp picture read before its set was claimed keeps that
+            // read: the roster was cut by it, so the group is judged by it.
+            var read = carried ?? ToRead(await RecognizeAsync(asset, cancellationToken), asset);
             var draft = new ImageVrmSuggestionDraft(
                 receipt.Id,
                 asset.Id,
                 asset.StorageKey,
                 asset.ContentHash,
-                result.EngineKey,
-                result.EngineVersion,
-                result.ModelHashes,
-                best is null && result.Kind == VrmRecognitionOutcomeKind.Suggested
-                    ? VrmRecognitionOutcomeKind.NoReadableResult
-                    : result.Kind,
-                best?.NormalizedRegistration,
-                best?.Confidence,
-                result.FailureCode,
-                result.FailureReason,
+                read.EngineKey,
+                read.EngineVersion,
+                read.ModelHashes,
+                read.Outcome,
+                read.Registration,
+                read.Confidence,
+                read.FailureCode,
+                read.FailureReason,
                 $"vrm-scan:{receipt.Id:N}:{asset.Id:N}");
             // Recognition is only a completed decision once its asset-scoped
             // outcome is durable. Omitting a failed write would let a later
@@ -809,6 +858,36 @@ public sealed class ImageIntakeAutomation(
         }
 
         return results;
+    }
+
+    private static Pegasus.Core.WhatsApp.WhatsAppStoredPlateRead ToRead(VrmRecognitionResult result, IntakeAssetRecord asset) =>
+        OfferedRead(result, asset.StorageKey, asset.ContentHash);
+
+    /// <summary>
+    /// What a recognition result offers as a picture's read: the largest usable
+    /// plate (digits alone, such as a taxi licence plate, never is), and a
+    /// suggestion with no usable plate is no readable result. The one rule for
+    /// the group's scan and for a WhatsApp picture read before its set is claimed.
+    /// </summary>
+    internal static Pegasus.Core.WhatsApp.WhatsAppStoredPlateRead OfferedRead(
+        VrmRecognitionResult result, string blobKey, string sha256)
+    {
+        var best = VrmRecognitionProvisionalBar.OfferedCandidate(result.Candidates
+            .Where(candidate => IsUsableRegistration(candidate.NormalizedRegistration))
+            .ToArray());
+        return new(
+            blobKey,
+            sha256,
+            best is null && result.Kind == VrmRecognitionOutcomeKind.Suggested
+                ? VrmRecognitionOutcomeKind.NoReadableResult
+                : result.Kind,
+            best?.NormalizedRegistration,
+            best?.Confidence,
+            result.EngineKey,
+            result.EngineVersion,
+            result.ModelHashes,
+            result.FailureCode,
+            result.FailureReason);
     }
 
     private async Task<VrmRecognitionResult> RecognizeAsync(

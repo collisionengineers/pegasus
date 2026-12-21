@@ -119,8 +119,15 @@ public sealed class TriageQueuesWebTests
         var html = await response.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
+        var search = await IntakeWebDriver.GetHtmlAsync(client, $"/Search?case={instructionOnly}");
+        Assert.Contains("Claimant name missing", search, StringComparison.Ordinal);
+        Assert.Contains("Claim reference missing", search, StringComparison.Ordinal);
+        Assert.Contains("Incident date missing", search, StringComparison.Ordinal);
+        Assert.Contains("Inspection address missing", search, StringComparison.Ordinal);
+        Assert.DoesNotContain("Receive the instruction", search, StringComparison.Ordinal);
+
         const string everyInstructionItem =
-            "Claimant name, claim number, vehicle registration, vehicle make, vehicle model, vehicle mileage, date of incident";
+            "Claimant name, claim reference, vehicle registration, vehicle make, vehicle model, vehicle mileage, incident date";
         Assert.Equal($"{everyInstructionItem} and inspection address", MissingOf(instructionOnly));
         Assert.Equal("Images", MissingOf(imagesOnly));
         Assert.Equal($"{everyInstructionItem}, inspection address and images", MissingOf(bothMissing));
@@ -671,7 +678,7 @@ public sealed class TriageQueuesWebTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("Unidentified", html, StringComparison.Ordinal);
-        Assert.Contains("unreadable-document.pdf", html, StringComparison.Ordinal);
+        Assert.Contains("Manual upload", html, StringComparison.Ordinal);
         Assert.DoesNotContain("intake", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("custody", html, StringComparison.OrdinalIgnoreCase);
 
@@ -814,7 +821,7 @@ public sealed class TriageQueuesWebTests
         var awaitingHtml = await awaiting.Content.ReadAsStringAsync();
         Assert.Contains(imageIntake.ImageIntakeReference, awaitingHtml, StringComparison.Ordinal);
         Assert.DoesNotContain(instructionCaseReference, awaitingHtml, StringComparison.Ordinal);
-        Assert.DoesNotContain("Awaiting definitive instruction", awaitingHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Awaiting instruction", awaitingHtml, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1604,6 +1611,21 @@ public sealed class TriageQueuesWebTests
             $"INSERT INTO CaseWorkflows (CaseId, State, Version, ConcurrencyToken) VALUES ({caseId}, {nameof(CaseLifecycleState.NotReady)}, {0L}, {Guid.NewGuid()})");
         await context.Database.ExecuteSqlInterpolatedAsync(
             $"INSERT INTO CaseDataSnapshots (WorkId, OriginIntakeReceiptId, OriginSourceChannel, OriginExternalReceiptToken, OriginSourceHash, OriginReceivedAtUtc, SourceReaderKey, SourceReaderVersion, ExtractionPolicyKey, ExtractionPolicyVersion, CompletenessPolicyKey, CompletenessPolicyVersion, CompletenessPolicySatisfied, AcceptedAtUtc) VALUES ({caseId}, {originReceiptId}, {"manual_upload"}, {reference}, {1.ToString("X64", CultureInfo.InvariantCulture)}, {now}, {"not-ready-fixture-reader"}, {"1"}, {"not-ready-fixture"}, {1}, {reference}, {1}, {true}, {now})");
+        foreach (var (field, value) in new[]
+        {
+            (Pegasus.Core.Cases.CaseDataFieldNames.VehicleMake, "Ford"),
+            (Pegasus.Core.Cases.CaseDataFieldNames.VehicleModel, "Focus")
+        })
+        {
+            context.CaseDataFields.Add(new()
+            {
+                WorkId = caseId, FieldName = field, ValueKind = CaseDataCodes.Fact,
+                ValueType = CaseDataCodes.Text, Value = value, SourceKind = CaseDataCodes.IntakeEvidence,
+                SourceIdentity = field, SourceLabel = "not ready fixture",
+                PolicyKey = "not-ready-fixture", PolicyVersion = 1
+            });
+        }
+        await context.SaveChangesAsync();
         if (mileageRecorded)
         {
             context.CaseDataFields.Add(new()

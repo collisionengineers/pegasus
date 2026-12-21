@@ -7,8 +7,8 @@ namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
 /// Pegasus's WhatsApp tables. A batch is applied in one save, so it lands
-/// whole or not at all; two requests racing to create the same chat or
-/// message settle by applying the batch again over the winner's rows.
+/// whole or not at all. Reader batches apply one at a time; retries also
+/// handle concurrent changes by other writers.
 /// </summary>
 internal sealed class EfWhatsAppStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
@@ -16,6 +16,7 @@ internal sealed class EfWhatsAppStore(
     WhatsAppMediaRequestCursor? mediaRequestCursor = null) : IWhatsAppStore
 {
     private const string ConfirmedLinkState = "Confirmed";
+    internal const string IngestLockResource = "whatsapp-ingest";
     internal const string UndecidedDisposition = "Undecided";
     private const int RequestedMediaPerAnswer = 100;
     private const int RequestedLinkedMediaPerAnswer = RequestedMediaPerAnswer / 2;
@@ -40,8 +41,12 @@ internal sealed class EfWhatsAppStore(
             await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
             try
             {
+                await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+                await context.Database.AcquireExclusiveAppLockAsync(transaction, IngestLockResource,
+                    "Could not acquire the WhatsApp ingest lock", cancellationToken);
                 var result = await ApplyAsync(context, readerId, batch, ownNumbers, nowUtc, cancellationToken);
                 await context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
                 return result;
             }
             catch (DbUpdateException exception)
@@ -49,8 +54,7 @@ internal sealed class EfWhatsAppStore(
                     && (exception is DbUpdateConcurrencyException
                         || exception.GetBaseException() is SqlException { Number: 2601 or 2627 }))
             {
-                // A request racing this one created or changed the same row first;
-                // apply again over it.
+                // Another writer changed a shared row; apply again over it.
             }
         }
     }
@@ -776,7 +780,6 @@ internal sealed class EfWhatsAppStore(
         var candidates = new List<(Guid Id, string ProviderMessageId, string FileHash, DateTimeOffset TimestampUtc)>();
         var position = startingPosition;
         var visitedClaims = new HashSet<Guid>();
-        var claimsWithMissingMember = new HashSet<Guid>();
         var probes = 0;
         var stopped = requestCapacity <= 0;
 
@@ -785,10 +788,6 @@ internal sealed class EfWhatsAppStore(
             int? afterOrdinal,
             int? throughOrdinal)
         {
-            if (claimsWithMissingMember.Contains(firstMessageId))
-            {
-                return false;
-            }
             if (!visitedClaims.Contains(firstMessageId))
             {
                 if (visitedClaims.Count == RecoveryClaimGroupBudget)
@@ -920,20 +919,21 @@ internal sealed class EfWhatsAppStore(
                     continue;
                 }
 
-                claimsWithMissingMember.Add(firstMessageId);
-
+                // Every missing member of a claim is asked for in one answer,
+                // so its set can go whole within the hour it waits; a healthy
+                // sibling is never asked for. A full answer resumes after
+                // this member.
                 if (FileHashOf(item.StagedBlobKey) is { } frozenHash
                     && alreadySelected.Add((item.ProviderMessageId, frozenHash)))
                 {
                     candidates.Add((item.MessageId, item.ProviderMessageId, frozenHash, item.TimestampUtc));
                 }
 
-                // The Worker always stops at this first missing member. Once
-                // advertised, advance to the next claim rather than asking for
-                // healthy siblings from this group.
-                position = new(item.FirstMessageId, item.Ordinal, AtEndOfGroup: true);
-                stopped = candidates.Count == requestCapacity;
-                return stopped;
+                if (candidates.Count >= requestCapacity)
+                {
+                    stopped = true;
+                    return true;
+                }
             }
 
             if (page.Count > toProbe)
@@ -1217,6 +1217,15 @@ internal sealed class EfWhatsAppStore(
             {
                 message.StagedBlobKey = storageKey;
                 message.StagedBlobSha256 = sha256;
+                if (message.IntakeReceiptId is null
+                    && string.Equals(message.MediaBurstKey, WhatsAppBurstIntake.AlreadyHeldKey, StringComparison.Ordinal))
+                {
+                    // Fresh bytes were published after the old ones were judged
+                    // already held: the mark described the old file, so the
+                    // message is listed again. Any other mark stays.
+                    message.MediaBurstKey = null;
+                }
+
                 message.UpdatedAtUtc = nowUtc;
                 message.Version++;
             }

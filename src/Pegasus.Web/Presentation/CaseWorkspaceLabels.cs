@@ -157,7 +157,7 @@ public static class CaseWorkspaceLabels
         public const string ContactEmail = "Contact e-mail";
         public const string ContactPhone = "Contact phone";
         public const string Address = "Address";
-        public const string VatStatus = "Claimant VAT status";
+        public const string VatStatus = "Claimant VAT registered";
         public const string InHire = "In hire";
         public const string InHireYes = "Yes";
         public const string InHireNo = "No";
@@ -242,7 +242,6 @@ public static class CaseWorkspaceLabels
             [AssessmentVocabulary.SalvageValue] = "Salvage value",
             [AssessmentVocabulary.LegalStatus] = "Roadworthiness",
             [AssessmentVocabulary.UnroadworthyReason] = "Unroadworthy reason",
-            [AssessmentVocabulary.SettlementClaimantVatRegistered] = "Claimant VAT registered",
             [AssessmentVocabulary.SettlementContractSum] = "Agreed contract sum",
         };
 
@@ -352,12 +351,9 @@ public static class CaseWorkspaceLabels
         /// </summary>
         public static string? SectionOf(string field)
         {
-            // Fields shown outside the section their editor list names: the
-            // claimant's VAT answer is on Claim, and the report's Retail and
-            // Trade come from Valuation's chosen guide card.
+            // The report's Retail and Trade come from Valuation's chosen guide card.
             var shownElsewhere = field switch
             {
-                AssessmentVocabulary.SettlementClaimantVatRegistered => "claim",
                 AssessmentVocabulary.ValueRetail
                     or AssessmentVocabulary.ValueTrade => "valuation",
                 _ => null
@@ -793,6 +789,18 @@ public static class CaseWorkspaceLabels
         public const string NoMotHistory = "No MOT history";
         /// <summary>7 December 2026: an empty mileage whose lookup made no estimate because the newest MOT reading is over 18 months old.</summary>
         public const string NoRecentMot = "No recent MOT";
+        /// <summary>
+        /// 16 December 2026: an empty mileage whose MOT readings disagree reads
+        /// "MOT readings disagree: between 50,550 and 263,115 miles", or "up to
+        /// 416,798 miles" when the lower bound is 0. Null when a bound is
+        /// missing, so the box reads as empty.
+        /// </summary>
+        public static string? MotReadingsDisagree(Pegasus.Core.Vehicle.VehicleMileageDisagreement range) =>
+            range is { Low: { } low, High: { } high }
+                ? low > 0
+                    ? string.Create(CultureInfo.InvariantCulture, $"MOT readings disagree: between {low:N0} and {high:N0} miles")
+                    : string.Create(CultureInfo.InvariantCulture, $"MOT readings disagree: up to {high:N0} miles")
+                : null;
         public const string MileageSourceLabel = "Mileage source";
         /// <summary>12 October 2026: the source of a mileage staff typed, and the Mileage source list's first line.</summary>
         public const string MileageSourceCustom = "Custom";
@@ -878,6 +886,19 @@ public static class CaseWorkspaceLabels
 
         /// <summary>The Experian seam's control, in the design README's own words.</summary>
         public const string RunExperianCheck = "Run Experian check";
+        /// <summary>The dialog the lookup opens (operator, 21 December 2026).</summary>
+        public const string LookupDialogTitle = "DVLA and DVSA lookup";
+        public const string LookupOnTheCase = "On the Case";
+        public const string LookupAnswer = "DVLA and DVSA";
+        public const string LookupSelectAll = "Select all";
+        public const string LookupUseSelected = "Use selected";
+        public const string LookupMatches = "Matches";
+        public const string LookupAllMatch = "Every value is an exact DVLA and DVSA match.";
+        /// <summary>The question a changed registration asks before its save (operator, 21 December 2026).</summary>
+        public const string RegistrationChangeTitle = "Change the registration?";
+        public const string RegistrationChangeWarning =
+            "Changing the registration will clear the vehicle details, valuations and Experian check. Do you want to proceed?";
+        public const string RegistrationChangeButton = "Change registration";
 
         /// <summary>Run Experian check when Experian could not answer.</summary>
         public const string ExperianCheckUnavailable =
@@ -898,13 +919,17 @@ public static class CaseWorkspaceLabels
         /// The head's one lookup line: the shared outcome wording, with a
         /// failure read as "Lookup failed · {reason} (at)" rather than "Failed:".
         /// </summary>
-        public static string LookupLine(Pegasus.Core.Vehicle.VehicleLookupObservation? observation)
-        {
-            var line = OperatorLabels.VehicleLookup.Outcome(observation);
-            return line.StartsWith("Failed: ", StringComparison.Ordinal)
+        public static string LookupLine(Pegasus.Core.Vehicle.VehicleLookupObservation? observation) =>
+            AsLookupLine(OperatorLabels.VehicleLookup.Outcome(observation));
+
+        /// <summary>The same line for an answer just given, with no Case to hold it.</summary>
+        public static string LookupLine(Pegasus.Core.Vehicle.VehicleLookupResult result) =>
+            AsLookupLine(OperatorLabels.VehicleLookup.Outcome(result));
+
+        private static string AsLookupLine(string line) =>
+            line.StartsWith("Failed: ", StringComparison.Ordinal)
                 ? LookupFailedPrefix + line["Failed: ".Length..]
                 : line;
-        }
 
         /// <summary>The pre-incident condition code as the operator reads it.</summary>
         public static string ConditionLabel(string code) => code switch
@@ -1040,6 +1065,15 @@ public static class CaseWorkspaceLabels
         /// </summary>
         public static string TodayOnlyMonth(ValuationSource source) =>
             SourceLabel(source) + " can only do valuations for the current day.";
+
+        /// <summary>
+        /// The warning note on the card of a source valued only as it stands
+        /// today (CAP) when its effective month differs from the Case's
+        /// accepted incident month (operator, 18 December 2026):
+        /// "CAP values as of today, not the incident month."
+        /// </summary>
+        public static string TodayOnlyIncidentMonthMismatch(ValuationSource source) =>
+            SourceLabel(source) + " values as of today, not the incident month.";
         public const string AbsentGuideMonth = "Not recorded";
 
         // v26: the calculator (v25 decision 8) and the per-source Get valuation row.
@@ -1172,24 +1206,29 @@ public static class CaseWorkspaceLabels
 
         /// <summary>Which entries of a tab the page shows: "51 to 100 of 120".</summary>
         public static string Range(Pegasus.Core.Cases.CaseTimelinePage page)
+            => Range(page.Page, page.Items.Count, page.Total);
+
+        public static string Range(int page, int count, int total)
         {
-            var first = ((page.Page - 1) * Pegasus.Core.Cases.CaseTimelinePage.Size) + 1;
+            var first = ((page - 1) * Pegasus.Core.Cases.CaseTimelinePage.Size) + 1;
             return string.Create(
                 System.Globalization.CultureInfo.InvariantCulture,
-                $"{first} to {first + page.Items.Count - 1} of {page.Total}");
+                $"{first} to {first + count - 1} of {total}");
         }
 
         /// <summary>
         /// The words on a History entry or note, without its actor and time.
         /// </summary>
         public static string? EntryWords(string eventType, string? reason) =>
-            eventType == "report_sent_mark_removed"
+            eventType == Pegasus.Core.Documents.CaseImageFiling.DuplicateEvent
+                ? OperatorLabels.DuplicateImageHistory
+                : eventType == "report_sent_mark_removed"
                 ? "Report sent mark removed."
                 : eventType == $"state_{CaseLifecycleState.ReportPreparation}"
                 && CaseEngineerAssignmentHistory.IsAssignmentReason(reason)
                 ? reason
                 : eventType is Pegasus.Core.Cases.AddCaseNote.EventType or "original_report_recorded" or "estimate_read"
-                    or "report_sent_declared"
+                    or "report_sent_declared" or Pegasus.Core.Intake.InstructionCaseFill.EventType
                     or Pegasus.Core.Intake.PassedOverAttachments.HistoryEventType
                     ? reason
                     : Words(OperatorLabels.HistoryEvent(eventType), reason);
@@ -1517,9 +1556,6 @@ public static class CaseWorkspaceLabels
             _ => "Not generated",
         };
 
-        /// <summary>The Next action while the report's file is on its way to Box.</summary>
-        public const string WaitingForStorage = "Waiting for the report to be stored";
-
         /// <summary>The generation ran out of time.</summary>
         public static string TookTooLong(CaseReportArtifactKind kind) =>
             $"{Document(kind)} took too long to generate.";
@@ -1741,11 +1777,13 @@ public static class CaseWorkspaceLabels
         public const string KeepOpen = "Keep this window open.";
 
         /// <summary>
-        /// The vehicle picker a plate Glass's does not know opens on (round
-        /// v65, operator, 10 December 2026: J and B approved as drawn).
+        /// A plate with a conflicting candidate is known. Only an unknown
+        /// plate gets the full introduction (round v65, 10 December 2026).
         /// </summary>
-        public static string PickerLead(string registration) =>
-            $"Glass's does not know {registration}. Choose the vehicle.";
+        public const string ChooseVehicle = "Choose the vehicle.";
+
+        public static string PickerLead(string registration, bool candidateMismatch) =>
+            candidateMismatch ? ChooseVehicle : $"Glass's does not know {registration}. {ChooseVehicle}";
 
         public const string PlateYear = "Plate year";
         public const string PlateMonth = "Plate month";
@@ -1927,6 +1965,9 @@ public static class CaseWorkspaceLabels
     {
         public const string Empty = "No active queries on this case";
         public const string State = "State";
+        public const string Category = "Category";
+        public const string ChangeCategory = "Change category";
+        public const string SaveCategory = "Save";
         public const string Raised = "Raised";
         public const string RaisedBy = "Raised by";
         public const string Done = "Done";
@@ -1944,7 +1985,9 @@ public static class CaseWorkspaceLabels
         public const string MarkedDone = "The query was marked done.";
         public const string Reopened = "The query was reopened.";
         public const string Assigned = "The query was assigned.";
+        public const string CategoryChanged = "The query category was updated.";
         public const string AssigneeRequired = "Choose who the query is assigned to.";
+        public const string CategoryRequired = "Choose a query category.";
 
         public static string Channel(CaseQueryChannel channel) => channel switch
         {
@@ -1954,6 +1997,91 @@ public static class CaseWorkspaceLabels
             CaseQueryChannel.Other => "Other",
             _ => channel.ToString()
         };
+
+        public static string CategoryType(CaseQueryCategoryType type) =>
+            CaseQueryRules.CategoryTypeLabel(type);
+
+        public static string CategoryName(CaseQueryCategory category) =>
+            CaseQueryRules.CategoryLabel(category);
+
+        public static string CategorySummary(CaseQueryCategoryType type, CaseQueryCategory? category) =>
+            CaseQueryRules.FormatCategory(type, category);
+
+        public static string CategorySelectionValue(CaseQueryCategoryType type, CaseQueryCategory? category) =>
+            category is { } value
+                ? $"{type}:{value}"
+                : type.ToString();
+
+        /// <summary>
+        /// Parses either a combined select value (<c>TpiQuery:Pav</c>, <c>Miscellaneous</c>)
+        /// or explicit <paramref name="categoryType"/> and <paramref name="category"/> fields.
+        /// Rejects any undefined or disallowed pair.
+        /// </summary>
+        public static bool TryParseCategory(
+            string? selection,
+            string? categoryType,
+            string? category,
+            out CaseQueryCategoryType parsedType,
+            out CaseQueryCategory? parsedCategory)
+        {
+            parsedType = default;
+            parsedCategory = null;
+            if (!string.IsNullOrWhiteSpace(selection))
+            {
+                var trimmed = selection.Trim();
+                var separator = trimmed.IndexOf(':');
+                var rawType = separator >= 0 ? trimmed[..separator] : trimmed;
+                var rawCategory = separator >= 0 ? trimmed[(separator + 1)..] : null;
+                return TryParsePair(rawType, rawCategory, out parsedType, out parsedCategory);
+            }
+
+            if (string.IsNullOrWhiteSpace(categoryType))
+            {
+                return false;
+            }
+
+            return TryParsePair(categoryType.Trim(), string.IsNullOrWhiteSpace(category) ? null : category.Trim(), out parsedType, out parsedCategory);
+        }
+
+        private static bool TryParsePair(
+            string rawType,
+            string? rawCategory,
+            out CaseQueryCategoryType parsedType,
+            out CaseQueryCategory? parsedCategory)
+        {
+            parsedCategory = null;
+            if (!TryParseEnumName(rawType, out parsedType))
+            {
+                return false;
+            }
+
+            if (rawCategory is not null)
+            {
+                if (!TryParseEnumName<CaseQueryCategory>(rawCategory, out var cat))
+                {
+                    return false;
+                }
+
+                parsedCategory = cat;
+            }
+
+            return CaseQueryRules.IsAllowedCategory(parsedType, parsedCategory);
+        }
+
+        private static bool TryParseEnumName<TEnum>(string? value, out TEnum parsed)
+            where TEnum : struct, Enum
+        {
+            var trimmed = value?.Trim();
+            if (string.IsNullOrEmpty(trimmed)
+                || trimmed.Contains(',', StringComparison.Ordinal)
+                || int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+            {
+                parsed = default;
+                return false;
+            }
+
+            return Enum.TryParse(trimmed, ignoreCase: true, out parsed) && Enum.IsDefined(parsed);
+        }
     }
 
     /// <summary>

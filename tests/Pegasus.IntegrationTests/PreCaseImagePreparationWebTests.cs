@@ -19,6 +19,65 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class PreCaseImagePreparationWebTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnidentifiedImagesRefuseStaleCropAndTagAfterAnOutcome(bool resolved)
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var upload = await IntakeWebDriver.UploadAndProcessAsync(factory, client, "vehicle.png", "image/png",
+            Convert.FromBase64String(MultiFormatFixture.TinyPngBase64), Guid.NewGuid().ToString("N"));
+        var receiptId = IntakeWebDriver.ReceiptId(upload);
+        var (itemId, assetId) = await ResolveAsync(factory, receiptId);
+        var address = $"/Unidentified/{itemId:D}";
+        var before = await IntakeWebDriver.GetHtmlAsync(client, address);
+        Assert.Contains("data-precase-tag-select", before, StringComparison.Ordinal);
+        if (resolved)
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>();
+            var item = await store.GetAsync(itemId, CancellationToken.None);
+            await store.ResolveAsync(new(itemId, item!.Version, ActionActor.Automation("test-worker"),
+                "resolve-image", "Resolved", UnidentifiedResolutionTargetKind.ExternalReference,
+                "target-1", null, IntakeWebApplicationFactory.FixedUtcNow));
+        }
+        else
+        {
+            await UnidentifiedRecordWebTests.CloseAsync(factory, client, itemId);
+        }
+
+        await AssertReadOnlyAsync(factory, client, address, assetId);
+    }
+
+    internal static async Task AssertReadOnlyAsync(
+        IntakeWebApplicationFactory factory, HttpClient client, string address, Guid assetId)
+    {
+        var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        var before = await ReadAsync(factory, assetId);
+        await PostAsync(client, "Crop", token, address, new()
+        {
+            ["intakeAssetId"] = assetId.ToString("D"),
+            ["expectedVersion"] = before.Version.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["rotation"] = "90",
+            ["operationKey"] = Guid.NewGuid().ToString("N")
+        });
+        var afterCrop = await IntakeWebDriver.GetHtmlAsync(client, address);
+        Assert.Contains("data-precase-error", afterCrop, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-precase-tag-select", afterCrop, StringComparison.Ordinal);
+        Assert.Equal(before.Version, (await ReadAsync(factory, assetId)).Version);
+        await PostAsync(client, "Tag", token, address, new()
+        {
+            ["intakeAssetId"] = assetId.ToString("D"),
+            ["tagId"] = ImageTagVocabulary.OverviewId.ToString("D"),
+            ["applied"] = "true",
+            ["operationKey"] = Guid.NewGuid().ToString("N")
+        });
+        Assert.Contains("data-precase-error", await IntakeWebDriver.GetHtmlAsync(client, address), StringComparison.Ordinal);
+        Assert.Empty((await ReadAsync(factory, assetId)).Tags);
+    }
+
     [Fact]
     public async Task TheViewerAppliesClearsAndTagsTheImageAndTheCaseOccurrenceInheritsIt()
     {

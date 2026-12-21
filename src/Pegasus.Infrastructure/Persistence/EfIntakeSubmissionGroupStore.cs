@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.ImageIntake;
@@ -195,7 +196,7 @@ public sealed class EfIntakeSubmissionGroupStore(
         string actor,
         DateTimeOffset receivedAtUtc,
         Guid? parentReceiptId,
-        CancellationToken cancellationToken = default) =>
+        DateTimeOffset? expectedClaimedAtUtc = null, CancellationToken cancellationToken = default) =>
         // Same concurrent-insert window as AddMemberWithRetryAsync below: two
         // requests replaying the same (channel, token) can both read "no
         // existing group" and race the unique (SourceChannel, SubmissionToken)
@@ -209,9 +210,10 @@ public sealed class EfIntakeSubmissionGroupStore(
                 actor,
                 receivedAtUtc,
                 parentReceiptId,
+                expectedClaimedAtUtc,
                 token),
             cancellationToken,
-            StoreConcurrencyRetry.IsDeadlockOrKeyCollision);
+            exception => exception is TimeoutException || StoreConcurrencyRetry.IsDeadlockOrKeyCollision(exception));
 
     private async Task<IntakeSubmissionGroup> GetOrCreateCoreAsync(
         Guid groupId,
@@ -221,10 +223,30 @@ public sealed class EfIntakeSubmissionGroupStore(
         string actor,
         DateTimeOffset receivedAtUtc,
         Guid? parentReceiptId,
+        DateTimeOffset? expectedClaimedAtUtc,
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        // The registration a WhatsApp set's sender typed is the claim's: the
+        // group declares it, so its routing reads no plate.
+        string? typedRegistration = null;
+        if (expectedClaimedAtUtc is { } claimedAt)
+        {
+            await context.Database.AcquireExclusiveAppLockAsync(transaction, "whatsapp-burst-submission:" + submissionToken,
+                "Could not acquire the WhatsApp submission lock.", cancellationToken);
+            var claimed = channel == IntakeSourceChannel.WhatsApp
+                ? await context.Set<WhatsAppBurstClaimEntity>()
+                    .AsNoTracking()
+                    .Where(claim => claim.SubmissionToken == submissionToken
+                        && claim.State == WhatsAppBurstClaimStates.Pending && claim.ClaimedAtUtc == claimedAt
+                        && context.Set<WhatsAppBurstClaimMemberEntity>().Count(member => member.FirstMessageId == claim.FirstMessageId) == expectedMemberCount)
+                    .Select(claim => new { claim.TypedRegistration })
+                    .FirstOrDefaultAsync(cancellationToken)
+                : null;
+            if (claimed is null) throw new IntakeSubmissionGroupSupersededException();
+            typedRegistration = claimed.TypedRegistration;
+        }
         var group = await GetOrAddGroupAsync(
             context,
             groupId,
@@ -234,7 +256,7 @@ public sealed class EfIntakeSubmissionGroupStore(
             actor,
             receivedAtUtc,
             parentReceiptId,
-            declaredRegistration: null,
+            declaredRegistration: typedRegistration,
             declaredIncidentDate: null,
             cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
@@ -337,6 +359,26 @@ public sealed class EfIntakeSubmissionGroupStore(
         }
 
         await context.SaveChangesAsync(cancellationToken);
+        if (ordinal == group.ExpectedMemberCount - 1 && group.SourceChannel is "manual_upload" or "whatsapp")
+        {
+            var roster = await (
+                from item in context.IntakeSubmissionGroupMembers
+                join staged in context.IntakeStagedReceipts on item.StagedReceiptId equals staged.Id
+                where item.GroupId == groupId && staged.DeclaredCaseId != null
+                orderby item.Ordinal
+                select new { staged.Id, staged.DeclaredCaseId, staged.DeclaredDocumentType, staged.MediaType, staged.SourceHash })
+                .ToArrayAsync(cancellationToken);
+            if (roster.Length == group.ExpectedMemberCount && roster[0].DeclaredCaseId is { } caseId
+                && roster.All(item => item.DeclaredCaseId == caseId))
+            {
+                await EfDocumentCustodyStore.ReserveCaseImagesAsync(context, caseId,
+                    roster.Select(item => new CaseImageCandidate($"upload:{item.Id:N}",
+                        IntakeCaseEvidenceRoles.ForDeclaredUpload(item.MediaType,
+                            EfIntakeReceiptStore.ParseDeclaredDocumentType(item.DeclaredDocumentType)),
+                        item.MediaType, item.SourceHash, StagedReceiptId: item.Id)),
+                    member.AddedAtUtc, cancellationToken);
+            }
+        }
         await transaction.CommitAsync(cancellationToken);
         return new(groupId, ordinal, member.StagedReceiptId, member.SourceFileName, member.SourceHash, received.IsDuplicate);
     }

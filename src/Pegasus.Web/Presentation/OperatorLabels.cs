@@ -4,6 +4,7 @@ using Pegasus.Core;
 using Pegasus.Core.AiWork;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -58,6 +59,7 @@ public static partial class OperatorLabels
     /// name it: the words <see cref="Pegasus.Core.Cases.CaseReadinessItemKey.DocumentStorage"/> is listed by.
     /// </summary>
     public const string DocumentStorageFailed = "Document storage failed";
+    public const string CaseFolderFilingPaused = "Case filing paused: the Case folder is missing in Box.";
 
     /// <summary>
     /// The known principal on a pre-case record — an Image Intake or a Triage.
@@ -219,23 +221,23 @@ public static partial class OperatorLabels
 
     /// <summary>
     /// The stages a Case can be filtered by, in workflow order: one per stage
-    /// word. Report sent is a Case with no open query; Query is any open Case
-    /// with one; Closed is every closed disposition.
+    /// word. The choices (and which states and open-query mark each finds) are
+    /// <see cref="CaseStageFilters"/>, which the Automation connector reads
+    /// too; this adds each choice's label.
     /// </summary>
     public static IReadOnlyList<CaseStageOption> CaseStageOptions { get; } =
-    [
-        new(nameof(CaseLifecycleState.NotReady), CaseStage(CaseLifecycleState.NotReady), [CaseLifecycleState.NotReady]),
-        new(nameof(CaseLifecycleState.Review), CaseStage(CaseLifecycleState.Review), [CaseLifecycleState.Review]),
-        new(nameof(CaseLifecycleState.ReportPreparation), CaseStage(CaseLifecycleState.ReportPreparation), [CaseLifecycleState.ReportPreparation]),
-        new(nameof(CaseLifecycleState.ReportSent), CaseStage(CaseLifecycleState.ReportSent), [CaseLifecycleState.ReportSent], HasOpenQuery: false),
-        new(
-            QueryStage,
-            QueryStage,
-            Enum.GetValues<CaseLifecycleState>().Where(state => !CaseLifecycleRules.IsTerminal(state)).ToArray(),
-            HasOpenQuery: true),
-        new(nameof(CaseLifecycleState.Held), CaseStage(CaseLifecycleState.Held), [CaseLifecycleState.Held]),
-        new(ClosedStage, ClosedStage, Enum.GetValues<CaseLifecycleState>().Where(CaseLifecycleRules.IsTerminal).ToArray())
-    ];
+        CaseStageFilters.Options
+            .Select(option => new CaseStageOption(
+                option.Key,
+                option.Key switch
+                {
+                    CaseStageFilters.QueryKey => QueryStage,
+                    CaseStageFilters.ClosedKey => ClosedStage,
+                    _ => CaseStage(option.States[0])
+                },
+                option.States,
+                option.HasOpenQuery))
+            .ToArray();
 
     /// <summary>The stage option a filter value names, or null for none or an unknown key.</summary>
     public static CaseStageOption? FindCaseStageOption(string? key) =>
@@ -669,28 +671,17 @@ public static partial class OperatorLabels
 
     /// <summary>
     /// The Image-initiated Case lifecycle state, in the operator's words.
-    /// "Awaiting definitive instruction" is the established term for the open
+    /// "Awaiting instruction" is the established term for the open
     /// state (see the Image intake glossary entry in CONTEXT.md); the other
     /// two are the permanent outcomes the state can settle into.
     /// </summary>
     public static string ImageIntakeLifecycleState(ImageInitiatedCaseState state) => state switch
     {
-        ImageInitiatedCaseState.AwaitingInstruction => "Awaiting definitive instruction",
+        ImageInitiatedCaseState.AwaitingInstruction => "Awaiting instruction",
         ImageInitiatedCaseState.MergedIntoInstructionCase => "Merged into Instruction-initiated Case",
-        ImageInitiatedCaseState.StaffClosed => "Staff-closed",
+        ImageInitiatedCaseState.StaffClosed => "Closed",
         _ => Humanise(state.ToString())
     };
-
-    /// <summary>
-    /// The same state label where it continues a sentence ("None — awaiting
-    /// definitive instruction"). Only the first character drops case, so
-    /// "Instruction-initiated Case" survives intact.
-    /// </summary>
-    public static string ImageIntakeLifecycleStateContinuation(ImageInitiatedCaseState state)
-    {
-        var label = ImageIntakeLifecycleState(state);
-        return string.Concat(char.ToLowerInvariant(label[0]).ToString(), label.AsSpan(1));
-    }
 
     /// <summary>
     /// Why an Image-initiated Case is not linked automatically. The wording
@@ -755,6 +746,7 @@ public static partial class OperatorLabels
         ServiceHealthArea.Ai => "AI",
         ServiceHealthArea.Automation => "Automation",
         ServiceHealthArea.WhatsApp => "WhatsApp",
+        ServiceHealthArea.VehicleLookup => "DVLA and DVSA",
         _ => Humanise(area.ToString())
     };
 
@@ -788,9 +780,10 @@ public static partial class OperatorLabels
     /// ("Intake dispatch", "Automation ingress"); they are renamed here and
     /// only here. Everything else — mailbox addresses, "Sent evidence",
     /// "External work", "AI jobs" — is already the
-    /// operator's own word and passes through. Only a Custody row that names
-    /// an external-work kind code goes through <see cref="Humanise"/>; the row's
-    /// Area decides that, not the characters in the name.
+    /// operator's own word and passes through. Only an external-work row (Custody
+    /// or vehicle lookup) that names a kind code goes through
+    /// <see cref="Humanise"/>; the row's Area decides that, not the characters in
+    /// the name.
     /// </remarks>
     public static string ServiceHealthServiceName(ServiceHealthArea area, string? service) => service switch
     {
@@ -798,7 +791,8 @@ public static partial class OperatorLabels
         ServiceHealthPolicy.AutomationService => "Automation clients",
         null or "" => "Unknown",
         ServiceHealthPolicy.ExternalWorkService => ServiceHealthPolicy.ExternalWorkService,
-        _ => area == ServiceHealthArea.Custody ? Humanise(service) : service
+        ExternalWorkKinds.CaseFolderHold => CaseFolderFilingPaused,
+        _ => area is ServiceHealthArea.Custody or ServiceHealthArea.VehicleLookup ? Humanise(service) : service
     };
 
     /// <summary>
@@ -872,6 +866,7 @@ public static partial class OperatorLabels
     /// </remarks>
     public static string HistoryEvent(string? eventType) => eventType switch
     {
+        Pegasus.Core.Documents.CaseImageFiling.DuplicateEvent => DuplicateImageHistory,
         "operator_note" => "Note",
         Pegasus.Core.Cases.SetCaseUrgency.MarkedEventType => Pegasus.Core.Cases.SetCaseUrgency.MarkedHistory,
         Pegasus.Core.Cases.SetCaseUrgency.ClearedEventType => Pegasus.Core.Cases.SetCaseUrgency.ClearedHistory,
@@ -884,6 +879,7 @@ public static partial class OperatorLabels
         "intake_receipt_reevaluated" => "E-mail reprocessed",
         "image_intake_registered" => "Vehicle images registered",
         "image_intake_registration_reasserted" => "Vehicle images re-registered",
+        "image_intake_registration_corrected" => "Registration corrected",
         "merged_into_instruction_case" => "Merged into Instruction-initiated Case",
         "staff_closed" => "Staff-closed",
         "image_initiated_case_merged" => "Image-initiated Case merged in",
@@ -918,6 +914,7 @@ public static partial class OperatorLabels
         "case_query_resolved" => "Query marked done",
         "case_query_reopened" => "Query reopened",
         "case_query_assigned" => "Query assigned",
+        "case_query_category_changed" => "Query category changed",
         // What the two sent-mail tidies did.
         "correspondence_moved_to_deleted_items" => StaffMail.CaseEmailsMoved,
         "correspondence_move_failed" => StaffMail.CaseEmailsNotMoved,
@@ -1010,9 +1007,9 @@ public static partial class OperatorLabels
     /// preview's JSON carries it so a chip repainted by script takes the
     /// colour the server would give it. Tones follow docs/design/README.md:
     /// amber is incomplete or pending, navy is Review and other in-flight
-    /// states, red is blocked, failed or denied, green is confirmed completion
-    /// only, and neutral covers absent, loading, current and settled-terminal
-    /// states.
+    /// states, red is blocked, failed or denied, urgent is brand collision red
+    /// for urgent emphasis, green is confirmed completion only, and neutral
+    /// covers absent, loading, current and settled-terminal states.
     /// </summary>
     public static string StatusTone(string? state)
     {
@@ -1108,6 +1105,9 @@ public static partial class OperatorLabels
                 or "unroadworthy" or "failure" => "red",
             // A Case with an open query (operator, 11 October 2026): its own tone.
             "query" => "purple",
+            // Urgent emphasis (operator, 17 December 2026): brand collision red,
+            // distinct from soft failure chips and amber waiting states.
+            "urgent" => "urgent",
             "creating case" or "not yet processed" or "draft" or "password change required"
                 or "overridden" or "today" => "amber",
             "repairable" => "blue",
@@ -1329,10 +1329,12 @@ public static partial class OperatorLabels
     {
         ActorKind.Automation when field.RecordedBy == VehicleConditionDefault.RecorderId => null,
         ActorKind.Automation when field.RecordedBy == VehicleLookupFillPolicy.RecorderId => SourceTagWord.Lookup,
+        ActorKind.Automation when field.RecordedBy == InstructionReportDate.RecorderId => SourceTagWord.Extracted,
         ActorKind.Automation when field.RecordedBy == Pegasus.Core.Intake.ThirdPartyReports.VehicleCaptureFill.RecorderId => SourceTagWord.Extracted,
         ActorKind.Automation when field.RecordedBy == PrincipalDefaultFeePolicy.RecorderId => SourceTagWord.Principal,
         ActorKind.Automation when field.RecordedBy == Pegasus.Core.Triage.TriageFindingFill.RecorderId => SourceTagWord.Triage,
         ActorKind.Automation when field.RecordedBy == ValuationCommentaryFillPolicy.RecorderId => SourceTagWord.Automatic,
+        ActorKind.Automation when field.RecordedBy == SalvageMatrixFillPolicy.RecorderId => SourceTagWord.Matrix,
         ActorKind.Automation when field.RecordedBy == AutomaticRequestPolicy.VehicleHistoryCheckActorId => SourceTagWord.Automatic,
         ActorKind.Automation => SourceTagWord.Ai,
         ActorKind.SystemWorker => SourceTagWord.Automatic,
@@ -1345,6 +1347,9 @@ public static partial class OperatorLabels
         public static readonly SourceTagWord Extracted = new("Extracted", string.Empty);
         public static readonly SourceTagWord Email = new("E-mail", string.Empty);
         public static readonly SourceTagWord Lookup = new("Lookup", "lookup");
+        // The Principal's salvage matrix filled it (operator, 15 December 2026: "a
+        // marker/flair (same type as lookup etc) saying matrix").
+        public static readonly SourceTagWord Matrix = new("Matrix", string.Empty);
         public static readonly SourceTagWord Principal = new("Principal", string.Empty);
         public static readonly SourceTagWord PrincipalApi = new(PrincipalSubmissionApi.Source, string.Empty);
         public static readonly SourceTagWord Automatic = new("Automatic", string.Empty);

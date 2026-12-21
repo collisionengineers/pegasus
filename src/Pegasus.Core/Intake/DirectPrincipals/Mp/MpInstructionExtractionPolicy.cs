@@ -6,7 +6,7 @@ public sealed partial class MpInstructionExtractionPolicy
     : IInstructionExtractionPolicy, IInstructionDocumentProfile, IInstructionFieldRoles
 {
     public const string Key = "mp_instruction";
-    public const int Version = 3;
+    public const int Version = 4;
     public const string SupportedPrincipalCode = "MP";
     public const string DocumentProfileKeyValue = "mp_instruction_document";
     private static readonly InstructionFieldEngine.FieldDefinition[] Definitions =
@@ -16,6 +16,7 @@ public sealed partial class MpInstructionExtractionPolicy
         new("Vehicle registration", ["Vehicle Reg"], IsValidTyped: IsSupportedUkRegistration, CanonicalValue: InstructionFieldEngine.NormalizeRegistration, PartyRole: "claimant"),
         new("Vehicle make and model", ["Vehicle description"], PartyRole: "claimant"),
         new("Incident date", ["Date of Accident"], IsValidTyped: value => InstructionFieldEngine.ParseDate(value) is not null, CanonicalValue: InstructionFieldEngine.CanonicalDate, PartyRole: "claimant"),
+        new("Report date", ["Report"], IsRequired: false, IsValidTyped: value => InstructionFieldEngine.ParseDate(value) is not null, CanonicalValue: InstructionFieldEngine.CanonicalDate, PartyRole: "inspection"),
         new("Inspection address", ["Vehicle inspection address"], IsRequired: false, PartyRole: "inspection-location"),
         new("Accident circumstances", ["Accident circumstances"], IsRequired: false, PartyRole: "claimant"),
         new("Vehicle mileage", ["Mileage"], IsRequired: false, IsValidTyped: value => InstructionFieldEngine.ParseMileage(value) is not null, PartyRole: "claimant"),
@@ -31,6 +32,14 @@ public sealed partial class MpInstructionExtractionPolicy
         ["Please arrange to inspect the above vehicle at your earliest convenience.", "Vehicle Reg:", "Date of Accident:"],
         ["Connexus Vehicle Assessors", "Exclusive Vehicle Assessors"]);
     public IReadOnlyDictionary<string, InstructionFieldRole> FieldRoles { get; } = Definitions.ToDictionary(item => item.Name, item => new InstructionFieldRole(item.PartyRole, item.ReferenceRole), StringComparer.Ordinal);
+
+    /// <summary>The reviewed date MP asks the report to carry, if unambiguous and valid.</summary>
+    public static DateOnly? ReportDate(IReadOnlyList<InstructionReviewField> fields)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        var field = fields.FirstOrDefault(item => string.Equals(item.Name, "Report date", StringComparison.Ordinal));
+        return field is null || field.HasConflict ? null : InstructionFieldEngine.ParseDate(field.SuggestedValue);
+    }
 
 public InstructionExtractionResult Extract(IntakeSourceReadResult readResult, InstructionExtractionTiming timing, EstablishedPrincipalContext principalContext)
     {
@@ -61,6 +70,7 @@ public InstructionExtractionResult Extract(IntakeSourceReadResult readResult, In
             if (vehicle is not null) yield return Label(fragment, "Vehicle description", vehicle);
         }
         foreach (Match match in AccidentRegex().Matches(header)) yield return Label(fragment, "Date of Accident", match.Groups["value"].Value);
+        foreach (Match match in ReportRegex().Matches(header)) yield return Label(fragment, "Report", match.Groups["value"].Value);
         foreach (Match match in LocationRegex().Matches(body)) yield return Label(fragment, "Vehicle inspection address", match.Groups["value"].Value);
         foreach (Match match in CircumstancesRegex().Matches(body)) yield return Label(fragment, "Accident circumstances", match.Groups["value"].Value);
         foreach (Match match in MileageRegex().Matches(body)) yield return Label(fragment, "Mileage", match.Groups["value"].Value);
@@ -130,6 +140,7 @@ public InstructionExtractionResult Extract(IntakeSourceReadResult readResult, In
     [GeneratedRegex(@"(?<![A-Za-z0-9])[A-Za-z]{2}[0-9]{2} ?[A-Za-z]{3}(?![A-Za-z0-9])", RegexOptions.CultureInvariant, 100)] private static partial Regex LinePlateRegex();
     [GeneratedRegex(@"(?<![A-Za-z0-9])[A-Z]{2}[0-9]{2} ?[A-Z]{3}(?![A-Za-z0-9])", RegexOptions.CultureInvariant, 100)] private static partial Regex SubjectPlateRegex();
     [GeneratedRegex(@"(?im)^\s*Date\s+of\s+Accident\s*:[ \t]*(?<value>[^\r\n]+)", RegexOptions.CultureInvariant, 100)] private static partial Regex AccidentRegex();
+    [GeneratedRegex(@"(?im)^\s*Report\s*:[ \t]*(?<value>[^\r\n]+)", RegexOptions.CultureInvariant, 100)] private static partial Regex ReportRegex();
     [GeneratedRegex(@"(?ims)The\s+vehicle\s+is\s+to\s+be\s+inspected\s+at\s*:[ \t]*(?<value>.+?)(?=\n\s*Kind\s+regards)", RegexOptions.CultureInvariant, 100)] private static partial Regex LocationRegex();
     [GeneratedRegex(@"(?ims)^\s*(?:Accident\s+circumstances|Circumstances)\s*:[ \t]*(?<value>.+?)(?=\n\s*(?:The\s+vehicle|Kind\s+regards))", RegexOptions.CultureInvariant, 100)] private static partial Regex CircumstancesRegex();
     [GeneratedRegex(@"(?im)^\s*Mileage\s*:[ \t]*(?<value>[^\r\n]+)", RegexOptions.CultureInvariant, 100)] private static partial Regex MileageRegex();

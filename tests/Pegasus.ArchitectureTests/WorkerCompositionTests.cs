@@ -90,6 +90,9 @@ public sealed class WorkerCompositionTests
             Assert.Equal(
                 "Pegasus.Infrastructure.Custody.EfDocumentThumbnailCandidates",
                 provider.GetRequiredService<Pegasus.Core.Documents.IListDocumentThumbnailCandidates>().GetType().FullName);
+            Assert.NotNull(scopedServices.GetRequiredService<PrepareReportPrintPictures>());
+            Assert.Equal("Pegasus.Infrastructure.Custody.EfReportPrintPictureCandidates",
+                provider.GetRequiredService<IListReportPrintPictureCandidates>().GetType().FullName);
             // The sweep reads each filed version once for whether it is an estimate.
             Assert.NotNull(scopedServices.GetRequiredService<Pegasus.Core.Assessment.RecogniseFiledEstimates>());
             Assert.Equal(
@@ -471,8 +474,7 @@ public sealed class WorkerCompositionTests
             Assert.Equal("Pegasus.Infrastructure.Email.GraphRetainedMessageMover", mover.GetType().FullName);
             Assert.True(mover.IsAvailable);
             Assert.NotNull(scope.ServiceProvider.GetService<Pegasus.Core.Operations.IStaffMailSendStore>());
-            Assert.DoesNotContain(services, descriptor =>
-                descriptor.ServiceType == typeof(Pegasus.Core.Operations.IStaffMailSend));
+            Assert.NotNull(scope.ServiceProvider.GetService<Pegasus.Core.Operations.DispatchScheduledMail>());
             Assert.NotNull(provider.GetService<GraphMailboxChangeSubscriptions>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<PollSentEvidence>());
             WorkerFunctionSet.AssertEveryFunctionActivates(scope.ServiceProvider);
@@ -506,8 +508,7 @@ public sealed class WorkerCompositionTests
                 "Pegasus.Infrastructure.Email.GraphRetainedMessageMover",
                 provider.GetRequiredService<IRetainedMessageMover>().GetType().FullName);
             Assert.NotNull(scope.ServiceProvider.GetService<Pegasus.Core.Operations.IStaffMailSendStore>());
-            Assert.DoesNotContain(services, descriptor =>
-                descriptor.ServiceType == typeof(Pegasus.Core.Operations.IStaffMailSend));
+            Assert.NotNull(scope.ServiceProvider.GetService<Pegasus.Core.Operations.DispatchScheduledMail>());
             WorkerFunctionSet.AssertEveryFunctionActivates(scope.ServiceProvider);
         }
         finally

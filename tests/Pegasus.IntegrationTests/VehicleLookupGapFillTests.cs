@@ -3,6 +3,7 @@ using MotMileageEstimateKind = CollisionEngineers.MotMileage.MotMileageEstimateK
 using MotMileageEstimationPolicy = CollisionEngineers.MotMileage.MotMileageEstimationPolicy;
 using MotMileageNoFillReason = CollisionEngineers.MotMileage.MotMileageNoFillReason;
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Assessment;
@@ -28,7 +29,7 @@ namespace Pegasus.IntegrationTests;
 /// rival mileages.
 /// </summary>
 [Trait("Category", "SqlServer")]
-public sealed class VehicleLookupGapFillTests
+public sealed partial class VehicleLookupGapFillTests
 {
     [Theory]
     [InlineData(false, false)]
@@ -79,6 +80,7 @@ public sealed class VehicleLookupGapFillTests
                 new SaveCaseWorkspaceRequest(caseId, version, Staff, "photo-correction", null, lease.Token)
                 {
                     MileageUnchangedSinceOpen = true,
+                    ClearVehicleData = true,
                     Vehicle = new(CorrectedRegistration, null, null, new(50000, CaseOdometerUnit.Miles, null), null)
                 }, default);
         }
@@ -590,7 +592,7 @@ public sealed class VehicleLookupGapFillTests
         Assert.NotNull(await verify.ActionHistory.SingleOrDefaultAsync(item => item.CorrelationId == entry.OperationKey));
         Assert.NotNull(await verify.CaseHistory.SingleOrDefaultAsync(item => item.OperationKey == entry.OperationKey));
         var fields = await verify.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
-        var (protectedFields, _) = await EfVehicleLookupWorkStore.FilledCaseDataSinceAsync(verify, caseId, beforeVersion, fields, CancellationToken.None);
+        var (protectedFields, _, _) = await EfVehicleLookupWorkStore.FilledCaseDataSinceAsync(verify, caseId, beforeVersion, fields, CancellationToken.None);
         Assert.Contains(CaseDataFieldNames.VehicleMileage, protectedFields);
         Assert.Contains(CaseDataFieldNames.VehicleMileageUnit, protectedFields);
         Assert.Equal("125000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
@@ -1203,6 +1205,7 @@ public sealed class VehicleLookupGapFillTests
             await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
                 new SaveCaseWorkspaceRequest(caseId, version, Staff, "staff-plate-correction", null, lease.Token)
                 {
+                    ClearVehicleData = true,
                     Vehicle = new(CorrectedRegistration, "RENAULT", "CAPTUR",
                         new CaseWorkspaceOdometer(figure, unit, null), null, "2016")
                 }, default);
@@ -1245,6 +1248,7 @@ public sealed class VehicleLookupGapFillTests
             await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
                 new SaveCaseWorkspaceRequest(caseId, version, Staff, "legacy-correction", null, lease.Token)
                 {
+                    ClearVehicleData = true,
                     Vehicle = new(CorrectedRegistration, null, null, new(68_000, CaseOdometerUnit.Miles, null), null)
                 }, default);
         }
@@ -1334,6 +1338,7 @@ public sealed class VehicleLookupGapFillTests
             await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
                 new SaveCaseWorkspaceRequest(caseId, currentVersion, Staff, "blank-plate", null, lease.Token)
                 {
+                    ClearVehicleData = true,
                     Vehicle = new(null, "RENAULT", "CAPTUR", new(80_000, CaseOdometerUnit.Miles, null), null, "2016")
                 }, default);
         }
@@ -1374,6 +1379,7 @@ public sealed class VehicleLookupGapFillTests
             await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
                 new SaveCaseWorkspaceRequest(caseId, version, Staff, key, null, lease.Token)
                 {
+                    ClearVehicleData = true,
                     Vehicle = new(registration, null, null, mileage, null)
                 }, default);
         }
@@ -1599,6 +1605,89 @@ public sealed class VehicleLookupGapFillTests
             $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_year' AND ValueKind = 'fact'"));
         Assert.Equal("vehicle_lookup", await database.ScalarAsync<string>(
             $"SELECT SourceKind FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_year' AND ValueKind = 'fact'"));
+    }
+
+    /// <summary>
+    /// Image intake links the new Case in the moment a lookup reads it. The
+    /// lookup's event would take the version the link already took, the
+    /// database refuses it, and the outcome is recorded on a second read
+    /// instead of failing the invocation.
+    /// </summary>
+    [Fact]
+    public async Task AnOutcomeRecordedWhileAnotherWriterAdvancesTheCaseIsRecordedOnTheNextVersion()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var racing = new AdvancingContextFactory(
+            scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+
+        await RecordLookupAsync(database, caseId, store: new EfVehicleLookupWorkStore(racing));
+
+        Assert.Equal(1, racing.Advances);
+        Assert.Equal(2L, await database.ScalarAsync<long>(
+            $"SELECT Version FROM CaseWorkflows WHERE CaseId = '{caseId:D}'"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseWorkflowEvents WHERE CaseId = '{caseId:D}' AND EventType = 'intake_case_auto_linked' AND AfterVersion = 1"));
+        Assert.Equal(2L, await database.ScalarAsync<long>(
+            $"SELECT AfterVersion FROM CaseWorkflowEvents WHERE CaseId = '{caseId:D}' AND EventType LIKE 'vehicle_lookup_%'"));
+        Assert.Equal("completed", await database.ScalarAsync<string>(
+            $"SELECT State FROM ExternalWorkItems WHERE CaseId = '{caseId:D}'"));
+    }
+
+    /// <summary>
+    /// Advances the Case by one version, as another writer would, the first
+    /// time a context is about to save a lookup's outcome event.
+    /// </summary>
+    private sealed class AdvancingContextFactory(IDbContextFactory<PegasusDbContext> inner)
+        : IDbContextFactory<PegasusDbContext>
+    {
+        public int Advances { get; private set; }
+
+        public PegasusDbContext CreateDbContext() => Watch(inner.CreateDbContext());
+
+        public async Task<PegasusDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
+            Watch(await inner.CreateDbContextAsync(cancellationToken));
+
+        private PegasusDbContext Watch(PegasusDbContext context)
+        {
+            context.SavingChanges += (_, _) =>
+            {
+                var outcome = context.ChangeTracker.Entries<CaseWorkflowEventEntity>().FirstOrDefault(entry =>
+                    entry.State == EntityState.Added
+                    && entry.Entity.EventType.StartsWith("vehicle_lookup_", StringComparison.Ordinal));
+                if (Advances == 0 && outcome is not null)
+                {
+                    Advances++;
+                    AdvanceAsync(outcome.Entity.CaseId).WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
+                }
+            };
+            return context;
+        }
+
+        private async Task AdvanceAsync(Guid caseId)
+        {
+            await using var other = await inner.CreateDbContextAsync();
+            var workflow = await other.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
+            var before = workflow.Version;
+            CaseMutationGuard.Advance(workflow);
+            other.CaseWorkflowEvents.Add(new()
+            {
+                Id = Guid.NewGuid(),
+                CaseId = caseId,
+                Workflow = workflow,
+                EventType = "intake_case_auto_linked",
+                OperationKey = $"race-{Guid.NewGuid():N}",
+                RequestHash = new string('0', 64),
+                ActorKind = ActorKind.SystemWorker.ToString(),
+                ActorSubjectId = "image-intake-automation",
+                ActorRolesJson = "[]",
+                OccurredAtUtc = FixedUtcNow,
+                BeforeVersion = before,
+                AfterVersion = workflow.Version,
+            });
+            await other.SaveChangesAsync();
+        }
     }
 
     [Fact]
@@ -1871,6 +1960,7 @@ public sealed class VehicleLookupGapFillTests
                 {
                     // The looked-up mileage and year as the page shows them: an
                     // emptied box would record a clear.
+                    ClearVehicleData = true,
                     Vehicle = new(
                         CorrectedRegistration,
                         "RENAULT",
@@ -1890,9 +1980,9 @@ public sealed class VehicleLookupGapFillTests
             $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName IN ('vehicle_mileage', 'vehicle_mileage_unit')"));
         Assert.Equal(1, await database.ScalarAsync<int>(
             $"SELECT COUNT(*) FROM WorkMileageDecisions WHERE Decision = 'Withdrawn' AND CandidateId IN (SELECT Id FROM WorkMileageCandidates WHERE WorkId = '{caseId:D}')"));
-        // The Vehicle type is staff-editable working data, not the lookup's own.
-        Assert.Equal("car", await database.ScalarAsync<string>(
-            $"SELECT Value FROM CaseAssessmentFields WHERE WorkId = '{caseId:D}' AND FieldPath = '{AssessmentVocabulary.VehicleType}'"));
+        // A confirmed registration change clears the Vehicle type too.
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseAssessmentFields WHERE WorkId = '{caseId:D}' AND FieldPath = '{AssessmentVocabulary.VehicleType}'"));
         Assert.Equal("Stale", await database.ScalarAsync<string>(
             $"SELECT State FROM CaseReportGenerations WHERE Id = '{currentId:D}'"));
         Assert.Equal(1, await StaleRowCountAsync(database, caseId));
@@ -1999,7 +2089,7 @@ public sealed class VehicleLookupGapFillTests
             CancellationToken.None);
 
         await scope.ServiceProvider.GetRequiredService<IFillGlassVin>().FillAsync(
-            Staff, caseId, CaseWorkSelector.Current, GlassVin, CancellationToken.None);
+            Staff, caseId, CaseWorkSelector.Current, GlassVin, FixtureRegistration, CancellationToken.None);
         Assert.Equal(1L, await database.ScalarAsync<long>(
             $"SELECT Version FROM CaseWorkflows WHERE CaseId = '{caseId:D}'"));
         Assert.Equal(GlassVinFillWriter.EventType, await database.ScalarAsync<string>(
@@ -2063,7 +2153,7 @@ public sealed class VehicleLookupGapFillTests
         await using var scope = database.CreateAsyncScope();
 
         await scope.ServiceProvider.GetRequiredService<IFillGlassVin>().FillAsync(
-            Staff, caseId, CaseWorkSelector.Current, GlassVin, CancellationToken.None);
+            Staff, caseId, CaseWorkSelector.Current, GlassVin, FixtureRegistration, CancellationToken.None);
 
         Assert.Equal("TESTPRE0A1B2C3D45", await database.ScalarAsync<string>(
             $"SELECT Value FROM CaseAssessmentFields WHERE WorkId = '{caseId:D}' AND FieldPath = '{AssessmentVocabulary.VehicleVin}'"));
@@ -2314,26 +2404,369 @@ public sealed class VehicleLookupGapFillTests
     }
 
     [Fact]
-    public async Task AnExtractedMakeOutranksTheLookupsOwn()
+    public async Task ALookupReplacesAnExtractedMakeAndModelRecordsHistoryStalesReportAndSurvivesSecondLookup()
     {
         await using var database = await CreateDatabaseAsync();
         var caseId = await SeedCaseAsync(database);
         await using (var context = await database.CreateContextAsync())
         {
             await context.Database.ExecuteSqlInterpolatedAsync(
-                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_make"}, {"fact"}, {"text"}, {"MAZDA"}, {"intake_evidence"}, {"instruction.pdf"}, {"page 1"}, {"extraction"}, {1})");
+                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_make"}, {"fact"}, {"text"}, {"Example Motors Saloon"}, {"intake_evidence"}, {"instruction.pdf"}, {"page 1"}, {"extraction"}, {1})");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_model"}, {"fact"}, {"text"}, {"Saloon Trim"}, {"intake_evidence"}, {"instruction.pdf"}, {"page 1"}, {"extraction"}, {1})");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_year"}, {"fact"}, {"text"}, {"2018"}, {"intake_evidence"}, {"instruction.pdf"}, {"page 1"}, {"extraction"}, {1})");
+            // Match every other printed fact (mileage, unit, vehicle type and
+            // lookup-derived assessment facts) so only the replaced make and
+            // model can stale the current report generation.
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_mileage"}, {"fact"}, {"integer"}, {"132389"}, {"intake_evidence"}, {"instruction.pdf"}, {"page 1"}, {"extraction"}, {1})");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_mileage_unit"}, {"fact"}, {"text"}, {"Miles"}, {"intake_evidence"}, {"instruction.pdf"}, {"page 1"}, {"extraction"}, {1})");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseAssessmentFields (WorkId, FieldPath, Value, RecordedByKind, RecordedBy, RecordedAtUtc) VALUES ({caseId}, {AssessmentVocabulary.VehicleType}, {"car"}, {ActorKind.Staff.ToString()}, {"staff"}, {FixedUtcNow})");
+            await SeedFixtureDerivedFactsAsync(context, caseId);
+        }
+        var (currentId, _) = await SeedGenerationsAsync(database, caseId);
+
+        // Runs as the Worker's runtime role (UPDATE allowed, DELETE denied on CaseDataFields).
+        await AsWorkerRuntimeRoleAsync(
+            database,
+            store => RecordLookupAsync(database, caseId, store: store));
+
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make'"));
+        Assert.Equal("RENAULT", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make' AND ValueKind = 'fact'"));
+        Assert.Equal("vehicle_lookup", await database.ScalarAsync<string>(
+            $"SELECT SourceKind FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make' AND ValueKind = 'fact'"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_model'"));
+        Assert.Equal("CAPTUR", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_model' AND ValueKind = 'fact'"));
+        Assert.Equal("vehicle_lookup", await database.ScalarAsync<string>(
+            $"SELECT SourceKind FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_model' AND ValueKind = 'fact'"));
+        // Only make and model replace extraction: year keeps "fills only empty fields".
+        Assert.Equal("2018", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_year' AND ValueKind = 'fact'"));
+        Assert.Equal("intake_evidence", await database.ScalarAsync<string>(
+            $"SELECT SourceKind FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_year' AND ValueKind = 'fact'"));
+
+        // Case page provenance reads Lookup for make and model.
+        await using (var readScope = database.CreateAsyncScope())
+        {
+            var data = await readScope.ServiceProvider.GetRequiredService<ICaseDataQueries>()
+                .GetAsync(caseId, CaseWorkSelector.Current, CancellationToken.None);
+            Assert.NotNull(data);
+            Assert.Equal("RENAULT", data.Vehicle.Make.Current?.Value);
+            Assert.Equal(CaseDataSourceKind.VehicleLookup, data.Vehicle.Make.Current?.Source.Kind);
+            Assert.Equal("CAPTUR", data.Vehicle.Model.Current?.Value);
+            Assert.Equal(CaseDataSourceKind.VehicleLookup, data.Vehicle.Model.Current?.Source.Kind);
+            Assert.Equal(CaseDataSourceKind.IntakeEvidence, data.Vehicle.Year.Current?.Source.Kind);
+        }
+
+        // Report freshness marks the current generation stale because make and model changed.
+        Assert.Equal("Stale", await database.ScalarAsync<string>(
+            $"SELECT State FROM CaseReportGenerations WHERE Id = '{currentId:D}'"));
+        Assert.Equal(1, await StaleRowCountAsync(database, caseId));
+
+        // ActionHistory preserves the replaced extracted facts; CaseWorkflowEvents records them for save reconciliation.
+        var beforeJson = await database.ScalarAsync<string>(
+            $"SELECT TOP (1) BeforeJson FROM ActionHistory WHERE AggregateType = 'case' AND AggregateId = '{caseId:D}' AND EventKind = 'vehicle_lookup_current' ORDER BY OccurredAtUtc DESC");
+        using (var doc = JsonDocument.Parse(beforeJson))
+        {
+            var facts = doc.RootElement.GetProperty("facts").EnumerateArray().ToArray();
+            Assert.Equal(2, facts.Length);
+            Assert.Contains(facts, item =>
+                item.GetProperty("fieldName").GetString() == CaseDataFieldNames.VehicleMake
+                && item.GetProperty("value").GetString() == "Example Motors Saloon"
+                && item.GetProperty("sourceKind").GetString() == CaseDataCodes.IntakeEvidence);
+            Assert.Contains(facts, item =>
+                item.GetProperty("fieldName").GetString() == CaseDataFieldNames.VehicleModel
+                && item.GetProperty("value").GetString() == "Saloon Trim"
+                && item.GetProperty("sourceKind").GetString() == CaseDataCodes.IntakeEvidence);
+        }
+
+        // A second lookup does not overwrite an earlier lookup's make or model.
+        await RecordLookupAsync(
+            database, caseId, make: "OTHERMAKE", model: "OTHERMODEL", recordedAtUtc: FixedUtcNow.AddMinutes(1));
+        Assert.Equal("RENAULT", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make' AND ValueKind = 'fact'"));
+        Assert.Equal("CAPTUR", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_model' AND ValueKind = 'fact'"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = 'case' AND AggregateId = '{caseId:D}' AND EventKind = 'vehicle_lookup_current' AND BeforeJson IS NULL"));
+    }
+
+    [Fact]
+    public async Task ALookupNeverReplacesAStaffKeyedOrPrincipalApiMakeOrModel()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using (var context = await database.CreateContextAsync())
+        {
+            // Staff-keyed on Create Case lands as a Fact with SourceKind = staff_correction;
+            // a Principal API declaration lands as a Fact with SourceKind = principal_api.
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_make"}, {"fact"}, {"text"}, {"STAFF MAKE"}, {"staff_correction"}, {"receipt-id"}, {"StaffCorrection:keyed by staff"}, {"extraction"}, {1})");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_model"}, {"fact"}, {"text"}, {"API MODEL"}, {"principal_api"}, {"receipt-id"}, {"PrincipalDeclaration:principal_api_declared_instruction"}, {"principal_api_declared_instruction"}, {1})");
         }
 
         await RecordLookupAsync(database, caseId);
 
-        // The extracted fact is untouched and the lookup wrote no rival row:
-        // a field the case already answers is left alone.
-        Assert.Equal(1, await database.ScalarAsync<int>(
-            $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make'"));
-        Assert.Equal("MAZDA", await database.ScalarAsync<string>(
+        Assert.Equal("STAFF MAKE", await database.ScalarAsync<string>(
             $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make' AND ValueKind = 'fact'"));
-        Assert.Equal("intake_evidence", await database.ScalarAsync<string>(
+        Assert.Equal("staff_correction", await database.ScalarAsync<string>(
             $"SELECT SourceKind FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make' AND ValueKind = 'fact'"));
+        Assert.Equal("API MODEL", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_model' AND ValueKind = 'fact'"));
+        Assert.Equal("principal_api", await database.ScalarAsync<string>(
+            $"SELECT SourceKind FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_model' AND ValueKind = 'fact'"));
+    }
+
+    [Fact]
+    public async Task ALookupThatReplacesEquivalentExtractedMakeAndModelUpdatesProvenanceWithoutStaling()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using (var context = await database.CreateContextAsync())
+        {
+            foreach (var (fieldName, valueType, value) in new[]
+                     {
+                         ("vehicle_make", "text", "RENAULT"),
+                         ("vehicle_model", "text", "CAPTUR"),
+                         ("vehicle_year", "text", "2018"),
+                         ("vehicle_mileage", "integer", "132389"),
+                         ("vehicle_mileage_unit", "text", "Miles")
+                     })
+            {
+                await context.Database.ExecuteSqlInterpolatedAsync(
+                    $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {fieldName}, {"fact"}, {valueType}, {value}, {"intake_evidence"}, {"instruction.pdf"}, {"page 1"}, {"extraction"}, {1})");
+            }
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseAssessmentFields (WorkId, FieldPath, Value, RecordedByKind, RecordedBy, RecordedAtUtc) VALUES ({caseId}, {AssessmentVocabulary.VehicleType}, {"car"}, {ActorKind.Staff.ToString()}, {"staff"}, {FixedUtcNow})");
+            await SeedFixtureDerivedFactsAsync(context, caseId);
+        }
+        var (currentId, _) = await SeedGenerationsAsync(database, caseId);
+
+        await RecordLookupAsync(database, caseId);
+
+        // Provenance moves from extraction to Lookup, while identical printed
+        // text leaves the current report generation fresh.
+        Assert.Equal("RENAULT", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make' AND ValueKind = 'fact'"));
+        Assert.Equal("vehicle_lookup", await database.ScalarAsync<string>(
+            $"SELECT SourceKind FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make' AND ValueKind = 'fact'"));
+        Assert.Equal("CAPTUR", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_model' AND ValueKind = 'fact'"));
+        Assert.Equal("vehicle_lookup", await database.ScalarAsync<string>(
+            $"SELECT SourceKind FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_model' AND ValueKind = 'fact'"));
+        Assert.Equal("Confirmed", await database.ScalarAsync<string>(
+            $"SELECT State FROM CaseReportGenerations WHERE Id = '{currentId:D}'"));
+        Assert.Equal(0, await StaleRowCountAsync(database, caseId));
+    }
+
+    [Fact]
+    public async Task ALookupNeverReplacesAMakeOrModelFilledFromAVehicleCapturePdf()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var receiptId = await database.ScalarAsync<Guid>(
+            $"SELECT OriginIntakeReceiptId FROM CaseDataSnapshots WHERE WorkId = '{caseId:D}'");
+        var assetId = Guid.NewGuid();
+        await using (var scope = database.CreateAsyncScope())
+        {
+            var writer = new EfVehicleCaptureFill(
+                scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                new PhotoTestClock(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<EfVehicleCaptureFill>.Instance);
+            await writer.FillAsync(
+                caseId,
+                new Pegasus.Core.Intake.ThirdPartyReports.VehicleCaptureReading(
+                    receiptId, assetId, "capture.pdf", FixtureRegistration, "CAPTURE MAKE", "CAPTURE MODEL", null, null, null),
+                CancellationToken.None);
+        }
+
+        await RecordLookupAsync(database, caseId);
+
+        Assert.Equal("CAPTURE MAKE", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make' AND ValueKind = 'fact'"));
+        Assert.Equal(Pegasus.Core.Intake.ThirdPartyReports.VehicleCaptureFill.PolicyKey, await database.ScalarAsync<string>(
+            $"SELECT PolicyKey FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make' AND ValueKind = 'fact'"));
+        Assert.Equal("CAPTURE MODEL", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_model' AND ValueKind = 'fact'"));
+        Assert.Equal(Pegasus.Core.Intake.ThirdPartyReports.VehicleCaptureFill.PolicyKey, await database.ScalarAsync<string>(
+            $"SELECT PolicyKey FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_model' AND ValueKind = 'fact'"));
+    }
+
+    [Fact]
+    public async Task ExtractedFairwayMakeAndModelStandWhenLookupOmitsThemAndAreReplacedOnManualLookup()
+    {
+        var fairway = """
+            New INSTRUCTIONS:
+            Date: 02 June 2026
+            Our Ref: 00001-01
+            Our Insured: Name: Example Claimant
+            Address: 1 Example Road, Exampleton EX1 1EX
+            Accident Date: 01 June 2026 Time: 10:00
+            Vehicle Registration Number: AB12CDE
+            Make/Model: Example Motors Saloon Damage:
+            Accident Location: High Street
+            Circumstance: Example account.
+            Third Party Name Example Third Party
+            Third Party Reg: BB22BBB Example Van
+            Inspection Location:
+            Example Garage, Exampleton EX1 1EX
+            Should you have any query relating to the attached please kindly respond to Info@fairwaylegal.co.uk
+            """;
+        var extracted = new FwInstructionExtractionPolicy().Extract(
+            new IntakeSourceReadResult(
+                IntakeSourceReadStatus.Readable,
+                [new IntakeContentFragment(IntakeEvidenceSource.EmailBody, "FW message part 1", fairway)],
+                [],
+                [],
+                RequiresOcr: false),
+            new InstructionExtractionTiming(2026, 6, 2, 10, 0, 0, TimeSpan.Zero),
+            new EstablishedPrincipalContext("FW", FwInstructionExtractionPolicy.DocumentProfileKeyValue, 1));
+        var extractedMake = Assert.IsType<InstructionDraft>(extracted.InstructionDraft).VehicleMake;
+        Assert.NotNull(extractedMake);
+        Assert.Equal("Example Motors Saloon", extractedMake);
+
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_make"}, {"fact"}, {"text"}, {extractedMake}, {"intake_evidence"}, {"instruction.eml"}, {"EmailBody:FW message part 1"}, {FwInstructionExtractionPolicy.Key}, {FwInstructionExtractionPolicy.Version})");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_model"}, {"fact"}, {"text"}, {"Saloon Trim"}, {"intake_evidence"}, {"instruction.eml"}, {"EmailBody:FW message part 1"}, {FwInstructionExtractionPolicy.Key}, {FwInstructionExtractionPolicy.Version})");
+        }
+
+        // NotFound answers no make or model: both extracted values stand cleanly without "Damage".
+        await RecordLookupAsync(database, caseId, outcome: VehicleLookupOutcome.NotFound);
+        Assert.Equal("Example Motors Saloon", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make' AND ValueKind = 'fact'"));
+        Assert.Equal("Saloon Trim", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_model' AND ValueKind = 'fact'"));
+
+        // DVLA-only answer supplies Make without Model: Make is replaced, Model still stands.
+        await RecordLookupAsync(
+            database, caseId, make: "RENAULT", model: null, recordedAtUtc: FixedUtcNow.AddMinutes(1));
+        Assert.Equal("RENAULT", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make' AND ValueKind = 'fact'"));
+        Assert.Equal("vehicle_lookup", await database.ScalarAsync<string>(
+            $"SELECT SourceKind FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make' AND ValueKind = 'fact'"));
+        Assert.Equal("Saloon Trim", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_model' AND ValueKind = 'fact'"));
+        Assert.Equal("intake_evidence", await database.ScalarAsync<string>(
+            $"SELECT SourceKind FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_model' AND ValueKind = 'fact'"));
+
+        // A manual "Look up DVLA & MOT" returning both Make and Model replaces the remaining extracted Model.
+        var version = await database.ScalarAsync<long>(
+            $"SELECT Version FROM CaseWorkflows WHERE CaseId = '{caseId:D}'");
+        Guid manualWorkItemId;
+        await using (var scope = database.CreateAsyncScope())
+        {
+            var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, version, Staff, "manual-lookup-lease"),
+                CancellationToken.None);
+            var requested = await scope.ServiceProvider.GetRequiredService<IRequestVehicleLookupStore>()
+                .RequestAsync(
+                    new RequestVehicleLookupCommand(
+                        caseId, version, FixtureRegistration, Staff, "manual-lookup-rerun", lease.Token),
+                    CancellationToken.None);
+            manualWorkItemId = requested.WorkItemId;
+        }
+        await using (var scope = database.CreateAsyncScope())
+        {
+            var manualNow = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow();
+            var workStore = scope.ServiceProvider.GetRequiredService<IVehicleLookupWorkStore>();
+            var claimed = Assert.IsType<VehicleLookupWorkItem>(
+                await workStore.ClaimProcessingAsync(
+                    manualWorkItemId, manualNow, TimeSpan.FromMinutes(5), CancellationToken.None));
+            var manualResult = new VehicleLookupResult(
+                FixtureRegistration,
+                VehicleLookupOutcome.Current,
+                "offline-replay",
+                "fixture-v1",
+                $"manual-lookup-{manualWorkItemId:N}",
+                manualNow,
+                manualNow,
+                manualNow,
+                new("OTHERMAKE", "CAPTUR", 2016, 1_461, "DIESEL", "M1", "2 AXLE RIGID BODY", 1_800, Colour: "BLUE", TaxDueDate: FixtureTaxDueDate),
+                FixtureMotHistory(),
+                null);
+            await workStore.RecordOutcomeAsync(
+                manualWorkItemId,
+                claimed.LeaseToken!,
+                VehicleLookupProcessedOutcome.Derive(manualResult),
+                VehicleLookupWorkState.Completed,
+                null,
+                manualNow,
+                CancellationToken.None);
+        }
+
+        Assert.Equal("RENAULT", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make' AND ValueKind = 'fact'"));
+        Assert.Equal("CAPTUR", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_model' AND ValueKind = 'fact'"));
+        Assert.Equal("vehicle_lookup", await database.ScalarAsync<string>(
+            $"SELECT SourceKind FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_model' AND ValueKind = 'fact'"));
+    }
+
+    [Fact]
+    public async Task AnOpenEditSaveAfterLookupReplacesExtractedMakeAndModelKeepsTheLookupsValues()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_make"}, {"fact"}, {"text"}, {"Example Motors Saloon"}, {"intake_evidence"}, {"instruction.pdf"}, {"page 1"}, {"extraction"}, {1})");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_model"}, {"fact"}, {"text"}, {"Saloon Trim"}, {"intake_evidence"}, {"instruction.pdf"}, {"page 1"}, {"extraction"}, {1})");
+        }
+        var versionBeforeLookup = await database.ScalarAsync<long>(
+            $"SELECT Version FROM CaseWorkflows WHERE CaseId = '{caseId:D}'");
+
+        string leaseToken;
+        await using (var scope = database.CreateAsyncScope())
+        {
+            var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, versionBeforeLookup, Staff, "open-edit-before-lookup-lease"),
+                CancellationToken.None);
+            leaseToken = lease.Token;
+        }
+
+        await RecordLookupAsync(database, caseId);
+
+        await using (var scope = database.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+                new SaveCaseWorkspaceRequest(caseId, versionBeforeLookup, Staff, "open-edit-save-after-replace", null, leaseToken)
+                {
+                    MileageTyped = true,
+                    Vehicle = new(
+                        FixtureRegistration,
+                        "Example Motors Saloon",
+                        "Saloon Trim",
+                        new CaseWorkspaceOdometer(65_000, CaseOdometerUnit.Miles, null),
+                        null,
+                        null)
+                },
+                CancellationToken.None);
+        }
+
+        await using var readScope = database.CreateAsyncScope();
+        var data = await readScope.ServiceProvider.GetRequiredService<ICaseDataQueries>()
+            .GetAsync(caseId, CaseWorkSelector.Current, CancellationToken.None);
+        Assert.NotNull(data);
+        Assert.Equal("RENAULT", data.Vehicle.Make.Current?.Value);
+        Assert.Equal(CaseDataSourceKind.VehicleLookup, data.Vehicle.Make.Current?.Source.Kind);
+        Assert.Equal("CAPTUR", data.Vehicle.Model.Current?.Value);
+        Assert.Equal(CaseDataSourceKind.VehicleLookup, data.Vehicle.Model.Current?.Source.Kind);
+        Assert.Equal(65_000, data.Vehicle.Mileage.Current?.Value);
     }
 
     [Fact]
@@ -2483,13 +2916,21 @@ public sealed class VehicleLookupGapFillTests
         var caseId = await SeedCaseAsync(database);
         await using (var context = await database.CreateContextAsync())
         {
-            // Every field the fill could reach is already answered, so the
+            // Every field the fill could reach is already protected (make and
+            // model confirmed by staff; year and mileage extracted), so the
             // lookup records its observation and changes nothing the report
             // stands on.
+            foreach (var (fieldName, value) in new[]
+                     {
+                         ("vehicle_make", "MAZDA"),
+                         ("vehicle_model", "CX-5")
+                     })
+            {
+                await context.Database.ExecuteSqlInterpolatedAsync(
+                    $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion, ConfirmedByActor, ConfirmedAtUtc) VALUES ({caseId}, {fieldName}, {"confirmed"}, {"text"}, {value}, {"staff_correction"}, {"staff"}, {"staff case-data correction"}, {"case-data-edit"}, {1}, {"staff"}, {FixedUtcNow})");
+            }
             foreach (var (fieldName, valueType, value) in new[]
                      {
-                         ("vehicle_make", "text", "MAZDA"),
-                         ("vehicle_model", "text", "CX-5"),
                          ("vehicle_year", "text", "2018"),
                          ("vehicle_mileage", "integer", "132389"),
                          ("vehicle_mileage_unit", "text", "Miles")
@@ -2993,7 +3434,9 @@ public sealed class VehicleLookupGapFillTests
         IVehicleLookupWorkStore? store = null,
         IReadOnlyList<MotTestObservation>? motHistory = null,
         Func<VehicleLookupProcessedOutcome, VehicleLookupProcessedOutcome>? supplied = null,
-        DateOnly? firstRegisteredOn = null)
+        DateOnly? firstRegisteredOn = null,
+        string? make = "RENAULT",
+        string? model = "CAPTUR")
     {
         var now = recordedAtUtc ?? FixedUtcNow;
         var workItemId = Guid.NewGuid();
@@ -3018,8 +3461,8 @@ public sealed class VehicleLookupGapFillTests
             or VehicleLookupOutcome.Unavailable or VehicleLookupOutcome.Failed
             ? null
             : new(
-                "RENAULT",
-                "CAPTUR",
+                make,
+                model,
                 2016,
                 engineCapacityCc,
                 fuel,

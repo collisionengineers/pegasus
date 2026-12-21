@@ -18,7 +18,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// </summary>
 internal sealed class EfRetainedMailboxMessageStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
-    IMemoryCache cache)
+    IMemoryCache cache,
+    TimeProvider timeProvider)
     : IRetainedMailboxMessageStore, IRetainedMailQueries, IRetainedMailClassificationStore
 {
     // The mailbox list is kept in IMemoryCache like a person's release note.
@@ -41,7 +42,7 @@ internal sealed class EfRetainedMailboxMessageStore(
     /// excerpt's length again as headroom for the forwarded header block it
     /// skips, so a long paragraph is still long enough to cut.
     /// </summary>
-    private const int BodyHeadLength = ExcerptLength * 2;
+    internal const int BodyHeadLength = ExcerptLength * 2;
     /// <summary>The retained column's length (<see cref="MailboxModelConfiguration"/>); the read paths excerpt the receipt's body head instead.</summary>
     internal const int StoredExcerptLength = 400;
     /// <summary>The pipeline's actor kind as <see cref="MailClassificationActor"/> packs it.</summary>
@@ -218,7 +219,8 @@ internal sealed class EfRetainedMailboxMessageStore(
             resolved[index] = scope;
         }
 
-        if (await TryCountInboxScopesAsync(context, resolved, cancellationToken) is { } singleScanCounts)
+        var cutoff = timeProvider.GetUtcNow() - RetainedMailDismissalPolicy.ListRetention;
+        if (await TryCountInboxScopesAsync(context, resolved, cutoff, cancellationToken) is { } singleScanCounts)
         {
             return singleScanCounts;
         }
@@ -227,7 +229,7 @@ internal sealed class EfRetainedMailboxMessageStore(
         for (var index = 0; index < resolved.Length; index++)
         {
             var scopeIndex = index;
-            var rows = BuildMatches(context, resolved[index]).Select(_ => scopeIndex);
+            var rows = BuildMatches(context, resolved[index], cutoff).Select(_ => scopeIndex);
             union = union is null ? rows : union.Concat(rows);
         }
 
@@ -403,6 +405,7 @@ internal sealed class EfRetainedMailboxMessageStore(
     private static async Task<int[]?> TryCountInboxScopesAsync(
         PegasusDbContext context,
         MailWorkspaceScope[] scopes,
+        DateTimeOffset cutoff,
         CancellationToken cancellationToken)
     {
         var first = scopes[0];
@@ -414,6 +417,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 || !string.Equals(scope.PrincipalCode, first.PrincipalCode, StringComparison.Ordinal)
                 || !ReferenceEquals(scope.SearchMatches, first.SearchMatches)
                 || scope.UnreadOnly
+                || HasSearch(scope) != HasSearch(first)
                 || (scope.NoCaseFound && scope.DismissedOnly))
             {
                 return null;
@@ -425,13 +429,17 @@ internal sealed class EfRetainedMailboxMessageStore(
         string AddParameter(object value) => AddSqlParameter(parameters, value);
 
         var principalCode = EffectivePrincipalCode(first);
+        var dismissedPredicate = HasSearch(first)
+            ? "[m].[DismissedAtUtc] IS NOT NULL"
+            : "[m].[DismissedAtUtc] > " + AddParameter(cutoff);
         var sql = new StringBuilder();
         sql.Append("SELECT\n")
             .Append("    ISNULL(SUM(CASE WHEN [m].[DismissedAtUtc] IS NULL THEN 1 ELSE 0 END), 0) AS [AllCount],\n")
             .Append(anyNoCaseFound
                 ? "    ISNULL(SUM(CASE WHEN [m].[DismissedAtUtc] IS NULL AND [ncf].[ExternalReceiptToken] IS NOT NULL THEN 1 ELSE 0 END), 0) AS [NoCaseFoundCount],\n"
                 : "    0 AS [NoCaseFoundCount],\n")
-            .Append("    ISNULL(SUM(CASE WHEN [m].[DismissedAtUtc] IS NOT NULL THEN 1 ELSE 0 END), 0) AS [DismissedCount]\n");
+            .Append("    ISNULL(SUM(CASE WHEN ").Append(dismissedPredicate)
+            .Append(" THEN 1 ELSE 0 END), 0) AS [DismissedCount]\n");
 
         if (first.SearchMatches is { } searchMatches)
         {
@@ -543,7 +551,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 await HasUnretainedHistoryAsync(context, scope, cancellationToken));
         }
 
-        var matches = BuildMatches(context, scope);
+        var matches = BuildMatches(context, scope, timeProvider.GetUtcNow() - RetainedMailDismissalPolicy.ListRetention);
 
         // Counted and paged in SQL. Reading every row to take twenty-five of them
         // makes the list slower the more mail is retained, which is the one thing a
@@ -588,7 +596,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 await HasUnretainedHistoryAsync(context, scope, cancellationToken));
         }
 
-        var matches = BuildMatches(context, scope);
+        var matches = BuildMatches(context, scope, timeProvider.GetUtcNow() - RetainedMailDismissalPolicy.ListRetention);
         if (beforeReceivedAtUtc is not null)
         {
             var received = beforeReceivedAtUtc.Value;
@@ -698,6 +706,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 Decision = item.MailClassificationDecision,
                 Route = item.MailRouteDecision!.Disposition,
                 EffectiveSenderAddress = item.MailRouteDecision!.EffectiveSenderAddress,
+                HasRouteDecision = item.MailRouteDecision != null,
                 RoutePrincipalCode = item.MailRouteDecision!.PrincipalCode,
                 DraftRegistration = item.InstructionDraft == null
                     ? null
@@ -735,7 +744,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                         StringComparison.OrdinalIgnoreCase) == true,
                 entity.BodyPlainText,
                 null,
-                entity.DismissedAtUtc)
+                entity.DismissedAtUtc,
+                entity.ToAddressesJson)
         };
         if (searchTerm is not null)
         {
@@ -763,7 +773,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                         : null,
                     receipt.RoutePrincipalCode,
                     receipt.DraftRegistration,
-                    receipt.ImageIntake)]))[0];
+                    receipt.ImageIntake,
+                    receipt.HasRouteDecision)]))[0];
 
         // A staff forward is de-cluttered on read so existing (write-once) rows
         // are corrected too: the effective sender differs from the transport
@@ -1049,7 +1060,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                         false,
                         entity.BodyPlainText,
                         null,
-                        entity.DismissedAtUtc)
+                        entity.DismissedAtUtc,
+                        entity.ToAddressesJson)
                 ],
                 cancellationToken))[0];
             folderScope = entity.FolderScope;
@@ -1187,7 +1199,10 @@ internal sealed class EfRetainedMailboxMessageStore(
                 item.FolderScope,
                 item.SourceSha256,
                 item.SenderAddress,
-                item.HasHtmlBody
+                item.HasHtmlBody,
+                item.MailboxId,
+                item.MailboxAddress,
+                item.ToAddressesJson
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (row is null)
@@ -1216,7 +1231,13 @@ internal sealed class EfRetainedMailboxMessageStore(
             string.IsNullOrWhiteSpace(row.SourceSha256) ? null : row.SourceSha256.Trim(),
             ParseFolderScope(row.FolderScope),
             isStaffForward,
-            row.HasHtmlBody);
+            row.HasHtmlBody)
+        {
+            IsStaffCopy = row.MailboxId != null
+                && row.FolderScope == ToCode(MailFolderScope.Inbox)
+                && PrincipalMailRoutePolicy.IsStaffCopy(
+                    row.SenderAddress, row.MailboxAddress, Deserialize(row.ToAddressesJson))
+        };
     }
 
     public async Task<IReadOnlyList<string>> ListPrincipalsAsync(CancellationToken cancellationToken)
@@ -1541,6 +1562,8 @@ internal sealed class EfRetainedMailboxMessageStore(
         target.Category = source.Category is { } category ? MailCategories.Code(category) : null;
         target.IsReplyContext = source.IsReplyContext;
         target.OpensQuery = source.OpensQuery;
+        target.QueryCategoryType = source.QueryCategoryType?.ToString();
+        target.QueryCategory = source.QueryCategory?.ToString();
         target.CaseType = source.CaseType is { } caseType
             ? CaseTypeCodes.ToCode(caseType)
             : null;
@@ -1591,7 +1614,9 @@ internal sealed class EfRetainedMailboxMessageStore(
         int PolicyVersion,
         CaseType? CaseType,
         StandaloneAuditReportEvaluation? StandaloneAuditReport,
-        bool OpensQuery = false)
+        bool OpensQuery = false,
+        string? QueryCategoryType = null,
+        string? QueryCategory = null)
     {
         public static ClassificationSnapshot From(MailClassificationResult value) => new(
             value.Outcome,
@@ -1603,7 +1628,9 @@ internal sealed class EfRetainedMailboxMessageStore(
             value.PolicyVersion,
             value.CaseType,
             value.StandaloneAuditReport,
-            value.OpensQuery);
+            value.OpensQuery,
+            value.QueryCategoryType?.ToString(),
+            value.QueryCategory?.ToString());
 
         public MailClassificationResult ToResult() => new(
             Outcome,
@@ -1617,7 +1644,9 @@ internal sealed class EfRetainedMailboxMessageStore(
             (int?)CaseType == 2 ? Pegasus.Core.Cases.CaseType.Inspection : CaseType,
             StandaloneAuditReport,
             IsReplyContext,
-            OpensQuery);
+            OpensQuery,
+            QueryCategoryType is null ? null : Enum.Parse<CaseQueryCategoryType>(QueryCategoryType),
+            QueryCategory is null ? null : Enum.Parse<CaseQueryCategory>(QueryCategory));
     }
 
     private async Task<bool> IsAlreadyRetainedAsync(
@@ -1773,7 +1802,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                         intake.Id,
                         intake.ImageIntakeReference,
                         intake.LifecycleState))
-                    .FirstOrDefault()))
+                    .FirstOrDefault(),
+                item.MailRouteDecision != null))
             .ToListAsync(cancellationToken);
         var receiptsByToken = receipts.ToDictionary(
             item => item.ExternalReceiptToken,
@@ -1873,7 +1903,9 @@ internal sealed class EfRetainedMailboxMessageStore(
                     query.CaseId,
                     ReceiptId = query.IntakeReceiptId!.Value,
                     IsOpen = query.ClosedAtUtc == null,
-                    AssignedTo = user == null ? null : user.UserName
+                    AssignedTo = user == null ? null : user.UserName,
+                    query.CategoryType,
+                    query.Category
                 })
                 .ToListAsync(cancellationToken);
         var queryByReceipt = queryRows
@@ -1881,6 +1913,7 @@ internal sealed class EfRetainedMailboxMessageStore(
             .ToDictionary(
                 group => group.Key,
                 group => group.OrderByDescending(item => item.IsOpen).ThenBy(item => item.Id).First());
+        var fullForwardBodies = await FullBodiesOfUnreadForwardsAsync(context, rows, receiptsByToken, cancellationToken);
         return rows
             .Select(row =>
             {
@@ -1926,33 +1959,29 @@ internal sealed class EfRetainedMailboxMessageStore(
                 var query = receipt is null ? null : queryByReceipt.GetValueOrDefault(receipt.Id);
                 var messageQuery = query is null || query.CaseId != caseId
                     ? null
-                    : new CaseQuerySummary(query.Id, query.IsOpen, query.AssignedTo);
+                    : new CaseQuerySummary(
+                        query.Id,
+                        query.IsOpen,
+                        query.AssignedTo,
+                        Enum.Parse<CaseQueryCategoryType>(query.CategoryType),
+                        query.Category is null ? null : Enum.Parse<CaseQueryCategory>(query.Category));
                 // MAIL-009: the route decision is authoritative but is written
                 // by intake processing, a later hop. Until it exists the same
                 // unwrap is applied to what retention already holds, so a
                 // staff forward is never rendered as the forwarding desk.
-                var effectiveSenderAddress = receipt?.EffectiveSenderAddress
-                    ?? PrincipalMailRoutePolicy.ProvisionalEffectiveSender(
+                // A stored route decision is the whole answer, including "no one
+                // original sender proved" (an ambiguous forward): only a message
+                // with no decision yet is unwrapped provisionally.
+                var effectiveSenderAddress = receipt is { HasRouteDecision: true }
+                    ? receipt.EffectiveSenderAddress
+                    : PrincipalMailRoutePolicy.ProvisionalEffectiveSender(
                         row.SenderAddress,
-                        row.BodyHead);
+                        fullForwardBodies.TryGetValue(row.Id, out var fullForwardBody) ? fullForwardBody : row.BodyHead,
+                        ArrivalMailbox(row),
+                        Deserialize(row.ToAddressesJson));
                 var isStaffForward = effectiveSenderAddress is { } effectiveSender
                     && !string.Equals(effectiveSender, row.SenderAddress, StringComparison.OrdinalIgnoreCase);
-                // The preview line is the message as its sender wrote it: the
-                // receipt's cleaned body with the forwarded header skipped.
-                // Only when no receipt resolved does the stored raw excerpt
-                // stand in, cleaned of the forwarder wrapper.
-                var cleanedExcerpt = receipt?.BodyHead is { } bodyHead
-                    ? Excerpt(StaffForwardBodyCleaner.TrimPrincipalFooter(
-                        StaffForwardBodyCleaner.SplitForwardedHeader(bodyHead).Body))
-                    : row.BodyExcerpt is { } excerpt
-                        ? Excerpt(StaffForwardBodyCleaner.TrimPrincipalFooter(
-                            StaffForwardBodyCleaner.SplitForwardedHeader(
-                                StaffForwardBodyCleaner.Clean(excerpt, isStaffForward)).Body))
-                        : null;
-                if (string.IsNullOrWhiteSpace(cleanedExcerpt))
-                {
-                    cleanedExcerpt = null;
-                }
+                var cleanedExcerpt = CleanedExcerpt(receipt?.BodyHead, row.BodyExcerpt, isStaffForward);
 
                 return new RetainedMailSummary(
                     row.Id,
@@ -2003,14 +2032,17 @@ internal sealed class EfRetainedMailboxMessageStore(
     /// </summary>
     private static IQueryable<RetainedMailboxMessageEntity> BuildMatches(
         PegasusDbContext context,
-        MailWorkspaceScope scope)
+        MailWorkspaceScope scope,
+        DateTimeOffset cutoff)
     {
         var matches = WorkspaceMessages(context, scope)
             .AsNoTracking()
             .Where(item => item.FolderScope == ToCode(scope.Folder));
-        // A dismissed message sits in the Dismissed scope and nowhere else.
+        // Searching Dismissed reaches older retained messages too.
         matches = scope.DismissedOnly
-            ? matches.Where(item => item.DismissedAtUtc != null)
+            ? HasSearch(scope)
+                ? matches.Where(item => item.DismissedAtUtc != null)
+                : matches.Where(item => item.DismissedAtUtc > cutoff)
             : matches.Where(item => item.DismissedAtUtc == null);
         if (scope.MailboxId is { } mailboxId)
         {
@@ -2022,6 +2054,9 @@ internal sealed class EfRetainedMailboxMessageStore(
         }
         return matches;
     }
+
+    private static bool HasSearch(MailWorkspaceScope scope) =>
+        !string.IsNullOrWhiteSpace(scope.SearchTerm);
 
     /// <summary>
     /// The distinct message ids a search matched for one folder. A Sent item
@@ -2163,6 +2198,25 @@ internal sealed class EfRetainedMailboxMessageStore(
     }
 
     /// <summary>
+    /// The preview line as the sender wrote it: the receipt's cleaned body head
+    /// with the forwarded header and Principal footer skipped, falling back to
+    /// the stored excerpt cleaned of the forwarder wrapper. Shared by the Inbox
+    /// list and the Case's Queries section so both produce the same excerpt.
+    /// </summary>
+    internal static string? CleanedExcerpt(string? receiptBodyHead, string? storedExcerpt, bool isStaffForward)
+    {
+        var cleaned = receiptBodyHead is { } bodyHead
+            ? Excerpt(StaffForwardBodyCleaner.TrimPrincipalFooter(
+                StaffForwardBodyCleaner.SplitForwardedHeader(bodyHead).Body))
+            : storedExcerpt is { } excerpt
+                ? Excerpt(StaffForwardBodyCleaner.TrimPrincipalFooter(
+                    StaffForwardBodyCleaner.SplitForwardedHeader(
+                        StaffForwardBodyCleaner.Clean(excerpt, isStaffForward)).Body))
+                : null;
+        return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
+    }
+
+    /// <summary>
     /// The excerpt as the sender wrote it, line breaks kept: runs of spaces
     /// collapse, blank lines fall away, and it stops after
     /// <see cref="ExcerptLines"/> lines or at a word boundary before
@@ -2265,7 +2319,7 @@ internal sealed class EfRetainedMailboxMessageStore(
         _ => throw new InvalidOperationException($"Unknown mail folder scope '{(int)value}'.")
     };
 
-    private static MailFolderScope ParseFolderScope(string value) => value switch
+    internal static MailFolderScope ParseFolderScope(string value) => value switch
     {
         "inbox" => MailFolderScope.Inbox,
         "sent" => MailFolderScope.Sent,
@@ -2313,6 +2367,42 @@ internal sealed class EfRetainedMailboxMessageStore(
         string? EffectiveSenderAddress,
         string? BodySearchText);
 
+    /// <summary>The approved mailbox a row arrived in; an uploaded e-mail arrived in none.</summary>
+    private static string? ArrivalMailbox(SummaryRow row) =>
+        row.MailboxId == UploadedCorrespondence.MailboxId ? null : row.MailboxAddress;
+
+    /// <summary>
+    /// The one sender read the list and the single message share: a staff
+    /// forward with no stored route decision has its original sender read from
+    /// the whole retained body, as the single message reads it. The list's row
+    /// carries only the head of the body, so a row whose head names no sender
+    /// is read in full for those few forwards, and no other row is.
+    /// </summary>
+    private static async Task<Dictionary<Guid, string>> FullBodiesOfUnreadForwardsAsync(
+        PegasusDbContext context,
+        IEnumerable<SummaryRow> rows,
+        IReadOnlyDictionary<string, ReceiptFacts> receiptsByToken,
+        CancellationToken cancellationToken)
+    {
+        var wanted = rows
+            .Where(row => row.BodyHead is { Length: >= ExcerptLength } head
+                && PrincipalMailRoutePolicy.IsStaffTransportSender(row.SenderAddress)
+                && !(receiptsByToken.TryGetValue(row.ExternalReceiptToken, out var receipt)
+                    && receipt.HasRouteDecision)
+                && !PrincipalMailRoutePolicy.IsStaffCopy(row.SenderAddress, ArrivalMailbox(row), Deserialize(row.ToAddressesJson))
+                && PrincipalMailRoutePolicy.ProvisionalEffectiveSender(
+                    row.SenderAddress, head, ArrivalMailbox(row), Deserialize(row.ToAddressesJson)) is null)
+            .Select(row => row.Id)
+            .ToArray();
+        return wanted.Length == 0
+            ? []
+            : await context.RetainedMailboxMessages
+                .AsNoTracking()
+                .Where(item => wanted.Contains(item.Id) && item.BodyPlainText != null)
+                .Select(item => new { item.Id, item.BodyPlainText })
+                .ToDictionaryAsync(item => item.Id, item => item.BodyPlainText!, cancellationToken);
+    }
+
     private sealed record ReceiptFacts(
         Guid Id,
         string ExternalReceiptToken,
@@ -2322,7 +2412,8 @@ internal sealed class EfRetainedMailboxMessageStore(
         string? BodyHead,
         string? RoutePrincipalCode = null,
         string? DraftRegistration = null,
-        ImageIntakeRow? ImageIntake = null);
+        ImageIntakeRow? ImageIntake = null,
+        bool HasRouteDecision = false);
 
     /// <summary>
     /// The one list-row projection, shared by the page and cursor lists so the
@@ -2347,7 +2438,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                 ? null
                 : item.BodyPlainText.Substring(0, 600),
             null,
-            item.DismissedAtUtc);
+            item.DismissedAtUtc,
+            item.ToAddressesJson);
 
     private sealed record SummaryRow(
         Guid Id,
@@ -2365,9 +2457,12 @@ internal sealed class EfRetainedMailboxMessageStore(
         // Enough retained body, blank lines intact, to read the forwarded
         // header block from. BodyExcerpt drops blank lines, so it cannot
         // answer this question (MAIL-009).
-        string? BodyHead = null,
-        IReadOnlyList<RetainedMailSearchMatch>? SearchMatches = null,
-        DateTimeOffset? DismissedAtUtc = null);
+        // No defaults: every projection states every column, To included,
+        // since it decides whether a staff message is a forward.
+        string? BodyHead,
+        IReadOnlyList<RetainedMailSearchMatch>? SearchMatches,
+        DateTimeOffset? DismissedAtUtc,
+        string ToAddressesJson);
 
     private sealed record PrincipalMessageRow(Guid ReceiptId, Guid MessageId, bool IsSent);
 

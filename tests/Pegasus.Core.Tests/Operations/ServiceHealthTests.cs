@@ -89,6 +89,43 @@ public sealed class ServiceHealthTests
         Assert.Equal(ServiceHealthState.Failed, row.State);
         Assert.Equal(FixedUtcNow.AddMinutes(-10), row.LatestEvidenceAtUtc);
         Assert.Equal(ServiceHealthDependency.Box, row.Dependency);
+        Assert.Equal("QDOS31003", row.CaseReference);
+    }
+
+    [Theory]
+    [InlineData(ExternalWorkKinds.VehicleLookup, ServiceHealthArea.VehicleLookup)]
+    [InlineData(ExternalWorkKinds.CreateCaseCustody, ServiceHealthArea.Custody)]
+    [InlineData(ExternalWorkKinds.MergeImageCaseCustody, ServiceHealthArea.Custody)]
+    public void AFailedItemSitsUnderTheServiceItsKindUses(string kind, ServiceHealthArea area)
+    {
+        var row = Assert.Single(ServiceHealthPolicy.ExternalWorkRows(
+        [
+            ExternalWork(Guid.NewGuid(), kind, RequestOperationState.Failed, 1, true, FixedUtcNow)
+        ]));
+
+        Assert.Equal(area, row.Area);
+    }
+
+    [Theory]
+    [InlineData(IntakeLogOutcome.CaseCreated, true)]
+    [InlineData(IntakeLogOutcome.AddedToCase, true)]
+    [InlineData(IntakeLogOutcome.ProcessingFailed, false)]
+    [InlineData(IntakeLogOutcome.Unidentified, false)]
+    [InlineData(IntakeLogOutcome.Closed, false)]
+    public void AFailedFileHasReachedACaseOnlyWhenItStandsOnOne(IntakeLogOutcome outcome, bool reached) =>
+        Assert.Equal(reached, IntakeLogPolicy.ReachedACase(outcome));
+
+    [Fact]
+    public void ACaseFolderHoldAppearsAsWaitingAlongsideFailedWork()
+    {
+        var held = ExternalWork(Guid.NewGuid(), ExternalWorkKinds.CaseFolderHold, RequestOperationState.Pending, 0, false, FixedUtcNow);
+        var failed = ExternalWork(Guid.NewGuid(), ExternalWorkKinds.CreateCaseCustody, RequestOperationState.Failed, 1, true, FixedUtcNow);
+        var rows = ServiceHealthPolicy.ExternalWorkRows([held, failed]);
+        var hold = Assert.Single(rows, row => row.Service == ExternalWorkKinds.CaseFolderHold);
+        Assert.Equal(ServiceHealthState.Partial, hold.State);
+        Assert.Equal(ServiceHealthDependency.Box, hold.Dependency);
+        Assert.Equal(held.CaseReference, hold.CaseReference);
+        Assert.Contains(rows, row => row.State == ServiceHealthState.Failed);
     }
 
     [Fact]

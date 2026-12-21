@@ -83,8 +83,8 @@ public sealed class ShellAndStatusPageWebTests
         using var authenticated = IntakeWebDriver.CreateClient(factory);
         var frames = new[]
         {
-            (Route: "/", Asset: "pegasus-mark-refined-128.png", Hash: "1D6758A5F9D90EA4539DBB498BF0171A93C23B85E9C3868BDDC7D6ABC724A1CB", Client: authenticated),
-            (Route: "/Account/AccessDenied", Asset: "pegasus-mark-refined-256.png", Hash: "E3C9712DE05E18D93BD21857F3961A8832941D91D942FA1E34F513944B545E1D", Client: authenticated)
+            (Route: "/", Asset: "pegasus-mark-refined-128.png", Hash: "C0DC190BE46512B79E0B1F363B1BBDA5FF5C1E2E23CEECBCD8EBCBC30E639BE0", Client: authenticated),
+            (Route: "/Account/AccessDenied", Asset: "pegasus-mark-refined-256.png", Hash: "F5C5C9E1EE51979D098488203C798EA999D9AC465C7CEB1E35DC8E101F789054", Client: authenticated)
         };
 
         foreach (var frame in frames)
@@ -330,6 +330,27 @@ public sealed class ShellAndStatusPageWebTests
             "version",
             await version.Content.ReadAsStringAsync(),
             StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A crawler asks for robots.txt before anything else. Signed out, it is
+    /// given the file, not the sign-in page, and the file asks every crawler
+    /// to stay out.
+    /// </summary>
+    [Fact]
+    public async Task RobotsFileAnswersASignedOutCrawlerAndKeepsEveryCrawlerOut()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/robots.txt");
+        request.Headers.Add("X-Test-Anonymous", "1");
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("/robots.txt", response.RequestMessage?.RequestUri?.AbsolutePath);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("User-agent: *", body, StringComparison.Ordinal);
+        Assert.Contains("Disallow: /", body, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -742,6 +763,23 @@ public sealed class ShellAndStatusPageWebTests
 
         Assert.Matches("href=\"/Cases\"[^>]*>\\s*<svg[^>]*><use href=\"[^\"]*#icon-list-checks\"", html);
         Assert.Matches("data-route=\"/Cases\">\\s*<svg[^>]*><use href=\"[^\"]*#icon-list-checks\"", palette);
+    }
+
+    /// <summary>
+    /// Tools follows Search on the rail and in the command palette, with one
+    /// wrench in both.
+    /// </summary>
+    [Fact]
+    public async Task ToolsFollowsSearchOnTheRailAndInTheCommandPalette()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        var html = await client.GetStringAsync("/Search");
+        var palette = await client.GetStringAsync("/Notifications?handler=ShellDialog&name=command");
+
+        Assert.Matches("href=\"/Search\"[\\s\\S]*?href=\"/Tools\"[^>]*>\\s*<svg[^>]*><use href=\"[^\"]*#icon-wrench\"", html);
+        Assert.Matches("data-route=\"/Search\">[\\s\\S]*?data-route=\"/Tools\">\\s*<svg[^>]*><use href=\"[^\"]*#icon-wrench\"", palette);
     }
 
     /// <summary>

@@ -2,13 +2,14 @@ namespace Pegasus.ArchitectureTests;
 
 /// <summary>
 /// The Delete case correspondence tick returns to the way its surface draws
-/// it each time its form opens, a refused send's redisplay included: ticked
-/// on Send report, unticked on the reply composers and the Triage reply. A
+/// it each time its form opens: ticked on Send report and the rejection
+/// reply, unticked on query and Triage replies. A refused rejection reply
+/// retains the choice staff posted. A
 /// dialog closed without sending keeps its fields while the page lives, and
 /// the Send report dialog is carried across the Case page's in-place updates,
 /// so site.js restores every such tick to its own default when its dialog
-/// opens, and no surface draws the tick from what was posted. Each surface
-/// that offers the tick carries the hook the script reads.
+/// opens. The rejection form draws the posted choice on a refusal. Each
+/// surface that offers the tick carries the hook the script reads.
 /// </summary>
 public sealed class DeleteCaseCorrespondenceTickScriptContractTests
 {
@@ -25,6 +26,7 @@ public sealed class DeleteCaseCorrespondenceTickScriptContractTests
         Assert.True(listener >= 0, "The ticks are read when a dialog opens.");
         var end = site.IndexOf("})();", ticks, StringComparison.Ordinal);
         Assert.Contains("tick.checked = tick.defaultChecked;", site[ticks..end], StringComparison.Ordinal);
+        Assert.Contains("'template', 'rejectionDeleteCaseCorrespondence'", site, StringComparison.Ordinal);
         Assert.DoesNotContain("tick.checked = false;", site[listener..end], StringComparison.Ordinal);
         Assert.DoesNotContain("tick.checked = true;", site[listener..end], StringComparison.Ordinal);
         // Nothing between the listener and the reset opens another listener.
@@ -42,16 +44,22 @@ public sealed class DeleteCaseCorrespondenceTickScriptContractTests
         Assert.DoesNotContain("asp-for", tag, StringComparison.Ordinal);
     }
 
-    /// <summary>The reply composers and the Triage reply draw it unticked.</summary>
-    [Theory]
-    [InlineData("Cases", "_TriageCase.cshtml")]
-    [InlineData("Mail", "_MessageComposer.cshtml")]
-    public void TheRepliesDrawTheTickUnticked(string area, string partial)
+    /// <summary>The Triage reply draws the tick unticked.</summary>
+    [Fact]
+    public void TheTriageReplyDrawsTheTickUnticked()
     {
-        var tag = TickOf(Read("Pages", area, "Shared", partial));
+        var tag = TickOf(Read("Pages", "Cases", "Shared", "_TriageCase.cshtml"));
 
         // A plain input: neither a checked attribute nor a binding to the posted value.
         Assert.DoesNotContain("checked", tag, StringComparison.Ordinal);
+        Assert.DoesNotContain("asp-for", tag, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RejectionReplyUsesItsPostedChoiceAndOtherRepliesStayUnticked()
+    {
+        var tag = TickOf(Read("Pages", "Mail", "Shared", "_MessageComposer.cshtml"));
+        Assert.Contains("Model.IsRejectionInstructionReply && Model.DeleteCaseCorrespondence", tag, StringComparison.Ordinal);
         Assert.DoesNotContain("asp-for", tag, StringComparison.Ordinal);
     }
 

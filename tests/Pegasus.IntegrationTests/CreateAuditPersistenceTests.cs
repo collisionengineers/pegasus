@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.AiWork;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
@@ -658,6 +659,52 @@ public sealed class CreateAuditPersistenceTests
         await harness.AssertNoAuditAsync();
     }
 
+    [Fact]
+    public async Task AThirdPartyInsurerOfHastingsWithholdsCreateAuditWithoutAClaimSourceAndAheadOfAnAllowingClaimSource()
+    {
+        await using var withoutClaimSource = await Harness.CreateAsync();
+        await withoutClaimSource.AddThirdPartyInsurerAsync(ThirdPartyInsurers.Hastings);
+        var noSourceLimit = await ReadLimitAsync(withoutClaimSource);
+        Assert.Equal(
+            new CaseAuditLimit(ThirdPartyInsurers.Hastings, ClaimSourceAuditReports.Never, TotalLoss: false),
+            noSourceLimit);
+
+        var noSourceRequest = await withoutClaimSource.RequestAsync("hastings-without-claim-source");
+        var noSourceRefusal = await Assert.ThrowsAsync<AuditCreationException>(
+            () => withoutClaimSource.CreateAudit.ExecuteAsync(noSourceRequest, default));
+        Assert.Equal(AuditRefusal.ClaimSourceLimit, noSourceRefusal.Refusal);
+        Assert.Equal(
+            "Audit not produced — Hastings rule (no audit on any Case).",
+            noSourceRefusal.Message);
+        await withoutClaimSource.AssertNoAuditAsync();
+
+        await using var withClaimSource = await Harness.CreateAsync();
+        await withClaimSource.NameClaimSourceAsync("Bracken Brokers", ClaimSourceAuditReportsPolicy.NotOnTotalLossCode);
+        await withClaimSource.AddAssessmentFieldsAsync((AssessmentVocabulary.Outcome, "repairable"));
+        await withClaimSource.AddThirdPartyInsurerAsync(ThirdPartyInsurers.Hastings);
+        var claimSourceLimit = await ReadLimitAsync(withClaimSource);
+        Assert.Equal(noSourceLimit, claimSourceLimit);
+
+        var claimSourceRequest = await withClaimSource.RequestAsync("hastings-ahead-of-allowing-claim-source");
+        var claimSourceRefusal = await Assert.ThrowsAsync<AuditCreationException>(
+            () => withClaimSource.CreateAudit.ExecuteAsync(claimSourceRequest, default));
+        Assert.Equal(AuditRefusal.ClaimSourceLimit, claimSourceRefusal.Refusal);
+        Assert.Equal(
+            "Audit not produced — Hastings rule (no audit on any Case).",
+            claimSourceRefusal.Message);
+        await withClaimSource.AssertNoAuditAsync();
+    }
+
+    [Fact]
+    public async Task AConfirmedClearedClaimSourceDoesNotFallBackToItsIntakeFact()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.AddClaimSourceFactAsync("Alder Direct", ClaimSourceAuditReportsPolicy.NeverCode);
+        await harness.AddClearedClaimSourceAsync();
+
+        Assert.Null(await ReadLimitAsync(harness));
+    }
+
     /// <summary>
     /// The page's rule is read live from the Claim Source the Case names:
     /// none while it allows Audit reports, and the Inspection's outcome only
@@ -698,6 +745,159 @@ public sealed class CreateAuditPersistenceTests
     /// Allow, leaves a changed setting, another type and an absent Claim Source
     /// alone, and a second run changes nothing.
     /// </summary>
+    /// <summary>
+    /// Valuations and calculations made before the Inspection's registration
+    /// changed are the previous vehicle's: the Audit does not take them.
+    /// </summary>
+    [Fact]
+    public async Task CreateAuditLeavesThePreviousVehiclesValuationsOnTheInspection()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await using (var context = await harness.ContextAsync())
+        {
+            VehicleRegistrationChanges.Record(
+                context,
+                harness.CaseId,
+                harness.CaseId,
+                ActionActor.Staff(harness.EngineerId, [StaffRole.Engineer]),
+                "plate-change",
+                "AB12CDE",
+                "BB22BBB",
+                new DateTimeOffset(2100, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            await context.SaveChangesAsync();
+        }
+
+        var result = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-after-plate-change"), default);
+
+        await using var after = await harness.ContextAsync();
+        Assert.False(await after.CaseValuations.AnyAsync(item => item.WorkId == result.AuditWorkId));
+        Assert.False(await after.Set<AppliedValuationSnapshotEntity>()
+            .AnyAsync(item => item.WorkId == result.AuditWorkId));
+        Assert.True(await after.CaseValuations.AnyAsync(item => item.WorkId == harness.CaseId));
+        Assert.True(await after.Set<AppliedValuationSnapshotEntity>()
+            .AnyAsync(item => item.WorkId == harness.CaseId));
+    }
+
+    /// <summary>Each work has its own vehicle: a correction on the Audit leaves the Inspection's alone.</summary>
+    [Fact]
+    public async Task ARegistrationChangeOnTheAuditLeavesTheInspectionsValuations()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var result = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-then-plate-change"), default);
+        await using (var context = await harness.ContextAsync())
+        {
+            VehicleRegistrationChanges.Record(
+                context,
+                harness.CaseId,
+                result.AuditWorkId,
+                ActionActor.Staff(harness.EngineerId, [StaffRole.Engineer]),
+                "audit-plate-change",
+                "AB12CDE",
+                "BB22BBB",
+                new DateTimeOffset(2100, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            await context.SaveChangesAsync();
+        }
+
+        await using var after = await harness.ContextAsync();
+        var current = await VehicleRegistrationChanges.CurrentValuations(after, after.CaseValuations).ToListAsync();
+        Assert.DoesNotContain(current, item => item.WorkId == result.AuditWorkId);
+        Assert.Contains(current, item => item.WorkId == harness.CaseId);
+    }
+
+    /// <summary>
+    /// Research asked for before the Inspection's registration changed is the
+    /// previous vehicle's whichever work it lands on and whenever it lands; the
+    /// Audit starts from the Inspection's marks as they stood, and the
+    /// Inspection's later changes are its own.
+    /// </summary>
+    [Fact]
+    public async Task ResearchAskedBeforeTheInspectionsChangeIsNotCurrentOnEitherWorkWheneverItLands()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var actor = ActionActor.Staff(harness.EngineerId, [StaffRole.Engineer]);
+        var asked = new DateTimeOffset(1999, 6, 1, 0, 0, 0, TimeSpan.Zero);
+        var changed = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var landed = new DateTimeOffset(2100, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        await using (var context = await harness.ContextAsync())
+        {
+            VehicleRegistrationChanges.Record(
+                context, harness.CaseId, harness.CaseId, actor, "plate-change", "AB12CDE", "BB22BBB", changed);
+            await context.SaveChangesAsync();
+        }
+        var result = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-then-late-research"), default);
+
+        Guid Late(PegasusDbContext context, Guid workId, DateTimeOffset requestedAt)
+        {
+            var card = Guid.NewGuid();
+            var job = Guid.NewGuid();
+            context.CaseValuations.Add(new()
+            {
+                Id = card,
+                WorkId = workId,
+                Source = nameof(ValuationSource.AiMarketResearch),
+                Date = new DateOnly(2030, 5, 6),
+                Time = new TimeOnly(10, 30),
+                GuideMonth = new DateOnly(2030, 4, 1),
+                RetailValue = 9_000m,
+                RecordedBy = "research",
+                RecordedAtUtc = landed
+            });
+            context.AiJobs.Add(new()
+            {
+                JobId = job,
+                Kind = nameof(AiJobKind.MarketResearch),
+                SubjectKind = nameof(AiJobSubjectKind.Case),
+                SubjectId = harness.CaseId,
+                SubjectReference = "research",
+                Instruction = "research",
+                State = nameof(AiJobState.Completed),
+                OperationKey = $"job-{job:N}",
+                RequestHash = new string('B', 64),
+                CreatedByKind = nameof(ActorKind.Staff),
+                CreatedBy = harness.EngineerId.ToString(),
+                CreatedAtUtc = requestedAt,
+                ExpiresAtUtc = requestedAt.AddDays(1),
+                ResultKind = nameof(AiJobResultKind.MarketResearch),
+                MarketResearchDocumentOccurrenceId = Guid.NewGuid(),
+                MarketResearchDocumentVersionId = Guid.NewGuid(),
+                MarketResearchValuationId = card,
+                MarketResearchCompletionHash = new string('C', 64)
+            });
+            return card;
+        }
+
+        Guid onAudit;
+        Guid onInspection;
+        Guid forTheNewVehicle;
+        await using (var context = await harness.ContextAsync())
+        {
+            onAudit = Late(context, result.AuditWorkId, asked);
+            onInspection = Late(context, harness.CaseId, asked);
+            forTheNewVehicle = Late(context, harness.CaseId, changed.AddDays(1));
+            // The Inspection changes again after the Audit exists.
+            VehicleRegistrationChanges.Record(
+                context, harness.CaseId, harness.CaseId, actor, "plate-change-2", "BB22BBB", "CC33CCC", landed.AddDays(1));
+            await context.SaveChangesAsync();
+        }
+
+        await using var after = await harness.ContextAsync();
+        var current = (await VehicleRegistrationChanges.CurrentValuations(after, after.CaseValuations).ToListAsync())
+            .Select(item => item.Id)
+            .ToArray();
+        Assert.DoesNotContain(onAudit, current);
+        Assert.DoesNotContain(onInspection, current);
+        // Asked after the first change, it was the Inspection's new vehicle's
+        // until the second change took that vehicle away too.
+        Assert.DoesNotContain(forTheNewVehicle, current);
+        // The second change is the Inspection's own: the Audit's copies stay.
+        Assert.Contains(
+            current,
+            id => after.CaseValuations.Any(item => item.Id == id && item.WorkId == result.AuditWorkId));
+    }
+
     [Fact]
     public async Task TheMigrationSetsTheTwoClaimSourcesOnceAndOnlyWhereTheyAreOnAllow()
     {
@@ -2101,6 +2301,72 @@ public sealed class CreateAuditPersistenceTests
             snapshot.Fields.Add(Field(
                 snapshot, CaseId, CaseDataFieldNames.ClaimSourceId, "confirmed", organizationId.ToString("D"),
                 EngineerId.ToString("D"), DateTimeOffset.UtcNow));
+            await context.SaveChangesAsync();
+        }
+
+        /// <summary>Adds an intake Claim Source fact backed by a withholding Claim Source.</summary>
+        public async Task AddClaimSourceFactAsync(string name, string setting)
+        {
+            var organizationId = Guid.NewGuid();
+            await ExecuteSqlAsync(
+                $"INSERT INTO Organizations (Role, Id, Name, Version, AuditReports) VALUES (N'claim_source', '{organizationId:D}', N'{name}', 0, N'{setting}')");
+            await using var context = await ContextAsync();
+            var snapshot = await context.CaseDataSnapshots.Include(item => item.Fields)
+                .SingleAsync(item => item.WorkId == CaseId);
+            snapshot.Fields.Add(new CaseDataFieldEntity
+            {
+                WorkId = CaseId,
+                Snapshot = snapshot,
+                FieldName = CaseDataFieldNames.ClaimSourceId,
+                ValueKind = CaseDataCodes.Fact,
+                ValueType = CaseDataCodes.Text,
+                Value = organizationId.ToString("D"),
+                SourceKind = CaseDataCodes.IntakeEvidence,
+                SourceIdentity = "test-claim-source",
+                SourceLabel = "instruction.pdf",
+                PolicyKey = "qdos-instruction",
+                PolicyVersion = 1
+            });
+            await context.SaveChangesAsync();
+        }
+
+        /// <summary>Adds a staff-cleared Confirmed Claim Source row.</summary>
+        public async Task AddClearedClaimSourceAsync()
+        {
+            await using var context = await ContextAsync();
+            var snapshot = await context.CaseDataSnapshots.Include(item => item.Fields)
+                .SingleAsync(item => item.WorkId == CaseId);
+            snapshot.Fields.Add(Field(
+                snapshot,
+                CaseId,
+                CaseDataFieldNames.ClaimSourceId,
+                CaseDataCodes.Confirmed,
+                CaseDataFieldValues.ClearedValue,
+                EngineerId.ToString("D"),
+                DateTimeOffset.UtcNow));
+            await context.SaveChangesAsync();
+        }
+
+        /// <summary>Adds the instruction's read-only third-party insurer fact to the seeded Inspection.</summary>
+        public async Task AddThirdPartyInsurerAsync(string insurer)
+        {
+            await using var context = await ContextAsync();
+            var snapshot = await context.CaseDataSnapshots.Include(item => item.Fields)
+                .SingleAsync(item => item.WorkId == CaseId);
+            snapshot.Fields.Add(new CaseDataFieldEntity
+            {
+                WorkId = CaseId,
+                Snapshot = snapshot,
+                FieldName = CaseDataFieldNames.ThirdPartyInsurer,
+                ValueKind = CaseDataCodes.Fact,
+                ValueType = CaseDataCodes.Text,
+                Value = insurer,
+                SourceKind = CaseDataCodes.IntakeEvidence,
+                SourceIdentity = "test-third-party-insurer",
+                SourceLabel = "instruction.pdf",
+                PolicyKey = "qdos-instruction",
+                PolicyVersion = 1
+            });
             await context.SaveChangesAsync();
         }
 

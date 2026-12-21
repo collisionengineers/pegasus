@@ -48,6 +48,7 @@ public sealed class EfRepairSpecificationStore(
 
     public async Task<EstimateImportResult?> ProbeSourceHashReplayAsync(
         Guid caseId,
+        CaseWorkSelector work,
         string operationKey,
         string sourceSha256,
         CancellationToken cancellationToken)
@@ -64,11 +65,12 @@ public sealed class EfRepairSpecificationStore(
                 cancellationToken);
         return binding is null
             ? null
-            : await ReadSourceHashReplayAsync(context, binding, normalizedSha256, cancellationToken);
+            : await ReadSourceHashReplayAsync(context, binding, work, normalizedSha256, cancellationToken);
     }
 
     public async Task<EstimateImportResult> BindSourceHashReplayAsync(
         Guid caseId,
+        CaseWorkSelector work,
         string operationKey,
         string sourceSha256,
         Guid estimateId,
@@ -86,12 +88,10 @@ public sealed class EfRepairSpecificationStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         _ = await RequiredWorkflowForUpdateAsync(context, caseId, cancellationToken);
+        var workId = await CaseWorkScope.ResolveIdAsync(context, caseId, work, cancellationToken);
         // A copied spec can have the same hash on both works. Bind a
         // Glass's return only to the work its session actually opened.
-        if (expectedWorkId is { } expected && !await context.CaseRepairSpecifications.AnyAsync(
-                item => item.Id == estimateId && item.WorkId == expected
-                    && item.Work.CaseId == caseId && item.Work.UndoneAtUtc == null,
-                cancellationToken))
+        if (expectedWorkId is { } expected && expected != workId)
         {
             throw new CaseOperationConflictException(caseId, operationKey);
         }
@@ -105,7 +105,7 @@ public sealed class EfRepairSpecificationStore(
         {
             if (existing.EventKind == SourceHashReplayEventType)
             {
-                return await ReadSourceHashReplayAsync(context, existing, normalizedSha256, cancellationToken);
+                return await ReadSourceHashReplayAsync(context, existing, work, normalizedSha256, cancellationToken);
             }
 
             if (existing.EventKind != "estimate_created"
@@ -114,7 +114,7 @@ public sealed class EfRepairSpecificationStore(
                 throw new CaseOperationConflictException(caseId, operationKey);
             }
 
-            var linkedEstimate = await RequiredEstimateOfCaseAsync(context, caseId, estimateId, cancellationToken);
+            var linkedEstimate = await RequiredEstimateAsync(context, workId, estimateId, cancellationToken);
             if (!string.Equals(linkedEstimate.CreationOperationKey, operationKey, StringComparison.Ordinal)
                 || !string.Equals(linkedEstimate.SourceSha256, normalizedSha256, StringComparison.OrdinalIgnoreCase))
             {
@@ -124,9 +124,7 @@ public sealed class EfRepairSpecificationStore(
             return new(estimateId);
         }
 
-        // The import found the estimate on the work it addresses; the binding
-        // needs only that it is this Case's and holds this source.
-        var estimate = await RequiredEstimateOfCaseAsync(context, caseId, estimateId, cancellationToken);
+        var estimate = await RequiredEstimateAsync(context, workId, estimateId, cancellationToken);
         if (!string.Equals(estimate.SourceSha256, normalizedSha256, StringComparison.OrdinalIgnoreCase))
         {
             throw new CaseOperationConflictException(caseId, operationKey);
@@ -903,13 +901,14 @@ public sealed class EfRepairSpecificationStore(
     /// </summary>
     public async Task<IReadOnlyList<CaseEstimatePageItem>> ListByCursorAsync(
         Guid caseId,
+        CaseWorkSelector work,
         int? afterVersion,
         Guid? afterId,
         int fetchCount,
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var workId = await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
+        var workId = await CaseWorkScope.ResolveIdAsync(context, caseId, work, cancellationToken);
         var rows = context.CaseRepairSpecifications.AsNoTracking()
             .Where(item => item.WorkId == workId);
         if (afterId is { } id)
@@ -1152,6 +1151,7 @@ public sealed class EfRepairSpecificationStore(
     private static async Task<EstimateImportResult> ReadSourceHashReplayAsync(
         PegasusDbContext context,
         ActionHistoryEntity binding,
+        CaseWorkSelector work,
         string sourceSha256,
         CancellationToken cancellationToken)
     {
@@ -1182,14 +1182,11 @@ public sealed class EfRepairSpecificationStore(
             throw new CaseOperationConflictException(caseId, binding.CorrelationId);
         }
 
-        var estimate = await context.CaseRepairSpecifications.AsNoTracking()
-            .SingleOrDefaultAsync(
-                item => item.Work.UndoneAtUtc == null && item.Work.CaseId == caseId && item.Id == snapshot.EstimateId,
-                cancellationToken);
-        if (estimate is null)
+        var selected = CaseWorkScope.SelectedIds(context, caseId, work);
+        if (!await context.CaseRepairSpecifications.AnyAsync(
+                item => item.Id == snapshot.EstimateId && selected.Contains(item.WorkId), cancellationToken))
         {
-            // The spec the import made has since been discarded and deleted;
-            // the old key no longer has a result to answer with.
+            // A discarded spec or one on the other work cannot answer this key.
             throw new CaseOperationConflictException(caseId, binding.CorrelationId);
         }
 
@@ -1217,12 +1214,6 @@ public sealed class EfRepairSpecificationStore(
         PegasusDbContext context, Guid workId, Guid estimateId, CancellationToken cancellationToken) =>
         await context.CaseRepairSpecifications.Include(item => item.Lines)
             .SingleOrDefaultAsync(item => item.Id == estimateId && item.WorkId == workId, cancellationToken)
-        ?? throw new InvalidOperationException("The estimate was not found on this case.");
-
-    private static async Task<CaseRepairSpecificationEntity> RequiredEstimateOfCaseAsync(
-        PegasusDbContext context, Guid caseId, Guid estimateId, CancellationToken cancellationToken) =>
-        await context.CaseRepairSpecifications.Include(item => item.Lines)
-            .SingleOrDefaultAsync(item => item.Id == estimateId && item.Work.UndoneAtUtc == null && item.Work.CaseId == caseId, cancellationToken)
         ?? throw new InvalidOperationException("The estimate was not found on this case.");
 
     private static async Task<CaseReportEstimateDependencies> ReadReportEstimateDependenciesAsync(

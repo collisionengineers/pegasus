@@ -998,7 +998,7 @@ public sealed partial class CaseValuationSectionWebTests
                 ("selection.GuideValuationId", glasses.ValuationId.ToString("D")),
                 ("selection.CommercialVat", "true"),
                 ("basisRetail", "13000.00"),
-                (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.SettlementClaimantVatRegistered), "true")));
+                ("vatStatus", "true")));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var asked = Assert.Single(preview.Requests);
@@ -1014,6 +1014,26 @@ public sealed partial class CaseValuationSectionWebTests
         Assert.Null(preview.Requests[1].GuideRetailValue);
         Assert.Null(preview.Requests[1].ClaimantVatRegistered);
 
+        // An explicitly blank VAT select means no registered claimant in the calculation.
+        using var blankVat = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=PreviewValuation",
+            Form(workspace.AntiforgeryToken, ("selection.GuideValuationId", glasses.ValuationId.ToString("D")), ("vatStatus", "")));
+        Assert.Equal(HttpStatusCode.OK, blankVat.StatusCode);
+        Assert.False(preview.Requests[2].ClaimantVatRegistered);
+
+        using var upperVat = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=PreviewValuation",
+            Form(workspace.AntiforgeryToken, ("selection.GuideValuationId", glasses.ValuationId.ToString("D")), ("vatStatus", "TRUE")));
+        Assert.Equal(HttpStatusCode.OK, upperVat.StatusCode);
+        Assert.True(preview.Requests[3].ClaimantVatRegistered);
+
+        using var invalidVat = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=PreviewValuation",
+            Form(workspace.AntiforgeryToken, ("selection.GuideValuationId", glasses.ValuationId.ToString("D")), ("vatStatus", "unknown")));
+        Assert.Equal(HttpStatusCode.OK, invalidVat.StatusCode);
+        Assert.Contains("A submitted Case field is invalid.", await invalidVat.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(4, preview.Requests.Count);
+
         // A retail box the Engineer cleared is posted empty and means "no
         // retail", as the Save reads it: never the recorded card's figure.
         using var cleared = await workspace.Client.PostAsync(
@@ -1023,7 +1043,7 @@ public sealed partial class CaseValuationSectionWebTests
                 ("selection.GuideValuationId", glasses.ValuationId.ToString("D")),
                 ("basisRetail", "")));
         Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
-        Assert.Equal(0m, preview.Requests[2].GuideRetailValue);
+        Assert.Equal(0m, preview.Requests[4].GuideRetailValue);
     }
 
     /// <summary>
@@ -1427,6 +1447,74 @@ public sealed partial class CaseValuationSectionWebTests
     }
 
     /// <summary>
+    /// When the Case's accepted incident date is in an earlier month than the
+    /// CAP card's effective month, CAP shows the amber warning marker with the
+    /// approved wording in both read and edit modes; sibling guide cards do
+    /// not, and neither a current-month incident nor an absent incident date
+    /// shows it (issue #2859).
+    /// </summary>
+    [Fact]
+    public async Task TheCapCardWarnsWhenTheIncidentMonthDiffersFromItsEffectiveMonth()
+    {
+        var today = Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow);
+        var currentMonth = new DateOnly(today.Year, today.Month, 1);
+        var earlierMonth = currentMonth.AddMonths(-1);
+        var earlierIncident = earlierMonth.AddDays(10);
+        const string expectedText = "CAP values as of today, not the incident month.";
+
+        // Earlier incident + unrecorded CAP card -> warns in both read and edit.
+        var earlierStore = new RecordingCaseDetailsStore();
+        await GiveAccidentDateAsync(earlierStore, earlierIncident);
+        var earlierValuation = new RecordingValuationSection(earlierStore.CaseId);
+
+        var readEarlier = await ReadValuationAsync(earlierStore, earlierValuation);
+        AssertCapMonthWarning(EntryCard(readEarlier, "cap"), expectedText);
+        Assert.DoesNotContain("data-valuation-month-mismatch", EntryCard(readEarlier, "brego"), StringComparison.Ordinal);
+
+        using (var workspace = await EnterEngineerEditModeAsync(earlierStore, earlierValuation.Register))
+        {
+            var editEarlier = await GetHtmlAsync(workspace.Client, $"/Cases/{earlierStore.CaseId:D}?section=valuation");
+            AssertCapMonthWarning(EntryCard(editEarlier, "cap"), expectedText);
+            Assert.DoesNotContain("data-valuation-month-mismatch", EntryCard(editEarlier, "brego"), StringComparison.Ordinal);
+        }
+
+        // Recorded CAP card matching the earlier incident month -> no warning.
+        earlierValuation.AddGuide(ValuationSource.Cap, 9_500m, 8_000m, earlierMonth);
+        var readMatched = await ReadValuationAsync(earlierStore, earlierValuation);
+        Assert.DoesNotContain("data-valuation-month-mismatch", EntryCard(readMatched, "cap"), StringComparison.Ordinal);
+
+        // Recorded CAP card in the current month on an earlier incident -> warns.
+        earlierValuation.AddGuide(ValuationSource.Cap, 9_400m, 7_900m, currentMonth);
+        var readMismatched = await ReadValuationAsync(earlierStore, earlierValuation);
+        AssertCapMonthWarning(EntryCard(readMismatched, "cap"), expectedText);
+
+        // Current-month incident -> no warning.
+        var currentStore = new RecordingCaseDetailsStore();
+        await GiveAccidentDateAsync(currentStore, currentMonth);
+        var currentValuation = new RecordingValuationSection(currentStore.CaseId);
+        var readCurrent = await ReadValuationAsync(currentStore, currentValuation);
+        Assert.DoesNotContain("data-valuation-month-mismatch", EntryCard(readCurrent, "cap"), StringComparison.Ordinal);
+
+        // No incident date -> no warning.
+        var undatedStore = new RecordingCaseDetailsStore();
+        var undatedValuation = new RecordingValuationSection(undatedStore.CaseId);
+        var readUndated = await ReadValuationAsync(undatedStore, undatedValuation);
+        Assert.DoesNotContain("data-valuation-month-mismatch", EntryCard(readUndated, "cap"), StringComparison.Ordinal);
+    }
+
+    private static void AssertCapMonthWarning(string capCardHtml, string expectedText)
+    {
+        // The sentence is on the card as a warning note, not a tooltip on an icon.
+        var note = Regex.Match(capCardHtml, "<div[^>]*data-valuation-month-mismatch[^>]*>.*?</div>", RegexOptions.Singleline).Value;
+        Assert.NotEmpty(note);
+        Assert.Matches("class=\"notice notice--warning valuation-card-note\"", note);
+        Assert.Contains($"<span>{expectedText}</span>", WebUtility.HtmlDecode(note), StringComparison.Ordinal);
+        Assert.Contains("icon-alert-triangle", note, StringComparison.Ordinal);
+        Assert.DoesNotMatch("<div[^>]*\\shidden", note);
+        Assert.DoesNotContain("title=", note, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A CAP card the Engineer left alone records nothing: a recorded
     /// card still showing its own month and figures, and an empty card whose
     /// greyed box holds only the current month, which is not staff's entry.
@@ -1662,6 +1750,10 @@ public sealed partial class CaseValuationSectionWebTests
         Assert.Equal("AB12CDE", asked.Registration);
         Assert.Equal(42_000L, asked.Mileage);
         Assert.Equal(new DateOnly(2026, 8, 1), asked.GuideMonth);
+        var checkedVehicle = Assert.Single(valuation.VinChecks);
+        Assert.Equal(store.CaseId, checkedVehicle.CaseId);
+        Assert.Equal(asked.Registration, checkedVehicle.Registration);
+        Assert.Null(checkedVehicle.Vin);
         Assert.Empty(store.Saves);
 
         var html = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
@@ -2517,6 +2609,7 @@ public sealed partial class CaseValuationSectionWebTests
         IListCaseValuations,
         IListAppliedValuations,
         IAutomaticRequestStore,
+        IFillGlassVin,
         IListValuationPresets,
         IAiJobQueries,
         IStartMarketResearch
@@ -2527,6 +2620,8 @@ public sealed partial class CaseValuationSectionWebTests
         private AiJobRecord? pending;
 
         public List<StartMarketResearchRequest> Started { get; } = [];
+
+        public List<(Guid CaseId, string Registration, string? Vin)> VinChecks { get; } = [];
 
         public List<ValuationPreset> Presets => presets;
 
@@ -2546,6 +2641,15 @@ public sealed partial class CaseValuationSectionWebTests
             Substitute<IAiJobQueries>(services, this);
             Substitute<IStartMarketResearch>(services, this);
             Substitute<IGuideValuationFetchLedger>(services, Ledger);
+            Substitute<IFillGlassVin>(services, this);
+        }
+
+        Task<bool> IFillGlassVin.FillAsync(
+            ActionActor actor, Guid forCase, CaseWorkSelector work, string? vin, string registration,
+            CancellationToken cancellationToken)
+        {
+            VinChecks.Add((forCase, registration, vin));
+            return Task.FromResult(forCase == caseId && registration == "AB12CDE");
         }
 
         /// <summary>The Case is a recording fake, so its asks are kept in memory.</summary>
@@ -2689,6 +2793,13 @@ public sealed partial class CaseValuationSectionWebTests
             AutomaticRequestClaim claim, DateTimeOffset dueAtUtc, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
+        Task<int> IAutomaticRequestStore.RecoverStaleProcessingAsync(
+            DateTimeOffset nowUtc,
+            DateTimeOffset staleBeforeUtc,
+            DateTimeOffset askAgainDueAtUtc,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         Task<bool> IAutomaticRequestStore.CompleteAutomaticAsync(
             AutomaticRequest request,
             AutomaticRequestPhase expectedPhase,
@@ -2706,6 +2817,7 @@ public sealed partial class CaseValuationSectionWebTests
             string operationKey,
             ValuationDetails card,
             DateTimeOffset nowUtc,
+            AutomaticRequestClaim? claim,
             CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 

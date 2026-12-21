@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 
@@ -45,10 +46,44 @@ public sealed class EfUnidentifiedStore(
         Guid? originReceiptId = null;
         if (request.Origin.Kind == UnidentifiedOriginKind.SubmissionGroup)
         {
-            manualGroupId = await context.IntakeSubmissionGroups.AsNoTracking()
-                .Where(item => item.Id == request.Origin.Id && item.SourceChannel == manualChannel)
-                .Select(item => (Guid?)item.Id)
+            var channel = await context.IntakeSubmissionGroups.AsNoTracking()
+                .Where(item => item.Id == request.Origin.Id).Select(item => item.SourceChannel)
                 .SingleOrDefaultAsync(cancellationToken);
+            if (channel == EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp)
+                && request.Actor.Kind == ActorKind.SystemWorker && request.Actor.SubjectId == ImageIntakeAutomation.ActorId)
+            {
+                // Identification uses the chat as it stands at that instant.
+                // A competing pass may have seen different links. Queue on
+                // the same group as Vehicle images and read after the lock.
+                await using var burst = await context.Database.BeginReadCommittedAsync(cancellationToken);
+                await context.Database.ExecuteSqlAsync(
+                    $"SELECT 1 FROM [IntakeSubmissionGroups] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {request.Origin.Id}",
+                    cancellationToken);
+                // Even two Unidentified outcomes can disagree, for example
+                // no accepted read on one pass and conflicting reads on the
+                // next. Keep the reason the first pass recorded. An unchanged
+                // decision still goes through the normal replay check.
+                var reason = request.ReasonCode.ToString();
+                var detail = request.SafeDetail.Trim();
+                if (await context.IntakeSubmissionGroups.AnyAsync(group => group.Id == request.Origin.Id
+                    && (context.ImageIntakes.Any(image => image.SubmissionGroupId == group.Id)
+                        || context.UnidentifiedItems.Any(item =>
+                            item.OriginKind == nameof(UnidentifiedOriginKind.SubmissionGroup)
+                            && item.OriginId == group.Id && item.RegistrationOperationKey == operationKey
+                            && (item.ReasonCode != reason || item.SafeDetail != detail))), cancellationToken))
+                {
+                    return new(null, Suppressed: true);
+                }
+                var registered = await RegisterInTransactionAsync(
+                    context, request, operationKey, fingerprint, cancellationToken);
+                if (!registered.IsReplay)
+                {
+                    await context.SaveChangesAsync(cancellationToken);
+                    await burst.CommitAsync(cancellationToken);
+                }
+                return new(registered);
+            }
+            manualGroupId = channel == manualChannel ? request.Origin.Id : null;
         }
         else if (request.Origin.Kind == UnidentifiedOriginKind.Receipt)
         {
@@ -115,7 +150,8 @@ public sealed class EfUnidentifiedStore(
         if (lockedGroup is not null)
         {
             var requireFullGroupCoverage = request.Origin.Kind == UnidentifiedOriginKind.SubmissionGroup
-                && string.Equals(request.SafeDetail.Trim(), "group_processing_incomplete", StringComparison.Ordinal);
+                && string.Equals(request.SafeDetail.Trim(),
+                    ImageIntakeGroupRoutingPolicy.ProcessingIncomplete, StringComparison.Ordinal);
             var settlement = await EfImageIntakeStore.EvaluateAndSettleLockedGroupAsync(
                 context,
                 lockedGroup,
@@ -155,36 +191,23 @@ public sealed class EfUnidentifiedStore(
         string fingerprint,
         CancellationToken cancellationToken)
     {
-        // The sequence row is the first lock, so registrations queue on it and
-        // each reads the one before it (pattern CaseIdentityAllocator).
-        await context.Database.ExecuteSqlAsync(
-            $"SELECT 1 FROM [UnidentifiedSequences] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = 1",
-            cancellationToken);
-
-        var byOperation = await context.Set<UnidentifiedItemEntity>().SingleOrDefaultAsync(
-            item => item.RegistrationOperationKey == operationKey, cancellationToken);
-        if (byOperation is not null)
-        {
-            EnsureRegistrationReplay(byOperation, request);
-            return new(Map(byOperation), true);
-        }
-
+        // Read the sequence under the allocation lock. Both replay keys
+        // are unique. Check them together while the lock is held.
+        var sequence = await context.UnidentifiedSequences
+            .FromSqlRaw("SELECT * FROM [UnidentifiedSequences] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = 1")
+            .SingleOrDefaultAsync(cancellationToken);
         var originKind = request.Origin.Kind.ToString();
-        var existing = await context.Set<UnidentifiedItemEntity>().SingleOrDefaultAsync(
-            item => item.OriginKind == originKind && item.OriginId == request.Origin.Id,
-            cancellationToken);
+        var existing = await context.UnidentifiedItems
+            .Where(item => item.RegistrationOperationKey == operationKey
+                || (item.OriginKind == originKind && item.OriginId == request.Origin.Id))
+            .OrderByDescending(item => item.RegistrationOperationKey == operationKey)
+            .FirstOrDefaultAsync(cancellationToken);
         if (existing is not null)
         {
-            if (!string.Equals(existing.RegistrationFingerprint, fingerprint, StringComparison.Ordinal))
-            {
-                throw new UnidentifiedOperationConflictException();
-            }
-
+            EnsureRegistrationReplay(existing, request);
             return new(Map(existing), true);
         }
 
-        var sequence = await context.Set<UnidentifiedSequenceEntity>().SingleOrDefaultAsync(
-            item => item.Id == 1, cancellationToken);
         if (sequence is null)
         {
             sequence = new UnidentifiedSequenceEntity { Id = 1, LastAllocatedSequence = 0 };
@@ -274,6 +297,7 @@ public sealed class EfUnidentifiedStore(
         Guid groupId,
         bool allMembersLinked,
         CaseMutationGuard authority,
+        string? reason,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken)
     {
@@ -285,6 +309,10 @@ public sealed class EfUnidentifiedStore(
                 Map(item), allMembersLinked, authority.Case.Id, authority.Case.Reference,
                 authority.Triage is not null, occurredAtUtc) is { } request)
         {
+            if (reason is not null)
+            {
+                request = request with { Reason = reason };
+            }
             UnidentifiedValidation.ValidateResolve(request);
             ApplyResolution(context, item, request);
         }
@@ -784,32 +812,50 @@ public sealed class EfUnidentifiedStore(
         public IntakeReceiptEntity? Receipt { get; init; }
 
         public IntakeMailRouteDecisionEntity? Route { get; init; }
+
+        public IntakeSubmissionGroupEntity? SubmissionGroup { get; init; }
     }
 
     /// <summary>
-    /// Each item with its origin receipt and that receipt's mail route.
+    /// Each item with its origin receipt or submission group and any receipt mail route.
     /// No foreign key is modelled between an Unidentified item and its origin
     /// receipt (the origin can be a receipt or, for the grouped-VRM-conflict
     /// case, a submission group), so these are plain left joins rather than
-    /// navigation properties. The route shares the receipt's key.
+    /// navigation properties. Origin-kind predicates prevent matching an id
+    /// against the wrong origin table. The route shares the receipt's key.
     /// </summary>
     private static IQueryable<UnidentifiedQueueJoin> JoinOrigins(
         PegasusDbContext context,
-        IQueryable<UnidentifiedItemEntity> items) =>
-        from item in items
-        join receipt in context.Set<IntakeReceiptEntity>().AsNoTracking()
-            on item.OriginId equals receipt.Id into receiptGroup
-        from receipt in receiptGroup.DefaultIfEmpty()
-        join route in context.Set<IntakeMailRouteDecisionEntity>().AsNoTracking()
-            on item.OriginId equals route.IntakeReceiptId into routeGroup
-        from route in routeGroup.DefaultIfEmpty()
-        select new UnidentifiedQueueJoin { Item = item, Receipt = receipt, Route = route };
+        IQueryable<UnidentifiedItemEntity> items)
+    {
+        var receiptKind = UnidentifiedOriginKind.Receipt.ToString();
+        var groupKind = UnidentifiedOriginKind.SubmissionGroup.ToString();
+        return
+            from item in items
+            join receipt in context.Set<IntakeReceiptEntity>().AsNoTracking()
+                on new { item.OriginId, item.OriginKind } equals new { OriginId = receipt.Id, OriginKind = receiptKind } into receiptGroup
+            from receipt in receiptGroup.DefaultIfEmpty()
+            join route in context.Set<IntakeMailRouteDecisionEntity>().AsNoTracking()
+                on new { ReceiptId = item.OriginId, item.OriginKind } equals new { ReceiptId = route.IntakeReceiptId, OriginKind = receiptKind } into routeGroup
+            from route in routeGroup.DefaultIfEmpty()
+            join submissionGroup in context.IntakeSubmissionGroups.AsNoTracking()
+                on new { item.OriginId, item.OriginKind } equals new { OriginId = submissionGroup.Id, OriginKind = groupKind } into submissionGroupGroup
+            from submissionGroup in submissionGroupGroup.DefaultIfEmpty()
+            select new UnidentifiedQueueJoin
+            {
+                Item = item,
+                Receipt = receipt,
+                Route = route,
+                SubmissionGroup = submissionGroup
+            };
+    }
 
     /// <summary>
     /// The queue rows, already ordered and bounded, read as the few columns
     /// <see cref="MapQueueRow"/> uses and never the whole receipt with its
     /// JSON columns. The e-mail subject lives in the evidence JSON, so that
-    /// column is read for an e-mail row only.
+    /// column is read for an e-mail row only. The origin channel comes from
+    /// the joined receipt or submission group in this same statement.
     /// </summary>
     private static async Task<IReadOnlyList<UnidentifiedQueueRow>> ReadQueueRowsAsync(
         PegasusDbContext context,
@@ -827,6 +873,7 @@ public sealed class EfUnidentifiedStore(
                 row.Item.ReasonCode,
                 row.Item.ResolutionReason,
                 row.Receipt == null ? null : row.Receipt.SourceChannel,
+                row.SubmissionGroup == null ? null : row.SubmissionGroup.SourceChannel,
                 row.Receipt == null ? null : row.Receipt.MediaType,
                 row.Receipt == null ? null : row.Receipt.SourceFileName,
                 row.Receipt == null || row.Receipt.SourceChannel != mailbox
@@ -851,6 +898,7 @@ public sealed class EfUnidentifiedStore(
         string ReasonCode,
         string? ResolutionReason,
         string? SourceChannel,
+        string? SubmissionGroupChannel,
         string? MediaType,
         string? SourceFileName,
         string? EvidenceJson,
@@ -872,6 +920,7 @@ public sealed class EfUnidentifiedStore(
         var mediaKind = UnidentifiedMediaKindPolicy.Classify(
             row.SourceChannel is null ? null : EfIntakeReceiptStore.ParseSourceChannel(row.SourceChannel),
             row.MediaType);
+        var sourceChannel = row.SourceChannel ?? row.SubmissionGroupChannel;
 
         string? fileName = null;
         string? emailSubject = null;
@@ -902,7 +951,8 @@ public sealed class EfUnidentifiedStore(
             Enum.Parse<UnidentifiedReasonCode>(row.ReasonCode),
             row.ResolutionReason)
         {
-            OpenedAtUtc = row.OpenedAtUtc
+            OpenedAtUtc = row.OpenedAtUtc,
+            SourceChannel = sourceChannel is null ? null : EfIntakeReceiptStore.ParseSourceChannel(sourceChannel)
         };
     }
 
@@ -933,7 +983,7 @@ public sealed class EfUnidentifiedStore(
     /// version or on the unique key. A replay's history row names the item
     /// through its foreign key, so a replay always finds it here.
     /// </summary>
-    private static Task<UnidentifiedItemEntity?> LockItemAsync(
+    internal static Task<UnidentifiedItemEntity?> LockItemAsync(
         PegasusDbContext context,
         Guid itemId,
         CancellationToken cancellationToken) =>
@@ -999,7 +1049,7 @@ public sealed class EfUnidentifiedStore(
         SourceAssetId = entity.SourceAssetId
     };
 
-    private static UnidentifiedHistoryEntry Map(UnidentifiedHistoryEntity entity) => new(
+    internal static UnidentifiedHistoryEntry Map(UnidentifiedHistoryEntity entity) => new(
         entity.Id,
         entity.UnidentifiedItemId,
         Enum.Parse<UnidentifiedState>(entity.PreviousState),

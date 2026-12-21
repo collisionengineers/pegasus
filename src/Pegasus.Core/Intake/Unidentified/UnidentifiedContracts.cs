@@ -126,6 +126,9 @@ public sealed record UnidentifiedQueueRow(
 {
     /// <summary>When the item last became Open: registered, or reopened after it was resolved.</summary>
     public DateTimeOffset? OpenedAtUtc { get; init; }
+
+    /// <summary>The source channel of the item's receipt or submission group; absent only when its origin is unavailable.</summary>
+    public IntakeSourceChannel? SourceChannel { get; init; }
 }
 
 public sealed record UnidentifiedOrigin(UnidentifiedOriginKind Kind, Guid Id)
@@ -319,7 +322,8 @@ public interface IUnidentifiedStore
     /// submission group that is already discarded, staff-touched, or superseded
     /// by an existing non-archived Case (discarding the group when fully
     /// covered and returning <c>Suppressed: true</c> without allocating a
-    /// U-reference).
+    /// U-reference). A WhatsApp burst also suppresses a competing outcome
+    /// if an earlier pass already identified the group.
     /// </summary>
     async Task<UnidentifiedRegistrationAttempt> RegisterIfEligibleAsync(
         RegisterUnidentifiedRequest request,
@@ -661,6 +665,21 @@ public static class UnidentifiedValidation
     }
 
     public static void RequireDetail(string value) => RequireText(value, MaximumDetailLength, nameof(value));
+
+    /// <summary>
+    /// Whether the item is open, the state in which its record offers Add
+    /// note and photograph preparation (<see cref="RequireOpen"/> refuses the
+    /// others).
+    /// </summary>
+    public static bool IsOpen(UnidentifiedState state) => state == UnidentifiedState.Open;
+
+    public static void RequireOpen(UnidentifiedState state)
+    {
+        if (!IsOpen(state))
+        {
+            throw new UnidentifiedVersionConflictException();
+        }
+    }
 
     private static void RequireOperation(string value) => RequireText(value, MaximumOperationKeyLength, nameof(value));
 

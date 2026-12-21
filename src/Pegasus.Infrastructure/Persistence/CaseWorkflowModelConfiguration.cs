@@ -90,12 +90,17 @@ internal static class CaseWorkflowModelConfiguration
                     "CK_CaseQueries_Channel",
                     "[Channel] IS NULL OR [Channel] IN ('Email', 'Phone', 'WhatsApp', 'Other')");
                 table.HasCheckConstraint(
+                    "CK_CaseQueries_Category",
+                    "([CategoryType] = 'TpiQuery' AND [Category] IN ('Pav', 'Salvage', 'RepairCosts', 'Consistency')) OR ([CategoryType] = 'ClientQuery' AND [Category] IN ('Pav', 'Salvage', 'RepairCosts')) OR ([CategoryType] = 'Miscellaneous' AND [Category] IS NULL)");
+                table.HasCheckConstraint(
                     "CK_CaseQueries_Closure",
                     "([ClosedAs] IS NULL AND [ClosedAtUtc] IS NULL AND [ClosedByKind] IS NULL AND [ClosedBySubjectId] IS NULL AND [ResolvedByMailOperationId] IS NULL) OR ([ClosedAs] IN ('Resolved', 'Withdrawn') AND [ClosedAtUtc] IS NOT NULL AND [ClosedByKind] IS NOT NULL AND [ClosedBySubjectId] IS NOT NULL)");
             });
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Source).HasMaxLength(20).IsRequired();
             entity.Property(item => item.Channel).HasMaxLength(20);
+            entity.Property(item => item.CategoryType).HasMaxLength(30).IsRequired();
+            entity.Property(item => item.Category).HasMaxLength(30);
             entity.Property(item => item.RaisedByKind).HasMaxLength(40).IsRequired();
             entity.Property(item => item.RaisedBySubjectId).HasMaxLength(200).IsRequired();
             entity.Property(item => item.RaisedOperationKey).HasMaxLength(100).IsRequired();
@@ -119,9 +124,13 @@ internal static class CaseWorkflowModelConfiguration
         {
             entity.ToTable("CaseAlerts", table => table.HasCheckConstraint(
                 "CK_CaseAlerts_Cancellation",
-                "([CancelledByStaffId] IS NULL AND [CancelledAtUtc] IS NULL) OR ([CancelledByStaffId] IS NOT NULL AND [CancelledAtUtc] IS NOT NULL)"));
+                "([CancelledByActorKind] IS NULL AND [CancelledByActorSubjectId] IS NULL AND [CancelledAtUtc] IS NULL) OR ([CancelledByActorKind] IS NOT NULL AND [CancelledByActorSubjectId] IS NOT NULL AND [CancelledAtUtc] IS NOT NULL)"));
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Text).HasMaxLength(RaiseCaseAlert.MaximumLength).IsRequired();
+            entity.Property(item => item.RaisedByActorKind).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.RaisedByActorSubjectId).HasMaxLength(200).IsRequired();
+            entity.Property(item => item.CancelledByActorKind).HasMaxLength(40);
+            entity.Property(item => item.CancelledByActorSubjectId).HasMaxLength(200);
             entity.HasIndex(item => new { item.CaseId, item.RaisedAtUtc });
             entity.HasOne<CaseWorkflowEntity>().WithMany().HasForeignKey(item => item.CaseId).OnDelete(DeleteBehavior.Restrict);
         });
@@ -129,7 +138,10 @@ internal static class CaseWorkflowModelConfiguration
         builder.Entity<CaseAlertAcknowledgementEntity>(entity =>
         {
             entity.ToTable("CaseAlertAcknowledgements");
-            entity.HasKey(item => new { item.AlertId, item.StaffId });
+            entity.HasKey(item => new { item.AlertId, item.ActorKind, item.ActorSubjectId });
+            entity.Property(item => item.ActorKind).HasMaxLength(40);
+            // An actor is its exact subject, so two that differ only in case each acknowledge for themselves.
+            entity.Property(item => item.ActorSubjectId).HasMaxLength(200).UseCollation(PegasusDbContext.BinaryCollation);
             entity.HasOne<CaseAlertEntity>().WithMany().HasForeignKey(item => item.AlertId).OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -137,6 +149,8 @@ internal static class CaseWorkflowModelConfiguration
         {
             entity.ToTable("CaseNotePins");
             entity.HasKey(item => item.NoteId);
+            entity.Property(item => item.PinnedByActorKind).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.PinnedByActorSubjectId).HasMaxLength(200).IsRequired();
             entity.HasIndex(item => new { item.CaseId, item.PinnedAtUtc });
             entity.HasOne<CaseWorkflowEventEntity>().WithOne().HasForeignKey<CaseNotePinEntity>(item => item.NoteId).OnDelete(DeleteBehavior.Restrict);
         });

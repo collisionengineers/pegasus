@@ -116,6 +116,26 @@ public sealed class ApplicationTelemetryVolumeContractTests
         Assert.Equal(LogLevel.None, rule.LogLevel);
     }
 
+    /// <summary>
+    /// A store that retries a lost race must not leave an exception behind for it: Entity
+    /// Framework logs the failed save with the exception before the retry catches it.
+    /// </summary>
+    [Fact]
+    public void WorkerProcessDropsEntityFrameworkSaveFailureLinesFromApplicationInsightsByName()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.ApplyWorkerLogFilters());
+        using var provider = services.BuildServiceProvider();
+
+        var rules = provider.GetRequiredService<IOptions<LoggerFilterOptions>>().Value.Rules;
+
+        var rule = Assert.Single(rules, candidate =>
+            candidate.CategoryName == WorkerLogFilters.EntityFrameworkUpdateCategory);
+        Assert.Equal("Microsoft.EntityFrameworkCore.Update", rule.CategoryName);
+        Assert.Equal(typeof(ApplicationInsightsLoggerProvider).FullName, rule.ProviderName);
+        Assert.Equal(LogLevel.None, rule.LogLevel);
+    }
+
     [Fact]
     public void WorkerProgramComposesTheSqlDependencyFilter()
     {

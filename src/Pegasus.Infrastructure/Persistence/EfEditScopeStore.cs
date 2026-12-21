@@ -61,7 +61,7 @@ public sealed class EfEditScopeStore(
         var now = timeProvider.GetUtcNow();
         var scope = await FindForUpdateAsync(context, request.ScopeKind, request.RecordId, cancellationToken);
         var currentVersion = await GetCurrentVersionAsync(
-            context, request.ScopeKind, request.RecordId, cancellationToken);
+            context, request.ScopeKind, request.RecordId, cancellationToken, requireEditable: true);
         if (currentVersion is null)
         {
             throw new KeyNotFoundException($"{request.ScopeKind} '{request.RecordId}' was not found.");
@@ -90,7 +90,8 @@ public sealed class EfEditScopeStore(
             scope?.Holder,
             scope?.ExpiresAtUtc,
             now,
-            scope is null ? null : RetainedRequest(scope));
+            scope is null ? null : RetainedRequest(scope),
+            request.ResumeOwn);
         // Only a scope taken from a colleague is history; the holder resuming their own is not.
         if (claim == EditScopeClaim.TakeOver)
         {
@@ -158,7 +159,7 @@ public sealed class EfEditScopeStore(
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         var scope = await FindForUpdateAsync(context, request.ScopeKind, request.RecordId, cancellationToken);
         var currentVersion = await GetCurrentVersionAsync(
-            context, request.ScopeKind, request.RecordId, cancellationToken)
+            context, request.ScopeKind, request.RecordId, cancellationToken, requireEditable: true)
             ?? throw new KeyNotFoundException($"{request.ScopeKind} '{request.RecordId}' was not found.");
         EditScopeAuthority.RequireVersion(
             request.ScopeKind, request.RecordId, currentVersion, request.ExpectedVersion);
@@ -325,6 +326,7 @@ public sealed class EfEditScopeStore(
             Holder = request.Actor.SubjectId
         }));
         var image = await context.ImageIntakes.SingleAsync(item => item.Id == request.RecordId, cancellationToken);
+        ImageIntakeLifecycleRules.RequireTransitionable(EfImageIntakeStore.ParseState(image.LifecycleState));
         context.ImageIntakeLifecycleEvents.Add(new ImageIntakeLifecycleEventEntity
         {
             Id = Guid.NewGuid(),
@@ -460,7 +462,7 @@ public sealed class EfEditScopeStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         var now = timeProvider.GetUtcNow();
-        var scope = await FindForUpdateAsync(context, request.ScopeKind, request.RecordId, cancellationToken);
+        var scope = await FindForUpdateAsync(context, request.ScopeKind, request.RecordId, cancellationToken, renewing: true);
         Require(scope, request.ScopeKind, request.RecordId, request.Actor, request.LeaseToken, now);
         scope!.ExpiresAtUtc = now.Add(EditScopeAuthority.Duration);
         await context.SaveChangesAsync(cancellationToken);
@@ -546,7 +548,7 @@ public sealed class EfEditScopeStore(
         var scope = await FindForUpdateAsync(context, scopeKind, recordId, cancellationToken);
         Require(scope, scopeKind, recordId, actor, leaseToken, now);
         EditScopeAuthority.RequireVersion(scopeKind, recordId, scope!.ExpectedVersion, expectedVersion);
-        scope.ProvenViaConnector = actor.ViaConnector;
+        scope.ProvenThroughAssistant = actor.ThroughAssistant;
     }
 
     /// <summary>
@@ -567,7 +569,7 @@ public sealed class EfEditScopeStore(
         }
 
         if (CaseEditAuthority.WriteEndsLease(
-                ParseHolderKind(scope.HolderKind), keepsLease: false, scope.ProvenViaConnector))
+                ParseHolderKind(scope.HolderKind), keepsLease: false, scope.ProvenThroughAssistant))
         {
             context.Remove(scope);
             return;
@@ -595,28 +597,53 @@ public sealed class EfEditScopeStore(
         PegasusDbContext context,
         EditScopeKind scopeKind,
         Guid recordId,
-        CancellationToken cancellationToken) =>
-        await context.Set<EditScopeEntity>()
+        CancellationToken cancellationToken,
+        bool renewing = false)
+    {
+        var scopes = context.Set<EditScopeEntity>()
             .FromSqlInterpolated($"""
                 SELECT * FROM [EditScopes] WITH (UPDLOCK, HOLDLOCK)
                 WHERE [ScopeKind] = {ToCode(scopeKind)} AND [RecordId] = {recordId}
-                """)
-            .SingleOrDefaultAsync(cancellationToken);
+                """);
+        if (renewing && scopeKind == EditScopeKind.ImageIntake)
+        {
+            // A system merge can finish during a staff edit. A scope kept
+            // across an outcome can still be released, but cannot be renewed.
+            var awaiting = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.AwaitingInstruction);
+            scopes = scopes.Where(scope => context.ImageIntakes.Any(image =>
+                image.Id == scope.RecordId && image.LifecycleState == awaiting));
+        }
+
+        return await scopes.SingleOrDefaultAsync(cancellationToken);
+    }
 
     private static async Task<long?> GetCurrentVersionAsync(
         PegasusDbContext context,
         EditScopeKind scopeKind,
         Guid recordId,
-        CancellationToken cancellationToken) => scopeKind switch
+        CancellationToken cancellationToken,
+        bool requireEditable = false)
     {
-        EditScopeKind.Triage => await context.Triage.AsNoTracking()
-            .Where(item => item.CaseId == recordId).Select(item => (long?)item.Version)
-            .SingleOrDefaultAsync(cancellationToken),
-        EditScopeKind.ImageIntake => await context.ImageIntakes.AsNoTracking()
-            .Where(item => item.Id == recordId).Select(item => (long?)item.LifecycleVersion)
-            .SingleOrDefaultAsync(cancellationToken),
-        _ => throw new ArgumentOutOfRangeException(nameof(scopeKind))
-    };
+        if (scopeKind == EditScopeKind.Triage)
+        {
+            return await context.Triage.AsNoTracking()
+                .Where(item => item.CaseId == recordId).Select(item => (long?)item.Version)
+                .SingleOrDefaultAsync(cancellationToken);
+        }
+        if (scopeKind != EditScopeKind.ImageIntake)
+        {
+            throw new ArgumentOutOfRangeException(nameof(scopeKind));
+        }
+
+        var image = await context.ImageIntakes.AsNoTracking()
+            .Where(item => item.Id == recordId).Select(item => new { item.LifecycleVersion, item.LifecycleState })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (requireEditable && image is not null)
+        {
+            ImageIntakeLifecycleRules.RequireTransitionable(EfImageIntakeStore.ParseState(image.LifecycleState));
+        }
+        return image?.LifecycleVersion;
+    }
 
     /// <summary>
     /// Applies <see cref="EditScopeAuthority.RequireScope"/> to the retained scope, supplying the
@@ -667,17 +694,32 @@ public sealed class EfEditScopeStore(
     /// operation key and whether it asked to take over.
     /// </summary>
     private static string ClaimRequestHash(ClaimEditScopeRequest request) =>
-        Hash(JsonSerializer.Serialize(new
-        {
-            SchemaVersion = 1,
-            ScopeKind = ToCode(request.ScopeKind),
-            request.RecordId,
-            request.ExpectedVersion,
-            ActorKind = request.Actor.Kind.ToString(),
-            ActorSubjectId = request.Actor.SubjectId,
-            OperationKey = request.OperationKey.Trim(),
-            request.TakeOver
-        }));
+        Hash(request.ResumeOwn
+            // A begin that asks to resume its own scope is a different command from an ordinary
+            // claim with the same key; an ordinary claim's hash is unchanged.
+            ? JsonSerializer.Serialize(new
+            {
+                SchemaVersion = 1,
+                ScopeKind = ToCode(request.ScopeKind),
+                request.RecordId,
+                request.ExpectedVersion,
+                ActorKind = request.Actor.Kind.ToString(),
+                ActorSubjectId = request.Actor.SubjectId,
+                OperationKey = request.OperationKey.Trim(),
+                request.TakeOver,
+                request.ResumeOwn
+            })
+            : JsonSerializer.Serialize(new
+            {
+                SchemaVersion = 1,
+                ScopeKind = ToCode(request.ScopeKind),
+                request.RecordId,
+                request.ExpectedVersion,
+                ActorKind = request.Actor.Kind.ToString(),
+                ActorSubjectId = request.Actor.SubjectId,
+                OperationKey = request.OperationKey.Trim(),
+                request.TakeOver
+            }));
 
     private static ActorKind? ParseHolderKind(string? holderKind) =>
         Enum.TryParse<ActorKind>(holderKind, out var parsed) ? parsed : null;
@@ -702,7 +744,6 @@ public sealed class EfEditScopeStore(
     {
         ArgumentNullException.ThrowIfNull(request);
         ValidateScope(request.ScopeKind, request.RecordId, request.Actor);
-        ValidateToken(request.LeaseToken);
     }
 
     private static void ValidateRelease(ReleaseEditScopeRequest request)
@@ -710,7 +751,6 @@ public sealed class EfEditScopeStore(
         ArgumentNullException.ThrowIfNull(request);
         ValidateScope(request.ScopeKind, request.RecordId, request.Actor);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.OperationKey);
-        ValidateToken(request.LeaseToken);
     }
 
     private static void ValidateScope(EditScopeKind scopeKind, Guid recordId, ActionActor actor)
@@ -726,14 +766,6 @@ public sealed class EfEditScopeStore(
             throw new StaffAuthorizationException(StaffAccessRight.PerformCasework);
         }
         EditScopeAuthority.RequireActor(scopeKind, actor);
-    }
-
-    private static void ValidateToken(string? token)
-    {
-        if (string.IsNullOrWhiteSpace(token) || token.Length != CaseEditAuthority.LeaseTokenLength)
-        {
-            throw new ArgumentException("A valid edit lease token is required.", nameof(token));
-        }
     }
 
     private static string ToCode(EditScopeKind scopeKind) => scopeKind.ToString();

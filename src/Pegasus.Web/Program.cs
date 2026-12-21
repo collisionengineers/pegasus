@@ -41,6 +41,7 @@ using Pegasus.Infrastructure.Custody;
 using Pegasus.Infrastructure.Glass;
 using Pegasus.Infrastructure.Email;
 using Pegasus.Infrastructure.Transport;
+using Pegasus.Infrastructure.Vehicle;
 using Microsoft.ApplicationInsights.Extensibility;
 
 const string OriginalIssueClaim = "pegasus:original-issued-at";
@@ -281,6 +282,7 @@ if (productionProfile)
             builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
     {
         builder.Services.AddApplicationInsightsTelemetry();
+        builder.Services.AddSingleton<Pegasus.Core.Custody.ICaseFolderHoldSignal, Pegasus.Web.CaseFolderHoldTelemetry>();
         // Probe, ping and static-file rows carry nothing and spend the daily
         // cap; the SDK runs this before adaptive sampling.
         builder.Services.AddApplicationInsightsTelemetryProcessor<QuietRequestTelemetryFilter>();
@@ -562,14 +564,6 @@ builder.Services.AddRateLimiter(options =>
                 }));
     }
 });
-builder.Services.AddSingleton(_ => new FixedWindowRateLimiter(
-    new FixedWindowRateLimiterOptions
-    {
-        AutoReplenishment = true,
-        PermitLimit = StaffSessionPolicy.SignInAttemptsGlobalPerMinute,
-        QueueLimit = 0,
-        Window = TimeSpan.FromMinutes(1)
-    }));
 builder.Services.AddAuthentication(options =>
     {
         options.DefaultAuthenticateScheme = AuthenticationRoutingScheme;
@@ -676,7 +670,8 @@ static Task AppendSignInSecurityEventAsync(
         subjectId,
         occurredAtUtc,
         context.TraceIdentifier,
-        reasonCode);
+        reasonCode,
+        ClientAddress: SignInClientAddress.From(context));
     // A sign-in decision is taken by the staff member signing in, so the acting
     // principal and the subject are the same account. A subject that is not a
     // staff identifier at all (the literal "unknown" a claim-less principal
@@ -943,11 +938,32 @@ builder.Services.AddScoped<IStaffMailAttachmentResolver, StaffMailAttachmentReso
 builder.Services.AddScoped<Pegasus.Web.Intake.StaffIntakeActions>();
 if (developmentOfflineProfile)
 {
-    // The Web only records the request either way; the mode names which
-    // adapter the offline Worker answers it with.
+    // For a Case the Web only records the request either way; the mode names
+    // which adapter the offline Worker answers it with.
     builder.Services.AddSingleton(liveVehicleLookup
         ? VehicleLookupAvailability.ProductionLive
         : VehicleLookupAvailability.DevelopmentOfflineReplay);
+    // The Tools page asks in the request, of the adapter the offline Worker
+    // composes.
+    if (liveVehicleLookup)
+    {
+        builder.Services.AddLiveVehicleLookupAdapter(
+            DvlaDvsaProductionOptions.Create(key => builder.Configuration[key]));
+    }
+    else
+    {
+        // Read on first use: a host that keeps no local artifacts starts.
+        builder.Services.AddSingleton<IVehicleLookupAdapter>(serviceProvider =>
+            new DvlaDvsaReplayAdapter(
+                Path.Combine(
+                    Path.GetFullPath(Path.Combine(
+                        builder.Environment.ContentRootPath,
+                        builder.Configuration["Intake:LocalArtifactPath"]
+                            ?? throw new InvalidOperationException(
+                                "Intake:LocalArtifactPath is required for the DevelopmentOffline runtime profile."))),
+                    "vehicle-replay"),
+                serviceProvider.GetRequiredService<TimeProvider>()));
+    }
     if (liveClassifierRuns)
     {
         // The hosted test instance reads the live classifier's runs from its
@@ -980,11 +996,17 @@ if (developmentOfflineProfile)
 }
 else
 {
-    // The production profile enables staff vehicle lookup requests. The Web only
-    // records the request; the production Worker owns the live DVLA/DVSA adapter
-    // and executes it from the recorded work item.
+    // The production profile enables staff vehicle lookup requests. For a Case
+    // the Web only records the request; the production Worker executes it from
+    // the recorded work item. The Web holds the DVLA/DVSA adapter for the Tools
+    // page, which has no Case and asks in the request.
     builder.Services.AddSingleton(VehicleLookupAvailability.ProductionLive);
+    builder.Services.AddLiveVehicleLookupAdapter(
+        DvlaDvsaProductionOptions.Create(key => builder.Configuration[key]));
 }
+// The Tools page's asks about a registration with no Case.
+builder.Services.AddScoped<VehicleTools>();
+builder.Services.AddScoped<PressVehicleLookup>();
 // The audit store, the intake work store, the dispatchers and the intake
 // submissions are registered by AddPegasusInfrastructure for both hosts.
 builder.Services.AddScoped<ISecurityEventWriter>(serviceProvider =>
@@ -1324,28 +1346,6 @@ app.UseWhen(
 app.UseResponseCompression();
 
 app.UseRouting();
-app.Use(async (context, next) =>
-{
-    if (HttpMethods.IsPost(context.Request.Method)
-        && context.Request.Path.Equals("/Account/SignIn", StringComparison.OrdinalIgnoreCase))
-    {
-        var limiter = context.RequestServices.GetRequiredService<FixedWindowRateLimiter>();
-        using var lease = await limiter.AcquireAsync(1, context.RequestAborted);
-        if (!lease.IsAcquired)
-        {
-            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-            context.Response.Headers.RetryAfter = "60";
-            await AppendRateLimitedSecurityEventAsync(
-                context,
-                "sign_in_rate_limited",
-                context.RequestAborted);
-            return;
-        }
-    }
-
-    await next(context);
-});
-
 app.UseRateLimiter();
 // A request under /api/principal that no Principal API endpoint took is a 404
 // problem document, with the gate on or off, answered here before the staff

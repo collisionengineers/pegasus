@@ -359,7 +359,7 @@ public sealed class ImportRawEstimate(
         try
         {
             replay = await store.ProbeSourceHashReplayAsync(
-                request.CaseId, request.OperationKey, sha256, cancellationToken);
+                request.CaseId, request.Work, request.OperationKey, sha256, cancellationToken);
         }
         catch (Exception exception) when (exception is not (OperationCanceledException or StaffAuthorizationException))
         {
@@ -383,7 +383,7 @@ public sealed class ImportRawEstimate(
         }
         if (checkedBefore?.ProvesNoReplayFor(request, sha256) != true
             && await store.ProbeSourceHashReplayAsync(
-                request.CaseId, request.OperationKey, sha256, cancellationToken)
+                request.CaseId, request.Work, request.OperationKey, sha256, cancellationToken)
             is { } boundReplay)
         {
             return boundReplay;
@@ -413,6 +413,7 @@ public sealed class ImportRawEstimate(
         {
             return await store.BindSourceHashReplayAsync(
                 request.CaseId,
+                request.Work,
                 request.OperationKey,
                 sha256,
                 replayed.SpecificationId,

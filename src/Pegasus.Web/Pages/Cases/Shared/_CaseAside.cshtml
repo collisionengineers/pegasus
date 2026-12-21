@@ -9,8 +9,10 @@
 @{
     var workflow = Model.Case!.Workflow;
     var staleGeneration = Model.CurrentReportGeneration is { State: CaseReportGenerationState.Stale };
-    var reportBlockers = Model.ReportNotReadyBlockers;
     var requirements = Model.ReportNotReadyRequirements;
+    var reportBlockers = Model.ReportNotReadyBlockers
+        .Where(blocker => blocker.Field is null || !requirements.Any(item => item.Field == blocker.Field))
+        .ToList();
     var next = Model.NextAction(requirements);
     var openTasks = Model.OpenTasks;
     var listedOpenTasks = next?.TakeoverTask is { } activeTakeover

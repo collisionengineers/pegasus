@@ -14,15 +14,28 @@ public sealed partial class DetailsModel
         Guid retainedMessageId,
         string operationKey,
         string? section,
-        CancellationToken cancellationToken) =>
-        PostQueryAsync(
+        string? queryCategory = null,
+        string? categoryType = null,
+        string? category = null,
+        CancellationToken cancellationToken = default)
+    {
+        var targetSection = section is "queries" ? "queries" : "files";
+        if (!CaseWorkspaceLabels.Queries.TryParseCategory(
+                queryCategory, categoryType, category, out var parsedType, out var parsedCategory))
+        {
+            TempData["CaseError"] = CaseWorkspaceLabels.Queries.CategoryRequired;
+            return Task.FromResult<IActionResult>(RedirectToSection(id, targetSection));
+        }
+
+        return PostQueryAsync(
             id,
             operationKey,
-            section is "queries" ? "queries" : "files",
+            targetSection,
             actor => openCaseQuery.ExecuteAsync(
-                new(id, actor, operationKey, retainedMessageId, null, null),
+                new(id, actor, operationKey, retainedMessageId, null, null, parsedType, parsedCategory),
                 cancellationToken),
             CaseWorkspaceLabels.Queries.Opened);
+    }
 
     /// <summary>Logs a query that reached the office outside Pegasus's mail.</summary>
     public Task<IActionResult> OnPostLogQueryAsync(
@@ -30,15 +43,54 @@ public sealed partial class DetailsModel
         string operationKey,
         CaseQueryChannel channel,
         string? details,
-        CancellationToken cancellationToken) =>
-        PostQueryAsync(
+        string? queryCategory = null,
+        string? categoryType = null,
+        string? category = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!CaseWorkspaceLabels.Queries.TryParseCategory(
+                queryCategory, categoryType, category, out var parsedType, out var parsedCategory))
+        {
+            TempData["CaseError"] = CaseWorkspaceLabels.Queries.CategoryRequired;
+            return Task.FromResult<IActionResult>(RedirectToSection(id, "queries"));
+        }
+
+        return PostQueryAsync(
             id,
             operationKey,
             "queries",
             actor => openCaseQuery.ExecuteAsync(
-                new(id, actor, operationKey, null, channel, details),
+                new(id, actor, operationKey, null, channel, details, parsedType, parsedCategory),
                 cancellationToken),
             CaseWorkspaceLabels.Queries.Logged);
+    }
+
+    /// <summary>Changes the category of one open or Done query on a non-archived Case.</summary>
+    public Task<IActionResult> OnPostChangeQueryCategoryAsync(
+        Guid id,
+        Guid queryId,
+        string operationKey,
+        string? queryCategory = null,
+        string? categoryType = null,
+        string? category = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!CaseWorkspaceLabels.Queries.TryParseCategory(
+                queryCategory, categoryType, category, out var parsedType, out var parsedCategory))
+        {
+            TempData["CaseError"] = CaseWorkspaceLabels.Queries.CategoryRequired;
+            return Task.FromResult<IActionResult>(RedirectToSection(id, "queries"));
+        }
+
+        return PostQueryAsync(
+            id,
+            operationKey,
+            "queries",
+            actor => changeCaseQueryCategory.ExecuteAsync(
+                new(queryId, actor, operationKey, parsedType, parsedCategory),
+                cancellationToken),
+            CaseWorkspaceLabels.Queries.CategoryChanged);
+    }
 
     /// <summary>Marks one open query done.</summary>
     public Task<IActionResult> OnPostMarkQueryDoneAsync(

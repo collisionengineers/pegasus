@@ -1,7 +1,7 @@
 # Operations history
 
 One line for each dated record that [operations](operations.md) no longer
-holds: Releases 39 to 1.22.0 and the intake wipes, observations, data changes
+holds: Releases 39 to 1.29.0 and the intake wipes, observations, data changes
 and test-instance records between them. Rows from Release 124 onward link to
 their full text at commit `dd1662589` (`docs/operations.md` before it became
 current estate only), Release 1.13.0's to commit `0bc39556c`, Release 1.14.0's to commit `cf712c1ef`, Release 1.15.0's to commit `050ec01f9`, and Releases 1.16.0 and 1.17.0's, written after the fact, to commit `130277870`; earlier rows
@@ -41,6 +41,12 @@ observation was.
 
 | Record | Date | Route or kind | Source | Full record |
 | --- | --- | --- | --- | --- |
+| Release 1.29.0 (deployment live) | 18 December 2026 | normal, with provision; resumed once | `6d47aa0e7` | [record](https://github.com/collisionengineers/pegasus/blob/d3f2e502afa7c1a6fabb580b696c416365cee845/docs/operations.md#release-1290---18-december-2026-deployment-live) |
+| Release 1.28.0 (deployment live) | 17 December 2026 | normal | `d81db3c54` | [record](https://github.com/collisionengineers/pegasus/blob/6d47aa0e7ee76f594ef44ed3c3da5cd5e1215842/docs/operations.md#release-1280---17-december-2026-deployment-live) |
+| Release 1.27.0 (deployment live) | 16 December 2026 | normal, with provision | `ae9ae6e99` | [record](https://github.com/collisionengineers/pegasus/blob/d81db3c5438ec51570892f948ff523a4ba6a8828/docs/operations.md#release-1270---16-december-2026-deployment-live) |
+| Release 1.26.0 (deployment live) | 15 December 2026 | destructive | `ce5662ada` | [record](https://github.com/collisionengineers/pegasus/blob/ae9ae6e9998511a2d02bf8a76e9a665799108de8/docs/operations.md#release-1260---15-december-2026-deployment-live) |
+| Release 1.25.0 (deployment live) | 15 December 2026 | normal after additive migrations | `59ebaa471` | [record](https://github.com/collisionengineers/pegasus/blob/ce5662ada59bbb25bec94ec20d60a8a9ae873d10/docs/operations.md#release-1250---15-december-2026-deployment-live) |
+| Release 1.24.0 (deployment live) | 14 December 2026 | normal | `d5cca289a` | [record](https://github.com/collisionengineers/pegasus/blob/59ebaa4715b6e9b27eb3fe5c71d3275a92ebdc76/docs/operations.md#release-1240---14-december-2026-deployment-live) |
 | Release 1.23.0 (deployment live) | 14 December 2026 | normal after additive migrations | `e0084d090` | [record](https://github.com/collisionengineers/pegasus/blob/2a9cc5735b7cfab0f4ad13fa55be92fcc09b475d/docs/operations.md#release-1230---14-december-2026-deployment-live) |
 | Release 1.22.1 (deployment live) | 11 December 2026 | normal | `2d1e9c7dc` | [record](https://github.com/collisionengineers/pegasus/blob/d5cca289a24ccc2449759123e112bd0b95b9ad75/docs/operations.md#release-1221---11-december-2026-deployment-live) |
 | Release 1.22.0 (deployment live) | 10 December 2026 | normal | `164101418` | [record](https://github.com/collisionengineers/pegasus/blob/2d1e9c7dc17e321e61bf785212bb1f7fa74eb5fa/docs/operations.md#release-1220---10-december-2026-deployment-live) |

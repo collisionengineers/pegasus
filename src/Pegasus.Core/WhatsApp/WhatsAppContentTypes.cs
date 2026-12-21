@@ -31,4 +31,16 @@ public static class WhatsAppContentTypes
 
     public static bool IsNonContent(string? messageType) =>
         messageType is not null && NonContent.Contains(messageType);
+
+    /// <summary>
+    /// Whether a message is a picture: of the reader's image type, or carrying
+    /// a file of an image media type (Image Intake files a JPEG or PNG by its
+    /// media type, whatever the message type). A sticker is not a picture, and
+    /// neither is a video, a voice note, another document or an album's
+    /// container message.
+    /// </summary>
+    public static bool IsPicture(string? messageType, string? mimeType) =>
+        !string.Equals(messageType, "sticker", StringComparison.OrdinalIgnoreCase)
+        && (string.Equals(messageType, Image, StringComparison.OrdinalIgnoreCase)
+            || (mimeType is not null && mimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)));
 }

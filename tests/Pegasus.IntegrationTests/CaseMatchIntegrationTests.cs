@@ -219,6 +219,7 @@ public sealed class CaseMatchIntegrationTests
                 "Registration corrected from the client's V5C",
                 lease.Token)
             {
+                ClearVehicleData = true,
                 Vehicle = new("XY65 ZZZ", null, null, null, null)
             },
             CancellationToken.None);
@@ -256,6 +257,7 @@ public sealed class CaseMatchIntegrationTests
                 "Registration recorded against the wrong vehicle",
                 lease.Token)
             {
+                ClearVehicleData = true,
                 Vehicle = new(null, null, null, null, null)
             },
             CancellationToken.None);
@@ -359,6 +361,8 @@ public sealed class CaseMatchIntegrationTests
             .ToListAsync());
         Assert.Equal(nameof(CaseQuerySource.Mail), query.Source);
         Assert.Equal(receiptId, query.IntakeReceiptId);
+        Assert.Equal(nameof(CaseQueryCategoryType.ClientQuery), query.CategoryType);
+        Assert.Equal(nameof(CaseQueryCategory.Pav), query.Category);
         Assert.Null(query.ClosedAtUtc);
         Assert.Equal(nameof(ActorKind.SystemWorker), query.RaisedByKind);
         Assert.Equal("system-worker:query-criteria", query.RaisedBySubjectId);
@@ -624,7 +628,7 @@ public sealed class CaseMatchIntegrationTests
             .Where(item => item.ExternalReceiptToken == "mail-case-association-token")
             .Select(item => item.Id)
             .SingleAsync();
-        var retainedDetail = await new EfRetainedMailboxMessageStore(harness.Factory, new MemoryCache(new MemoryCacheOptions()))
+        var retainedDetail = await new EfRetainedMailboxMessageStore(harness.Factory, new MemoryCache(new MemoryCacheOptions()), TimeProvider.System)
             .GetAsync(retainedMessageId, CancellationToken.None);
         Assert.Equal(accepted.Identity.CaseId, retainedDetail?.Summary.CaseId);
 
@@ -1568,6 +1572,8 @@ public sealed class CaseMatchIntegrationTests
                 Outcome = "unclassified",
                 Category = null,
                 OpensQuery = true,
+                QueryCategoryType = nameof(CaseQueryCategoryType.ClientQuery),
+                QueryCategory = nameof(CaseQueryCategory.Pav),
                 IsReplyContext = false,
                 PredicatesJson = "{\"version\":1,\"data\":[]}",
                 Reason = "Matched query criteria.",

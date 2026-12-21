@@ -112,8 +112,8 @@ their effects are in [principals](principals.md).
 ### A Contact's page
 
 The page shows the type read-only and only that type's sections. An active
-Principal has the tabs **Contact**, **Report generation**, **Report sending**
-and **Principal API**, each its own address (`?tab=`) so each works without
+Principal has the tabs **Contact**, **Report generation**, **Report sending**,
+**Salvage matrix** and **Principal API**, each its own address (`?tab=`) so each works without
 script; while photo capture is on, any Contact also has **Photo links**. A
 tab's save returns to that tab with its notice; **Save contact** returns to
 the Contacts list.
@@ -134,16 +134,30 @@ the Contacts list.
   chats ([whatsapp](whatsapp.md#where-it-appears)).
 - **Report generation**, saved by "Save report settings": "Fee note VAT
   number", hinted "Empty: the standard number." and showing 262 0937 10
-  greyed when empty; Audit workflow (Original engineer report or Garage
+  greyed when empty; "Show bank details on fee note", a tick box on by
+  default that takes the fee note's whole Payment Details grid off when
+  clear; Audit workflow (Original engineer report or Garage
   authorisation & invoice); "Principal's own invoice" (None or ULA Invoice)
-  with Invoice VAT number and Invoice payment terms; Inspection report name,
-  Audit report name and Second Audit report name (the `ap.` report of a
-  standalone Audit's second Audit), each a First send and a Re-send box, and
-  the Audit an Initial box after Re-send, each showing its standard name
-  greyed when empty, with `{REG}`, `{CASE REF}` and `{OUTCOME}` buttons
-  inserting at the cursor of the box last used; and
-  Report carries vehicle images. Effects:
+  with Invoice VAT number and Invoice payment terms; six independent report-name
+  groups ("Inspection only: Inspection report name", "Audit only: Audit report
+  name", "Inspection + Audit: Inspection report name", "Inspection + Audit:
+  Audit report name", "Audit with second Audit: Audit report name", and "Audit
+  with second Audit: Second Audit report name", the `ap.` report), each a
+  First send and a Re-send box, and only "Audit only" an Initial box after
+  Re-send, each showing its standard name greyed when empty, with `{REG}`,
+  `{CASE REF}` and `{OUTCOME}` buttons inserting at the cursor of the box last
+  used; and Report carries vehicle images. Effects:
   [principals](principals.md), [reports-and-sending](reports-and-sending.md).
+- **Salvage matrix**, saved by "Save salvage matrix", has one table for each
+  salvage category (Cat A, Cat B, Cat S, Cat N) with the columns "From (£)",
+  "To (£)" and "Percentage paid (%)", a spare blank row, "Add band" and
+  "Remove". A blank row is ignored, and every row blank leaves the Principal
+  with no matrix. A save is refused, naming the category, when a band lacks
+  a column ("each band needs From, To and Percentage paid."), From is more
+  than To, an amount is below £0.00 or a percentage is outside 0 to 100, or
+  two bands of a category overlap (each band includes both ends); a gap
+  fills nothing. Saved, it says "The principal's salvage matrix was
+  updated." What it fills: [findings-and-settlement](findings-and-settlement.md#settlement).
 - **Principal API** shows the submission endpoint and the credential's
   state, with Generate API key (first issue) or Reset API key, and Pause,
   Resume and Revoke as the state allows, each on the click; the secret is
@@ -416,10 +430,18 @@ has no row.
 
 - Rows, in order: each approved mailbox's Inbox poll and Sent evidence poll
   (Microsoft Graph); Receiving dispatch (Worker); External work, one row per
-  retryable failed item named by its kind, or one row for the queue when
-  nothing has failed (Box or Worker); AI jobs; Automation clients; and,
-  only where WhatsApp readers are configured, one WhatsApp row per configured
-  reader (named by its configured id and last reported host machine name).
+  retryable failed item named by its kind and its Case, or one row for the
+  queue when nothing has failed (Box or Worker); AI jobs; Automation clients;
+  and, only where WhatsApp readers are configured, one WhatsApp row per
+  configured reader (named by its configured id and last reported host machine
+  name).
+- A failed vehicle lookup leaves the page once a later vehicle lookup on the
+  same Case has completed. Other failed items stay until they are resolved.
+- A failed item sits under the service it uses: a failed vehicle lookup's row
+  reads DVLA and DVSA, and Box work reads Box.
+- Receiving dispatch needs attention while a file whose processing failed has
+  not since reached a Case, judged as the Intake log judges Case created and
+  Added to Case, and while a retry is scheduled.
 - State reads **Working**, **Needs attention** or **No recorded activity**.
   A failed poll shows its reason; a completed poll older than the Inbox's
   stale threshold ([mailbox](mailbox.md)) needs attention; Send to AI
@@ -488,6 +510,8 @@ The one view over permanent history and the security log.
   Result, From and To. The period defaults to the last 31 days and runs to
   366; an invalid one shows "Choose a valid date range." Newest first, with
   a toggle. From, To and Time use London office time in whole minutes.
+- If the Action logs cannot be read, the page shows “Activity is unavailable.”
+  instead of an empty result, with the filters still available.
 - Actors are named: staff by username, with a connector's calls in the area
   **Connector** and Pegasus Desktop's in **Pegasus Desktop**, a deleted account
   as **Former staff**, the Automation client as AI with its registered name,
@@ -599,21 +623,26 @@ the same way ([work-centre](work-centre.md)).
 
 One row per report, open or closed, as a CSV or a one-sheet workbook.
 
-- Filtered by the Case's received date (from and to) or **All time**; half
+- Filtered by the Case's **Created date** (from and to) or **All time**; half
   a period is refused. Triage Cases are left out unless **Include Triage
   Cases** is ticked. Columns are ticked in groups (Case, Outcomes,
   Engineers, Claim and vehicle, Money, Parties and activity), Case ticked by
   default, and come out in the list's own order. No column or an unknown
   one is refused; a failed read refuses the download.
+- **Created date** is the London date the instruction arrived, or the Case's
+  creation date for a Case made by hand. **Instructed date** is the editable
+  Received date on the Case; changing it does not change Created date.
 - The Case list shows only work that exists. An Inspection has its
   Inspection row. A standalone Audit has its Audit row. Create audit adds
   the further Audit row immediately after the primary row. Undo audit
   removes that further row. The Case's own facts (Case/PO, Principal, Case
-  type, Received date, Stage, Assigned engineer) are on each row. **Audit
+  type, Created date, Instructed date, Stage, Assigned engineer) are on each row. **Audit
   reference** is on the further Audit row only (`a.` on an Inspection, `ap.`
   on a paired standalone Audit). Each report's measures and claim, vehicle and
   party details are its own. Case-wide counts read N/A on a created Audit
-  work's row, so a total counts each Case once.
+  work's row, so a total counts each Case once. **Notes** counts the
+  entries on the [Case's Notes tab](case-workspace.md#notes), including
+  notes read through from Vehicle images and Unidentified.
 - **N/A** means the column does not apply; blank means nothing is recorded
   yet. **Original firm** and **Original outcome** are the reviewed report's
   (the third-party assessor and original outcome on a standalone Audit's

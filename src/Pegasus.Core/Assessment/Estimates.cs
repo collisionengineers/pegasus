@@ -785,11 +785,12 @@ public static class EstimatePolicy
         EstimateDetails details,
         IReadOnlyList<EstimateLineInput> lines,
         IReadOnlyList<Guid?>? existingLineIds,
-        DateTimeOffset at)
+        DateTimeOffset at,
+        RepairSpecificationSourceRoute route = RepairSpecificationSourceRoute.Manual)
     {
         var edit = ValidateContent(new SaveEstimateRequest(
             caseId, 0, actor, string.Empty, string.Empty, string.Empty, saved?.SpecificationId, details, lines,
-            new(RepairSpecificationSourceRoute.Manual, null, null, null), ExistingLineIds: existingLineIds));
+            new(route, null, null, null), ExistingLineIds: existingLineIds));
         var recorded = ApplyEditorEvidence(edit, saved, at);
         return Provisional(caseId, saved, recorded.Details, recorded.Lines, at);
     }
@@ -838,6 +839,19 @@ public static class EstimatePolicy
                 ? card
                 : null,
         };
+    }
+
+    /// <summary>Resolve an editor's selected card for an unsaved calculation; persistence stamps its evidence on save.</summary>
+    public static EstimateDetails SelectEditorRate(EstimateDetails details, Guid? cardId, long? cardVersion, LabourRateCard? card)
+    {
+        if (cardId is null)
+        {
+            if (cardVersion is not null) throw new ArgumentException("Select a labour-rate card for the specified version.");
+            return details;
+        }
+        if (card is null || card.Id != cardId || card.Version != cardVersion)
+            throw new InvalidOperationException("The selected labour-rate card changed. Select a current card.");
+        return details with { LabourRate = card.HourlyRate };
     }
 
     /// <summary>
@@ -1390,6 +1404,7 @@ public interface IListCaseEstimatesByCursor
 {
     Task<CursorPage<CaseEstimatePageItem>> ExecuteAsync(
         CaseListCursorQuery query,
+        CaseWorkSelector work,
         CancellationToken cancellationToken);
 }
 
@@ -1519,6 +1534,7 @@ public sealed class ListCaseEstimatesByCursor(IRepairSpecificationStore store, I
 {
     public async Task<CursorPage<CaseEstimatePageItem>> ExecuteAsync(
         CaseListCursorQuery query,
+        CaseWorkSelector work,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -1528,7 +1544,9 @@ public sealed class ListCaseEstimatesByCursor(IRepairSpecificationStore store, I
             throw new ArgumentException("A case identifier is required.", nameof(query));
         }
         var limit = CursorPaging.NormalizeLimit(query.Limit);
-        var scope = CaseListCursorScope.For("ListCaseEstimates", query.Actor, query.CaseId);
+        var scope = CaseListCursorScope.For(
+            work == CaseWorkSelector.Primary ? "ListPrimaryCaseEstimates" : "ListCaseEstimates",
+            query.Actor, query.CaseId);
 
         int? afterVersion = null;
         Guid? afterId = null;
@@ -1544,7 +1562,7 @@ public sealed class ListCaseEstimatesByCursor(IRepairSpecificationStore store, I
         }
 
         var rows = await store.ListByCursorAsync(
-            query.CaseId, afterVersion, afterId, limit + 1, cancellationToken);
+            query.CaseId, work, afterVersion, afterId, limit + 1, cancellationToken);
 
         return CursorPageBuilder.Build(
             rows,

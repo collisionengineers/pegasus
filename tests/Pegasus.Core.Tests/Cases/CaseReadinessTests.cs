@@ -38,6 +38,14 @@ public sealed class CaseReadinessTests
     private static readonly CaseReadinessItemKey[] AskedForAgain =
         [CaseReadinessItemKey.VehicleRegistration, CaseReadinessItemKey.VehicleMileage];
 
+    private static readonly CaseReadinessItemKey[] AskedForAgainOnTheWayIn =
+    [
+        CaseReadinessItemKey.VehicleRegistration,
+        CaseReadinessItemKey.VehicleMake,
+        CaseReadinessItemKey.VehicleModel,
+        CaseReadinessItemKey.VehicleMileage
+    ];
+
     /// <summary>A new Case that nobody has answered anything on, under a profile with every switch on.</summary>
     private static readonly CaseReadinessFacts Blank = new()
     {
@@ -106,11 +114,12 @@ public sealed class CaseReadinessTests
     }
 
     [Fact]
-    public void ACompleteInstructionIsAskedAgainOnlyForTheRegistrationAndTheMileage()
+    public void ACompleteInstructionIsAskedAgainForTheVehicleOnTheWayInAndThenOnlyItsRegistrationAndMileage()
     {
         var cleared = Blank with { InstructionComplete = true, ImagesComplete = true };
 
-        Assert.Equal(AskedForAgain, Keys(cleared));
+        Assert.Equal(AskedForAgainOnTheWayIn, Keys(cleared));
+        Assert.Equal(AskedForAgain, Keys(cleared with { OnTheWayIn = false }));
     }
 
     [Fact]
@@ -172,6 +181,7 @@ public sealed class CaseReadinessTests
             Answered,
             Blank with { Requires = NothingRequired },
             Blank with { InstructionComplete = true, ImagesComplete = true },
+            Blank with { InstructionComplete = true, ImagesComplete = true, OnTheWayIn = false },
             Answered with { StorageFailed = true },
             Answered with { OriginalReportMissing = true },
             Answered with { ExternalEstimateAwaited = true },
@@ -203,7 +213,7 @@ public sealed class CaseReadinessTests
         });
         Assert.Equal("Document storage failed, vehicle mileage and images", several.MissingText);
         Assert.Equal(
-            ["Document storage failed", "Vehicle mileage incomplete", "Images incomplete"],
+            ["Document storage failed", "Vehicle mileage missing", "Images missing"],
             several.Missing.Select(item => item.Title));
         Assert.True(several.Lacks(CaseReadinessItemKey.DocumentStorage));
         Assert.False(several.Lacks(CaseReadinessItemKey.OriginalReport));

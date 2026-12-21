@@ -740,6 +740,51 @@ public sealed class CaseDocumentDownloadWebTests
         else Assert.IsType<TimeoutException>(entry.Exception);
     }
 
+    [Theory]
+    [InlineData("scripted-pending", true, true, HttpStatusCode.Accepted, 2)]
+    [InlineData("plain-pending", true, false, HttpStatusCode.ServiceUnavailable, 5)]
+    [InlineData("scripted-timeout", false, true, HttpStatusCode.ServiceUnavailable, 5)]
+    public async Task OnlyScriptedPendingReturnsAccepted(
+        string scenario,
+        bool pending,
+        bool withPreviewHeader,
+        HttpStatusCode expectedStatus,
+        int expectedRetrySeconds)
+    {
+        _ = scenario;
+        var ports = new DocumentPorts
+        {
+            PreviewMediaType = DocxMediaType,
+            PreviewFileName = WordFileName,
+            RenderFailure = pending ? new PdfRenderingPendingException() : new TimeoutException("Other timeout")
+        };
+        var logs = new DiagnosticLogCapture<DownloadModel>();
+        using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
+        using var factory = CreateFactory(baseFactory, ports).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => Substitute<ILogger<DownloadModel>>(services, logs)));
+        using var client = CreateClient(factory);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, WordViewRoute());
+        if (withPreviewHeader)
+        {
+            request.Headers.TryAddWithoutValidation(DocumentPreviewHeader, "1");
+        }
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(expectedStatus, response.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(expectedRetrySeconds), response.Headers.RetryAfter!.Delta);
+        if (expectedStatus == HttpStatusCode.Accepted)
+        {
+            Assert.True(response.Headers.CacheControl!.Private);
+        }
+        Assert.True(response.Headers.CacheControl!.NoStore);
+        Assert.Null(response.Headers.ETag);
+        var entry = Assert.Single(logs.Entries);
+        Assert.Equal(pending ? LogLevel.Information : LogLevel.Warning, entry.Level);
+        if (pending) Assert.Null(entry.Exception);
+        else Assert.IsType<TimeoutException>(entry.Exception);
+    }
+
     /// <summary>
     /// The viewer's script asks with its header, so a document no rendering
     /// can be made of is a refusal it can show rather than a file it did not

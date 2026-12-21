@@ -55,6 +55,11 @@ public sealed partial class DownloadModel(
     private const int TransientRetrySeconds = 5;
 
     /// <summary>
+    /// How long the viewer waits before asking again for a rendering still being made.
+    /// </summary>
+    private const int PendingRetrySeconds = 2;
+
+    /// <summary>
     /// What the viewer's script sends with a preview it fetches, so a refusal
     /// is an answer it can show rather than a file it did not ask to save.
     /// </summary>
@@ -419,7 +424,9 @@ public sealed partial class DownloadModel(
         catch (PdfRenderingPendingException)
         {
             LogPdfRenderingPending(logger, preview.CaseId, preview.OccurrenceId, preview.VersionId);
-            return TransientlyUnavailable();
+            return Request.Headers.ContainsKey(DocumentPreviewHeader)
+                ? AcceptedPendingPreview()
+                : TransientlyUnavailable();
         }
         catch (Exception exception) when (IsMissing(exception))
         {
@@ -561,6 +568,14 @@ public sealed partial class DownloadModel(
         };
         refusal.ContentTypes.Add("application/problem+json");
         return refusal;
+    }
+
+    private StatusCodeResult AcceptedPendingPreview()
+    {
+        Response.Headers.CacheControl = "private, no-store";
+        Response.Headers.RetryAfter = PendingRetrySeconds.ToString(
+            System.Globalization.CultureInfo.InvariantCulture);
+        return StatusCode(StatusCodes.Status202Accepted);
     }
 
     private StatusCodeResult TransientlyUnavailable()

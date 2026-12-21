@@ -222,8 +222,9 @@ public sealed partial class DetailsModel
             markedOriginalReports = await marked;
             using (var markReads = new BoundedReads(cancellationToken))
             {
-                var markGeneration = CurrentReportGeneration is
-                    { State: CaseReportGenerationState.Confirmed, IsInitial: false } generationForMark
+                // Marked as it is sent: stored or storing, never an initial report.
+                var markGeneration = CurrentReportGeneration is { IsInitial: false } generationForMark
+                    && CaseReportDeliveryPolicy.IsDeliverable(generationForMark)
                         ? generationForMark
                         : null;
                 var senders = markGeneration is not null

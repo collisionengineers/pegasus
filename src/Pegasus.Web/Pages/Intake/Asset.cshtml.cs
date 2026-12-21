@@ -29,8 +29,11 @@ public sealed partial class AssetModel(
     IRenderDocumentAsPdf renderDocumentAsPdf,
     ILogger<AssetModel> logger) : StaffPageModel, Pegasus.Web.Presentation.IShellFreeGet
 {
-    /// <summary>How long a caller waits before asking again for a rendering not made yet.</summary>
+    /// <summary>How long a caller waits before asking again for a read refused for now.</summary>
     private const int TransientRetrySeconds = 5;
+
+    /// <summary>How long the viewer waits before asking again for a rendering not made yet.</summary>
+    private const int PendingRetrySeconds = 2;
 
     /// <summary>
     /// <c>size=thumb</c> asks for a pre-Case image's tile: the recorded crop and
@@ -222,7 +225,9 @@ public sealed partial class AssetModel(
         catch (PdfRenderingPendingException)
         {
             LogIntakeAssetRenditionPending(logger, id, assetId);
-            return TransientlyUnavailable();
+            return Request.Headers.ContainsKey(Pegasus.Web.Pages.Cases.Documents.DownloadModel.DocumentPreviewHeader)
+                ? AcceptedPendingPreview()
+                : TransientlyUnavailable();
         }
         catch (IntakeCustodyUnavailableException)
         {
@@ -282,6 +287,14 @@ public sealed partial class AssetModel(
         {
             Response.Headers.ETag = etag;
         }
+    }
+
+    private StatusCodeResult AcceptedPendingPreview()
+    {
+        Response.Headers.CacheControl = IntakeImageAddress.UncachedCacheControl;
+        Response.Headers.RetryAfter = PendingRetrySeconds.ToString(
+            System.Globalization.CultureInfo.InvariantCulture);
+        return StatusCode(StatusCodes.Status202Accepted);
     }
 
     private StatusCodeResult TransientlyUnavailable()

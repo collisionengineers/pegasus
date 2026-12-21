@@ -65,13 +65,16 @@ public sealed class UploadFileStatusPollingWebTests
     [Fact]
     public async Task AProcessedFileAnswersNotMovingAndNoDelay()
     {
+        var counter = new SqlStatementCounter();
         using var factory = new IntakeWebApplicationFactory(
             "Development",
-            localIntakeEnabled: true);
+            localIntakeEnabled: true,
+            commandInterceptor: counter);
         using var client = IntakeWebDriver.CreateClient(factory);
         var (upload, stagedReceiptId) = await UploadEmailAsync(client);
         await IntakeWebDriver.ProcessQueuedAsync(factory, upload);
 
+        counter.Reset();
         using var response = await client.GetAsync(StatusAddress(stagedReceiptId));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -81,7 +84,10 @@ public sealed class UploadFileStatusPollingWebTests
         Assert.Equal(JsonValueKind.Null, answer.GetProperty("nextDelayMs").ValueKind);
         var member = Assert.Single(answer.GetProperty("members").EnumerateArray());
         Assert.Equal("complete", member.GetProperty("state").GetString());
+        Assert.Equal(0, counter.CountContaining("CaseImageFilings"));
+        counter.Reset();
         var page = await IntakeWebDriver.GetHtmlAsync(client, upload.Location!.OriginalString);
+        Assert.Equal(1, counter.CountContaining("CaseImageFilings", "UnidentifiedItems"));
         Assert.DoesNotMatch("data-auto-refresh=\"[1-9]", page);
     }
 

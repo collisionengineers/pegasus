@@ -7,7 +7,7 @@ namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
 /// The Case's instruction completeness, read from its own accepted data. A
-/// Case created directly is complete only when every required instruction item
+/// Case is complete only when every required instruction item
 /// is answered, so the stored fact is re-checked wherever those items are
 /// written: when the last one lands the blocker clears on its own.
 /// The check only ever clears it; clearing a field afterwards does not block
@@ -16,24 +16,36 @@ namespace Pegasus.Infrastructure.Persistence;
 internal static class CaseInstructionCompleteness
 {
     /// <summary>The required instruction items the snapshot's accepted data does not answer.</summary>
-    internal static IReadOnlyList<string> Missing(CaseDataSnapshotEntity snapshot) =>
-        Missing(snapshot, snapshot.Work.Case.Principal);
-
-    private static IReadOnlyList<string> Missing(CaseDataSnapshotEntity snapshot, PrincipalEntity principal) =>
+    /// <param name="principal">The Principal at acceptance. A registration-referenced one-off needs no claim reference.</param>
+    internal static IReadOnlyList<string> Missing(CaseDataSnapshotEntity snapshot, PrincipalEntity? principal = null) =>
         InstructionDraftCompleteness.MissingCaseFieldNames(
             CaseDataFieldWriter.ReadEditable(snapshot),
-            principal.ReferenceScheme == PrincipalReferenceSchemes.Registration);
+            (principal ?? snapshot.Work.Case.Principal).ReferenceScheme == PrincipalReferenceSchemes.Registration);
 
     /// <summary>
-    /// The claim facts (claimant name, claim number) the snapshot's accepted
-    /// data does not answer. A Case created without them starts with its
-    /// instruction incomplete, on every route.
+    /// A system fill can supply the last item the Case waits for, or the last
+    /// its instruction lacks in any state. Read the tracked fields, including
+    /// those added in this transaction. An Audit has its own data.
     /// </summary>
-    /// <param name="principal">The Case's Principal: a registration-referenced one-off is asked no claim number.</param>
-    internal static IReadOnlyList<string> MissingClaimFacts(CaseDataSnapshotEntity snapshot, PrincipalEntity principal) =>
-        InstructionDraftCompleteness.MissingCaseClaimFieldNames(
-            CaseDataFieldWriter.ReadEditable(snapshot),
-            principal.ReferenceScheme == PrincipalReferenceSchemes.Registration);
+    internal static async Task RecheckAfterFillAsync(
+        PegasusDbContext db,
+        CaseWorkflowEntity workflow,
+        Guid workId,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        if (workId != workflow.CaseId)
+        {
+            return;
+        }
+
+        var snapshot = await EfCaseDataStore.SnapshotQuery(db, tracking: true)
+            .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
+        if (snapshot is not null)
+        {
+            await ApplyReadinessAsync(db, workflow, snapshot, nowUtc, cancellationToken);
+        }
+    }
 
     /// <summary>
     /// Marks the Case's instruction complete once its data answers every

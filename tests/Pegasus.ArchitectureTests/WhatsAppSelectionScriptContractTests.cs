@@ -154,6 +154,21 @@ public sealed class WhatsAppSelectionScriptContractTests
         Assert.Contains("data-dialog-open-on-load=", markup, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void TheBulkBarsSendToImageIntakeFollowsTheSelectionLikeTheMarkButtons()
+    {
+        var script = Script("whatsapp.js");
+        var update = FunctionBody(script, "  function updateSelectionUi() {", "  }");
+
+        Assert.Contains("bar.querySelectorAll('[data-wa-bulk-send]').forEach((btn) => {\n        btn.disabled = selectedIds.length === 0;", update, StringComparison.Ordinal);
+        Assert.Contains("if (t.closest('[data-wa-bulk-send]')) {\n      fillSelectedInputs(collectSelectedIds());", script, StringComparison.Ordinal);
+
+        var markup = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "Pages", "WhatsApp", "Index.cshtml"));
+        Assert.Contains("asp-page-handler=\"SendToImageIntake\"", markup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-bulk-send data-busy-label=\"@OperatorLabels.Busy.Sending\" disabled>@Wa.SendToImageIntake</button>", markup, StringComparison.Ordinal);
+    }
+
     private static string FunctionBody(string script, string header, string closing)
     {
         var start = script.IndexOf(header, StringComparison.Ordinal);

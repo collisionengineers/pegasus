@@ -10,6 +10,7 @@ import {
   detectCancellationWording,
   isExcludedAuditCategory,
   isIneligibleMessageType,
+  isPictureMessage,
   MaximumOperationKeyLength,
 } from "../src/guardrails.js";
 
@@ -219,6 +220,58 @@ describe("guardrails", () => {
     if (!outside.ok) {
       assert.equal(outside.code, "outside_batch");
     }
+  });
+
+  it("refuses link_case on picture messages (image type or image/* mimeType, excluding stickers) while allowing mark_no_case", () => {
+    const imageMsg = makeMessage({
+      messageType: "image",
+      body: null,
+      fileName: "front.jpg",
+      mimeType: "image/jpeg",
+    });
+    const imageMimeDoc = makeMessage({
+      messageId: "40000000-0000-4000-8000-000000000012",
+      messageType: "document",
+      body: null,
+      fileName: "scan.png",
+      mimeType: "image/png",
+    });
+    const stickerMsg = makeMessage({
+      messageId: "40000000-0000-4000-8000-000000000013",
+      messageType: "sticker",
+      body: null,
+      mimeType: "image/webp",
+    });
+    const pdfMsg = makeMessage({
+      messageId: "40000000-0000-4000-8000-000000000014",
+      messageType: "document",
+      body: null,
+      fileName: "est.pdf",
+      mimeType: "application/pdf",
+    });
+
+    assert.equal(isPictureMessage(imageMsg), true);
+    assert.equal(isPictureMessage(imageMimeDoc), true);
+    assert.equal(isPictureMessage(stickerMsg), false);
+    assert.equal(isPictureMessage(pdfMsg), false);
+
+    const imageWindow = makeWindow([imageMsg]);
+    const refusedLink = checkWindowWriteMessages(imageWindow, [imageMsg.messageId], "link_case");
+    assert.equal(refusedLink.ok, false);
+    if (!refusedLink.ok) {
+      assert.equal(refusedLink.code, "picture_left_to_grouping");
+      assert.deepEqual(refusedLink.messageIds, [imageMsg.messageId]);
+    }
+
+    const imageMimeWindow = makeWindow([imageMimeDoc]);
+    const refusedMimeLink = checkWindowWriteMessages(imageMimeWindow, [imageMimeDoc.messageId], "link_case");
+    assert.equal(refusedMimeLink.ok, false);
+    if (!refusedMimeLink.ok) {
+      assert.equal(refusedMimeLink.code, "picture_left_to_grouping");
+    }
+
+    assert.equal(checkWindowWriteMessages(imageWindow, [imageMsg.messageId], "mark_no_case").ok, true);
+    assert.equal(checkWindowWriteMessages(makeWindow([pdfMsg]), [pdfMsg.messageId], "link_case").ok, true);
   });
 
   it("allows only non-terminal, non-Triage, non-archived Case destinations (CS1/CS2)", () => {

@@ -1110,10 +1110,18 @@ public sealed class ImageIntakeCasePairingTests
 
         public string[] Tokens => Assert.Single(Asked).ToArray();
 
+        public Task<IReadOnlyList<string>> ReadLinkedRegistrationsAsync(
+            string submissionToken, DateTimeOffset identifiedAtUtc, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Pairing cannot confirm a plate read.");
+
+        public Task<ImageIntakeSplitRun?> ReadSplitRunAsync(string submissionToken, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Pairing cannot read a split run.");
+
         public Task<ImageIntakeSource?> ReadAsync(
             IReadOnlyCollection<string> memberTokens,
             CancellationToken cancellationToken,
-            bool includeRegistrationMessages = false)
+            bool includeRegistrationMessages = false,
+            bool includeMessageCount = false)
         {
             Asked.Add(memberTokens);
             return Task.FromResult(Source);

@@ -29,7 +29,7 @@ namespace Pegasus.IntegrationTests;
 /// exactly as it was.
 /// </summary>
 [Trait("Category", "SqlServer")]
-public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database)
+public sealed partial class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database)
     : IClassFixture<CaseWorkspaceDatabase>
 {
     [Theory]
@@ -771,6 +771,14 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
 
         Assert.Equal(corrected, saved.Data.Instruction.ReceivedDate);
         Assert.Equal(corrected, (await harness.GetRequiredDataAsync()).Instruction.ReceivedDate);
+        var caseList = new EfCaseListQueries(harness.Factory);
+        var dates = new CaseListQuery(received, received, false, CaseListFacts.None,
+            new HashSet<string>(), new HashSet<string>());
+        var listed = Assert.Single(await caseList.GetAsync(dates, default), item => item.CaseId == harness.CaseId);
+        Assert.Equal(received, listed.CreatedDate);
+        Assert.Equal(corrected, listed.ReceivedDate);
+        Assert.DoesNotContain(await caseList.GetAsync(dates with { CreatedFrom = corrected, CreatedTo = corrected }, default),
+            item => item.CaseId == harness.CaseId);
         var store = new EfCaseQueryStore(harness.Factory, harness.TimeProvider);
         var frame = Assert.IsType<CasePageFrameData>(
             await store.GetPageFrameAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None));
@@ -1099,7 +1107,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     [Fact]
     public async Task APhotoLinkCompletesTheInstructionOfACaseInReview()
     {
-        await using var harness = await Harness.CreateAsync();
+        await using var harness = await Harness.CreateAsync(database);
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
             var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
@@ -1108,7 +1116,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             CaseReadinessTestData.Set(snapshot, CaseDataFieldNames.VehicleModel, CaseDataCodes.Fact, "Focus");
             snapshot.Work.Case.InstructionComplete = false;
             await context.SaveChangesAsync();
-            Assert.Equal("Date of incident", Assert.Single(CaseInstructionCompleteness.Missing(snapshot)));
+            Assert.Equal("Incident date", Assert.Single(CaseInstructionCompleteness.Missing(snapshot)));
         }
 
         await new EfPhotoCaptureCaseWriter(harness.Factory, harness.TimeProvider).FillEmptyFieldsAsync(
@@ -1260,7 +1268,6 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             Settlement = new(new Dictionary<string, string?>(StringComparer.Ordinal)
             {
                 [AssessmentVocabulary.Outcome] = "repairable",
-                [AssessmentVocabulary.SettlementClaimantVatRegistered] = "false",
             }),
             Report = new(new Dictionary<string, string?>(StringComparer.Ordinal)
             {
@@ -1286,7 +1293,6 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Equal(1, await WorkflowEventCountAsync(harness, "case_workspace_saved"));
         // One workspace event and one report-invalidation event, not one save per section.
         Assert.Equal(historyBefore + 2, await harness.HistoryCountAsync());
-        Assert.Equal("false", saved.Assessment.Field(AssessmentVocabulary.SettlementClaimantVatRegistered)?.Value);
         Assert.Equal("Assessment report", saved.Assessment.Field(AssessmentVocabulary.FeeDescriptionLines)?.Value);
         Assert.Equal("120.00", saved.Assessment.Field(AssessmentVocabulary.AgreedFee)?.Value);
         Assert.Equal("2031-05-20", saved.Assessment.Field(AssessmentVocabulary.ReportDate)?.Value);
@@ -1329,7 +1335,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             harness.WorkspaceStore.SaveAsync(
                 Request(harness, initial.Version + 5, lease.Token, "workspace-stale") with
                 {
-                    Overview = Overview("Never written"),
+                    Overview = Overview("Never written") with { VatStatus = false },
                     Damage = new([new DamageDisc(0.5, 0.1, 0.12)], null)
                 },
                 CancellationToken.None));
@@ -1374,7 +1380,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
         harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
         var lease = await harness.AcquireLeaseAsync(initial.Version, actor, "lease-preserve-provenance");
-        var overview = Overview(initial.Claimant.Name.Fact.Value) with { VatStatus = "Not VAT registered" };
+        var overview = Overview(initial.Claimant.Name.Fact.Value) with { VatStatus = false };
         var saved = await harness.WorkspaceStore.SaveAsync(
             Request(harness, initial.Version, lease.Token, "workspace-preserve-provenance", actor) with
             {
@@ -1388,7 +1394,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Equal(initial.Claimant.Address.Suggestion, saved.Data.Claimant.Address.Suggestion);
         Assert.Null(saved.Data.Claimant.Address.Confirmed);
         Assert.Equal(initial.Inspection.Address.Confirmed, saved.Data.Inspection.Address.Confirmed);
-        Assert.Equal("Not VAT registered", saved.Data.Instruction.VatStatus.Confirmed?.Value);
+        Assert.False(saved.Data.Instruction.VatStatus.Confirmed?.Value);
         Assert.Equal(actor.SubjectId, saved.Data.Instruction.VatStatus.Confirmed?.ConfirmedByActor);
 
         var correctionLease = await harness.AcquireLeaseAsync(saved.Version, actor, "lease-genuine-correction");
@@ -1737,6 +1743,135 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Null(saved.Assessment.Field(AssessmentVocabulary.SalvageValue)?.Value);
     }
 
+    /// <summary>
+    /// The Principal's salvage matrix fills the salvage value under its own
+    /// recorder after a save on either route (operator, 15 December 2026): it
+    /// refills while the value is still its own, keeps a figure a person sets,
+    /// takes the box back when it is emptied, and takes its figure away when no
+    /// band holds the Case.
+    /// </summary>
+    [Fact]
+    public async Task ThePrincipalsSalvageMatrixFillsTheSalvageValueUntilAPersonSetsTheirOwn()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        Guid principalId;
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            principalId = await context.Cases
+                .Where(item => item.Id == harness.CaseId)
+                .Select(item => item.PrincipalId)
+                .SingleAsync();
+        }
+        async Task SetMatrixAsync(string? json)
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            await context.Principals
+                .Where(item => item.Id == principalId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.SalvageMatrixJson, json));
+        }
+
+        // The class shares one database: the Principal's matrix is put back.
+        await SetMatrixAsync(EfOrganizationAdministration.ToSalvageMatrixJson(SalvageMatrix.Normalize(
+        [
+            new("S", 0.01m, 5000m, 2m),
+            new("S", 5000.01m, 9999999.99m, 6m)
+        ])));
+        try
+        {
+            await RunAsync();
+        }
+        finally
+        {
+            await SetMatrixAsync(null);
+        }
+
+        async Task RunAsync()
+        {
+            var initial = await harness.GetRequiredDataAsync();
+            var engineer = Engineer(harness);
+            var assessmentStore = new EfCaseAssessmentStore(harness.Factory, harness.TimeProvider);
+            var version = initial.Version;
+
+            async Task<AssessmentFieldValue?> SaveAssessmentAsync(string key, Dictionary<string, string?> fields)
+            {
+                var lease = await harness.AcquireLeaseAsync(version, engineer, key + "-lease");
+                var saved = await assessmentStore.SaveAsync(
+                    new(harness.CaseId, version, engineer, key, "Salvage matrix fill.", lease.Token, fields),
+                    CancellationToken.None);
+                version = saved.CaseVersion;
+                return saved.Field(AssessmentVocabulary.SalvageValue);
+            }
+
+            static void AssertMatrix(string expected, AssessmentFieldValue? salvage)
+            {
+                Assert.Equal(expected, salvage?.Value);
+                Assert.Equal(ActorKind.Automation, salvage?.RecordedByKind);
+                Assert.Equal(SalvageMatrixFillPolicy.RecorderId, salvage?.RecordedBy);
+            }
+
+            AssertMatrix("80.00", await SaveAssessmentAsync("matrix-fills", new(StringComparer.Ordinal)
+            {
+                [AssessmentVocabulary.Outcome] = "total_loss",
+                [AssessmentVocabulary.SalvageCategory] = "S",
+                [AssessmentVocabulary.ValueEngineer] = "4000.00"
+            }));
+            // A new Engineer's Value refills the matrix's own figure.
+            AssertMatrix("360.00", await SaveAssessmentAsync("matrix-refills", new(StringComparer.Ordinal)
+            {
+                [AssessmentVocabulary.ValueEngineer] = "6000.00"
+            }));
+            // The figure the page filled while editing is posted and stays the matrix's.
+            AssertMatrix("420.00", await SaveAssessmentAsync("matrix-posted", new(StringComparer.Ordinal)
+            {
+                [AssessmentVocabulary.ValueEngineer] = "7000.00",
+                [AssessmentVocabulary.SalvageValue] = "420.00"
+            }));
+            // A figure the Engineer sets is theirs, and a later change leaves it.
+            var own = await SaveAssessmentAsync("engineer-own", new(StringComparer.Ordinal)
+            {
+                [AssessmentVocabulary.SalvageValue] = "300.00"
+            });
+            Assert.Equal("300.00", own?.Value);
+            Assert.Equal(ActorKind.Staff, own?.RecordedByKind);
+            own = await SaveAssessmentAsync("engineer-own-kept", new(StringComparer.Ordinal)
+            {
+                [AssessmentVocabulary.ValueEngineer] = "8000.00"
+            });
+            Assert.Equal("300.00", own?.Value);
+            Assert.Equal(ActorKind.Staff, own?.RecordedByKind);
+            // Emptying the box hands it back to the matrix.
+            AssertMatrix("480.00", await SaveAssessmentAsync("emptied", new(StringComparer.Ordinal)
+            {
+                [AssessmentVocabulary.SalvageValue] = null
+            }));
+
+            // The Case save runs the same fill: no band holds Cat N, so the
+            // matrix's figure goes.
+            var lease = await harness.AcquireLeaseAsync(version, engineer, "workspace-no-band-lease");
+            var saved = await harness.WorkspaceStore.SaveAsync(
+                Request(harness, version, lease.Token, "workspace-no-band", engineer) with
+                {
+                    Settlement = new(new Dictionary<string, string?>(StringComparer.Ordinal)
+                    {
+                        [AssessmentVocabulary.SalvageCategory] = "N"
+                    })
+                },
+                CancellationToken.None);
+            Assert.Null(saved.Assessment.Field(AssessmentVocabulary.SalvageValue));
+            lease = await harness.AcquireLeaseAsync(saved.Version, engineer, "workspace-band-lease");
+            saved = await harness.WorkspaceStore.SaveAsync(
+                Request(harness, saved.Version, lease.Token, "workspace-band", engineer) with
+                {
+                    Settlement = new(new Dictionary<string, string?>(StringComparer.Ordinal)
+                    {
+                        [AssessmentVocabulary.SalvageCategory] = "S"
+                    })
+                },
+                CancellationToken.None);
+            AssertMatrix("480.00", saved.Assessment.Field(AssessmentVocabulary.SalvageValue));
+        }
+    }
+
     [Fact]
     public async Task AnExactReplayReturnsTheOriginalOutcomeAndAChangedPayloadConflicts()
     {
@@ -1787,7 +1922,8 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             harness.WorkspaceStore.SaveAsync(
                 Request(harness, initial.Version, lease.Token, "workspace-partial", engineer) with
                 {
-                    Overview = Overview("Never written"),
+                    Overview = Overview("Never written") with { VatStatus = false },
+                    ClearVehicleData = true,
                     Vehicle = new(
                         null,
                         null,
@@ -1797,10 +1933,6 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                         {
                             [AssessmentVocabulary.VehicleCondition] = "poor"
                         }),
-                    Settlement = new(new Dictionary<string, string?>(StringComparer.Ordinal)
-                    {
-                        [AssessmentVocabulary.SettlementClaimantVatRegistered] = "false"
-                    }),
                     Report = new(new Dictionary<string, string?>(StringComparer.Ordinal)
                     {
                         [AssessmentVocabulary.FeeDescriptionLines] = "Never written",
@@ -2938,6 +3070,35 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     /// though the recorded card and the recorded VAT position say otherwise.
     /// </summary>
     [Fact]
+    public async Task ValuationReadsConfirmedClaimantVatOverTheInstructionFact()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.CaseDataFields.Where(row => row.WorkId == harness.CaseId && row.FieldName == CaseDataFieldNames.VatStatus)
+                .ExecuteDeleteAsync();
+            context.CaseDataFields.AddRange(
+                new CaseDataFieldEntity
+                {
+                    WorkId = harness.CaseId, FieldName = CaseDataFieldNames.VatStatus, ValueKind = "fact", ValueType = "text",
+                    Value = "true", SourceKind = "intake_evidence", SourceIdentity = "receipt", SourceLabel = "instruction",
+                    PolicyKey = "instruction", PolicyVersion = 1
+                },
+                new CaseDataFieldEntity
+                {
+                    WorkId = harness.CaseId, FieldName = CaseDataFieldNames.VatStatus, ValueKind = "confirmed", ValueType = "text",
+                    Value = "false", SourceKind = "staff_correction", SourceIdentity = "staff", SourceLabel = "staff case-data correction",
+                    PolicyKey = "case-data-edit", PolicyVersion = 1, ConfirmedByActor = "staff", ConfirmedAtUtc = harness.TimeProvider.GetUtcNow()
+                });
+            await context.SaveChangesAsync();
+        }
+
+        var basis = await new EfValuationStore(harness.Factory)
+            .ReadCalculationContextAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None);
+        Assert.False(basis.ClaimantVatRegistered);
+    }
+
+    [Fact]
     public async Task ThePreviewFromUnsavedFiguresIsTheCalculationTheSaveRecords()
     {
         await using var harness = await Harness.CreateAsync(database);
@@ -2975,10 +3136,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         await harness.WorkspaceStore.SaveAsync(
             Request(harness, first.Version, again.Token, "preview-save-2", engineer) with
             {
-                Settlement = new(new Dictionary<string, string?>(StringComparer.Ordinal)
-                {
-                    [AssessmentVocabulary.SettlementClaimantVatRegistered] = "true",
-                }),
+                Overview = Overview(initial.Claimant.Name.Current!.Value) with { VatStatus = true },
                 Valuation = new(
                     [GuideCard(ValuationSource.Glasses, april, 13_000m)],
                     selection,
@@ -4326,6 +4484,137 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             && item.Reason == "StaffCleared"));
     }
 
+    /// <summary>
+    /// A save that changes or empties the registration is refused unless it
+    /// says the person accepted what the change clears.
+    /// </summary>
+    [Theory]
+    [InlineData("BB22 BBB")]
+    [InlineData(null)]
+    public async Task ARegistrationChangeNotConfirmedSavesNothing(string? registration)
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "unconfirmed-plate-lease");
+
+        await Assert.ThrowsAsync<RegistrationChangeNotConfirmedException>(() => harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "unconfirmed-plate") with
+            {
+                Vehicle = new(registration, null, null, null, null)
+            }, CancellationToken.None));
+
+        var after = await harness.GetRequiredDataAsync();
+        Assert.Equal(initial.Version, after.Version);
+        Assert.Equal("AB12CDE", after.Vehicle.Registration.Current?.Value);
+    }
+
+    /// <summary>
+    /// A confirmed registration change clears the vehicle details, the guide
+    /// cards, the Engineer's Value and the Experian check, whatever the same
+    /// save posts for them. The pre-incident condition, the Engineer's Value
+    /// record and the applied calculation stay.
+    /// </summary>
+    [Fact]
+    public async Task AConfirmedRegistrationChangeClearsTheVehicleValuationAndExperianCheck()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var april = new DateOnly(2030, 4, 1);
+        var initial = await harness.GetRequiredDataAsync();
+        var engineer = Engineer(harness);
+        CaseWorkspaceVehicle Car(string registration, string make, long miles = 60_000) => new(
+            registration,
+            make,
+            "Focus",
+            new(miles, CaseOdometerUnit.Miles, null),
+            new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                [AssessmentVocabulary.VehicleCondition] = "good",
+                [AssessmentVocabulary.HistoryCheck] = "History clear"
+            },
+            "2019");
+
+        var lease = await harness.AcquireLeaseAsync(initial.Version, engineer, "previous-car-lease");
+        var first = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "previous-car", engineer) with
+            {
+                Vehicle = Car("AB12 CDE", "Ford"),
+                Valuation = new([GuideCard(ValuationSource.Glasses, april, 12_500m)])
+            }, CancellationToken.None);
+        var valuations = new EfValuationStore(harness.Factory);
+        var card = Assert.Single(await valuations.ListForCaseAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None));
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
+        var valuedLease = await harness.AcquireLeaseAsync(first.Version, engineer, "previous-car-value-lease");
+        var second = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, first.Version, valuedLease.Token, "previous-car-value", engineer) with
+            {
+                Valuation = new([], new ValuationCalculationSelection(card.ValuationId, false, null, [], 0m), EngineerValue("12500"))
+            }, CancellationToken.None);
+        Assert.Equal("12500.00", (await AssessmentFieldsAsync(harness))[AssessmentVocabulary.ValueEngineer].Value);
+
+        // The colour is a fact only a lookup records.
+        await using (var seed = await harness.Factory.CreateDbContextAsync())
+        {
+            seed.CaseAssessmentFields.Add(new()
+            {
+                WorkId = harness.CaseId,
+                FieldPath = AssessmentVocabulary.VehicleColour,
+                Value = "BLUE",
+                RecordedByKind = nameof(ActorKind.Automation),
+                RecordedBy = VehicleLookupFillPolicy.RecorderId,
+                RecordedAtUtc = harness.TimeProvider.GetUtcNow()
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
+        var changeLease = await harness.AcquireLeaseAsync(second.Version, engineer, "new-car-lease");
+        var changed = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, second.Version, changeLease.Token, "new-car", engineer) with
+            {
+                ClearVehicleData = true,
+                Vehicle = Car("BB22 BBB", "Vauxhall", 61_000),
+                Valuation = new([GuideCard(ValuationSource.Glasses, april, 14_000m)], AssessmentFields: EngineerValue("12500"))
+            }, CancellationToken.None);
+
+        Assert.Equal("BB22BBB", changed.Data.Vehicle.Registration.Current?.Value);
+        Assert.Null(changed.Data.Vehicle.Make.Current);
+        Assert.Null(changed.Data.Vehicle.Model.Current);
+        Assert.Null(changed.Data.Vehicle.Year.Current);
+        Assert.Equal(61_000, changed.Data.Vehicle.Mileage.Current?.Value);
+        var fields = await AssessmentFieldsAsync(harness);
+        Assert.DoesNotContain(fields.Keys, CaseWorkspacePolicy.RegistrationChangeClears.Contains);
+        Assert.Equal("good", fields[AssessmentVocabulary.VehicleCondition].Value);
+        // The previous vehicle's cards and calculation are history, the
+        // Engineer's Value record among them: none is listed.
+        Assert.Empty(await valuations.ListForCaseAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None));
+        Assert.Empty(await valuations.ListAppliedAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None));
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var blanked = await context.CaseValuations.AsNoTracking().SingleAsync(item => item.Id == card.ValuationId);
+        Assert.Null(blanked.RetailValue);
+        Assert.Null(blanked.TradeValue);
+        Assert.Null(blanked.GuideMonth);
+        Assert.Null(blanked.Mileage);
+        Assert.Equal(1, await context.Set<AppliedValuationSnapshotEntity>()
+            .CountAsync(item => item.WorkId == harness.CaseId));
+        var line = await context.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == harness.CaseId && item.AfterVersion == changed.Version
+                && item.EventType == "case_workspace_saved")
+            .Select(item => item.Reason)
+            .SingleAsync();
+        // What else the save changed is listed below the change's own line.
+        Assert.Equal(
+            "Registration changed from AB12CDE to BB22BBB; vehicle details, valuations and Experian check cleared. · Recorded the Case workspace\nVehicle mileage",
+            line);
+
+        // A write-off Experian reports for the new vehicle pre-selects again:
+        // the previous vehicle's calculation is not a saved valuation.
+        var work = await context.CaseWorks.SingleAsync(item => item.Id == harness.CaseId);
+        work.HistoryCheckPreviousTotalLoss = true;
+        await context.SaveChangesAsync();
+        Assert.NotNull(await valuations.ReadSuggestedPriorTotalLossAsync(
+            harness.CaseId, CaseWorkSelector.Current, CancellationToken.None));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -4343,6 +4632,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         await harness.WorkspaceStore.SaveAsync(Request(harness, initial.Version, lease.Token, "plate-and-mileage") with
         {
             MileageTyped = true,
+            ClearVehicleData = true,
             Vehicle = new("BB22BBB", null, null,
                 clear ? null : new CaseWorkspaceOdometer(52000, CaseOdometerUnit.Miles, null), null)
         }, CancellationToken.None);
@@ -4702,7 +4992,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             var clearCorrectionLease = await harness.AcquireLeaseAsync(cleared.Version, harness.StaffActor, "pick-clear-correct-lease");
             await harness.WorkspaceStore.SaveAsync(Request(harness, cleared.Version, clearCorrectionLease.Token, "pick-clear-correct") with
             {
-                MileageUnchangedSinceOpen = true, Vehicle = new("BB22 BBB", null, null, null, null)
+                MileageUnchangedSinceOpen = true, ClearVehicleData = true, Vehicle = new("BB22 BBB", null, null, null, null)
             }, default);
             await using var context = await harness.Factory.CreateDbContextAsync();
             var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
@@ -4726,13 +5016,14 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         var corrected = await harness.WorkspaceStore.SaveAsync(Request(harness, beforeCorrection.Version, correctionLease.Token, "pick-after-lookup-correct") with
         {
             MileageUnchangedSinceOpen = true,
+            ClearVehicleData = true,
             Vehicle = new("BB22 BBB", null, null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
         }, default);
         await AssertEmptyAsync();
         var backLease = await harness.AcquireLeaseAsync(corrected.Version, harness.StaffActor, "pick-correct-back-lease");
         await harness.WorkspaceStore.SaveAsync(Request(harness, corrected.Version, backLease.Token, "pick-correct-back") with
         {
-            MileageUnchangedSinceOpen = true, Vehicle = new("AB12 CDE", null, null, null, null)
+            MileageUnchangedSinceOpen = true, ClearVehicleData = true, Vehicle = new("AB12 CDE", null, null, null, null)
         }, default);
         await AssertEmptyAsync();
 
@@ -4832,6 +5123,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         await harness.WorkspaceStore.SaveAsync(Request(harness, beforeCorrection.Version, correctionLease.Token, "reread-correct") with
         {
             MileageUnchangedSinceOpen = true,
+            ClearVehicleData = true,
             Vehicle = new("BB22 BBB", null, null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
         }, default);
         await using var after = await harness.Factory.CreateDbContextAsync();
@@ -4849,6 +5141,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             await harness.WorkspaceStore.SaveAsync(Request(harness, beforeSecond.Version, secondLease.Token, "no-plate-second-correct") with
             {
                 MileageUnchangedSinceOpen = true,
+                ClearVehicleData = true,
                 Vehicle = new("CC33 CCC", null, null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
             }, default);
             await using var final = await harness.Factory.CreateDbContextAsync();
@@ -4952,6 +5245,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             Request(harness, initial.Version, lease.Token, "pick-and-correct") with
             {
                 MileageSourceId = lookupId, MileageUnchangedSinceOpen = true,
+                ClearVehicleData = true,
                 Vehicle = new("BB22 BBB", null, null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
             }, CancellationToken.None);
         await using var after = await harness.Factory.CreateDbContextAsync();
@@ -4977,12 +5271,13 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         var secondPick = await harness.WorkspaceStore.SaveAsync(Request(harness, beforeSecondPick.Version, secondPickLease.Token, "second-car-pick") with
         {
             MileageSourceId = secondSource.Id, MileageUnchangedSinceOpen = true,
+            ClearVehicleData = true,
             Vehicle = new("BB22 BBB", null, null, null, null)
         }, default);
         var secondLease = await harness.AcquireLeaseAsync(secondPick.Version, harness.StaffActor, "pick-second-correction-lease");
         await harness.WorkspaceStore.SaveAsync(Request(harness, secondPick.Version, secondLease.Token, "pick-second-correction") with
         {
-            MileageUnchangedSinceOpen = true, Vehicle = new("CC33 CCC", null, null, new(60000, CaseOdometerUnit.Miles, null), null)
+            MileageUnchangedSinceOpen = true, ClearVehicleData = true, Vehicle = new("CC33 CCC", null, null, new(60000, CaseOdometerUnit.Miles, null), null)
         }, default);
         await using var final = await harness.Factory.CreateDbContextAsync();
         var finalFields = await final.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
@@ -5146,6 +5441,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             Request(harness, initial.Version, lease.Token, "correct-plate") with
             {
                 MileageUnchangedSinceOpen = true,
+                ClearVehicleData = true,
                 Vehicle = new("BB22 BBB", null, null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
             }, CancellationToken.None);
         Assert.DoesNotContain(
@@ -5159,6 +5455,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             {
                 MileageSourceId = oldPlate,
                 MileageUnchangedSinceOpen = true,
+                ClearVehicleData = true,
                 Vehicle = new("BB22 BBB", null, null, corrected.Data.Vehicle.Mileage.Current is { } figure
                     ? new(figure.Value, CaseOdometerUnit.Miles, null) : null, null)
             }, CancellationToken.None));
@@ -5681,7 +5978,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         null,
         null,
         "QDOS-123",
-        null,
+        new DateOnly(2031, 4, 1),
         null,
         null,
         null,
@@ -5720,16 +6017,17 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         };
 
     /// <summary>A kept, held reading for this car, as a lookup or a document adds one.</summary>
-    private static void AddHeldMileage(
+    internal static void AddHeldMileage(
         PegasusDbContext context, Guid workId, Guid id, MileageCandidateSource source, string sourceIdentity,
-        string occurrence, string dataSourceKind, string dataSourceLabel, long value, DateTimeOffset observedAt)
+        string occurrence, string dataSourceKind, string dataSourceLabel, long value, DateTimeOffset observedAt,
+        string registration = "AB12CDE")
     {
         context.WorkMileageCandidates.Add(new()
         {
             Id = id, WorkId = workId, SourceKind = source.ToString(), Rank = WorkMileagePolicy.GetRank(source),
             SourceIdentity = sourceIdentity, DataSourceKind = dataSourceKind, DataSourceLabel = dataSourceLabel,
             Occurrence = occurrence, Value = value, Unit = nameof(VehicleMileageUnit.Miles), ObservedAtUtc = observedAt,
-            Qualifier = nameof(MileageCandidateQualifier.Reading), Registration = "AB12CDE",
+            Qualifier = nameof(MileageCandidateQualifier.Reading), Registration = registration,
             PolicyKey = "mileage-test", PolicyVersion = 1
         });
         context.WorkMileageDecisions.Add(new()

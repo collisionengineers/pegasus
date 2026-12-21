@@ -21,7 +21,7 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class AutomationMcpIngressTests
 {
-    // The approved inventory, 100 tools on the one server: the
+    // The approved inventory, 118 tools on the one server: the
     // edit-lease tools once, the shared reads once, sorted as a list is read.
     // A member of staff signed in from Pegasus Desktop is listed the same.
     internal static readonly string[] ExpectedTools =
@@ -33,11 +33,15 @@ public sealed class AutomationMcpIngressTests
         "pegasus_assessment_get",
         "pegasus_assessment_update",
         "pegasus_case_action",
+        "pegasus_case_activity_action",
+        "pegasus_case_activity_get",
         "pegasus_case_create",
         "pegasus_case_get",
         "pegasus_case_note_add",
         "pegasus_case_query",
         "pegasus_case_search",
+        "pegasus_case_task_action",
+        "pegasus_case_task_list",
         "pegasus_case_update_details",
         "pegasus_classifier_run_record",
         "pegasus_directory_search",
@@ -52,6 +56,7 @@ public sealed class AutomationMcpIngressTests
         "pegasus_estimate_get",
         "pegasus_estimate_import",
         "pegasus_estimate_list",
+        "pegasus_estimate_preview",
         "pegasus_estimate_save",
         "pegasus_glass_catalogue_search",
         "pegasus_glass_position_act",
@@ -65,6 +70,8 @@ public sealed class AutomationMcpIngressTests
         "pegasus_intake_action",
         "pegasus_intake_get",
         "pegasus_intake_queue_list",
+        "pegasus_intake_record_get",
+        "pegasus_intake_record_note_add",
         "pegasus_intake_submit",
         "pegasus_mail_action",
         "pegasus_mail_attachment_text",
@@ -82,13 +89,21 @@ public sealed class AutomationMcpIngressTests
         "pegasus_photo_link_action",
         "pegasus_photo_link_get",
         "pegasus_photo_link_list",
+        "pegasus_photo_link_preview",
         "pegasus_photo_link_send",
+        "pegasus_pre_case_image_action",
+        "pegasus_pre_case_image_get",
+        "pegasus_received_file_download",
         "pegasus_report_action",
+        "pegasus_report_artifact_download",
         "pegasus_report_list",
         "pegasus_report_send",
         "pegasus_report_wording_get",
         "pegasus_report_wording_save",
+        "pegasus_send_prepare",
+        "pegasus_send_status",
         "pegasus_session_get",
+        "pegasus_standing_photo_link_list",
         "pegasus_triage_assign",
         "pegasus_triage_await_information",
         "pegasus_triage_cancel",
@@ -113,6 +128,7 @@ public sealed class AutomationMcpIngressTests
         "pegasus_upload_part",
         "pegasus_valuation_get",
         "pegasus_valuation_list",
+        "pegasus_valuation_preview",
         "pegasus_valuation_save",
         "pegasus_vocabulary_get",
         "pegasus_whatsapp_chat_get",
@@ -126,7 +142,8 @@ public sealed class AutomationMcpIngressTests
         "pegasus_whatsapp_search",
         "pegasus_whatsapp_status",
         "pegasus_whatsapp_unlink_case",
-        "pegasus_work_centre_dismiss"
+        "pegasus_work_centre_dismiss",
+            "pegasus_work_centre_list"
     ];
 
     [Fact]
@@ -240,6 +257,31 @@ public sealed class AutomationMcpIngressTests
             .Single(tool => tool.GetProperty("name").GetString() == "pegasus_mail_get");
         Assert.Contains("retainedMessageId", mailGet.GetProperty("inputSchema").GetProperty("properties")
             .GetProperty("messageId").GetProperty("description").GetString(), StringComparison.Ordinal);
+
+        string[] workTools =
+        [
+            "pegasus_assessment_get", "pegasus_assessment_update", "pegasus_case_get", "pegasus_case_update_details",
+            "pegasus_estimate_act", "pegasus_estimate_get", "pegasus_estimate_import", "pegasus_estimate_list",
+            "pegasus_estimate_save", "pegasus_estimate_preview", "pegasus_image_prepare", "pegasus_report_action", "pegasus_report_list",
+            "pegasus_report_send", "pegasus_report_wording_get", "pegasus_report_wording_save", "pegasus_report_artifact_download",
+            "pegasus_send_prepare", "pegasus_valuation_get", "pegasus_valuation_list", "pegasus_valuation_save",
+            "pegasus_valuation_preview"
+        ];
+        foreach (var tool in toolsDocument.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray())
+        {
+            var name = tool.GetProperty("name").GetString()!;
+            var input = tool.GetProperty("inputSchema");
+            if (!workTools.Contains(name, StringComparer.Ordinal))
+            {
+                continue;
+            }
+            var work = input.GetProperty("properties").GetProperty("work");
+            Assert.StartsWith(AutomationCaseWork.WorkDescription, work.GetProperty("description").GetString(), StringComparison.Ordinal);
+            if (input.TryGetProperty("required", out var requiredFields))
+            {
+                Assert.DoesNotContain(requiredFields.EnumerateArray(), field => field.GetString() == "work");
+            }
+        }
 
         var updateDetails = toolsDocument.RootElement
             .GetProperty("result")
@@ -413,6 +455,32 @@ public sealed class AutomationMcpIngressTests
         stream.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         using var streamResponse = await client.SendAsync(stream);
         Assert.Equal(HttpStatusCode.MethodNotAllowed, streamResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task ServedInstructionsAndEstimateSaveTitleGuideRepairSpecWithoutDocument()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var client = mcpFactory.CreateClient();
+        var accessToken = await RequestTokenAsync(client, string.Join(' ', AutomationMcp.Scopes));
+
+        using var initialize = await PostMcpAsync(client, accessToken, InitializePayload(1));
+        Assert.Equal(HttpStatusCode.OK, initialize.StatusCode);
+        using var initDocument = await ReadJsonRpcAsync(initialize);
+        var instructions = initDocument.RootElement.GetProperty("result").GetProperty("instructions").GetString()!;
+        Assert.Contains("no estimate document", instructions, StringComparison.Ordinal);
+        Assert.Contains("pegasus_estimate_save", instructions, StringComparison.Ordinal);
+
+        using var list = await PostMcpAsync(client, accessToken, ToolsListPayload(2));
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        using var toolsDocument = await ReadJsonRpcAsync(list);
+        var estimateSave = toolsDocument.RootElement
+            .GetProperty("result")
+            .GetProperty("tools")
+            .EnumerateArray()
+            .Single(tool => tool.GetProperty("name").GetString() == "pegasus_estimate_save");
+        Assert.Contains("repair spec", estimateSave.GetProperty("title").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -677,6 +745,106 @@ public sealed class AutomationMcpIngressTests
         var structured = await ReadStructuredContentAsync(response);
 
         Assert.Equal(JsonValueKind.Null, structured.GetProperty("nextCursor").ValueKind);
+    }
+
+    /// <summary>
+    /// Case search takes the Cases page's stage, urgency, Engineer, date, origin and
+    /// order filters, refuses a value it does not know with its own sentence, and a
+    /// cursor belongs to the filters and order it was returned for.
+    /// </summary>
+    [Fact]
+    public async Task CaseSearchTakesTheCasesPageFiltersAndBindsItsCursorToThem()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, "automation.cases");
+        var first = await SeedAcceptedCaseAsync(mcpFactory);
+        var second = await SeedAcceptedCaseAsync(mcpFactory);
+        var rpcId = 10;
+
+        async Task<JsonElement> SearchAsync(object arguments)
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId++, "pegasus_case_search", arguments));
+            return await ReadStructuredContentAsync(response);
+        }
+
+        async Task<string> RefusalAsync(object arguments)
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId++, "pegasus_case_search", arguments));
+            return await ReadErrorTextAsync(response);
+        }
+
+        static Guid[] Ids(JsonElement page) =>
+            page.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("caseId").GetGuid()).ToArray();
+
+        var everything = await SearchAsync(new { });
+        var firstRow = everything.GetProperty("items").EnumerateArray().Single(item => item.GetProperty("caseId").GetGuid() == first);
+        Assert.Contains(second, Ids(everything));
+        Assert.False(firstRow.GetProperty("isUrgent").GetBoolean());
+        var stage = firstRow.GetProperty("state").GetString()!;
+        var origin = firstRow.GetProperty("origin").GetString()!;
+
+        // The tool names what the page offers, so a caller reading tools/list can find it.
+        using (var toolsResponse = await PostMcpAsync(client, token, ToolsListPayload(rpcId++)))
+        {
+            using var tools = await ReadJsonRpcAsync(toolsResponse);
+            var search = tools.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
+                .Single(tool => tool.GetProperty("name").GetString() == "pegasus_case_search");
+            var description = search.GetProperty("description").GetString()!;
+            foreach (var word in new[] { "urgent only", "With Engineer", "Unassigned", "Query", "Received from and to", "Origin" })
+            {
+                Assert.Contains(word, description, StringComparison.Ordinal);
+            }
+            var properties = search.GetProperty("inputSchema").GetProperty("properties");
+            Assert.Contains("Audit reference", properties.GetProperty("query").GetProperty("description").GetString(), StringComparison.Ordinal);
+            Assert.Contains("items[].origin", properties.GetProperty("origin").GetProperty("description").GetString(), StringComparison.Ordinal);
+
+            // The urgency mark is offered on search rows, not on case_get's summary.
+            Assert.True(search.GetProperty("outputSchema").GetProperty("properties").GetProperty("items")
+                .GetProperty("items").GetProperty("properties").TryGetProperty("isUrgent", out _));
+            var get = tools.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
+                .Single(tool => tool.GetProperty("name").GetString() == "pegasus_case_get");
+            Assert.False(get.GetProperty("outputSchema").GetProperty("properties").GetProperty("summary")
+                .GetProperty("properties").TryGetProperty("isUrgent", out _));
+        }
+
+        // Stage is the Cases page's filter: the Case's own stage finds it, Query and Closed do not.
+        Assert.Contains(first, Ids(await SearchAsync(new { stage })));
+        Assert.DoesNotContain(first, Ids(await SearchAsync(new { stage = "Query" })));
+        Assert.DoesNotContain(first, Ids(await SearchAsync(new { stage = "Closed" })));
+        Assert.Contains("Give state or stage, not both.", await RefusalAsync(new { stage, state = stage }), StringComparison.Ordinal);
+        Assert.Contains("The stage filter is not recognized", await RefusalAsync(new { stage = "Nonsense" }), StringComparison.Ordinal);
+
+        // Urgency, Engineer, dates and origin.
+        Assert.Empty(Ids(await SearchAsync(new { urgentOnly = true })));
+        Assert.Contains(first, Ids(await SearchAsync(new { unassigned = true })));
+        Assert.Empty(Ids(await SearchAsync(new { engineerId = Guid.NewGuid() })));
+        Assert.Contains(first, Ids(await SearchAsync(new { engineerId = Guid.NewGuid(), unassigned = true })));
+        Assert.Contains(first, Ids(await SearchAsync(new { origin })));
+        Assert.Empty(Ids(await SearchAsync(new { origin = "no-such-origin" })));
+        Assert.Contains(first, Ids(await SearchAsync(new { fromDate = "2000-01-01" })));
+        Assert.Empty(Ids(await SearchAsync(new { toDate = "2000-01-01" })));
+        Assert.Empty(Ids(await SearchAsync(new { receivedDate = "2000-01-01" })));
+        Assert.Contains("yyyy-MM-dd", await RefusalAsync(new { fromDate = "01/01/2000" }), StringComparison.Ordinal);
+        Assert.Contains("start date cannot be after the end date", await RefusalAsync(new { fromDate = "2030-01-02", toDate = "2030-01-01" }), StringComparison.Ordinal);
+
+        // Order: the two directions reverse each other, and an order a cursor cannot continue is refused.
+        var ascending = Ids(await SearchAsync(new { sort = "ReferenceAsc" })).Where(id => id == first || id == second).ToArray();
+        var descending = Ids(await SearchAsync(new { sort = "ReferenceDesc" })).Where(id => id == first || id == second).ToArray();
+        Assert.Equal(Enumerable.Reverse(ascending), descending);
+        Assert.Contains("The sort is not recognized", await RefusalAsync(new { sort = "DueAsc" }), StringComparison.Ordinal);
+        Assert.Contains("The sort is not recognized", await RefusalAsync(new { sort = "Newest" }), StringComparison.Ordinal);
+
+        // A cursor continues only the list it came from.
+        var page = await SearchAsync(new { sort = "ReferenceAsc", limit = 1 });
+        var cursor = page.GetProperty("nextCursor").GetString()!;
+        Assert.Single(Ids(page));
+        Assert.Single(Ids(await SearchAsync(new { sort = "ReferenceAsc", limit = 1, cursor })));
+        _ = await RefusalAsync(new { sort = "ReferenceAsc", limit = 1, cursor, urgentOnly = true });
+        _ = await RefusalAsync(new { sort = "ReferenceAsc", limit = 1, cursor, unassigned = true });
+        _ = await RefusalAsync(new { sort = "ReferenceAsc", limit = 1, cursor, stage = "Query" });
+        _ = await RefusalAsync(new { sort = "ReferenceDesc", limit = 1, cursor });
     }
 
     [Fact]

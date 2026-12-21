@@ -142,6 +142,24 @@ public interface IApprovedSentSource
         CancellationToken cancellationToken);
 }
 
+public interface IApprovedSentCheckSource
+{
+    Task<ApprovedSentItem?> FindExactAsync(ApprovedSentPollLease lease, Guid operationId,
+        DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken);
+}
+
+public interface ISentEvidenceCheckLeaseStore
+{
+    Task<ApprovedSentPollLease?> ClaimForCheckAsync(Guid approvedMailboxId, DateTimeOffset nowUtc,
+        TimeSpan leaseDuration, CancellationToken cancellationToken);
+    Task ReleaseCheckAsync(ApprovedSentPollLease lease, CancellationToken cancellationToken);
+}
+
+public interface ICheckScheduledMail
+{
+    Task ExecuteAsync(CancellationToken cancellationToken);
+}
+
 public interface ISentEvidencePollStore
 {
     Task<SentEvidencePollReplay?> FindCompletedAsync(
@@ -214,6 +232,12 @@ public sealed class PollSentEvidence(
     IStaffMailSendStore? staffMailSendStore = null,
     PlaceRepairInvoiceHold? repairInvoiceHold = null) : IDisposable
 {
+    /// <summary>
+    /// The start of the key of every link the poll makes. The after-send tasks
+    /// that link creates carry it too, though they name the report's sender.
+    /// </summary>
+    public const string AutoLinkOperationKeyPrefix = "report-auto-link:";
+
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan FailureRetryDelay = TimeSpan.FromSeconds(30);
     private const string MailboxNotApprovedFailureCode = "sent_mailbox_not_approved";
@@ -225,6 +249,15 @@ public sealed class PollSentEvidence(
     // transaction, so two claims at once would contend for the same rows. Only
     // the claim waits here; the polls that follow it run together.
     private readonly SemaphoreSlim claimGate = new(1, 1);
+
+    public async Task ObserveCheckAsync(ApprovedSentPollLease lease, ApprovedSentItem item, Guid operationId,
+        ActionActor actor, CancellationToken cancellationToken)
+    {
+        ValidateRequest(1, 1, actor);
+        if (item.Provenance?.StaffMailOperationId != operationId)
+            throw new InvalidDataException("The Sent item does not identify the requested operation.");
+        await HandleItemAsync(lease, item, actor, cancellationToken, replayStaffObservation: true);
+    }
 
     public void Dispose() => claimGate.Dispose();
 
@@ -511,7 +544,8 @@ public sealed class PollSentEvidence(
         ApprovedSentPollLease lease,
         ApprovedSentItem item,
         ActionActor actor,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool replayStaffObservation = false)
     {
         ValidateItemEnvelope(item);
         var operationKey = CreateOperationKey(lease.MailboxId, item);
@@ -571,7 +605,9 @@ public sealed class PollSentEvidence(
             lease.MailboxId, lease.LeaseToken, outcomeId, operationKey, item, cancellationToken);
         if (completed is not null
             && (completed.Kind != SentEvidencePollOutcomeKind.TriageResponseRecorded
-                || provenance.StaffMailOperationId is null))
+                || provenance.StaffMailOperationId is null)
+            && (!replayStaffObservation || provenance.StaffMailOperationId is null
+                || completed.Kind == SentEvidencePollOutcomeKind.Ambiguous))
         {
             return new(completed.Kind, completed.Kind is SentEvidencePollOutcomeKind.ReportEvidenceRetainedUnlinked
                 or SentEvidencePollOutcomeKind.ReportEvidenceAutoLinked
@@ -1105,7 +1141,7 @@ public sealed class PollSentEvidence(
         Guid caseId,
         Guid evidenceId,
         ApprovedSentItemProvenance provenance) =>
-        $"report-auto-link:{Hash($"{caseId:D}\n{evidenceId:D}\n{provenance.MailboxId}\n{provenance.ImmutableItemIdentity}")}";
+        $"{AutoLinkOperationKeyPrefix}{Hash($"{caseId:D}\n{evidenceId:D}\n{provenance.MailboxId}\n{provenance.ImmutableItemIdentity}")}";
 
     private static string Hash(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

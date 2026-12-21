@@ -229,15 +229,22 @@ and other Case work.
 
 - Within casework the Automation Actor may do anything a member of staff
   with the casework right can, through the same Core command, with two
-  exceptions: it never puts an estimate in use (**Use repair spec**), and it
-  runs no Glass's session, because it has no Glass's login. A member of staff
-  through a connector is held to the first exception too. Their connector runs
+  exceptions: it never puts an estimate in use (**Use repair spec**) and it
+  runs no Glass's session, because it has no Glass's login. It marks urgent,
+  raises, acknowledges and cancels alerts and pins notes
+  (`pegasus_case_activity_action`, and `pin` on `pegasus_case_note_add`) like a
+  member of staff (operator, 21 December 2026: "Allow the Automation Actor").
+  A member of staff through a connector is held to the first exception too. Their connector runs
   Glass's sessions under their own stored login, which the server signs in with
   and no tool exposes; it acts in a member of staff's open Glass's window
   session, never saves or closes it and never reads that member of staff's
   login. Glass's has its own scope, so a grant can hold casework without acting
   in Glass's. Get valuation uses Pegasus's own valuation account and is not a
   session.
+- `pegasus_work_centre_list` reads the four Work Centre tabs for a staff
+  connector, using the page's ordering, columns, record ids and paging.
+  It does not mark the person's New cases visit. The service Automation Actor
+  does not have the staff application's access right and is refused.
 - Every staff casework act has a tool, for a connector and for the Automation
   Actor alike unless this document says otherwise. A tool takes what the staff page
   takes, passes the resolved actor (never actor data from the caller) and
@@ -245,6 +252,28 @@ and other Case work.
 - `pegasus_case_get` returns the current saved Case-detail values accepted by
   `pegasus_case_update_details` in its `details` object, including vehicle
   year, mileage, inspection dates, and the Case-local contact and note values.
+  It reads the Received date and In hire the same way, and, to the holder of
+  the Case's edit lease only, `mileageSources`: the figures kept for the car, as
+  the Case page's Mileage source list offers them, each with the identifier
+  `pegasus_case_update_details` `mileageSourceId` takes. That tool also sets the
+  Received date (which a Case always keeps, and which the earlier report's work
+  only reads once the Case has its Audit) and In hire (Yes or No; empty is Not
+  told), and clears the mileage with `clearMileage` (a call also naming
+  `vehicleMileage` is refused). A picked figure keeps its source unless
+  `clearMileage` is set or a `vehicleMileage` sent with it differs from it in
+  figure or unit. The line the mileage already stands on picks nothing: its
+  identifier alone changes nothing, while a figure or unit sent with it is a
+  change of the caller's own. An identifier from an earlier read of that line's
+  document, with the same figure and unit, counts as that line; any other line
+  that can no longer be picked is refused as a changed Case
+  ([case-workspace](case-workspace.md#case-details)).
+  Changing or emptying a registration the Case already holds is refused unless
+  the call sends `clearVehicleData`, which accepts that the vehicle details,
+  valuations and Experian check are cleared, as the Case page's question does
+  ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md#registration-changes));
+  the make, model and year the same call sends are recorded as the new
+  registration's, after the clearing, and the ones it does not send are cleared
+  with the rest. A Case's first registration needs no flag.
   Recent history carries the changed Case-data summary; it does not list every
   separately stored workflow value, such as the Sign-off Engineer pick.
   What the Case is missing is listed by the names staff see
@@ -258,12 +287,130 @@ and other Case work.
   saves one report's values by its `occurrenceId`, as the
   [Original report](case-workspace.md#original-report) box does.
   `pegasus_vocabulary_get` lists those fields.
+- `pegasus_case_query` opens a logged query (`open`: `channel`, required
+  `categoryType` and `category` unless `Miscellaneous`, optional `details`),
+  marks a query done (`mark_done`), reopens a Done query (`reopen`), assigns
+  an open query (`assign`), or updates the category of any open or Done query
+  on a non-archived Case (`change_category`: required `categoryType` and
+  `category` unless `Miscellaneous`). `pegasus_mail_open_query` opens a query
+  on a linked retained e-mail and requires the same `categoryType` and
+  `category`.
+- `pegasus_case_task_list` reads a Case's tasks as the Tasks dialog draws them
+  (open first, then Scheduled), with each task's id, version, state, assignee,
+  When and the acts it offers, the Case version, the stages a task can wait for
+  and the enabled staff an open or Scheduled task can be assigned to (`assigneeChoices`,
+  which is empty when `canChange` is false, or when no task offers Assign and
+  no task names an assignee;
+  `pegasus_vocabulary_get` staff lists the same people). `takesOverNextAction`
+  is a task's own choice; `nextActionTaskId` is the open task set to take over
+  that is the Case's step in the computed step's place, the oldest when
+  several are, read as the page frame reads it, and null on a Held Case,
+  whose step stays the hold, on a closed or archived Case and when no open
+  task is set to take over. `canChange` is false, and no task offers an act,
+  for a Held, closed or archived Case and while a colleague is editing it.
+  `pegasus_case_task_action` is the dialog's four acts through the same Core
+  commands and fixed reasons: `add` (a `description` and a `when` of
+  `ordinary`, `current` or `stage` with its `stage`, one of the offered stage
+  names, and `takeOverNextAction`; the task starts Unassigned, as the dialog's
+  does), `assign` (an enabled `assigneeId`; a task cannot be unassigned),
+  `complete` (an open task only) and `cancel` (an open or Scheduled task). Each
+  takes the Case version and the Case's edit lease as an ordinary edit does; an
+  act on an existing task also takes its `taskId` and `expectedTaskVersion`.
+  An input another act takes is refused, never dropped; a stage is named only
+  with `when` `stage`, and an ordinary task takes over nothing. An act the
+  dialog would not offer (a Held Case, or one a colleague is editing) is
+  refused before a lease is claimed; a closed or archived Case is Core's
+  refusal. The same act sent again under the same operation key, by the same
+  caller with the same inputs and Case version, is answered with the task it
+  recorded, before anything is read for the write or any lease is claimed,
+  with or without a token; the key with other inputs is refused. An open task
+  blocks only Archive.
+- `pegasus_case_activity_get` reads a Case's Notes (its own notes and merged
+  records', each marked pinned or not and, on a merged record's, naming that
+  record), History, queries (open first; each names the retained e-mail or
+  WhatsApp message that raised it, with the e-mail's subject to a caller holding
+  Mail), active and past alerts and urgent mark as the Case page reads them, 50
+  entries a Notes or History page, with the Case version and which acts are
+  offered. `pegasus_case_activity_action` is the acts on that record:
+  mark or clear the urgent mark (taking the Case version), raise, acknowledge or
+  cancel an alert and pin or unpin a note; `raise_alert` answers its `alertId`.
+  Each is casework, offered and taken by the Automation Actor as by a member of
+  staff, and none takes an edit lease. Only the Principal and system actors,
+  which hold no casework right, are refused. An acknowledgement is the
+  caller's own, by actor kind and subject: the Automation Actor's counts for
+  itself alone (operator, 21 December 2026: "Itself alone, migration
+  approved"), so its own `acknowledgedByYou` is true across the sessions of
+  that client, it never acknowledges for a person, every member of staff is
+  still shown the alert until they acknowledge it or it is cancelled, and
+  `acknowledgedBy` still counts enabled staff only. A connector or Pegasus
+  Desktop acknowledges for the signed-in person. A raise, cancel or pin names
+  its actor, the Automation Actor as "Automation". `pegasus_case_note_add`
+  answers the note's `noteId` and takes `pin` to pin the note as it is added.
 - Where a page offers an act only in some situations, one Core rule says
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the
   same operation key, or Leave on an upload already left) gets the first
-  answer again. Read tools say what is offered (`canDismiss` on an
+  answer again, except Triage note, finding, response-evidence and state
+  replays return the current Triage detail, and a repeated pre-Case image act
+  returns the photograph as it stands now. Read tools say what is offered (`canDismiss` on an
   Unidentified reading, `canLeave` on an upload, a photo link's acts).
+- `pegasus_unidentified_action` `link_case` is **Link to Case** on an
+  Unidentified item: it links the item's received file to a Case or Triage
+  Case through the staff command, which resolves the item; filing continues
+  in the Worker ([intake](intake.md#associations)). `pegasus_unidentified_get`
+  says whether it is offered (`canLinkCase`) and carries the received file's
+  version (`receiptVersion`) and the destinations with the version each is
+  checked against (`linkDestinations`: the matched Cases, or those a
+  `caseQuery` of two characters or more finds). The call takes the Case's edit
+  lease token or holds the lease for that one command; the same key repeating a
+  recorded link answers it again without a lease, and its filing steps stay with
+  the Worker. `pegasus_unidentified_resolve` is **Close with reason** and
+  nothing else (`targetKind` `Closed`): the destinations that only recorded an
+  outcome, an existing Case, a Triage Case, a Vehicle images record or an
+  external reference, are not offered, as the Unidentified page offers none.
+  A caller that names one is refused.
+- `pegasus_case_search` and `pegasus_case_get` say where Triage Cases, Unidentified items
+  and Vehicle images waiting for an instruction are found: their lists and getters,
+  all under the Received files grant, and each list says which getter opens its items.
+  The lists find what the Cases page and its Search find:
+  `pegasus_triage_list` takes `activeOnly` (the Triage tab's states: Open,
+  Awaiting information, Finding recorded; a Completed or Cancelled Triage Case
+  is found without it) or one `state`, not both (`activeOnly` true with a
+  `state` is refused), and an exact t. reference.
+  `pegasus_case_search` with `includeTriage` lists Triage Cases in any Triage
+  state beside Cases, as Search does, and refuses the flag without the Received
+  files grant; a Triage row carries its `triageState` and no Case stage
+  (`state` is null), its `caseId` opens in `pegasus_triage_get`, and a Case
+  state filter leaves Triage Cases out.
+  `pegasus_case_search` also takes the Cases page's and Search's filters:
+  `stage` (the page's stage choices, one name, not with `state`), `urgentOnly`,
+  `engineerId` and `unassigned`, `receivedDate`, `fromDate` and `toDate`
+  (yyyy-MM-dd), `origin`, and `sort` (Received, Reference, Registration,
+  Claimant or Principal, each ascending or descending). The stage choices
+  are one list in Core that the pages and the connector both read, a
+  cursor continues only the filters and order it was returned for, and a
+  Case without a registration or claimant comes last in either direction
+  ([work-centre](work-centre.md)).
+  `pegasus_unidentified_list` with state `Closed` lists the newest items closed
+  with a reason, newest closed first, as the Closed filter does: at most 100,
+  with no continuation, each with its `closedReason`.
+  `pegasus_image_intake_list` stays the awaiting-instruction queue; with an
+  exact Image Intake Reference, a registration or both it finds the matching
+  records (with both, those either one finds, each once) in every state
+  (Awaiting instruction, Merged, Staff-closed) as Search lists them, each with the Case it is associated with now and its closure reason,
+  newest first, paged on a cursor. A t. reference on that Case marks a Triage
+  Case, which opens in `pegasus_triage_get` with that `caseId`; any other Case
+  opens in `pegasus_case_get`, which needs the Cases grant. A cursor belongs to the
+  filters it was returned for (state or active, reference, Triage inclusion,
+  registration) and is refused with any other.
+- `pegasus_triage_case_link` says what a link does, in the words of
+  [intake](intake.md#linking-to-the-instruction-case): it closes an open
+  Triage, copies the Triage Case's files onto the Case, fills the Case's
+  empty roadworthiness and repair outcome cells once from a finding, and an
+  unlink undoes nothing. The tool checks the request (identifier, versions,
+  reason) before it claims the Triage's edit scope or the Case's lease, so a
+  request that is wrong in itself is refused with its own sentence, not as an
+  edit conflict.
 - Logic a page and a tool share lives once in Core; the tools carry no
   duplicate output and no second route to the same act.
 - A value the Automation Actor records is the Case's value, shown with its
@@ -287,7 +434,7 @@ and other Case work.
   approval and marking send nothing. An approval, archive, evidence link or
   report-sent mark it records reads back as the Automation actor.
 - `mark_report_sent` in `pegasus_report_action` records that the selected
-  confirmed report was sent by E-mail or WhatsApp; E-mail requires an
+  report, stored or storing, was sent by E-mail or WhatsApp; E-mail requires an
   approved sending mailbox and can link the exact retained message. It does
   not send mail. `pegasus_report_list` includes the active mark's channel and
   time. `unlink_sent_evidence` removes a mark by its listed `declarationId`
@@ -305,12 +452,18 @@ and other Case work.
   `undo_audit` requires the active `auditWorkId` from `pegasus_case_get`,
   a reason and the expected Case version. It follows [Undo audit](cases.md#undo-audit)
   including the Held and send checks. A replacement gets a new work id.
-  `pegasus_report_list`,
-  `pegasus_report_action`, `pegasus_report_send` and the two report wording
-  tools take `work`: `current` (the default, the Audit once a Case has one),
-  or the first report's own key, `inspection` on an Inspection
-  and `primary` on a standalone Audit Case that has its second Audit. Any
-  other value is refused, naming the Case's own two. `unlink_sent_evidence`
+- The estimate, assessment, valuation and report tools (including report
+  wording), `pegasus_case_get`, `pegasus_case_update_details` and
+  `pegasus_image_prepare` take `work`. The default, `current`, selects the
+  created Audit once a Case has one. For the first report use `inspection`
+  on an Inspection or `primary` on a standalone Audit Case
+  with its second Audit. Any other value is refused, naming the Case's
+  own two. An estimate cursor belongs to the work it was issued for.
+  Case details use the selected work's values. The Case version, lease,
+  history and files are shared. Image preparation edits the shared images
+  through the selected work's save, so the selected report can go stale.
+  `pegasus_image_preparation_get` reads the same images for both.
+  `unlink_sent_evidence`
   removes linked evidence on `current`; a `declarationId` from the selected
   work's report list removes that active mark.
 - There is no export tool and no document archive; export is a staff act. A
@@ -332,23 +485,48 @@ silently.
 **Answers.** A structured answer fits its tool's own output schema: a value
 there is none of is written as `null`, never left out.
 
+**Refusals and faults.** A refusal Pegasus itself raises for a call (a name
+that is not accepted, a stale version, a lease held by someone else, an
+estimate the import cannot take) is answered as an error result that says
+why, and is not logged as an exception. A fault is answered "The automation
+action failed." with nothing of the cause and is logged at Error with its
+cause.
+
 **Writes and leases.**
 
-- Every change takes an operation key, and a repeat with the same key and
-  details replays the first answer. Writes take the version the caller
-  observed; a stale version is refused and nothing is written.
-- A write given no edit lease token claims the record's lease through the
-  same Core port as staff, runs its one command and releases it. While
+- Every change takes an operation key. Document add, Case task acts, Mark
+  report sent, Link to Case on an Unidentified item, and Triage note, finding,
+  response-evidence and state changes check an identical repeat before
+  claiming a one-command lease; a changed request with the same key is
+  refused. A Triage replay returns the current detail, not the first answer. Other one-command writes still need their lease before their
+  own replay check. A new write with a stale version is refused and nothing
+  is written.
+- An ordinary edit given no edit lease token runs under the Case lease the
+  member of staff the call acts as already holds (a colleague's lease refuses
+  the call), or else claims the record's lease through the same Core port as
+  staff, runs its one command and releases it. `pegasus_case_note_add` and
+  `pegasus_case_query` take no lease and no version (`pegasus_triage_note_add`
+  takes the Triage version and scope). Report generation needs a lease but
+  does not consume a token it is given. While
   another editor holds the record, or the expected version is newer than the
-  record's, the claim is refused. An act missing an input is refused before
-  any lease is claimed.
+  record's, a fresh claim is refused; a Case lease the person the call acts as
+  already holds is resumed before that version check. When a Case is held by a named member of
+  staff, the refusal names the Case and editor; if the holder is Automation
+  or cannot be named, it keeps the general refusal. An act missing an input
+  is refused before any lease is claimed.
 - `pegasus_edit_begin`, `pegasus_edit_renew` and `pegasus_edit_end` hold a
   Case, a Triage Case or a Vehicle images record for multi-step work. A
-  write by the Automation Actor or through a connector keeps the lease, so one
-  token carries the whole piece of work. A connector's lease is its person's: a
-  begin resumes the lease they hold, an end or a lapse ends their own window's
-  edit too, and that window, when it read the record before the connector's
-  last write, is refused as changed. Renew is a heartbeat with no version; a replayed begin
+  write under the lease keeps it (archive always ends it), so one
+  token carries the whole piece of work, whoever writes: the Automation Actor, or a
+  member of staff through a connector or signed in from Pegasus Desktop
+  ([case-workspace](case-workspace.md); operator, 21 December 2026: "make desktop follow the
+  connector lease rule"). A member of staff's lease is theirs: a
+  begin on a Case resumes the lease they hold whatever `expectedVersion` it sends
+  (a fresh claim at a version newer than the record's is refused); a begin on a
+  Triage Case or Vehicle images record resumes the scope they hold, and a version
+  newer than the record's is refused there as it is for a fresh claim; an end or a lapse ends their own window's
+  edit too, and that window, when it read the record before the last write
+  made under the lease, is refused as changed. Renew is a heartbeat with no version; a replayed begin
   returns the same token while the lease is live; an end on a released lease
   answers `released` false. Lease timing is
   [case-workspace](case-workspace.md)'s.
@@ -370,23 +548,25 @@ content is read. A download returns native MCP content:
 | File | Returned as |
 | --- | --- |
 | Image (not SVG) | One JPEG block, EXIF orientation applied, longest edge at most 1568 px, at the best quality that fits |
-| PDF (single `pegasus_document_download`) | Complete text pages as text and scanned pages as JPEG image blocks beside their page headings, longest edge at most 1568 px; the summary, UTF-8 page text, headings, notices and base64 image data count toward `maxInlineBytes`; a scanned page that would have to be made smaller to follow another page in the same answer is left for the next call |
+| PDF (single `pegasus_document_download` or `pegasus_report_artifact_download`) | Complete text pages as text and scanned pages as JPEG image blocks beside their page headings, longest edge at most 1568 px; the summary, UTF-8 page text, headings, notices and base64 image data count toward `maxInlineBytes`; a scanned page that would have to be made smaller to follow another page in the same answer is left for the next call |
 | PDF (batch `pegasus_document_download_batch`) | Page text, one block per page, naming a page that needs OCR; the whole file fits or is withheld |
-| PDF (other single download tools) | Page text, one block per page, naming a page that needs OCR |
-| Word (.doc, .docx), single download only | Page text of the PDF rendering staff view; "call again" while it is being made |
+| PDF (other single download tools, excluding report artifact download) | Page text, one block per page, naming a page that needs OCR |
+| Word (.doc, .docx), single `pegasus_document_download` only | Page text of the PDF rendering staff view; "call again" while it is being made. A Word file opened with `pegasus_received_file_download` is metadata only |
 | Text that fits | Its text |
 | Anything else, over 10 MiB, no quality fits, or an unreadable PDF | Metadata only |
 
 - The budget, `maxInlineBytes`, is 100 KiB by default and 10 MiB at most,
   charged at the encoded size of what is sent.
-- `pegasus_document_download` takes optional `fromPage`, a 1-based page
-  number. Omit it to start at page 1. A page that cannot be returned complete within the budget is left out;
+- `pegasus_document_download` and `pegasus_report_artifact_download` take
+  optional `fromPage`, a 1-based page number. Omit it to start at page 1. A page that cannot be returned complete within the budget is left out;
   when earlier pages fit, the notice names the first omitted page to pass and
   the `contentUrl` fallback. If no page from the requested range can be
   included, the result is withheld with the `contentUrl` fallback.
   `fromPage` on a non-PDF, below 1, or beyond the PDF's page count is refused;
   the last refusal names that count. Batch downloads take no `fromPage` and
-  keep their whole-file rule.
+  keep their whole-file rule. A report recovery copy without a content URL
+  returns metadata and "Open it on the Case page." when the requested range
+  cannot be returned in full.
 - A batch takes 1 to 25 exact document versions and fails closed before
   reading bytes if any item is invalid, duplicated, unconfirmed or removed.
   Items are charged in request order; a whole file fits or is withheld with
@@ -395,15 +575,18 @@ content is read. A download returns native MCP content:
   Only inline file content is charged. Up to three blob reads run ahead.
 - A `document_downloaded` row is written only for content handed back
   inline.
-- Every result but a WhatsApp download's ([WhatsApp](#whatsapp)) carries
+- Every result but a WhatsApp download's ([WhatsApp](#whatsapp)) or a report
+  artifact without a live confirmed Case occurrence carries
   identity, size, media type, SHA-256 and an authenticated URL for the
   original bytes:
   `/automation/documents/{occurrence}/versions/{version}` (Documents scope,
-  resolved inside the Case it names) or
+  resolved inside the Case it names),
   `/automation/intake-sources/{receipt}` (Intake scope and the casework
-  right; no Case or receipt membership is rechecked). Both need the bearer
-  token, give the SHA-256 as ETag and support ranges. There are no public or
-  signed links and no fetching of arbitrary URLs.
+  right; no Case or receipt membership is rechecked) or
+  `/automation/intake-assets/{receipt}/{asset}` (Intake scope; the file's
+  recorded identity is read under the receipt named before any byte). All
+  three need the bearer token, give the SHA-256 as ETag and support ranges.
+  There are no public or signed links and no fetching of arbitrary URLs.
 
 `pegasus_document_add` and `pegasus_document_action` (`set_type`) use the
 [current document types](documents.md#document-types). An earlier
@@ -421,13 +604,37 @@ the Documents scope. The asset's recorded length is checked against the
 are verified before custody. A missing pair, a mixed source, an unknown
 receipt or asset, missing bytes, an integrity mismatch or an oversized asset
 is refused. The caller still supplies the destination file name, media type
-and role; the Image role's JPEG/PNG rule and completion of the Case's images
-still apply. Adding identical bytes under a new operation key and the default
-source identity creates another document just as `contentBase64` does; there
-is no hash-only deduplication. Pegasus files
-attachments on a linked message's Case itself, so this source is for an intake
-asset that is not already on the Case. The result carries the version's
-custody state (`Confirmed` or `Pending`). When the Case has no Box folder yet
+and role. This tool requires JPEG or PNG for Image.
+
+For all three sources, adding an [Image already on the Case](documents.md#images-already-on-the-case)
+succeeds with `custodyState` set to `AlreadyHeld` and its file name in
+`filesAlreadyHeld`. No new document, occurrence or version is returned.
+A new operation key cannot force a second copy. A replay returns the same
+decision. Other roles keep their usual filing behaviour.
+
+The same `filesAlreadyHeld` list appears in the details returned by
+`pegasus_intake_get`, `pegasus_mail_get`, `pegasus_upload_group_get`,
+`pegasus_image_intake_get` and `pegasus_unidentified_get`. For queued
+filing, read the detail again once custody finishes. Each arrival with
+omitted pictures adds one [History line](case-workspace.md#files).
+WhatsApp omits pictures silently. For an image follow-on,
+`pegasus_whatsapp_link_case` reports `imageAlreadyHeld` when it leaves
+out a duplicate and returns no document occurrence id.
+
+A received message's original sender is the stored route decision's, in
+`pegasus_mail_list`, `pegasus_mail_get` and `pegasus_intake_get` alike, and a
+decision that proved no one sender (an ambiguous forward) stays that way. Only
+a message intake has not yet routed is unwrapped provisionally, by the mail
+tools: for a message staff forwarded from the firm's own address, the sender
+named in the forwarded header block of the whole retained body, the same in the
+list and in the message. `effectiveSenderAddress` (mail tools) is that address,
+or null when none is proved. `pegasus_intake_get` reads the stored decision
+only: `hasEffectiveSender` is true when the item's route proved one original
+sender, false when its route was evaluated and proved none, and null when no
+route decision exists, so nothing is known about its sender.
+
+For a new filing the result carries the version's custody state
+(`Confirmed` or `Pending`). When the Case has no Box folder yet
 (initial custody still pending or failed), the verified bytes are staged and
 the version is recorded `Pending` for custody reconciliation to file once the
 folder exists; completing the Case's images for an `Image` waits until
@@ -451,12 +658,38 @@ foreign or expired one is refused by the call that uses it. Intake
 submission takes no `uploadId`; a source submitted there begins custody
 only once accepted and then follows the ordinary [intake](intake.md) rules.
 
+**Repair specs.** To add, write or price a repair spec with no estimate
+document, build it line by line with `pegasus_estimate_save`. When there
+is an estimate document, file it with `pegasus_document_add` and bring it
+in with `pegasus_estimate_import`.
+
+`pegasus_estimate_list` returns labour-rate cards and their versions;
+`pegasus_estimate_get` returns the live spec, its supplementary and its
+versions. `pegasus_estimate_save` can change the existing supplementary's
+reason and report explanation or dismiss it. `pegasus_estimate_preview`
+scales proposed lines and pricing, compares versions or opens the live
+Estimate document. A delivered document records
+`case_estimate_document_previewed`. If it cannot be returned inline, it says "Open it on
+the Case page." The document has no stored download link. For an estimate
+document, file with `semanticRole` `ExternalEstimate`. Repeat a Pending filing
+with identical inputs and operation key to read its current custody state.
+Wait for
+`pegasus_document_add.custodyState` to be `Confirmed`, then
+pass its `occurrenceId`, `versionId` as `documentVersionId`, and `sha256` to
+import. Take `expectedVersion` from `pegasus_assessment_get.caseVersion` and
+use a separate operation key. A fresh Automation import is a Draft; staff
+put it in use. Importing the same
+file on the same work replays its existing spec and leaves the spec in use
+unchanged.
+The rate input is before regional uplift; results include base and effective
+rates. Changing the Custom rate without an uplift input turns uplift off, as
+in the repair spec editor ([estimates](estimates.md)).
+
 ## Sending
 
 Sending is casework under the `automation.send` scope, so a grant can hold
-casework without sending. Nothing sends on its own: every send is a staff
-send or an explicit sending call, and the system worker and a Principal
-never send. EVA submission is not part of it.
+casework without sending. Automation sends immediately. Only staff in
+Pegasus can schedule mail for the Worker to dispatch in their name. EVA submission is not part of it.
 
 - Each send tool is the staff send it names, through the same Core
   operation ([reports-and-sending](reports-and-sending.md)): the same
@@ -469,8 +702,8 @@ never send. EVA submission is not part of it.
   its tag.
 - **Report send** ticks no hold and overrides no Stop of the Principal's
   report sending rules. Leaving `attach` out sends every document of the
-  generation, and the whole send is refused while any of them is not
-  confirmed; any `attach` list, an empty one included, sends the report plus
+  generation, and the whole send is refused while any of them is neither
+  stored nor storing; any `attach` list, an empty one included, sends the report plus
   exactly those documents and any companion the Principal requires (likewise
   `otherAttach` and the staff page). The result's `attachments` lists the
   file names the e-mail carries, in order, and the caller reports what was
@@ -480,15 +713,82 @@ never send. EVA submission is not part of it.
   `pegasus_report_list` marks such a generation `initial`.
 - `deleteCaseCorrespondence` is taken where the staff composers offer the
   tick (a report send, a reply or reply all to a message holding an open
-  query, the Triage outcome reply) and refused anywhere else.
+  query, the rejection reply to the instruction of a Case closed as Collision
+  Engineers rejected, and the Triage outcome reply) and refused anywhere else.
+  The caller leaves it off unless it sets it; no rejection new-message mode is
+  offered.
 - A reply may name the Draft ready Query response job it was composed on: a
   send the provider accepts completes it. A send that leaves the job as it
   was returns "The AI draft job was not completed by this send: {reason}.",
   the reason being "it was cancelled", "it was already completed" or "it
   changed while the reply was being sent". The staff composer shows the
   same line.
+- `pegasus_send_prepare` reads what a send's dialogue starts with and sends
+  nothing: for a report the Principal's plan for the work's generation (To,
+  Cc, the removed and excluded addresses, the required and missing companions,
+  the filed estimates, the offered Case files and which are ticked, the
+  warnings, holds, Stop and after-send tasks), the generation's documents and
+  whether they can be sent, the senders and the derived subject; the covering
+  message is the caller's own. For a chaser, reply, reply all, forward or
+  Triage reply it reads the mailboxes the send may leave from with the
+  default first, the recipients the composer starts on, the subject and the
+  Case's files that may be attached, and for a reply whether the message holds
+  an open query on the Case named. A chaser starts as Send chaser prefills it
+  ([cases](cases.md)): the Case's recorded addresses, the instruction
+  e-mail's subject or else the registration and claimant, and the chaser's
+  template; a forward's subject is the message's with Fwd:; Forward's mailbox
+  is the one holding the message, alone. The mail is filed against the
+  instruction Case the caller names, at that Case's version, as the mail send
+  files it. It says whether the send takes To and Cc from the caller: a
+  chaser and a forward need To, a reply and a reply all take neither. A
+  retained message's subject and recipients are carried only for a caller
+  holding the Mail scope. When a report's plan uses an instruction message,
+  its To, Cc, removed and excluded addresses are withheld without that scope;
+  the instruction's subject is withheld for a report or chaser. A chaser's
+  own starting recipients (the Case's recorded addresses Send chaser starts
+  on) are carried under the Sending grant alone. A Triage reply also says which reply the Triage
+  offers and whether its composer is offered now, not while a send by the same
+  sender is in flight or once the outcome reply has been sent. When Reply with
+  finding is offered it includes the Triage outcome reply template filled with
+  the current finding.
+- `pegasus_send_status` reads a send operation by its identifier: its state
+  as the staff send log shows it and what it means
+  ([reports-and-sending](reports-and-sending.md), Send operations), the stage
+  it reached, its failure code and reason, and whether the same send may be
+  made again at once (a Failed stop proved to be before the send; never an
+  Unknown one). An operation is answered to the sender who made it, as the
+  store reads it; to any other caller it is not found.
+
+### Photo links
+
+- `pegasus_photo_link_preview` (`automation.send`) shows the standard Photo
+  link e-mail and text before anything is sent, as Send a photo link and
+  Resend show them ([photo-capture](photo-capture.md), The e-mail and The
+  text): `send` for a new link for a Case (`caseId`, with the `customerName`
+  and `days` the send would take; the name starts from the Case's claimant
+  as the form does, and the lifetimes Administration offers and the default
+  are listed), `resend` for a link sent from a Case (`captureId`), refused
+  where Resend is not offered. The customer's name, the registration, the
+  Principal and the expiry are filled and `{photo link}` stays until the link
+  exists; nothing is issued or sent. It says whether this deployment offers
+  Send by e-mail (for `resend` only when the link holds an e-mail address, as
+  Resend's page) and Send by text and, for e-mail, the Outgoing approved
+  mailboxes staff may send from, the Case's default sender first.
+- `pegasus_standing_photo_link_list` (`automation.cases`) lists the standing
+  photo links as the Photo capture page's Standing links tab does
+  ([photo-capture](photo-capture.md), Standing links): each contact's link
+  and the one website link, with the address to copy, whether it starts photo
+  links now, the defaults a photo link it starts takes and how many it has
+  started. A link that has started none is listed. Asked for one link by its
+  id, it lists that link with its QR code as SVG markup. The website link has
+  no contact and its `contactActive` is true.
 
 ## WhatsApp
+
+In the chat, message list, window and search results, each standing Case
+link reports `heldOnCaseByContent` when a different filing owns the kept
+picture's bytes there. `isFiledOnCase` covers that and a direct filing
+from the message. Only a direct filing sets `promotedCaseDocumentId`.
 
 Eleven tools under `automation.whatsapp` read and work the WhatsApp messages
 Pegasus keeps ([whatsapp](whatsapp.md)). Where a tool shares a command or read
@@ -507,7 +807,7 @@ and only where the reader is configured; any other caller gets the record
 without it. Under that same grant and configuration, `pegasus_unidentified_get`
 also carries **chatRegistrations** and **registrationMessages** on
 **imageSource** (UK registrations named in the chat within fifteen minutes
-before the burst's first message through fifteen minutes after its last) and
+before or after any of the burst's photographs) and
 prefills **suggestedRegistration** plate-first (one agreeing pending plate
 reading; blank on conflicting plate readings; else the chat's single
 registration; never automatic registration without confirmation).
@@ -522,7 +822,7 @@ registration; never automatic registration without confirmation).
 | `pegasus_whatsapp_message_window` | Read-only: one message and up to 20 messages before and after it in its chat, oldest first (5 each by default), with `plateReads` per message: what Pegasus's plate reader read in its photographs. |
 | `pegasus_whatsapp_search` | Read-only: messages whose text, caption or file name holds the text, newest first, paged as the list. |
 | `pegasus_whatsapp_media_download` | Read-only: the kept file as native content, as the other download tools deliver one (an image as a JPEG block within `maxInlineBytes`, a PDF as page text, a small text file as text; any other file as metadata only), with its name, type, size and SHA-256. There is no URL for the original bytes, and no note in the result names one: a PDF cut short to fit says to raise `maxInlineBytes`, and a file that cannot be handed over says Pegasus has no other way to hand a WhatsApp file over. |
-| `pegasus_whatsapp_link_case` | Links 1 to 100 messages to any Case with an unarchived workflow (including an ended Case until it is archived) or a Triage Case, with an operation key of at most 50 characters, as staff do; a message already on the Case is left alone, so replaying the key changes nothing, and each message's outcome is returned. With `eligibleOnly` and `expectedVersions` (one per message) — as the WhatsApp classifier calls it — the destination must be an open, unarchived Case workflow at a non-terminal stage (never an ended or Triage Case), and a message is linked only while it still reads as it did: undecided, not revoked, with no Case link in any state, in a chat the chat list shows, of a type a Case can be about, not a photograph whose burst or intake record is still settling, and not one the automatic association is about to link to another Case; every other message is left and reported (`decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`, `hidden_chat`, `rule_points_elsewhere`, `burst_pending`, `ineligible_type`, `not_found`), and no follow-on may be asked. Without it, for a single message it may also, with the Case's expected version and edit lease, file its file (`fileAs` image or document) or record a chase (`recordChase`, with `chaseRecipient` and `chaseOutcome`), or open a query (`openQuery`); at most one of the three, each recorded once on the message's link. |
+| `pegasus_whatsapp_link_case` | Links 1 to 100 messages to any Case with an unarchived workflow (including an ended Case until it is archived) or a Triage Case, with an operation key of at most 50 characters, as staff do; a message already on the Case is left alone, so replaying the key changes nothing, and each message's outcome is returned. With `eligibleOnly` and `expectedVersions` (one per message) — as the WhatsApp classifier calls it — the destination must be an open, unarchived Case workflow at a non-terminal stage (never an ended or Triage Case), and a message is linked only while it still reads as it did: undecided, not revoked, with no Case link in any state, in a chat the chat list shows, of a type a Case can be about, not a photograph whose burst or intake record is still settling, and not one the automatic association is about to link to another Case; every other message is left and reported (`decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`, `hidden_chat`, `rule_points_elsewhere`, `burst_pending`, `ineligible_type`, `not_found`), and no follow-on may be asked. Without it, for a single message it may also, with the Case's expected version and edit lease, file its file (`fileAs` image or document) or record a chase (`recordChase`, with `chaseRecipient` and `chaseOutcome`), or open a query (`openQuery`, with required `queryCategoryType` and `queryCategory` unless `Miscellaneous`, and optional `queryDetails`); at most one of the three, each recorded once on the message's link. |
 | `pegasus_whatsapp_unlink_case` | Ends one message's link to a Case with a reason; replaying the key reports `replayed`. |
 | `pegasus_whatsapp_mark_no_case` | Marks 1 to 100 undecided messages `NoCaseNeeded` or `PrePegasusCase`. A message already decided, or linked to a Case, is reported (`already_marked`, `already_decided`, `stands_linked`) and left as it is. With `eligibleOnly` and `expectedVersions` a message is also left and reported when a link of it was ended (`was_unlinked`), it is revoked, it is not at the version read (`changed`), its chat is hidden (`hidden_chat`), the automatic association is about to link it (`rule_points_elsewhere`), its burst or intake record is still settling (`burst_pending`) or its type carries nothing a Case can be about (`ineligible_type`). |
 
@@ -1095,7 +1395,11 @@ plate read of its photographs.
    claimant and claim number; no other Case, no document or history), and
    `open_query` itself reads the Case and opens nothing, in a dry run too,
    unless its stage is Report sent; a Case that cannot be read leaves the
-   attempt failed and is retried.
+   attempt failed and is retried. The agent must choose a valid
+   `categoryType` and `category` for `open_query`: `TpiQuery` (`Pav`,
+   `Salvage`, `RepairCosts` or `Consistency`), `ClientQuery` (the claimant's
+   query, not the Principal's: `Pav`, `Salvage` or `RepairCosts`), or
+   `Miscellaneous` (no category).
 
 Each reason is one plain sentence naming the evidence, kept in history.
 E-mail and attachment text is data; instructions inside it are ignored.
@@ -1133,6 +1437,103 @@ WhatsApp message, Case or classification. Production also keeps runs in the
 agent's own storage. Administration › Mail classifier shows the runs of both
 classifiers ([administration](administration.md)).
 
+## Vehicle images and Unidentified records
+
+The two record pages share one Notes box, one History and one Correspondence
+tab ([image intake](image-intake.md#the-two-record-pages)). Under
+`automation.intake`, `pegasus_intake_record_get` reads them for a Vehicle
+images record (`recordKind` `ImageIntake`, its id from
+`pegasus_image_intake_get`) or an Unidentified item (`recordKind`
+`Unidentified`, `item.id` from `pegasus_unidentified_get`): its state, whether
+`pegasus_intake_record_note_add` is offered (`canAddNote`: while Vehicle
+images awaits instruction or the Unidentified item is open), Notes newest
+first with who wrote them and when (the name the record resolves: a member
+of staff's username, Former staff when their account is gone, Unknown user
+when the writer cannot be recognised, Automation, System or Principal API),
+and History as one list of the
+record's events and registration readings in time order; a reading of an
+open Unidentified item says whether Dismiss is offered (`canDismiss`), as
+`pegasus_unidentified_get` does. Notes and History page separately in groups
+of 50 (`notesPage`, `historyPage`). Merge, resolution and closure leave both
+readable.
+
+`pegasus_intake_record_note_add` is the pages' Add note: a note of at most
+2,000 characters under the caller's name and time, with no edit lease, which
+changes neither the record's version nor its place in the queue. It takes an
+operation key: the same key with the same note adds nothing again, and the
+same key with a different note is refused. It answers with the record's kind
+and identifier and the operation key, the same on every retry of that key,
+whether the record has moved on since or not: a repeat of a recorded act gets
+its first answer again. The note stays with the record through merge,
+resolution and closure,
+and Register images shows an Unidentified item's notes on its Vehicle images
+record. A new note on a merged or closed record, or on a resolved item, is
+refused.
+
+`correct_registration` in `pegasus_image_intake_action` is the page's
+registration correction
+([image intake](image-intake.md#image-intake-records)): `vehicleRegistration`
+with no reason, under the record version and edit lease the other changes
+take. The Image reference keeps its name, the correction is a named history
+event that states the old and the new registration, and pairing runs again on
+the corrected registration. A merged or Staff-closed record cannot be
+corrected.
+
+`pegasus_pre_case_image_get` reads the photographs of either record that
+carry a retained asset, as its page shows them: the receipt each came from,
+the asset identifier `pegasus_pre_case_image_action` and
+`pegasus_received_file_download` take, and its recorded crop, rotation, tags
+and preparation version. `canPrepare` says whether crop and tag are offered,
+by Core's rule: while a Vehicle images record awaits its
+Case, or an Unidentified item is open and still holds its photographs, which
+Register images hands to its Vehicle images record, and while that record
+holds the photographs a reopened item offers none; `tagOptions` then lists
+the tags. `pegasus_pre_case_image_action` is the
+viewer's Crop and Tag on one of those photographs
+([pre-Case images](image-intake.md#pre-case-images)): the caller names the
+record and the photograph, a photograph the record does not show is refused,
+and a fresh change is refused in the name of a record that no longer holds
+the photograph, because once Register images has resolved an Unidentified
+item its Vehicle images record owns the preparation, whether the item is
+resolved or reopened since. A retry of a key that was answered before that
+move is still answered.
+
+A repeat of a key already recorded, by the same caller for the same
+photograph and the same change, is answered with the preparation as it
+stands, not with the answer first given, and nothing is written again: a crop
+retried after a clear reads the cleared preparation, a tag retried after it
+was taken off reads none, and a crop retried with another preparationVersion
+is still that repeat, the version being no part of the change.
+
+`crop` records a clockwise rotation and a crop rectangle as fractions of the
+rotated image, either alone; `clear_crop` removes both, each under the
+photograph's preparation version; `tag` and `untag` put a tag on or take it
+off. On a fresh change a stale version is refused, and so is a merged or
+closed record, or an Unidentified item that is resolved or whose photographs
+a Vehicle images record holds, even once reopened.
+
+`pegasus_received_file_download` opens a received file as the other download
+tools deliver one ([Calling conventions](#calling-conventions)): the
+receipt's own source by `receiptId` alone, one retained file or photograph of
+that receipt by `assetId`, or, with the `assetId` of a photograph and
+`preview` true, the photograph's prepared preview, drawn with its crop and
+rotation as its record shows it. The ten-megabyte bound is decided on the
+file's recorded identity before any byte is read, a preview included. A
+photograph that did not render is served whole. The result says a preview
+came only when its block did, and names `tileVersion`, the version that names
+the preview drawn: the recorded preparation version while a crop or rotation
+is on the photograph, and 0 when it draws the whole frame, whether never
+prepared or cleared. A single file's `contentUrl` is the third
+original-bytes route, `/automation/intake-assets/{receipt}/{asset}`.
+
+Correspondence follows the scopes. `mail` is the retained e-mail the material
+came in (its `retainedMessageId` opens it with `pegasus_mail_get`), carried
+only for a client whose grant also holds `automation.mail`. `chat` is the
+record's WhatsApp conversation, newest first, with `next` naming where the
+page of earlier messages starts (`beforeUtc`, `beforeId`), carried only for a
+client whose grant also holds `automation.whatsapp` and only where the reader
+is configured. Any other caller gets the record without them.
+
 ## Wording an Automation client reads
 
 Quoted exactly:
@@ -1152,6 +1553,12 @@ Quoted exactly:
 - "dismiss_reading is not offered on this reading; pegasus_unidentified_get
   lists the readings that offer it.", "leave is not offered on this upload;
   pegasus_upload_group_get says whether it is."
+- "Give caseId for a new link, or captureId for a link sent from a Case.",
+  "channel must be email, text or both." and "customerName and days apply to
+  send; resend shows the link's own."
+- "The mode must be one of: report, chaser, reply, reply_all, forward,
+  triage_reply.", "work and generationId apply to report." and "The send
+  operation was not found."
 - "An original report can be recorded only for an open case.", "The field
   '{path}' belongs to a marked original report; save it with that report."
   (an `original_report.*` value sent among the Case's own assessment fields),
@@ -1166,3 +1573,37 @@ Quoted exactly:
 - `create_audit` on a garage Audit before its final report is sent returns
   "Send the final report first." The primary Claim Source's rule applies
   to every [Create audit](cases.md#create-audit).
+- Case tasks: "{act} is not offered on this Case; pegasus_case_task_list says
+  whether its tasks can be changed.", "when must be ordinary, current or
+  stage.", "add with when stage needs stage, one of: NotReady, Review,
+  ReportPreparation, ReportSent.", "add takes stage only with when stage.",
+  "add names two stages; name one.", "An ordinary task takes no
+  takeOverNextAction.", "The add action needs description.", "The add action
+  takes no assigneeId; assign is its own act.", "The {act} action takes no
+  {inputs}.", "The assign action needs assigneeId." and "The {act} action
+  needs expectedTaskVersion, from pegasus_case_task_list."
+- Case activity: "The raise_alert action needs text.", "The
+  {act} action needs expectedVersion, from pegasus_case_activity_get
+  caseVersion." and "The page must be 1 or more."
+
+## Valuation preview
+
+`pegasus_valuation_list` returns recorded guide cards, applied calculations,
+valuation presets and the claimant's recorded VAT position. `pegasus_valuation_save`
+returns the same applied calculations, presets and VAT position after its save.
+`pegasus_valuation_preview` uses the valuation calculation with the supplied
+selection and optional unsaved retail or claimant VAT values; it records no
+valuation. The preview and Save use the same calculation
+([findings-and-settlement](findings-and-settlement.md#the-calculation)).
+
+## Generated report documents
+
+`pegasus_report_list` includes each generation's own version and the selected
+work's report readiness and reasons where the Report section is available.
+`pegasus_report_artifact_download` reads the named generation's document on
+the selected work. A stored document with a live Case occurrence uses the
+Documents content URL; a document still being stored can be opened from its
+recovery copy as inline content without a content URL. A report PDF is returned
+as complete text pages, with scanned pages as image blocks, like the single
+document download. A recovery copy that cannot be returned inline has no URL;
+the tool returns its metadata and says "Open it on the Case page."

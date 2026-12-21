@@ -11,7 +11,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>
 /// What the Case page and the WhatsApp page read of the retained messages.
 /// Every read is one page of at most 100 messages, newest first, and one
-/// more read for the Case chips of that page.
+/// more read for the Case chips of that page. Kept pictures without a
+/// direct filing share one custody lookup across the page.
 /// </summary>
 internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contextFactory) : IWhatsAppReads
 {
@@ -649,6 +650,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         var failed = EfIntakeWorkStore.ToCode(IntakeWorkState.Failed);
         var image = WhatsAppContentTypes.Image;
         var skipped = WhatsAppBurstIntake.SkippedKey;
+        var alreadyHeld = WhatsAppBurstIntake.AlreadyHeldKey;
 
         // The submission groups a processed receipt belongs to: through the
         // evaluation of the staged receipt of each of their members.
@@ -663,6 +665,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         // and every member a group declares must have arrived.
         return messages.Where(message => message.MessageType != image
             || message.MediaBurstKey == skipped
+            || message.MediaBurstKey == alreadyHeld
             || (message.IntakeReceiptId != null
                 && !records.Any(record =>
                     (record.OriginReceiptId == message.IntakeReceiptId
@@ -955,7 +958,8 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         string DisplayName,
         bool IsGroup,
         bool? AutoIngestImagesOverride,
-        bool Confirmed);
+        bool Confirmed,
+        AttachmentOutcomeRecord? IntakeRecord);
 
     /// <summary>
     /// One page of <paramref name="messages"/>, newest first and after the
@@ -999,15 +1003,54 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         var hasPosition = page.BeforeUtc is not null && page.BeforeId is not null;
         var beforeAt = page.BeforeUtc ?? DateTimeOffset.MaxValue;
         var beforeId = page.BeforeId ?? Guid.Empty;
+        // MediaBurstKey names this member, including the ordinal after the
+        // first. Follow its staged receipt into the group in the page read.
+        var holders =
+            from staged in context.IntakeStagedReceipts
+            join member in context.IntakeSubmissionGroupMembers on staged.Id equals member.StagedReceiptId
+            join work in context.IntakeWorkItems on staged.Id equals work.StagedReceiptId
+            // Registration, including the origin's, writes a history row.
+            // An unreadable sibling can instead have its own Unidentified item.
+            join record in context.ImageIntakes.Where(row => row.SubmissionGroupId != null)
+                on (context.IntakeMutationHistory.Any(history => history.IntakeReceiptId == work.ProcessedReceiptId
+                    && history.EventType == "image_intake_registered") ? (Guid?)member.GroupId : null)
+                equals record.SubmissionGroupId into records
+            from image in records.DefaultIfEmpty()
+            join unresolved in context.UnidentifiedItems.Where(row => row.OriginKind == nameof(UnidentifiedOriginKind.SubmissionGroup))
+                on member.GroupId equals unresolved.OriginId into items
+            from item in items.DefaultIfEmpty()
+            join individual in context.UnidentifiedItems.Where(row => row.OriginKind == nameof(UnidentifiedOriginKind.Receipt))
+                on work.ProcessedReceiptId equals (Guid?)individual.OriginId into individuals
+            from own in individuals.DefaultIfEmpty()
+            where staged.SourceChannel == "whatsapp" && member.Group.DiscardedAtUtc == null
+                && (image != null ? image.MergedIntoCaseId == null
+                    : item != null ? item.State == nameof(UnidentifiedState.Open)
+                        || item.ResolutionTargetKind == nameof(UnidentifiedResolutionTargetKind.Closed)
+                    : own != null && (own.State == nameof(UnidentifiedState.Open)
+                        || own.ResolutionTargetKind == nameof(UnidentifiedResolutionTargetKind.Closed)))
+            select new
+            {
+                staged.ExternalReceiptToken,
+                Kind = image != null ? AttachmentOutcomeRecordKind.ImageIntake : AttachmentOutcomeRecordKind.Unidentified,
+                Id = image != null ? image.Id : item != null ? item.Id : own.Id,
+                Reference = image != null ? image.ImageIntakeReference : item != null ? item.Reference : own.Reference
+            };
         // The database orders and compares the ids; the rows are kept in the
         // order it returns them, so the position the next page starts from is
         // the one this page ended on.
+        var window = messages.Where(message => !hasPosition
+                || message.TimestampUtc < beforeAt
+                || (message.TimestampUtc == beforeAt && message.Id.CompareTo(beforeId) < 0))
+            .OrderByDescending(message => message.TimestampUtc).ThenByDescending(message => message.Id)
+            .Take(page.Take);
+        // Each staged token has at most one membership, and each group
+        // at most one record of each kind. Join the bounded page directly
+        // without ranking every retained WhatsApp receipt.
         var rows = await (
-                from message in messages
+                from message in window
                 join chat in context.Set<WhatsAppChatEntity>() on message.ChatId equals chat.Id
-                where !hasPosition
-                    || message.TimestampUtc < beforeAt
-                    || (message.TimestampUtc == beforeAt && message.Id.CompareTo(beforeId) < 0)
+                join record in holders on message.MediaBurstKey equals record.ExternalReceiptToken into records
+                from holder in records.DefaultIfEmpty()
                 orderby message.TimestampUtc descending, message.Id descending
                 select new
                 {
@@ -1030,6 +1073,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                         FileHash = message.FileHash,
                         IsMediaLocallyCachedOnHost = message.IsMediaLocallyCachedOnHost,
                         StagedBlobKey = message.StagedBlobKey,
+                        StagedBlobSha256 = message.StagedBlobSha256,
                         LocationText = message.LocationText,
                         Latitude = message.Latitude,
                         Longitude = message.Longitude,
@@ -1047,6 +1091,9 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                         Version = message.Version,
                         IntakeReceiptId = message.IntakeReceiptId
                     },
+                    HolderId = (Guid?)holder.Id,
+                    HolderKind = (AttachmentOutcomeRecordKind?)holder.Kind,
+                    HolderReference = holder.Reference,
                     HasThumbnail = message.Thumbnail != null,
                     chat.DisplayName,
                     chat.IsGroup,
@@ -1054,13 +1101,14 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                     Confirmed = context.Set<WhatsAppChatContactLinkEntity>()
                         .Any(link => link.ChatId == chat.Id && link.State == WhatsAppLinkStates.Confirmed)
                 })
-            .Take(page.Take)
             .AsNoTracking()
             .ToListAsync(cancellationToken);
         return
         [
             .. rows.Select(row => new PageMessage(
-                row.Message, row.HasThumbnail, row.DisplayName, row.IsGroup, row.AutoIngestImagesOverride, row.Confirmed))
+                row.Message, row.HasThumbnail, row.DisplayName, row.IsGroup, row.AutoIngestImagesOverride, row.Confirmed,
+                row.Message.RevokedAtUtc is null && row.HolderId is { } id && row.HolderKind is { } kind
+                    ? new AttachmentOutcomeRecord(kind, id, row.HolderReference) : null))
         ];
     }
 
@@ -1075,27 +1123,43 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         }
 
         var ids = rows.Select(row => row.Message.Id).ToList();
-        var chips = (await (
-                    from link in context.Set<WhatsAppMessageCaseLinkEntity>()
-                    join kase in context.Cases on link.CaseId equals kase.Id
-                    where ids.Contains(link.MessageId) && link.UnlinkedAtUtc == null
-                    orderby link.LinkedAtUtc
-                    select new
-                    {
-                        link.MessageId,
-                        link.Id,
-                        link.CaseId,
-                        kase.Reference,
-                        link.LinkReason,
-                        link.LinkedAtUtc,
-                        link.LinkedByActor,
-                        link.PromotedCaseDocumentId,
-                        link.CaseManualChaseId,
-                        link.CaseQueryId
-                    })
-                .AsNoTracking()
-                .ToListAsync(cancellationToken))
-            .ToLookup(
+        var standing = await (
+                from link in context.Set<WhatsAppMessageCaseLinkEntity>()
+                join kase in context.Cases on link.CaseId equals kase.Id
+                where ids.Contains(link.MessageId) && link.UnlinkedAtUtc == null
+                orderby link.LinkedAtUtc
+                select new
+                {
+                    link.MessageId,
+                    link.Id,
+                    link.CaseId,
+                    kase.Reference,
+                    link.LinkReason,
+                    link.LinkedAtUtc,
+                    link.LinkedByActor,
+                    link.PromotedCaseDocumentId,
+                    link.CaseManualChaseId,
+                    link.CaseQueryId
+                })
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+
+        // Use the hash of Pegasus's staged bytes, never WhatsApp's file
+        // metadata. The unique owner index is keyed by Case and hash.
+        var pictures = rows.Select(row => row.Message)
+            .Where(message => message.RevokedAtUtc == null && message.StagedBlobKey != null
+                && message.StagedBlobSha256 != null && InstructionEvidenceImages.IsImage(message.MimeType?.Trim()))
+            .ToDictionary(message => message.Id, message => message.StagedBlobSha256!.ToLowerInvariant());
+        var wanted = standing.Where(link => link.PromotedCaseDocumentId == null && pictures.ContainsKey(link.MessageId))
+            .Select(link => new EfDocumentCustodyStore.HeldImage(link.CaseId, pictures[link.MessageId]))
+            .Distinct().ToArray();
+        var held = new HashSet<(Guid CaseId, string Hash)>();
+        if (wanted.Length > 0)
+        {
+            var matches = await EfDocumentCustodyStore.HeldImagesAsync(context, wanted, cancellationToken);
+            held.UnionWith(matches.Select(item => (item.CaseId, item.Sha256.ToLowerInvariant())));
+        }
+        var chips = standing.ToLookup(
                 item => item.MessageId,
                 item => new WhatsAppCaseChip(
                     item.Id,
@@ -1106,7 +1170,11 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                     item.LinkedByActor == EfWhatsAppCaseAssociationStore.SystemActorId,
                     item.PromotedCaseDocumentId,
                     item.CaseManualChaseId,
-                    item.CaseQueryId));
+                    item.CaseQueryId)
+                {
+                    HeldOnCaseByContent = item.PromotedCaseDocumentId is null
+                        && pictures.TryGetValue(item.MessageId, out var hash) && held.Contains((item.CaseId, hash))
+                });
         var ended = (await (
                     from link in context.Set<WhatsAppMessageCaseLinkEntity>()
                     join kase in context.Cases on link.CaseId equals kase.Id
@@ -1130,7 +1198,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                     chips[row.Message.Id].ToList(),
                     ended[row.Message.Id].ToList(),
                     row.Confirmed,
-                    row.AutoIngestImagesOverride))
+                    row.AutoIngestImagesOverride) with { IntakeRecord = row.IntakeRecord })
         ];
     }
 

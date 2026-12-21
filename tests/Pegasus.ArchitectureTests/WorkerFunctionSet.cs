@@ -23,6 +23,7 @@ internal static class WorkerFunctionSet
         nameof(UnifiedWorkFunction),
         nameof(UnifiedWorkPoisonFunction),
         nameof(StagedArtifactReconciliationFunction),
+        nameof(ScheduledMailFunction),
         nameof(SentEvidencePollFunction)
     ];
 

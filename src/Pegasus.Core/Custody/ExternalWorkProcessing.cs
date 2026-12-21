@@ -15,6 +15,7 @@ public static class ExternalWorkKinds
     public const string VehicleLookup = "vehicle_lookup";
     public const string IntakeOcr = "intake_ocr";
     public const string DashboardPhoto = "dashboard_photo";
+    public const string CaseFolderHold = "case_folder_hold";
 
     /// <summary>
     /// A Case's one automatic Glass's valuation request, recorded at its
@@ -121,6 +122,17 @@ public static class PendingCustodyRetryPolicy
         && nowUtc < lastFailedAtUtc + Waits[Math.Min(consecutiveFailures, Waits.Length) - 1];
 }
 
+/// <summary>Publishes the active Case-folder hold to the operations alert pipeline.</summary>
+public interface ICaseFolderHoldSignal
+{
+    void Active(Guid caseId);
+}
+
+public interface IProcessCaseFolderHold
+{
+    Task ExecuteAsync(Guid workItemId, CancellationToken cancellationToken);
+}
+
 public interface IQueuedExternalWorkReader
 {
     Task<QueuedExternalWork?> GetAsync(Guid workItemId, CancellationToken cancellationToken);
@@ -141,7 +153,8 @@ public sealed class ProcessQueuedExternalWork(
     IProcessQueuedVehicleLookup vehicle,
     IProcessIntakeOcr? intakeOcr = null,
     IProcessQueuedTriageCaseFiles? triageCaseFiles = null,
-    IProcessDashboardPhoto? dashboardPhoto = null) : IProcessQueuedExternalWork
+    IProcessDashboardPhoto? dashboardPhoto = null,
+    IProcessCaseFolderHold? caseFolderHold = null) : IProcessQueuedExternalWork
 {
     public async Task ExecuteAsync(Guid workItemId, CancellationToken cancellationToken)
     {
@@ -167,6 +180,9 @@ public sealed class ProcessQueuedExternalWork(
             case ExternalWorkKinds.CreateImageCaseCustody:
             case ExternalWorkKinds.MergeImageCaseCustody:
                 await custody.ExecuteAsync(workItemId, cancellationToken);
+                return;
+            case ExternalWorkKinds.CaseFolderHold when caseFolderHold is not null:
+                await caseFolderHold.ExecuteAsync(workItemId, cancellationToken);
                 return;
             case ExternalWorkKinds.VehicleLookup:
                 await vehicle.ExecuteAsync(workItemId, cancellationToken);

@@ -1626,9 +1626,11 @@ public sealed class BoxDocumentContentStoreTests
                 var limit = int.Parse(query["limit"] ?? "1000", CultureInfo.InvariantCulture);
                 var offset = int.Parse(query["offset"] ?? "0", CultureInfo.InvariantCulture);
                 LargestItemsRequestOffset = Math.Max(LargestItemsRequestOffset, offset);
-                var children = nodes.Values
+                var all = nodes.Values
                     .Where(node => node.ParentId == folderId)
                     .OrderBy(node => node.Id, StringComparer.Ordinal)
+                    .ToArray();
+                var children = all
                     .Skip(offset)
                     .Take(limit)
                     .Select(node => new
@@ -1642,7 +1644,7 @@ public sealed class BoxDocumentContentStoreTests
                         content_type = node.MediaType,
                         parent = node.ParentId is null ? null : new { id = node.ParentId }
                     });
-                return Json(JsonSerializer.Serialize(new { entries = children }));
+                return Json(JsonSerializer.Serialize(new { total_count = all.Length, entries = children }));
             }
 
             if (IsFileMetadataRead(request.Method, path, query))

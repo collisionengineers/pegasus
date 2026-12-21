@@ -618,7 +618,7 @@ public abstract partial class CaseMutationPageModel(ILogger logger) : StaffPageM
             redirect,
             keepEditing);
 
-    private async Task<IActionResult> ExecuteCommandAsync(
+    protected async Task<IActionResult> ExecuteCommandAsync(
         Guid id,
         string editLeaseToken,
         string commandName,

@@ -1,4 +1,5 @@
 using Pegasus.Core.Intake;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.Tests.Intake.Classification;
 
@@ -96,5 +97,72 @@ public sealed class MailCategoryTests
                 separatedConcerns,
                 concern => property.Name.Contains(concern, StringComparison.OrdinalIgnoreCase));
         }
+    }
+
+    [Theory]
+    [InlineData("opens-no-type", true, null, null)]
+    [InlineData("opens-client-no-category", true, CaseQueryCategoryType.ClientQuery, null)]
+    [InlineData("opens-client-consistency", true, CaseQueryCategoryType.ClientQuery, CaseQueryCategory.Consistency)]
+    [InlineData("opens-misc-with-category", true, CaseQueryCategoryType.Miscellaneous, CaseQueryCategory.Pav)]
+    [InlineData("closed-with-type", false, CaseQueryCategoryType.Miscellaneous, null)]
+    [InlineData("closed-with-category", false, null, CaseQueryCategory.Pav)]
+    [InlineData("closed-with-pair", false, CaseQueryCategoryType.ClientQuery, CaseQueryCategory.Pav)]
+    public void ClassificationResultRefusesDisagreeingOpensQueryAndCategory(
+        string name,
+        bool opensQuery,
+        CaseQueryCategoryType? queryCategoryType,
+        CaseQueryCategory? queryCategory)
+    {
+        Assert.NotEmpty(name);
+
+        Assert.Throws<ArgumentException>(() => MailClassificationResult.Unclassified(
+            [], "reason", "policy", 1, opensQuery, queryCategoryType, queryCategory));
+        Assert.Throws<ArgumentException>(() => MailClassificationResult.Classified(
+            MailCategory.NewInstruction,
+            [],
+            "reason",
+            "policy",
+            1,
+            opensQuery: opensQuery,
+            queryCategoryType: queryCategoryType,
+            queryCategory: queryCategory));
+    }
+
+    [Theory]
+    [InlineData("closed-none", false, null, null)]
+    [InlineData("opens-client-pav", true, CaseQueryCategoryType.ClientQuery, CaseQueryCategory.Pav)]
+    [InlineData("opens-tpi-consistency", true, CaseQueryCategoryType.TpiQuery, CaseQueryCategory.Consistency)]
+    [InlineData("opens-misc", true, CaseQueryCategoryType.Miscellaneous, null)]
+    public void ClassificationResultAcceptsAgreeingOpensQueryAndCategory(
+        string name,
+        bool opensQuery,
+        CaseQueryCategoryType? queryCategoryType,
+        CaseQueryCategory? queryCategory)
+    {
+        Assert.NotEmpty(name);
+
+        var result = MailClassificationResult.Unclassified(
+            [], "reason", "policy", 1, opensQuery, queryCategoryType, queryCategory);
+
+        Assert.Equal(opensQuery, result.OpensQuery);
+        Assert.Equal(queryCategoryType, result.QueryCategoryType);
+        Assert.Equal(queryCategory, result.QueryCategory);
+    }
+
+    [Fact]
+    public void RecordConstructorPreservesPreChangeHistoricalSnapshotWithoutQueryCategory()
+    {
+        var historical = new MailClassificationResult(
+            MailClassificationOutcome.Unclassified,
+            null,
+            [],
+            "Matched PAV dispute sentence.",
+            "principal_mail_classification",
+            4,
+            OpensQuery: true);
+
+        Assert.True(historical.OpensQuery);
+        Assert.Null(historical.QueryCategoryType);
+        Assert.Null(historical.QueryCategory);
     }
 }

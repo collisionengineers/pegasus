@@ -20,7 +20,8 @@ public enum ServiceHealthArea
     Custody,
     Ai,
     Automation,
-    WhatsApp
+    WhatsApp,
+    VehicleLookup
 }
 
 public enum ServiceHealthState
@@ -60,7 +61,10 @@ public sealed record ServiceHealthRow(
     ServiceHealthState State,
     DateTimeOffset? LatestEvidenceAtUtc,
     ServiceHealthDependency Dependency,
-    string? FailureCode = null);
+    string? FailureCode = null)
+{
+    public string? CaseReference { get; init; }
+}
 
 public sealed record ServiceHealthSnapshot(
     DateTimeOffset AsOfUtc,
@@ -81,6 +85,10 @@ public sealed record SentEvidencePollStatus(
 /// dispatching, dispatched or processing; the other two are the states that
 /// carry a recorded failure.
 /// </summary>
+/// <remarks>
+/// <paramref name="Failed"/> counts only failed files that have not since
+/// reached a Case (<see cref="IntakeLogPolicy.ReachedACase"/>).
+/// </remarks>
 public sealed record IntakeDispatchHealth(
     int Active,
     int RetryScheduled,
@@ -206,49 +214,59 @@ public static class ServiceHealthPolicy
                 or ExternalWorkKinds.CreateAuditReferenceCustody
                 or ExternalWorkKinds.CreateImageCaseCustody
                 or ExternalWorkKinds.MergeImageCaseCustody
-                or ExternalWorkKinds.CopyTriageCaseFiles => ServiceHealthDependency.Box,
+                or ExternalWorkKinds.CopyTriageCaseFiles
+                or ExternalWorkKinds.CaseFolderHold => ServiceHealthDependency.Box,
             _ => ServiceHealthDependency.Worker
         };
 
     /// <summary>
-    /// The Custody/external-work rows from the Operations projection: one row
-    /// per retryable failure carrying its retry identity, or a single row for
-    /// the queue when nothing has failed.
+    /// The service a failed external-work item uses (operator, 21 December
+    /// 2026): a vehicle lookup is not Box work.
+    /// </summary>
+    public static ServiceHealthArea ExternalWorkArea(string? externalKind) =>
+        externalKind == ExternalWorkKinds.VehicleLookup
+            ? ServiceHealthArea.VehicleLookup
+            : ServiceHealthArea.Custody;
+
+    /// <summary>
+    /// The external-work rows from the Operations projection: one row
+    /// per retryable failure naming its Case, or a single row for the queue
+    /// when nothing has failed.
     /// </summary>
     public static IReadOnlyList<ServiceHealthRow> ExternalWorkRows(
         IReadOnlyList<RequestOperationProjection> operations)
     {
         ArgumentNullException.ThrowIfNull(operations);
+        var holds = operations.Where(item => item.ExternalKind == ExternalWorkKinds.CaseFolderHold
+                && item.State == RequestOperationState.Pending)
+            .Select(item => new ServiceHealthRow(ServiceHealthArea.Custody, ExternalWorkKinds.CaseFolderHold,
+                ServiceHealthState.Partial, item.LastActivityAtUtc, ServiceHealthDependency.Box)
+            {
+                CaseReference = item.CaseReference
+            }).ToList();
         var failed = operations
             .Where(item => item.State == RequestOperationState.Failed && item.CanRetry)
             .OrderBy(item => item.LastActivityAtUtc)
+            .Select(item => new ServiceHealthRow(ExternalWorkArea(item.ExternalKind),
+                item.ExternalKind ?? ExternalWorkService, ServiceHealthState.Failed,
+                item.LastActivityAtUtc, ExternalWorkDependency(item.ExternalKind))
+            {
+                CaseReference = item.CaseReference
+            })
             .ToList();
-        if (failed.Count > 0)
+        if (failed.Count > 0 || holds.Count > 0)
         {
-            return failed
-                .Select(item => new ServiceHealthRow(
-                    ServiceHealthArea.Custody,
-                    item.ExternalKind ?? ExternalWorkService,
-                    ServiceHealthState.Failed,
-                    item.LastActivityAtUtc,
-                    ExternalWorkDependency(item.ExternalKind)))
-                .ToList();
+            failed.AddRange(holds);
+            return failed;
         }
 
-        DateTimeOffset? latest = operations.Count == 0
-            ? null
-            : operations.Max(item => item.LastActivityAtUtc);
+        DateTimeOffset? latest = operations.Count == 0 ? null : operations.Max(item => item.LastActivityAtUtc);
         var pending = operations.Any(item => item.State == RequestOperationState.Pending);
         return
         [
-            new(
-                ServiceHealthArea.Custody,
-                ExternalWorkService,
-                latest is null
-                    ? ServiceHealthState.Configured
-                    : pending ? ServiceHealthState.Running : ServiceHealthState.Current,
-                latest,
-                ServiceHealthDependency.Worker)
+            new(ServiceHealthArea.Custody, ExternalWorkService,
+                latest is null ? ServiceHealthState.Configured : pending ? ServiceHealthState.Running : ServiceHealthState.Current,
+                latest, ServiceHealthDependency.Worker)
         ];
     }
 }

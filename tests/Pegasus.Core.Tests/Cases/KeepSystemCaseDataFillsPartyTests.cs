@@ -55,4 +55,54 @@ public sealed class KeepSystemCaseDataFillsPartyTests
         Assert.Null(kept.RepairerId);
         Assert.Null(kept.RepairerName);
     }
+
+    [Fact]
+    public void AReplacedMakeAndModelPostedFromBeforeTheLookupKeepsTheLookupsValues()
+    {
+        var persisted = new CaseEditableData(VehicleMake: "EXAMPLE MAKE", VehicleModel: "EXAMPLE MODEL");
+        var filled = new HashSet<string>(StringComparer.Ordinal)
+        {
+            CaseDataFieldNames.VehicleMake,
+            CaseDataFieldNames.VehicleModel
+        };
+        var replaced = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [CaseDataFieldNames.VehicleMake] = "Example Make Trim",
+            [CaseDataFieldNames.VehicleModel] = "Example Model Trim"
+        };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(
+            new CaseEditableData(VehicleMake: "Example Make Trim", VehicleModel: "Example Model Trim"),
+            persisted,
+            filled,
+            replaced);
+
+        Assert.Equal("EXAMPLE MAKE", kept.VehicleMake);
+        Assert.Equal("EXAMPLE MODEL", kept.VehicleModel);
+    }
+
+    [Fact]
+    public void AStaffTypedOrClearedMakeAfterReplacementWinsOverTheLookupsValue()
+    {
+        var persisted = new CaseEditableData(VehicleMake: "EXAMPLE MAKE", VehicleModel: "EXAMPLE MODEL");
+        var filled = new HashSet<string>(StringComparer.Ordinal)
+        {
+            CaseDataFieldNames.VehicleMake,
+            CaseDataFieldNames.VehicleModel
+        };
+        var replaced = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [CaseDataFieldNames.VehicleMake] = "Example Make Trim",
+            [CaseDataFieldNames.VehicleModel] = "Example Model Trim"
+        };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(
+            new CaseEditableData(VehicleMake: "STAFF MAKE", VehicleModel: null),
+            persisted,
+            filled,
+            replaced);
+
+        Assert.Equal("STAFF MAKE", kept.VehicleMake);
+        Assert.Null(kept.VehicleModel);
+    }
 }

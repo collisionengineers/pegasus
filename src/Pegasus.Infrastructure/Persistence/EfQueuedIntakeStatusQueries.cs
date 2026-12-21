@@ -54,6 +54,16 @@ public sealed class EfQueuedIntakeStatusQueries(
                     || item.WorkItem.DueAtUtc >= sinceUtc))
             .Select(item => new
             {
+                item.Id,
+                HasDuplicate = context.Set<CaseImageFilingEntity>().Any(filing =>
+                    filing.CaseId == caseId && !filing.OwnsHash && filing.OverriddenAtUtc == null
+                    && filing.ReleasedAtUtc == null
+                    && (filing.StagedReceiptId == item.Id
+                        || item.WorkItem != null && context.IntakeAssets.Any(asset =>
+                            asset.Id == filing.IntakeAssetId && asset.IntakeReceiptId == item.WorkItem.ProcessedReceiptId))),
+                GroupId = context.IntakeSubmissionGroupMembers
+                    .Where(member => member.StagedReceiptId == item.Id)
+                    .Select(member => (Guid?)member.GroupId).FirstOrDefault(),
                 State = item.WorkItem == null ? null : item.WorkItem.State,
                 LinkedToCase = item.WorkItem != null
                     && item.WorkItem.ProcessedReceiptId != null
@@ -105,7 +115,11 @@ public sealed class EfQueuedIntakeStatusQueries(
             }
         }
 
-        return new(pending, retainedUnlinked, failed);
+        return new(pending, retainedUnlinked, failed)
+        {
+            DuplicateUploadIds = [.. rows.Where(row => row.HasDuplicate && row.LinkedToCase)
+                .DistinctBy(row => row.GroupId ?? row.Id).Select(row => row.Id)]
+        };
     }
 
     private async Task<QueuedIntakeStatus?> FindAsync(

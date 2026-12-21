@@ -204,9 +204,16 @@ Full-size originals follow in the background or are not sent; there is no
 - The original is the camera's full-resolution frame, sent after the
   photo. One over 25 MB, or one the phone cannot read, is not sent and the
   compressed picture stands.
-- It files as the next version of the same Box file: the image keeps its
-  tile, tags, report place and crop, Box keeps the compressed picture in
-  the file's history, and the report prints the original once filed.
+- Pegasus checks the [stored bytes](documents.md#images-already-on-the-case)
+  of the compressed picture and the original separately. They can differ
+  and both file. There is no visual matching.
+- A new original normally becomes the next version of the same Box file.
+  The image keeps its tile, tags, report place and crop. Box keeps the
+  compressed picture in the file's history and the report prints the
+  original once filed.
+- If the Case already held the compressed picture, a different original
+  can still file as a new image. It leaves the earlier picture alone.
+  An original the Case already holds creates no further copy or version.
 - While a capture has no Case the app is told originals are off; if its
   record later reaches a Case, the compressed pictures stand.
 
@@ -380,13 +387,17 @@ A batch **settles** once it holds a photo and the sender has pressed
 **Send**, or the link has expired or been cancelled. A Send with no photos
 settles nothing but still counts for photos that arrive later. The Worker
 checks every minute, so a Case moves within about a minute of Send once
-every photo has filed.
+every photo has an outcome.
 
-- A batch on a Case settles when every photo in it has filed in Box or has
-  ended for good without filing (its work failed before filing, its link
-  was withdrawn or moved, its replay gave up, or Pegasus's replay window
-  closed before filing started). A photo that can never file does not hold
-  its batch; a staff-linked photo whose filing never starts does.
+- A picture the Case already holds is left out. It does not hold the
+  batch open or count towards completing the Case's images. One or more
+  repeats in a batch add one [History line](case-workspace.md#files).
+  Paperwork filed as Other still files, even when sent as a JPEG or PNG.
+- A batch on a Case settles once every photo has filed in Box, been left
+  out as a duplicate or reached the end of its attempts. A photo can
+  end without filing when its work failed, its link was withdrawn or
+  moved, its replay gave up or the replay window closed before filing
+  started. A staff-linked photo whose filing never starts holds its batch.
 - An item in flight (received in the last five minutes, no receipt yet)
   holds its batch; an older one joins the next batch on its retry.
 
@@ -458,7 +469,20 @@ Facts with source **Photo link** ([intake](intake.md) owns provenance).
   typed mileage is the photo-link rung of the
   [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage). The report still says the mileage was "advised by our
   instructing principal".
-- The registration is never written: it routed the capture.
+- The typed registration only routes the capture. Even a staff merge
+  from Vehicle images leaves a missing Case registration empty.
+- When a batch's Vehicle images record merges into an instruction Case,
+  a standing link from a Claim Source or Repairer can fill that party on
+  the Case. This applies whether the firm's staff took the photographs
+  or sent the customer a link. A website link names no firm.
+- Apply the [chat contact checks](whatsapp.md#parties-from-a-chat).
+  Count each active firm once across linked chats and merged standing
+  links. A Claim Source must work with the Case's Principal. Two eligible
+  firms of one type leave that choice to staff. An existing party or name,
+  a value staff cleared, and any contact details already held stay as they
+  are. The source is **Photo link (standing)**. The merge records the
+  fields filled. Triage and ended Cases take no such fill.
+- The customer's e-mail stays on the capture.
 - The typed inspection location is not written; it stays on the capture
   and staff type the address if they want it. So do the views with no Case
   field: roadworthy, preferred outcome, in hire, airbags and steering.
@@ -537,9 +561,11 @@ gallery):
   Case shows a capture's photos once any of its Vehicle images records has
   reached it.
 
-A Vehicle images record a capture made shows its Images first beside a
-Summary with the source Photo link, the details and the note, on the record
-of every batch ([image-intake](image-intake.md) owns the record).
+A [Vehicle images record](image-intake.md#the-two-record-pages) opens
+on Files. Each batch shows the source Photo link, details and customer
+note beside its photographs. After merge, Files on the Case keeps the
+Image reference and source Summary alongside the gallery. The customer's
+note from settlement stays distinct from the staff notes on Vehicle images.
 
 ### Not shown, by decision
 

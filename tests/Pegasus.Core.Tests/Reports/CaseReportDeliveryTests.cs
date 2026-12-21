@@ -237,19 +237,19 @@ public sealed class CaseReportDeliveryTests
     }
 
     /// <summary>
-    /// With the report confirmed and its fee note not, a send that chooses no
-    /// documents and one that names the fee note are refused; an empty choice
-    /// sends the report alone.
+    /// With the report confirmed and its fee note never drawn, a send that
+    /// chooses no documents and one that names the fee note are refused; an
+    /// empty choice sends the report alone.
     /// </summary>
     [Fact]
-    public void AnUnconfirmedFeeNoteRefusesEverySendButOneThatLeavesItOut()
+    public void AFeeNoteNotDrawnRefusesEverySendButOneThatLeavesItOut()
     {
         var plan = ReportDispatchPolicy.Plan(Facts(Every([])), GeneratedAtUtc);
         CaseReportArtifactKind[] confirmed = [CaseReportArtifactKind.AssessmentReport];
         IReadOnlyList<CaseReportArtifactRecord> artifacts =
         [
             Artifact(CaseReportArtifactStatus.Confirmed, CaseReportArtifactKind.AssessmentReport),
-            Artifact(CaseReportArtifactStatus.Pending, CaseReportArtifactKind.FeeNote)
+            NotDrawn(CaseReportArtifactKind.FeeNote)
         ];
         IReadOnlyList<StaffMailAttachment> Sent(CaseReportArtifactKind[]? requested) =>
             CaseReportDeliveryPolicy.Attachments(
@@ -271,58 +271,101 @@ public sealed class CaseReportDeliveryTests
 
     // ---- generation and readiness ------------------------------------------------
 
+    /// <summary>
+    /// A generation is delivered once its report is in Box or recorded on its
+    /// way there: a Pending generation whose report has its version is
+    /// deliverable; one whose report was never drawn, failed or is not
+    /// confirmed is not, and a stale one never is.
+    /// </summary>
     [Theory]
-    [InlineData(CaseReportGenerationState.Pending, true)]
-    [InlineData(CaseReportGenerationState.Stale, true)]
-    [InlineData(CaseReportGenerationState.Confirmed, false)]
-    public void DeliveryRequiresACurrentConfirmedGeneration(CaseReportGenerationState state, bool refused)
+    [InlineData(CaseReportGenerationState.Confirmed, CaseReportArtifactStatus.Confirmed, true, true)]
+    [InlineData(CaseReportGenerationState.Pending, CaseReportArtifactStatus.Pending, true, true)]
+    [InlineData(CaseReportGenerationState.Pending, CaseReportArtifactStatus.Pending, false, false)]
+    [InlineData(CaseReportGenerationState.Pending, CaseReportArtifactStatus.Failed, true, false)]
+    [InlineData(CaseReportGenerationState.Pending, CaseReportArtifactStatus.Unknown, true, false)]
+    [InlineData(CaseReportGenerationState.Stale, CaseReportArtifactStatus.Confirmed, true, false)]
+    [InlineData(CaseReportGenerationState.Stale, CaseReportArtifactStatus.Pending, true, false)]
+    public void DeliveryRequiresACurrentGenerationWhoseReportIsRecorded(
+        CaseReportGenerationState state, CaseReportArtifactStatus reportStatus, bool recorded, bool deliverable)
     {
-        var generationId = Guid.NewGuid();
-        if (refused)
+        var report = recorded ? Artifact(reportStatus) : NotDrawn(CaseReportArtifactKind.AssessmentReport);
+        var generation = Generation() with { State = state, Artifacts = [report] };
+
+        Assert.Equal(deliverable, CaseReportDeliveryPolicy.IsDeliverable(generation));
+        if (deliverable)
         {
-            Assert.Throws<InvalidOperationException>(
-                () => CaseReportDeliveryPolicy.RequireDeliverable(
-                    generationId, state, isCurrent: true, version: 3, expectedVersion: 3));
+            CaseReportDeliveryPolicy.RequireDeliverable(generation, expectedVersion: 1);
         }
         else
         {
-            CaseReportDeliveryPolicy.RequireDeliverable(
-                generationId, state, isCurrent: true, version: 3, expectedVersion: 3);
+            Assert.Throws<InvalidOperationException>(
+                () => CaseReportDeliveryPolicy.RequireDeliverable(generation, expectedVersion: 1));
         }
     }
 
     [Fact]
     public void DeliveryRequiresTheSupersededGenerationToStayRefused()
     {
+        var superseded = Generation() with { SupersededById = Guid.NewGuid() };
+
+        Assert.False(CaseReportDeliveryPolicy.IsDeliverable(superseded));
         Assert.Throws<InvalidOperationException>(
-            () => CaseReportDeliveryPolicy.RequireDeliverable(
-                Guid.NewGuid(), CaseReportGenerationState.Confirmed, isCurrent: false, version: 3,
-                expectedVersion: 3));
+            () => CaseReportDeliveryPolicy.RequireDeliverable(superseded, expectedVersion: 1));
     }
 
     [Fact]
     public void DeliveryRequiresTheExpectedGenerationVersion()
     {
         Assert.Throws<InvalidOperationException>(
-            () => CaseReportDeliveryPolicy.RequireDeliverable(
-                Guid.NewGuid(), CaseReportGenerationState.Confirmed, isCurrent: true, version: 4,
-                expectedVersion: 3));
+            () => CaseReportDeliveryPolicy.RequireDeliverable(Generation() with { Version = 4 }, expectedVersion: 3));
     }
 
     [Fact]
-    public void AttachmentsRequireEveryArtifactConfirmedAndPresent()
+    public void AttachmentsRequireEveryArtifactDeliverableAndPresent()
     {
         var generationId = Guid.NewGuid();
         Assert.Throws<InvalidOperationException>(
             () => CaseReportDeliveryPolicy.Attachments(generationId, []));
         Assert.Throws<InvalidOperationException>(
-            () => CaseReportDeliveryPolicy.Attachments(generationId, [Artifact(CaseReportArtifactStatus.Pending)]));
+            () => CaseReportDeliveryPolicy.Attachments(
+                generationId, [NotDrawn(CaseReportArtifactKind.AssessmentReport)]));
+        Assert.Throws<InvalidOperationException>(
+            () => CaseReportDeliveryPolicy.Attachments(generationId, [Artifact(CaseReportArtifactStatus.Failed)]));
+        Assert.Throws<InvalidOperationException>(
+            () => CaseReportDeliveryPolicy.Attachments(
+                generationId,
+                [Artifact(CaseReportArtifactStatus.Confirmed),
+                 Artifact(CaseReportArtifactStatus.Unknown, CaseReportArtifactKind.FeeNote)]));
 
         var attachments = CaseReportDeliveryPolicy.Attachments(
             generationId,
             [Artifact(CaseReportArtifactStatus.Confirmed, CaseReportArtifactKind.FeeNote),
              Artifact(CaseReportArtifactStatus.Confirmed, CaseReportArtifactKind.AssessmentReport)]);
         Assert.Equal([ReportAttachment, FeeAttachment], attachments);
+    }
+
+    /// <summary>
+    /// A report recorded on its way to Box attaches exactly as it does once Box
+    /// confirms it, so a send drawn before the confirmation is still ready
+    /// after it, and its readiness holds on both sides of the confirmation.
+    /// </summary>
+    [Fact]
+    public void ARecordedReportAttachesAsTheStoredReportDoes()
+    {
+        var recorded = Recorded(CaseReportArtifactKind.AssessmentReport);
+        var pending = Generation() with { State = CaseReportGenerationState.Pending, Artifacts = [recorded] };
+
+        Assert.Equal(CaseReportArtifactFiling.BeingStored, recorded.Filing);
+        Assert.False(CaseReportDeliveryPolicy.IsDeliverable(recorded with { Sha256 = null }));
+        Assert.Equal(
+            CaseReportDeliveryPolicy.AttachmentOf(Artifact(CaseReportArtifactStatus.Confirmed)),
+            CaseReportDeliveryPolicy.AttachmentOf(recorded));
+        Assert.Equal([ReportAttachment], CaseReportDeliveryPolicy.Attachments(GenerationId, [recorded]));
+        CaseReportDeliveryPolicy.RequireReady(ReadyRequest(), pending);
+        CaseReportDeliveryPolicy.RequireReady(ReadyRequest(), Generation());
+        Assert.Throws<InvalidOperationException>(
+            () => CaseReportDeliveryPolicy.RequireReady(
+                ReadyRequest(), pending with { Artifacts = [Artifact(CaseReportArtifactStatus.Failed)] }));
     }
 
     [Fact]
@@ -804,9 +847,9 @@ public sealed class CaseReportDeliveryTests
     }
 
     /// <summary>
-    /// Each report a send carries is named by the Principal's name for it:
-    /// the Audit report by the Audit name and the Inspection report
-    /// beside it by the Inspection name.
+    /// Each report a send carries is named by the Principal's independent
+    /// name for that Case type and work, using each work's own send count
+    /// (#2630).
     /// </summary>
     [Fact]
     public async Task EachReportOfASendIsNamedByThePrincipalsNameForIt()
@@ -816,12 +859,19 @@ public sealed class CaseReportDeliveryTests
         var facts = Facts() with
         {
             CaseType = CaseType.Inspection,
-            ReportNames = new("{REG} Initial", "{REG} Supplementary", "{REG}_{CASE REF}_AUDIT", null),
+            HasAuditWork = true,
+            ReportNames = new(
+                "{REG} OnlyInspection", "{REG} OnlyInspectionResend",
+                "{REG}_AuditOnly", "{REG}_AuditOnlyResend",
+                InspectionAndAuditInspectionFirst: "{REG} Initial",
+                InspectionAndAuditInspectionResend: "{REG} Supplementary",
+                InspectionAndAuditAuditFirst: "{REG}_{CASE REF}_IA_AUDIT",
+                InspectionAndAuditAuditResend: "{REG}_{CASE REF}_IA_AUDIT."),
         };
 
         await new SendCaseReport(
                 new GenerationsById(Generation() with { WorkKind = CaseWorkKind.Audit }, inspection),
-                new FixedSendHistory(CaseReportSendHistory.None),
+                new FixedSendHistory(new(1, null), CaseReportSendHistory.None),
                 new FixedSuggestions(facts),
                 Senders(null, Mailbox()),
                 send,
@@ -832,14 +882,15 @@ public sealed class CaseReportDeliveryTests
                 CancellationToken.None);
 
         Assert.Equal(
-            ["PK12 TMZ_DVR-31001_AUDIT.pdf", "PK12 TMZ Initial.pdf"],
+            ["PK12 TMZ_DVR-31001_IA_AUDIT..pdf", "PK12 TMZ Initial.pdf"],
             Assert.Single(send.Commands).Mail.Attachments.Select(attachment => attachment.FileName).ToArray());
     }
 
     /// <summary>
-    /// On a standalone Audit Case the second Audit's report, its ap. report,
-    /// is attached under the Second Audit name and the first Audit's beside
-    /// it under the Audit name (#2567).
+    /// On a standalone Audit Case with a second Audit, the second Audit's
+    /// report is attached under the Second Audit name, and the first Audit's
+    /// beside it (or on a later send of an earlier generation) takes row 5's
+    /// Audit with second Audit name (#2567, #2630).
     /// </summary>
     [Fact]
     public async Task ASecondAuditsReportIsAttachedUnderTheSecondAuditName()
@@ -849,12 +900,18 @@ public sealed class CaseReportDeliveryTests
         var facts = Facts() with
         {
             CaseType = CaseType.Audit,
-            ReportNames = new("{REG} Initial", null, "{REG}_AUDIT", null, SecondAuditFirst: "{REG}_SECOND"),
+            HasAuditWork = true,
+            ReportNames = new(
+                "{REG} Initial", null,
+                "{REG}_AUDIT_ONLY", "{REG}_AUDIT_ONLY_RESEND",
+                SecondAuditFirst: "{REG}_SECOND",
+                AuditWithSecondAuditFirst: "{REG}_PAIRED_AUDIT",
+                AuditWithSecondAuditResend: "{REG}_PAIRED_AUDIT_RESEND"),
         };
 
         await new SendCaseReport(
                 new GenerationsById(Generation() with { WorkKind = CaseWorkKind.Audit }, firstAudit),
-                new FixedSendHistory(CaseReportSendHistory.None),
+                new FixedSendHistory(CaseReportSendHistory.None, new(1, null)),
                 new FixedSuggestions(facts),
                 Senders(null, Mailbox()),
                 send,
@@ -865,8 +922,17 @@ public sealed class CaseReportDeliveryTests
                 CancellationToken.None);
 
         Assert.Equal(
-            ["PK12 TMZ_SECOND.pdf", "PK12 TMZ_AUDIT.pdf"],
+            ["PK12 TMZ_SECOND.pdf", "PK12 TMZ_PAIRED_AUDIT_RESEND.pdf"],
             Assert.Single(send.Commands).Mail.Attachments.Select(attachment => attachment.FileName).ToArray());
+
+        var resend = new RecordingSend();
+        await Use(
+                new FixedGenerations(firstAudit with { Snapshot = firstAudit.Snapshot with { ReportFileName = "PK12 TMZ_AUDIT_ONLY.pdf" } }),
+                resend,
+                facts: facts with { ReportWork = CaseWorkKind.Primary },
+                history: new(1, null))
+            .ExecuteAsync(Request(facts) with { GenerationId = firstAudit.Id, ExpectedGenerationVersion = firstAudit.Version, Work = CaseWorkSelector.Primary }, CancellationToken.None);
+        Assert.Equal("PK12 TMZ_PAIRED_AUDIT_RESEND.pdf", Assert.Single(resend.Commands).Mail.Attachments[0].FileName);
     }
 
     [Fact]
@@ -1491,18 +1557,43 @@ public sealed class CaseReportDeliveryTests
     }
 
     /// <summary>
-    /// A generation whose report is not confirmed has nothing to attach, and
-    /// the transport is never invoked.
+    /// A generation whose report failed or was never drawn has nothing to
+    /// attach, and the transport is never invoked.
     /// </summary>
     [Fact]
-    public async Task SendRefusesAGenerationWithoutAConfirmedReport()
+    public async Task SendRefusesAGenerationWithoutADeliverableReport()
     {
-        var generation = Generation() with { Artifacts = [Artifact(CaseReportArtifactStatus.Pending)] };
+        foreach (var report in new[] { Artifact(CaseReportArtifactStatus.Failed), NotDrawn(CaseReportArtifactKind.AssessmentReport) })
+        {
+            var generation = Generation() with { State = CaseReportGenerationState.Pending, Artifacts = [report] };
+            var send = new RecordingSend();
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Use(new FixedGenerations(generation), send)
+                .ExecuteAsync(Request(), CancellationToken.None));
+            Assert.Empty(send.Commands);
+        }
+    }
+
+    /// <summary>
+    /// A report recorded on its way to Box is sent with the same attachment,
+    /// and the same readiness request, as once Box has confirmed it.
+    /// </summary>
+    [Fact]
+    public async Task SendAttachesAReportRecordedOnItsWayToBox()
+    {
+        var generation = Generation() with
+        {
+            State = CaseReportGenerationState.Pending,
+            Artifacts = [Recorded(CaseReportArtifactKind.AssessmentReport)]
+        };
         var send = new RecordingSend();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Use(new FixedGenerations(generation), send)
-            .ExecuteAsync(Request(), CancellationToken.None));
-        Assert.Empty(send.Commands);
+        await Use(new FixedGenerations(generation), send).ExecuteAsync(Request(), CancellationToken.None);
+
+        var command = Assert.Single(send.Commands);
+        var attachment = Assert.Single(command.Report.Artifacts);
+        Assert.Equal(ReportAttachment, attachment);
+        Assert.Equal(StaffMailPurpose.CaseReport, command.Mail.Purpose);
     }
 
     /// <summary>
@@ -1764,6 +1855,227 @@ public sealed class CaseReportDeliveryTests
         Assert.Empty(send.Commands);
     }
 
+    [Theory]
+    [InlineData(-5001, true, null)]
+    [InlineData(0, true, ScheduledMailState.Accepted)]
+    [InlineData(59000, true, ScheduledMailState.Accepted)]
+    [InlineData(59999, true, ScheduledMailState.Accepted)]
+    [InlineData(60000, true, ScheduledMailState.Review)]
+    [InlineData(0, false, ScheduledMailState.Review)]
+    public async Task ScheduledReportUsesReviewedMailOnceWithinItsMinute(
+        int millisecondsLate, bool current, ScheduledMailState? expected)
+    {
+        var send = new RecordingSend { State = StaffMailState.Submitted };
+        var reports = Use(new FixedGenerations(Generation()), send);
+        var request = Request();
+        var prepared = await reports.PrepareAsync(request, CancellationToken.None);
+        Assert.Empty(send.Commands);
+        var item = new ScheduledMail(Guid.NewGuid(), request.CaseId, request.ExpectedCaseVersion,
+            GeneratedAtUtc.AddMilliseconds(-millisecondsLate), 1, ScheduledMailState.Pending,
+            prepared.Command.Mail, prepared.Command.Report);
+        var store = new ScheduleStore(item, current);
+        var worker = new DispatchScheduledMail(store, null!, reports, new FixedTime());
+        await worker.ExecuteAsync(CancellationToken.None);
+        await worker.ExecuteAsync(CancellationToken.None);
+        Assert.Equal(expected, store.Outcome);
+        if (millisecondsLate == 60000)
+            Assert.Equal(ScheduledMailReasons.TimePassed, store.Reason);
+        if (millisecondsLate == 59999)
+            Assert.Null(store.Reason);
+        if (expected == ScheduledMailState.Accepted)
+        {
+            var actual = Assert.Single(send.Commands);
+            Assert.Equal(request.Actor.SubjectId, actual.Mail.Actor.SubjectId);
+            Assert.Equal(prepared.Command.Mail.Attachments, actual.Mail.Attachments);
+            Assert.Equal(request.CoveringMessage, actual.Mail.Body);
+            Assert.Equal(item.Id, actual.Mail.ScheduleId);
+        }
+        else
+            Assert.Empty(send.Commands);
+    }
+
+    [Theory]
+    [InlineData(StaffMailState.Failed, StaffMailAttemptStage.Send, "graph_rejected_403", false, ScheduledMailState.Review, ScheduledMailReasons.Refused)]
+    [InlineData(StaffMailState.Failed, StaffMailAttemptStage.CreateDraft, "staff_mail_pre_send_failed", false, ScheduledMailState.Review, ScheduledMailReasons.NotSent)]
+    [InlineData(StaffMailState.Unknown, StaffMailAttemptStage.CreateDraft, null, false, ScheduledMailState.Review, ScheduledMailReasons.NotSent)]
+    [InlineData(StaffMailState.Unknown, StaffMailAttemptStage.Attach, null, true, ScheduledMailState.Review, ScheduledMailReasons.NotSent)]
+    [InlineData(StaffMailState.Unknown, null, null, true, ScheduledMailState.Review, ScheduledMailReasons.NotSent)]
+    [InlineData(StaffMailState.Unknown, StaffMailAttemptStage.Send, null, true, ScheduledMailState.Unknown, null)]
+    [InlineData(StaffMailState.Cancelled, StaffMailAttemptStage.Send, null, false, ScheduledMailState.Unknown, null)]
+    public async Task ScheduledOutcomeReflectsWhetherTheSendCouldHaveStarted(
+        StaffMailState state, StaffMailAttemptStage? stage, string? failure, bool throws,
+        ScheduledMailState expected, string? reason)
+    {
+        var send = new RecordingSend { State = state, Stage = stage, FailureCode = failure,
+            ProviderFault = throws ? new HttpRequestException() : null };
+        var reports = Use(new FixedGenerations(Generation()), send);
+        var request = Request();
+        var prepared = await reports.PrepareAsync(request, CancellationToken.None);
+        var item = new ScheduledMail(Guid.NewGuid(), request.CaseId, request.ExpectedCaseVersion,
+            GeneratedAtUtc, 1, ScheduledMailState.Pending, prepared.Command.Mail, prepared.Command.Report);
+        var store = new ScheduleStore(item, true);
+        await new DispatchScheduledMail(store, null!, reports, new FixedTime()).ExecuteAsync(CancellationToken.None);
+        Assert.Equal(expected, store.Outcome);
+        Assert.Equal(reason, store.Reason);
+    }
+
+    /// <summary>
+    /// The check a repeated write waits on reads the clock after the holds
+    /// lookup: a lookup that crosses the booked minute refuses the write and
+    /// the booking goes to Review with the elapsed-time reason.
+    /// </summary>
+    [Fact]
+    public async Task AScheduleCheckThatCrossesItsMinuteDuringTheHoldsLookupRefuses()
+    {
+        var send = new RecordingSend { State = StaffMailState.Submitted, AsksScheduleCheck = true };
+        var reports = Use(new FixedGenerations(Generation()), send);
+        var request = Request();
+        var prepared = await reports.PrepareAsync(request, CancellationToken.None);
+        var clock = new SteppingTime(GeneratedAtUtc);
+        var item = new ScheduledMail(Guid.NewGuid(), request.CaseId, request.ExpectedCaseVersion,
+            GeneratedAtUtc.AddMilliseconds(-59900), 1, ScheduledMailState.Pending,
+            prepared.Command.Mail, prepared.Command.Report);
+        // The first check (before the send) is quick; the second, inside the
+        // send, spends 300 ms in its lookup and ends after the minute.
+        var store = new ScheduleStore(item, true, onHoldReasons: read =>
+        {
+            if (read == 2) clock.Now = GeneratedAtUtc.AddMilliseconds(300);
+        });
+
+        await new DispatchScheduledMail(store, null!, reports, clock).ExecuteAsync(CancellationToken.None);
+
+        Assert.Equal(ScheduledMailState.Review, store.Outcome);
+        Assert.Equal(ScheduledMailReasons.TimePassed, store.Reason);
+    }
+
+    [Fact]
+    public async Task ScheduledReportHoldsAllCurrentReasonsBeforeSending()
+    {
+        var send = new RecordingSend { State = StaffMailState.Submitted };
+        var reports = Use(new FixedGenerations(Generation()), send);
+        var request = Request();
+        var prepared = await reports.PrepareAsync(request, CancellationToken.None);
+        var item = new ScheduledMail(Guid.NewGuid(), request.CaseId, request.ExpectedCaseVersion,
+            GeneratedAtUtc, 1, ScheduledMailState.Pending, prepared.Command.Mail, prepared.Command.Report);
+        var store = new ScheduleStore(item, true, [ScheduledMailReasons.Held, ScheduledMailReasons.Rules]);
+        await new DispatchScheduledMail(store, null!, reports, new FixedTime()).ExecuteAsync(CancellationToken.None);
+        Assert.Equal(ScheduledMailState.Review, store.Outcome);
+        Assert.Equal([ScheduledMailReasons.Held, ScheduledMailReasons.Rules], store.Holds);
+        Assert.Empty(send.Commands);
+    }
+
+    [Fact]
+    public void SchedulingUsesFutureLondonMinutesIncludingTheLaterAutumnOccurrence()
+    {
+        var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        foreach (var invalid in new[] { "2026-01-01T00:00", "2026-03-29T01:30", "not a time", "" })
+            Assert.Equal("Choose a future time.", Assert.Throws<ArgumentException>(() => ScheduleMail.FutureMinute(invalid, now)).Message);
+        Assert.Equal(now.AddMinutes(1), ScheduleMail.FutureMinute("2026-01-01T00:01", now));
+        Assert.Equal(15, ScheduleMail.FutureMinute("2026-07-15T16:00", now).UtcDateTime.Hour);
+        Assert.Equal(1, ScheduleMail.FutureMinute("2026-10-25T01:30", now).UtcDateTime.Hour);
+    }
+
+    [Fact]
+    public async Task AFailedBookingDoesNotStopOtherDueBookings()
+    {
+        var request = Request();
+        var reports = Use(new FixedGenerations(Generation()), new RecordingSend());
+        var prepared = await reports.PrepareAsync(request, CancellationToken.None);
+        var bad = new ScheduledMail(Guid.NewGuid(), request.CaseId, request.ExpectedCaseVersion,
+            GeneratedAtUtc, 1, ScheduledMailState.Pending, prepared.Command.Mail);
+        var good = bad with { Id = Guid.NewGuid() };
+        var store = new BatchScheduleStore([bad, good]);
+        var dispatched = new List<Guid>();
+        var worker = new DispatchScheduledMail(store, null!, null!, new FixedTime());
+
+        await worker.ExecuteAsync((item, _) =>
+        {
+            if (item.Id == bad.Id) throw new InvalidOperationException("claim failed");
+            dispatched.Add(item.Id);
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+
+        Assert.Equal(good.Id, Assert.Single(dispatched));
+    }
+
+    [Fact]
+    public async Task ScheduledDispatchPropagatesCallerCancellation()
+    {
+        var request = Request();
+        var reports = Use(new FixedGenerations(Generation()), new RecordingSend());
+        var prepared = await reports.PrepareAsync(request, CancellationToken.None);
+        var item = new ScheduledMail(Guid.NewGuid(), request.CaseId, request.ExpectedCaseVersion,
+            GeneratedAtUtc, 1, ScheduledMailState.Pending, prepared.Command.Mail);
+        var worker = new DispatchScheduledMail(new BatchScheduleStore([item]), null!, null!, new FixedTime());
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker.ExecuteAsync(
+            (_, token) => Task.FromCanceled(token), cancellation.Token));
+    }
+
+    [Fact]
+    public void ScheduledWorkListRejectsConnectorsAndNonStaff()
+    {
+        var use = new ScheduleMail(new BatchScheduleStore([]), new FixedTime());
+        foreach (var actor in new[] { ActionActor.StaffViaConnector(Guid.NewGuid(), [StaffRole.User], "grant"),
+                     ActionActor.Automation("connector"), ActionActor.Principal(Guid.NewGuid()) })
+        {
+            Assert.Throws<StaffAuthorizationException>(() => { _ = use.ListWorkAsync(actor, null, 1, CancellationToken.None); });
+            Assert.Throws<StaffAuthorizationException>(() => { _ = use.RequestCheckAsync(actor, Guid.NewGuid(), Guid.NewGuid(), 1, CancellationToken.None); });
+        }
+    }
+
+    private sealed class BatchScheduleStore(IReadOnlyList<ScheduledMail> items) : IScheduledMailStore
+    {
+        public Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, ScheduledMailCursor? after, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<ScheduledMail>>(after is null ? items : []);
+        public Task<bool> ClaimAsync(ScheduledMail item, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<string>> HoldReasonsAsync(ScheduledMail item, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, IReadOnlyList<string> holdReasons, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task RecoverExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task BookAsync(ScheduledMail item, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ScheduledMailWorkPage> ListWorkAsync(string? search, int page, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<bool> RequestCheckAsync(Guid caseId, Guid id, long version, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ScheduledMail>> ListOpenReportsAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<ScheduledMail>>([]);
+        public Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    private sealed class ScheduleStore(
+        ScheduledMail item, bool current, IReadOnlyList<string>? holds = null,
+        Action<int>? onHoldReasons = null) : IScheduledMailStore
+    {
+        private int holdReads;
+        public ScheduledMailState? Outcome { get; private set; }
+        public string? Reason { get; private set; }
+        public IReadOnlyList<string> Holds { get; private set; } = [];
+        public Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, ScheduledMailCursor? after, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<ScheduledMail>>(after is null ? [item] : []);
+        public Task<bool> ClaimAsync(ScheduledMail item, CancellationToken cancellationToken) =>
+            Task.FromResult(Outcome is null);
+        public Task<IReadOnlyList<string>> HoldReasonsAsync(ScheduledMail selected, CancellationToken cancellationToken)
+        {
+            onHoldReasons?.Invoke(++holdReads);
+            return Task.FromResult<IReadOnlyList<string>>(holds ?? (current && selected.CaseId == item.CaseId && selected.CaseVersion == item.CaseVersion ? [] : [ScheduledMailReasons.Changed]));
+        }
+        public Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, IReadOnlyList<string> holdReasons, CancellationToken cancellationToken)
+        {
+            Outcome = state;
+            Reason = reasonCode;
+            Holds = holdReasons;
+            return Task.CompletedTask;
+        }
+        public Task RecoverExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task BookAsync(ScheduledMail item, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ScheduledMailWorkPage> ListWorkAsync(string? search, int page, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<bool> RequestCheckAsync(Guid caseId, Guid id, long version, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task<IReadOnlyList<ScheduledMail>> ListOpenReportsAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<ScheduledMail>>([]);
+        public Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
     // ---- fixtures ------------------------------------------------------------------
 
     /// <summary>
@@ -1921,6 +2233,29 @@ public sealed class CaseReportDeliveryTests
             "box-file", "box-version", null, null);
     }
 
+    /// <summary>A generated document recorded on its way to Box: custody gave it a version and holds its copy.</summary>
+    private static CaseReportArtifactRecord Recorded(CaseReportArtifactKind kind) =>
+        Artifact(CaseReportArtifactStatus.Pending, kind) with
+        {
+            BoxFileId = null,
+            BoxVersionId = null,
+            PendingContentStorageKey = "sha256/AA/" + new string('A', 64),
+        };
+
+    /// <summary>A generated document frozen but never drawn: custody gave it no version.</summary>
+    private static CaseReportArtifactRecord NotDrawn(CaseReportArtifactKind kind) =>
+        Artifact(CaseReportArtifactStatus.Pending, kind) with
+        {
+            DocumentId = null,
+            VersionId = null,
+            Sha256 = null,
+            ContentLength = null,
+            FileName = null,
+            MediaType = null,
+            BoxFileId = null,
+            BoxVersionId = null,
+        };
+
     private static ApprovedMailbox Mailbox(
         IReadOnlyList<ApprovedMailboxRouteScope>? scopes = null,
         int version = 5,
@@ -2018,15 +2353,23 @@ public sealed class CaseReportDeliveryTests
     private static readonly Guid RetainedId = Guid.NewGuid();
 
     /// <summary>The moment the tests send at.</summary>
+    private sealed class SteppingTime(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
     private sealed class FixedTime : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => GeneratedAtUtc;
     }
 
-    private sealed class FixedSendHistory(CaseReportSendHistory history) : ICaseReportSendHistoryQueries
+    private sealed class FixedSendHistory(
+        CaseReportSendHistory history,
+        CaseReportSendHistory? primaryHistory = null) : ICaseReportSendHistoryQueries
     {
         public Task<CaseReportSendHistory> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
-            Task.FromResult(history);
+            Task.FromResult(work == CaseWorkSelector.Primary && primaryHistory is not null ? primaryHistory : history);
     }
 
     private sealed class FixedFiledEstimates(params FiledEstimateAttachment[] estimates) : IFiledEstimateAttachmentQueries
@@ -2139,15 +2482,26 @@ public sealed class CaseReportDeliveryTests
 
         /// <summary>The state the engine returns the send in.</summary>
         public StaffMailState State { get; init; } = StaffMailState.Unknown;
+        public StaffMailAttemptStage? Stage { get; init; }
+        public string? FailureCode { get; init; }
 
-        public Task<StaffMailOperation> SendAsync(
+        /// <summary>When set, the send asks its schedule check once, as the engine does before it repeats a write.</summary>
+        public bool AsksScheduleCheck { get; init; }
+
+        public async Task<StaffMailOperation> SendAsync(
             StaffReportSendCommand command, CancellationToken cancellationToken)
         {
             Commands.Add(command);
+            if (AsksScheduleCheck)
+            {
+                await command.Mail.CheckSchedule!(cancellationToken);
+            }
             // The operation carries the context of the command that made it (G25).
             var operation = Result with
             {
                 State = State,
+                AttemptStage = Stage,
+                FailureCode = FailureCode,
                 Purpose = command.Mail.Purpose,
                 ContextId = command.Mail.ContextId,
                 ExpectedContextVersion = command.Mail.ExpectedContextVersion,
@@ -2157,7 +2511,7 @@ public sealed class CaseReportDeliveryTests
             {
                 throw new StaffMailOutcomeUnknownException(operation, fault);
             }
-            return Task.FromResult(operation);
+            return operation;
         }
     }
 }

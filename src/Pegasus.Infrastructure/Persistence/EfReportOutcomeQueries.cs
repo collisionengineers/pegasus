@@ -15,9 +15,6 @@ namespace Pegasus.Infrastructure.Persistence;
 internal sealed class EfReportOutcomeQueries(
     IDbContextFactory<PegasusDbContext> factory) : IReportOutcomeQueries
 {
-    /// <summary>The outcome the report was frozen with; read in SQL so the snapshot itself never leaves the database.</summary>
-    private const string OutcomePath = "$.report.outcome";
-
     public async Task<IReadOnlyList<ReportOutcomeFact>> GetAsync(
         DateTimeOffset fromUtc,
         DateTimeOffset toUtc,
@@ -28,18 +25,8 @@ internal sealed class EfReportOutcomeQueries(
             .Where(send => send.IsFirst)
             .ToList();
         var generationIds = reports.Select(report => report.GenerationId).ToHashSet();
-        var outcomes = generationIds.Count == 0
-            ? new Dictionary<Guid, string?>()
-            : (await FrozenReportSnapshot.ReadAsync(
-                db.Set<CaseReportGenerationEntity>().AsNoTracking()
-                    .Where(generation => EF.Parameter(generationIds).Contains(generation.Id))
-                    .Select(generation => new OutcomeRow
-                    {
-                        GenerationId = generation.Id,
-                        Outcome = SqlJson.Value(generation.SnapshotJson, OutcomePath)
-                    }),
-                cancellationToken))
-                .ToDictionary(row => row.GenerationId, row => row.Outcome);
+        // The outcome the report was frozen with, read in SQL so the snapshot itself never leaves the database.
+        var outcomes = await FrozenReportSnapshot.ReadOutcomesAsync(db, generationIds, cancellationToken);
 
         var auditCaseIds = reports.Where(report => report.IsAudit).Select(report => report.CaseId).Distinct().ToArray();
         var paths = new[] { AssessmentVocabulary.Outcome, AssessmentVocabulary.OriginalReportOutcome };
@@ -79,11 +66,4 @@ internal sealed class EfReportOutcomeQueries(
             ? (AssessmentReportOutcome)value
             : throw new InvalidDataException(
                 $"The frozen snapshot of report generation '{generationId}' has no outcome.");
-
-    private sealed class OutcomeRow
-    {
-        public Guid GenerationId { get; init; }
-
-        public string? Outcome { get; init; }
-    }
 }

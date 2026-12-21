@@ -385,9 +385,10 @@ public sealed class InspectionAddressChoicesPersistenceTests
 
         counter.Reset();
         var bothSources = await queries.GetImageSourceAddressesAsync(caseId, CancellationToken.None);
+        // The chats are read from the Case first and the contacts only when there is one (#2861).
         Assert.True(
-            counter.Count == 1,
-            $"GetImageSourceAddressesAsync with two merged WhatsApp records sent {counter.Count} SQL commands; expected 1."
+            counter.Count == 2,
+            $"GetImageSourceAddressesAsync with two merged WhatsApp records sent {counter.Count} SQL commands; expected 2."
             + Environment.NewLine + counter.Describe());
         Assert.Equal(
             [
@@ -396,12 +397,12 @@ public sealed class InspectionAddressChoicesPersistenceTests
             ],
             bothSources);
 
-        // Case page with WhatsApp configured and 2 merged WhatsApp records sends the same SQL count as with 0.
+        // Case page with WhatsApp configured and 2 merged WhatsApp records sends one SQL command more than with 0: the contacts read.
         counter.Reset();
         _ = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}");
         Assert.True(
-            counter.Count == caseCommandsWithoutMerged,
-            $"Case GET with WhatsApp configured grew from {caseCommandsWithoutMerged} to {counter.Count} SQL commands after merging two WhatsApp records."
+            counter.Count == caseCommandsWithoutMerged + 1,
+            $"Case GET with WhatsApp configured went from {caseCommandsWithoutMerged} to {counter.Count} SQL commands after merging two WhatsApp records; expected one more."
             + Environment.NewLine + caseDescriptionWithoutMerged
             + Environment.NewLine + "---" + Environment.NewLine + counter.Describe());
 

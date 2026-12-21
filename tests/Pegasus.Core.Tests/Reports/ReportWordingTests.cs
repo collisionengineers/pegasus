@@ -1,3 +1,4 @@
+using System.Globalization;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Reports;
 
@@ -62,11 +63,10 @@ public sealed class ReportWordingTests
 
     /// <summary>
     /// The unroadworthy note joins the mileage sentence as a second paragraph
-    /// of the one block, and nothing else composes into it: the Engineer's own
-    /// comments are the block's wording.
+    /// of the one block; with no charge recorded nothing else composes into it.
     /// </summary>
     [Fact]
-    public void TheCommentsBlockComposesTheMileageAndTheUnroadworthyNoteOnly()
+    public void TheCommentsBlockComposesTheMileageAndTheUnroadworthyNote()
     {
         var snapshot = Repairable() with
         {
@@ -83,6 +83,78 @@ public sealed class ReportWordingTests
             + "\n\nPlease note the vehicle is unroadworthy due to the illegal offside front tyre.",
             comments.Text);
     }
+
+    [Theory]
+    [InlineData("250", "25", "We understand recovery and storage charges are accruing at £250.00 and £25.00pd, plus VAT.")]
+    [InlineData("1250.5", null, "We understand recovery charges of £1,250.50 have been incurred, plus VAT.")]
+    [InlineData("0", "25", "We understand storage charges are accruing at £25.00pd, plus VAT.")]
+    public void AChargeComposesItsSentenceLast(string? recovery, string? storage, string expected)
+    {
+        var snapshot = Repairable() with
+        {
+            LegalStatus = "unroadworthy",
+            UnroadworthyReason = "due to the illegal offside front tyre",
+            RecoveryCharge = Figure(recovery),
+            StoragePerDay = Figure(storage),
+        };
+
+        var comments = ReportWordingComposition
+            .Compose(snapshot, [])
+            .Single(block => block.Key == ReportWordingComposition.EngineersComments);
+
+        Assert.Equal(
+            "The mileage has been calculated from online data."
+            + "\n\nPlease note the vehicle is unroadworthy due to the illegal offside front tyre."
+            + "\n\n" + expected,
+            comments.Text);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("0", "0")]
+    public void NoChargeComposesNoLine(string? recovery, string? storage)
+    {
+        var snapshot = Repairable() with
+        {
+            RecoveryCharge = Figure(recovery),
+            StoragePerDay = Figure(storage),
+        };
+
+        var comments = ReportWordingComposition
+            .Compose(snapshot, [])
+            .Single(block => block.Key == ReportWordingComposition.EngineersComments);
+
+        Assert.Equal("The mileage has been calculated from online data.", comments.Text);
+    }
+
+    /// <summary>
+    /// Wording the Engineer wrote stays exactly as written whatever the
+    /// charges are; recomposing it (no saved wording) brings the sentence in.
+    /// </summary>
+    [Fact]
+    public void WrittenCommentsKeepTheirWordingUntilRecomposed()
+    {
+        var snapshot = Repairable() with { RecoveryCharge = 250m };
+        var written = new CaseReportWording(
+            ReportWordingComposition.EngineersComments, null, "The Engineer's own words.", null);
+
+        var held = ReportWordingComposition
+            .Compose(snapshot, [written])
+            .Single(block => block.Key == ReportWordingComposition.EngineersComments);
+        var recomposed = ReportWordingComposition
+            .Compose(snapshot, [])
+            .Single(block => block.Key == ReportWordingComposition.EngineersComments);
+
+        Assert.Equal("The Engineer's own words.", held.Text);
+        Assert.True(held.HandEdited);
+        Assert.EndsWith(
+            "We understand recovery charges of £250.00 have been incurred, plus VAT.",
+            recomposed.Text,
+            StringComparison.Ordinal);
+    }
+
+    private static decimal? Figure(string? value) =>
+        value is null ? null : decimal.Parse(value, CultureInfo.InvariantCulture);
 
     /// <summary>
     /// A full stop the Engineer typed at the end of the reason is not doubled.

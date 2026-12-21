@@ -297,6 +297,55 @@ public sealed partial class PhotoCaptureWebTests
         Assert.False(await db.Cases.Where(value => value.Id == caseId).Select(value => value.ImagesComplete).SingleAsync());
     }
 
+    [Fact]
+    public async Task ARepeatedPictureOnAPhotoLinkCompletesWithoutASecondTileOrReadinessCredit()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await AssociatedMailEvidenceIntegrationTests.SeedCaseAsync(factory);
+        var link = await IssueLinkAsync(factory, caseId, originalsInBackground: true);
+        var first = await SendAndDrainAsync(factory, client, link, FirstScene, seed: 1);
+        var second = await SendAndDrainAsync(factory, client, link, FirstOverview, seed: 1);
+        Assert.True(await PromotionCompletedAsync(factory, second.IntakeReceiptId!.Value));
+        var owner = Assert.Single(await CaseImagesAsync(factory, caseId));
+        Assert.Equal(first.FileName, owner.FileName);
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        Assert.False(await db.Cases.Where(item => item.Id == caseId).Select(item => item.ImagesComplete).SingleAsync());
+        Assert.Single(await db.CaseWorkflowEvents.Where(item =>
+            item.CaseId == caseId && item.EventType == CaseImageFiling.DuplicateEvent).ToListAsync());
+
+        // The second item's original is different and must not overwrite the
+        // unrelated first item's tile or its report choice.
+        using var sent = await PutItemAsync(client, link.Token, second.ClientItemId,
+            FirstOverviewOriginal, MultiFormatFixture.Photograph(2));
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+        Assert.Equal(2, (await CaseImagesAsync(factory, caseId)).Length);
+        Assert.Equal(1, (await ImageVersionsAsync(factory, owner.OccurrenceId)).Versions);
+    }
+
+    [Fact]
+    public async Task AFullSizeOriginalAlreadyFiledOnAnotherTileLeavesBothVersionsInPlace()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await AssociatedMailEvidenceIntegrationTests.SeedCaseAsync(factory);
+        var link = await IssueLinkAsync(factory, caseId, originalsInBackground: true);
+        var first = await SendAndDrainAsync(factory, client, link, FirstOverview, seed: 1);
+        await SendAndDrainAsync(factory, client, link, FirstScene, seed: 2);
+        using var sent = await PutItemAsync(client, link.Token, first.ClientItemId,
+            FirstOverviewOriginal, MultiFormatFixture.Photograph(2));
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+        var images = await CaseImagesAsync(factory, caseId);
+        Assert.Equal(2, images.Length);
+        foreach (var image in images)
+        {
+            Assert.Equal(1, (await ImageVersionsAsync(factory, image.OccurrenceId)).Versions);
+        }
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        Assert.Single(await db.CaseWorkflowEvents.Where(item =>
+            item.CaseId == caseId && item.EventType == CaseImageFiling.DuplicateEvent).ToListAsync());
+    }
+
     /// <summary>
     /// A damage photo with no area and no stage is a loose damage photo:
     /// accepted, named in the Damage group after every area the app

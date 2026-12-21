@@ -42,6 +42,23 @@ public static class DocumentReadTelemetry
         "web.shell.notifications",
         "report.renderer.initialize",
         "report.artifact",
+        "report.freeze",
+        "report.freeze.lookup",
+        "report.freeze.inputs",
+        "report.freeze.record",
+        "report.freeze.lock",
+        "report.freeze.replay",
+        "report.freeze.sources",
+        "report.freeze.signatory",
+        "report.custody.lookup",
+        "report.compose",
+        "report.custody.record",
+        "report.custody.confirm",
+        "report.custody.lock",
+        "report.custody.publish",
+        "report.confirm",
+        "report.confirm.lock",
+        "report.batch.dispose",
         "report.gate.wait",
         "report.estimate.render",
         "report.custody.stage",
@@ -96,18 +113,23 @@ public static class DocumentReadTelemetry
         return activity;
     }
 
-    /// <summary>Starts one report artifact under the nearest exported parent.</summary>
-    public static IDisposable? StartReportArtifact(string kind)
+    private static Activity? ReportParent()
     {
-        if (!Source.HasListeners()) return null;
-        var previous = Activity.Current;
-        var parent = previous;
+        var parent = Activity.Current;
         while (parent is not null && parent.Source.Name == ActivitySourceName
             && !parent.DisplayName.StartsWith("report.", StringComparison.Ordinal))
         {
             parent = parent.Parent;
         }
-        Activity.Current = parent;
+        return parent;
+    }
+
+    /// <summary>Starts one report artifact under the nearest exported parent.</summary>
+    public static IDisposable? StartReportArtifact(string kind)
+    {
+        if (!Source.HasListeners()) return null;
+        var previous = Activity.Current;
+        Activity.Current = ReportParent();
         var activity = Start("report.artifact");
         if (activity is null)
         {
@@ -116,6 +138,45 @@ public static class DocumentReadTelemetry
         }
         activity.SetTag("artifact.kind", kind);
         return new ReportActivityScope(activity, previous);
+    }
+
+    // One report batch spans all companion artifacts. Its disposal runs
+    // after the last artifact and belongs to the request, with no kind.
+    internal static IAsyncDisposable TimeReportBatch(IAsyncDisposable batch) =>
+        Source.HasListeners() ? new ReportBatch(batch) : batch;
+
+    private sealed class ReportBatch(IAsyncDisposable batch) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync()
+        {
+            var start = Stopwatch.GetTimestamp();
+            // The underlying scope clears AsyncLocals in the caller's flow.
+            // Only the wait for outstanding publishes can cross an async boundary.
+            ValueTask completion;
+            try { completion = batch.DisposeAsync(); }
+            catch
+            {
+                RecordDispose(start, failed: true);
+                throw;
+            }
+            return FinishAsync(completion, start);
+        }
+
+        private static async ValueTask FinishAsync(ValueTask completion, long start)
+        {
+            var failed = false;
+            try { await completion.ConfigureAwait(false); }
+            catch { failed = true; throw; }
+            finally { RecordDispose(start, failed); }
+        }
+
+        private static void RecordDispose(long start, bool failed)
+        {
+            var previous = Activity.Current;
+            Activity.Current = ReportParent();
+            try { Record("report.batch.dispose", Stopwatch.GetElapsedTime(start), failed); }
+            finally { Activity.Current = previous; }
+        }
     }
 
     /// <summary>Times a preview as an event without making it an SDK dependency's parent.</summary>
@@ -184,18 +245,25 @@ public static class DocumentReadTelemetry
         return null;
     }
 
-    /// <summary>Counts cache outcomes for the current report photo preparation.</summary>
+    /// <summary>
+    /// Counts cache outcomes for the current report photo preparation, and
+    /// among its hits the photos printed from kept print pictures without
+    /// their source being read.
+    /// </summary>
     public sealed class PhotoCounts
     {
         private int hits;
         private int misses;
+        private int keptHits;
         public void Record(bool hit)
         {
             if (hit) Interlocked.Increment(ref hits);
             else Interlocked.Increment(ref misses);
         }
+        public void RecordKept() => Interlocked.Increment(ref keptHits);
         public int Hits => Volatile.Read(ref hits);
         public int Misses => Volatile.Read(ref misses);
+        public int KeptHits => Volatile.Read(ref keptHits);
     }
 
     public static void RecordPhotoCache(bool hit)
@@ -211,13 +279,29 @@ public static class DocumentReadTelemetry
     }
 
     /// <summary>
+    /// Counts a photo the current report printed from its kept print pictures,
+    /// its source not read. The photo is a cache hit as well.
+    /// </summary>
+    public static void RecordPhotoKept()
+    {
+        for (var parent = Activity.Current; parent is not null; parent = parent.Parent)
+        {
+            if (parent.GetCustomProperty("report.photo.counts") is PhotoCounts counts)
+            {
+                counts.RecordKept();
+                return;
+            }
+        }
+    }
+
+    /// <summary>
     /// Records a phase that has already finished. The activity starts
     /// <paramref name="duration"/> before now and stops at once, so the bridge
     /// reports the measured time under the current parent. Used where the
     /// duration is handed over by a framework callback that fires after the
     /// work, such as a database connection opening.
     /// </summary>
-    public static void Record(string phase, TimeSpan duration)
+    public static void Record(string phase, TimeSpan duration, bool failed = false)
     {
         if (!IsAllowedPhase(phase))
         {
@@ -234,6 +318,10 @@ public static class DocumentReadTelemetry
         var end = DateTime.UtcNow;
         activity.SetStartTime(end - (duration < TimeSpan.Zero ? TimeSpan.Zero : duration));
         activity.Start();
+        if (failed)
+        {
+            activity.SetStatus(ActivityStatusCode.Error);
+        }
         activity.SetEndTime(end);
         activity.Stop();
     }

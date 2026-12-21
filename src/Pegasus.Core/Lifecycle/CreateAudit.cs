@@ -106,13 +106,18 @@ public static class ClaimSourceAuditReportsPolicy
 }
 
 /// <summary>
-/// The Claim Source rule that applies to an instructed Case: the
-/// Claim Source it names, that Claim Source's setting and whether the
-/// primary CE outcome is a total loss. Only a Claim Source whose setting is
-/// not <see cref="ClaimSourceAuditReports.Allow"/> yields one.
+/// The audit limit that applies to an instructed Case: either the
+/// third-party insurer's rule or the Claim Source the Case names, that Claim
+/// Source's setting and whether the primary CE outcome is a total loss.
 /// </summary>
 public sealed record CaseAuditLimit(string ClaimSourceName, ClaimSourceAuditReports Setting, bool TotalLoss)
 {
+    /// <summary>The Hastings rule for an exact recognised third-party insurer value, or null for another value.</summary>
+    public static CaseAuditLimit? ForThirdPartyInsurer(string? insurer) =>
+        string.Equals(insurer, ThirdPartyInsurers.Hastings, StringComparison.Ordinal)
+            ? new(ThirdPartyInsurers.Hastings, ClaimSourceAuditReports.Never, TotalLoss: false)
+            : null;
+
     /// <summary>Whether the rule withholds the Audit from this Case.</summary>
     public bool Withholds => Setting switch
     {

@@ -1,8 +1,12 @@
+using System.Data;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Persistence;
@@ -54,7 +58,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(
             1,
             await database.ScalarAsync<int>(
-                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'case' AND AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_message_linked' AND PolicyVersion = N'whatsapp-case-association/v2'"));
+                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'case' AND AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_message_linked' AND PolicyVersion = N'whatsapp-case-association/v5'"));
     }
 
     [Fact]
@@ -80,7 +84,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
     }
 
     [Fact]
-    public async Task AQuotedReplyAnAlbumAndASendersBurstFollowTheMessagesAlreadyLinked()
+    public async Task AQuotedReplyFollowsTheLinkedMessageButSharingItsAlbumOrSenderDoesNot()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var caseId = await SeedCaseAsync(database, 21, registration: "CD56 EFG");
@@ -95,15 +99,55 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
 
         var summary = await SweepOf(database).ExecuteAsync(100, CancellationToken.None);
 
-        Assert.Equal(new WhatsAppAssociationSummary(6, 5), summary);
+        Assert.Equal(new WhatsAppAssociationSummary(6, 3), summary);
         Assert.Equal("quoted_reply", Assert.Single(await LinksOfAsync(database, "m-reply")).LinkReason);
-        Assert.Equal("burst_or_album_sibling", Assert.Single(await LinksOfAsync(database, "m-burst")).LinkReason);
-        Assert.Equal("burst_or_album_sibling", Assert.Single(await LinksOfAsync(database, "m-album-2")).LinkReason);
+        Assert.Equal("vehicle_registration", Assert.Single(await LinksOfAsync(database, "m-1")).LinkReason);
+        Assert.Equal("vehicle_registration", Assert.Single(await LinksOfAsync(database, "m-album-1")).LinkReason);
+        Assert.Empty(await LinksOfAsync(database, "m-burst"));
+        Assert.Empty(await LinksOfAsync(database, "m-album-2"));
         Assert.Empty(await LinksOfAsync(database, "m-late"));
         await using var reading = await database.CreateContextAsync();
         Assert.All(
             await reading.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking().ToListAsync(),
             item => Assert.Equal(caseId, item.CaseId));
+    }
+
+    [Fact]
+    public async Task ThreeVehiclesFromOneSenderLinkOnlyTheMiddleTextWhenOnlyItsRegistrationHasACase()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var middle = await SeedCaseAsync(database, 1, registration: "AB12 CDE");
+        var messages = new List<WhatsAppMessageInput>();
+
+        // Each run lasts two seconds. The next run starts 20 and then
+        // 69 seconds after the previous run's final photograph.
+        AddRun("first", 0, 11, "XY34 ZZZ");
+        AddRun("middle", 22, 7, "AB12 CDE");
+        AddRun("third", 93, 11, "CD56 EFG");
+        await ApplyAsync(database, [.. messages]);
+
+        var sweep = SweepOf(database);
+        Assert.Equal(new WhatsAppAssociationSummary(32, 1), await sweep.ExecuteAsync(100, default));
+        // On a second pass all the earlier pictures can see the standing link.
+        Assert.Equal(new WhatsAppAssociationSummary(31, 0), await sweep.ExecuteAsync(100, default));
+        await using var db = await database.CreateContextAsync();
+        var link = await db.Set<WhatsAppMessageCaseLinkEntity>().SingleAsync();
+        Assert.Equal(await MessageIdAsync(database, "middle-text"), link.MessageId);
+        Assert.Equal(middle, link.CaseId);
+        Assert.Equal("vehicle_registration", link.LinkReason);
+
+        void AddRun(string name, int start, int pictures, string registration)
+        {
+            for (var i = 0; i < pictures; i++)
+            {
+                var sent = At.AddSeconds(start + 2 * i / (pictures - 1));
+                messages.Add(Message($"{name}-{i}", sent, null) with
+                {
+                    AuthorJid = Author, MessageType = "image", MimeType = "image/jpeg"
+                });
+            }
+            messages.Add(Message($"{name}-text", At.AddSeconds(start + 3), registration) with { AuthorJid = Author });
+        }
     }
 
     [Fact]
@@ -259,7 +303,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(new WhatsAppAssociationSummary(4, 0), tick1);
         Assert.Empty(await LinksOfAsync(database, "old-waiting"));
 
-        // A photo arrives first with no plate; Tick 2 tries it before its text arrives, so it cannot link yet.
+        // Tick 2 sees a photograph with no evidence of its own.
         await ApplyAtAsync(
             database,
             At.AddMinutes(10).AddSeconds(20),
@@ -280,39 +324,384 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(1, tick3.Linked);
         Assert.Equal(caseNow, Assert.Single(await LinksOfAsync(database, "plate-second")).CaseId);
 
-        // On Tick 4, photo-first is still within the 3-minute overlap, sees plate-second linked, and links as its sibling;
-        // meanwhile the circular pass reaches old-waiting after its Case was created.
+        // The photograph remains unlinked even after the nearby text has
+        // linked. The circular pass finds the older text's newly created Case.
         var caseLater = await SeedCaseAsync(database, 62, registration: "EF34 GHI");
         var tick4 = await new AssociateRetainedWhatsAppWithCase(store, cursor, new FixedTimeProvider(At.AddMinutes(13)))
             .ExecuteAsync(2, CancellationToken.None);
-        Assert.Equal(2, tick4.Linked);
-        Assert.Equal("burst_or_album_sibling", Assert.Single(await LinksOfAsync(database, "photo-first")).LinkReason);
-        Assert.Equal(caseNow, Assert.Single(await LinksOfAsync(database, "photo-first")).CaseId);
+        Assert.Equal(1, tick4.Linked);
+        Assert.Empty(await LinksOfAsync(database, "photo-first"));
         Assert.Equal(caseLater, Assert.Single(await LinksOfAsync(database, "old-waiting")).CaseId);
     }
 
     [Fact]
-    public async Task AMergedRecordsMessagesStandLinkedToTheMergedCaseWithReasonImageOnCaseAndVersion2()
+    public async Task TheOldestPassBackfillsAMergedRecordsPhotographAndItsSurroundingChatOnce()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var caseId = await SeedCaseAsync(database, 71, registration: "ST34 UVW");
         await ApplyAsync(database, Image("m-shot", At, null), Message("m-chatter", At.AddMinutes(1), "no plate"));
         await AddMergedRecordAsync(database, "m-shot", caseId);
 
-        Assert.Equal(new WhatsAppAssociationSummary(2, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
-        Assert.Equal(new WhatsAppAssociationSummary(1, 0), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
+        var cursor = new WhatsAppAssociationSweepCursor { LastRunUtc = At.AddDays(1) };
+        var sweep = new AssociateRetainedWhatsAppWithCase(
+            new EfWhatsAppCaseAssociationStore(Factory(database)), cursor, new FixedTimeProvider(At.AddDays(1)));
+        Assert.Equal(new WhatsAppAssociationSummary(2, 2), await sweep.ExecuteAsync(100, CancellationToken.None));
+        Assert.Equal(new WhatsAppAssociationSummary(0, 0), await sweep.ExecuteAsync(100, CancellationToken.None));
 
         var link = Assert.Single(await LinksOfAsync(database, "m-shot"));
         Assert.Equal(caseId, link.CaseId);
         Assert.Equal("whatsapp-association", link.LinkedByActor);
         Assert.Equal("image_on_case", link.LinkReason);
         Assert.Equal(WhatsAppCaseAssociationPolicy.PolicyKey, link.PolicyKey);
-        Assert.Equal(2, link.PolicyVersion);
-        Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageCaseLinks"));
+        Assert.Equal(5, link.PolicyVersion);
+        var nearby = Assert.Single(await LinksOfAsync(database, "m-chatter"));
+        Assert.Equal(caseId, nearby.CaseId);
+        Assert.Equal("image_correspondence", nearby.LinkReason);
+        Assert.Equal(2, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageCaseLinks"));
         Assert.Equal(
-            1,
+            2,
             await database.ScalarAsync<int>(
-                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'case' AND AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_message_linked' AND PolicyVersion = N'whatsapp-case-association/v2'"));
+                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'case' AND AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_message_linked' AND PolicyVersion = N'whatsapp-case-association/v5'"));
+    }
+
+    [Fact]
+    public async Task AMergeLinksItsOwnPhotographsAndNearbyTextVideoAndFilesButNeverAnotherPicture()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 91, registration: "ST34 UVW");
+        await ApplyAsync(database,
+            Image("own", At, null),
+            Message("text", At.AddMinutes(1), "Thank you"),
+            Message("video", At.AddMinutes(2), "Short clip") with { MessageType = "video", MimeType = "video/mp4" },
+            Message("file", At.AddMinutes(3), "Estimate") with { MessageType = "document", MimeType = "application/pdf" },
+            Image("other-photo", At.AddMinutes(4), null),
+            Message("other-file", At.AddMinutes(5), "Another car") with { MessageType = "document", MimeType = "image/png" });
+
+        await MergeRecordAsync(database, "own", caseId, new FixedTimeProvider(At.AddMinutes(30)));
+
+        Assert.Equal("image_on_case", Assert.Single(await LinksOfAsync(database, "own")).LinkReason);
+        string[] nearbyMessages = ["text", "video", "file"];
+        foreach (var nearby in nearbyMessages)
+        {
+            var link = Assert.Single(await LinksOfAsync(database, nearby));
+            Assert.Equal(caseId, link.CaseId);
+            Assert.Equal("image_correspondence", link.LinkReason);
+        }
+        Assert.Empty(await LinksOfAsync(database, "other-photo"));
+        Assert.Empty(await LinksOfAsync(database, "other-file"));
+    }
+
+    [Fact]
+    public async Task APictureThatArrivesAfterTheMergeStaysUnlinkedWhileLateTextLinks()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var token = CancellationToken.None;
+        var caseId = await SeedCaseAsync(database, 92, registration: "ST34 UVW");
+        await ApplyAsync(database, Image("own", At, null));
+        await AddMergedRecordAsync(database, "own", caseId);
+        Assert.Equal(1, (await SweepOf(database).ExecuteAsync(50, token)).Linked);
+
+        await ApplyAtAsync(database, At.AddHours(2),
+            Message("late-text", At.AddMinutes(10), "Thanks"),
+            Image("late-photo", At.AddMinutes(11), null));
+        var cursor = new WhatsAppAssociationSweepCursor
+        {
+            LastRunUtc = At.AddHours(2), After = new(At.AddDays(1), Guid.NewGuid())
+        };
+        var recent = new AssociateRetainedWhatsAppWithCase(
+            new EfWhatsAppCaseAssociationStore(Factory(database)), cursor, new FixedTimeProvider(At.AddHours(2)));
+
+        Assert.Equal(1, (await recent.ExecuteAsync(50, token)).Linked);
+        Assert.Equal("image_correspondence", Assert.Single(await LinksOfAsync(database, "late-text")).LinkReason);
+        Assert.Empty(await LinksOfAsync(database, "late-photo"));
+    }
+
+    [Fact]
+    public async Task PhotographsChosenFarApartLinkTheChatNearEachAndNothingBetween()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 93, registration: "ST34 UVW");
+        await ApplyAsync(database,
+            Image("first", At, null),
+            Message("near-first", At.AddMinutes(1), "Front"),
+            Message("middle", At.AddHours(2), "Lunch"),
+            Image("middle-photo", At.AddHours(2).AddMinutes(1), null),
+            Image("second", At.AddHours(4), null),
+            Message("near-second", At.AddHours(4).AddMinutes(14), "Rear"),
+            Message("beyond", At.AddHours(4).AddMinutes(16), "Later"));
+        var firstId = await MessageIdAsync(database, "first");
+        // One record's photographs sent far apart, as a staff-chosen set holds them.
+        await database.ExecuteAsync(
+            $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'{WhatsAppBurstIntake.GroupToken(firstId)}' WHERE ProviderMessageId = N'second'");
+
+        await MergeRecordAsync(database, "first", caseId, new FixedTimeProvider(At.AddHours(6)));
+
+        Assert.Equal("image_on_case", Assert.Single(await LinksOfAsync(database, "first")).LinkReason);
+        Assert.Equal("image_on_case", Assert.Single(await LinksOfAsync(database, "second")).LinkReason);
+        Assert.Equal("image_correspondence", Assert.Single(await LinksOfAsync(database, "near-first")).LinkReason);
+        Assert.Equal("image_correspondence", Assert.Single(await LinksOfAsync(database, "near-second")).LinkReason);
+        Assert.Empty(await LinksOfAsync(database, "middle"));
+        Assert.Empty(await LinksOfAsync(database, "middle-photo"));
+        Assert.Empty(await LinksOfAsync(database, "beyond"));
+    }
+
+    [Fact]
+    public async Task ACorrectedPhotographTimeAfterDiscoveryIsRediscoveredBeforeAnyChatIsLinked()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 94, registration: "ST34 UVW");
+        await ApplyAsync(database,
+            Image("first", At, null),
+            Message("old-text", At.AddMinutes(50), "Thank you"),
+            Image("middle", At.AddHours(1), null),
+            Image("last", At.AddHours(2), null));
+        var firstId = await MessageIdAsync(database, "first");
+        await database.ExecuteAsync(
+            $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'{WhatsAppBurstIntake.GroupToken(firstId)}' WHERE ProviderMessageId IN (N'middle', N'last')");
+        var receipt = await AddReceiptAsync(database, firstId);
+        await PointMessageAtReceiptAsync(database, "first", receipt);
+        var record = await AddRecordAsync(database, receipt, null);
+        await AssociateAsync(database, receipt, caseId, active: true, staff: true);
+        // A reader corrects the middle photograph's time once discovery has
+        // finished and before the merge locks any message: the text at 50
+        // minutes was inside the old stretch and is outside every new one.
+        var reads = new MergeReads(beforeFirstLock: () => database.ExecuteAsync(
+            "UPDATE RetainedWhatsAppMessages SET TimestampUtc = DATEADD(minute, 20, TimestampUtc) WHERE ProviderMessageId = N'middle'"));
+        var store = new EfImageIntakeStore(Factory(database, reads), new FixedTimeProvider(At.AddHours(3)));
+
+        await store.MergeAsync(new(record, caseId, ActionActor.SystemWorker(ImageIntakeAutomation.ActorId),
+            "merge-corrected-time", "Complete the linked record.", 1, ExpectedStaffOriginAssociationVersion: 0),
+            CancellationToken.None);
+
+        Assert.Empty(await LinksOfAsync(database, "old-text"));
+        foreach (var photograph in new List<string> { "first", "middle", "last" })
+        {
+            Assert.Equal("image_on_case", Assert.Single(await LinksOfAsync(database, photograph)).LinkReason);
+        }
+    }
+
+    private static async Task MergeRecordAsync(
+        LocalDbTestDatabase database, string anchor, Guid caseId, TimeProvider time)
+    {
+        var receipt = await AddReceiptAsync(database, await MessageIdAsync(database, anchor));
+        await PointMessageAtReceiptAsync(database, anchor, receipt);
+        var record = await AddRecordAsync(database, receipt, null);
+        await AssociateAsync(database, receipt, caseId, active: true, staff: true);
+        await new EfImageIntakeStore(Factory(database), time).MergeAsync(
+            new(record, caseId, ActionActor.SystemWorker(ImageIntakeAutomation.ActorId),
+                "merge-" + anchor, "Complete the linked record.", 1, ExpectedStaffOriginAssociationVersion: 0),
+            CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task MarkedMessagesWithoutAnyWindowNeedNoWriteOrIndividualEvidenceReads()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var token = CancellationToken.None;
+        await ApplyAsync(database, Message("first", At, "AB12 CDE"), Message("second", At.AddMinutes(1), "AB12 CDE"));
+        Guid[] ids = [await MessageIdAsync(database, "first"), await MessageIdAsync(database, "second")];
+        await new EfWhatsAppTriageStore(Factory(database)).MarkAsync(
+            new(Staff, ids, WhatsAppTriageDecision.NoCaseNeeded, null, "mark-older"), At.AddMinutes(2), token);
+        var reads = new MergeReads();
+        var store = new EfWhatsAppCaseAssociationStore(Factory(database, reads));
+        var sweep = new AssociateRetainedWhatsAppWithCase(store, new(), new FixedTimeProvider(At.AddMinutes(3)));
+
+        Assert.Equal(new WhatsAppAssociationSummary(2, 0), await sweep.ExecuteAsync(1, token));
+
+        Assert.Equal(2, reads.WindowSearches);
+        Assert.Equal(0, reads.Locks);
+        Assert.Equal(0, reads.SearchesInTransaction);
+        // Two position pages and two bounded window searches. Neither mark
+        // falls through to a fresh, single-row evidence read.
+        Assert.Equal(4, reads.MessageReads);
+    }
+
+    [Fact]
+    public async Task LateMessagesUseSentTimeAndTheInclusiveWindowRegardlessOfMarkAndUnlinkStands()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var token = CancellationToken.None;
+        var caseId = await SeedCaseAsync(database, 83);
+        var other = await SeedCaseAsync(database, 84);
+        await ApplyAsync(database, Image("photo", At, null));
+        await AddMergedRecordAsync(database, "photo", caseId);
+        var sweep = SweepOf(database);
+        Assert.Equal(1, (await sweep.ExecuteAsync(50, token)).Linked);
+
+        await ApplyAtAsync(database, At.AddHours(2),
+            Message("before", At.AddMinutes(-15), "Before"),
+            Message("after", At.AddMinutes(15), "After"),
+            Message("too-late", At.AddMinutes(15).AddSeconds(1), "Too late"),
+            Message("existing", At.AddMinutes(6), "Another Case"),
+            Hidden("another-chat", At, "Elsewhere"),
+            Message("revoked", At, "Removed"));
+        var before = await MessageIdAsync(database, "before");
+        var after = await MessageIdAsync(database, "after");
+        var late = await MessageIdAsync(database, "too-late");
+        var existing = await MessageIdAsync(database, "existing");
+        await new EfWhatsAppTriageStore(Factory(database)).MarkAsync(
+            new(Staff, [before, after, late], WhatsAppTriageDecision.NoCaseNeeded, null, "mark-nearby"),
+            At.AddHours(2), token);
+        await database.ExecuteAsync(
+            "UPDATE RetainedWhatsAppMessages SET RevokedAtUtc = TimestampUtc WHERE ProviderMessageId = N'revoked'");
+        var store = new EfWhatsAppCaseAssociationStore(Factory(database));
+        await store.LinkAsync(new(Staff, other, [existing], null, "already-linked"), At, token);
+        var cursor = new WhatsAppAssociationSweepCursor
+        {
+            LastRunUtc = At.AddHours(2), After = new(At.AddDays(1), Guid.NewGuid())
+        };
+        var recent = new AssociateRetainedWhatsAppWithCase(store, cursor, new FixedTimeProvider(At.AddHours(2)));
+        Assert.Equal(2, (await recent.ExecuteAsync(50, token)).Linked);
+        Assert.Equal(caseId, Assert.Single(await LinksOfAsync(database, "before")).CaseId);
+        Assert.Equal("image_correspondence", Assert.Single(await LinksOfAsync(database, "after")).LinkReason);
+        Assert.Equal("NoCaseNeeded", await database.ScalarAsync<string>(
+            $"SELECT TriageDisposition FROM RetainedWhatsAppMessages WHERE Id = '{after:D}'"));
+        Assert.Equal(other, Assert.Single(await LinksOfAsync(database, "existing")).CaseId);
+        Assert.Empty(await LinksOfAsync(database, "too-late"));
+        Assert.Empty(await LinksOfAsync(database, "another-chat"));
+        Assert.Empty(await LinksOfAsync(database, "revoked"));
+
+        await store.UnlinkAsync(new(Staff, caseId, after, "Staff ended it", "unlink-nearby"), At.AddHours(3), token);
+        var reads = new MergeReads();
+        var again = new AssociateRetainedWhatsAppWithCase(
+            new EfWhatsAppCaseAssociationStore(Factory(database, reads)), new(), new FixedTimeProvider(At.AddHours(3)));
+        Assert.Equal(0, (await again.ExecuteAsync(50, token)).Linked);
+        // One message has the right time but a different chat. The other
+        // has the right chat but is a second late. Neither is locked.
+        Assert.Equal(0, reads.Locks);
+        Assert.NotNull(Assert.Single(await LinksOfAsync(database, "after")).UnlinkedAtUtc);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task ANewMergeChecksEarlierWindowsForAChatMessageThatHasNotYetBeenSwept(bool sameCase, bool archived)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var first = await SeedCaseAsync(database, 81, registration: "ST34 UVW");
+        var second = sameCase ? first : await SeedCaseAsync(database, 82, registration: "AB12 CDE");
+        await ApplyAsync(database, Image("earlier", At, null));
+        await AddMergedRecordAsync(database, "earlier", first);
+        if (archived)
+        {
+            await database.ExecuteAsync(
+                $"UPDATE CaseWorkflows SET ArchivedAtUtc = '2031-05-06', ArchivedByKind = 'Staff', ArchivedBySubjectId = '{Guid.NewGuid():D}', ArchivedByRolesJson = '[]', ArchiveReason = 'Archived for test' WHERE CaseId = '{first:D}'");
+        }
+        // The first merge is on disk. Its photograph still has no link.
+        // Now another burst merges before the next sweep.
+        await ApplyAsync(database,
+            Message("between", At.AddMinutes(5), "Can you see these?"),
+            Image("newer", At.AddMinutes(10), null),
+            Message("only-newer", At.AddMinutes(20), "Thank you"));
+        var receipt = await AddReceiptAsync(database, await MessageIdAsync(database, "newer"));
+        await PointMessageAtReceiptAsync(database, "newer", receipt);
+        var imageId = await AddRecordAsync(database, receipt, null);
+        await AssociateAsync(database, receipt, second, active: true, staff: true);
+        var reads = new MergeReads(loseFirstWrite: true);
+        var store = new EfImageIntakeStore(Factory(database, reads), new FixedTimeProvider(At.AddMinutes(25)));
+        var request = new MergeImageInitiatedCaseRequest(imageId, second, ActionActor.SystemWorker(ImageIntakeAutomation.ActorId),
+            "merge-later", "Complete the linked record.", 1, ExpectedStaffOriginAssociationVersion: 0);
+
+        await store.MergeAsync(request, CancellationToken.None);
+        await store.MergeAsync(request, CancellationToken.None);
+
+        // The first write lost its race. A fresh search preceded the retry.
+        // Replaying the committed operation reads no chat and writes no links.
+        Assert.Equal(2, reads.WindowSearches);
+        Assert.Equal(2, reads.Locks);
+        Assert.True(reads.BurstSearches >= 2);
+        Assert.Equal(0, reads.SearchesInTransaction);
+        Assert.Equal(IsolationLevel.Serializable, reads.LockIsolation);
+        var prior = await LinksOfAsync(database, "earlier");
+        if (archived)
+        {
+            Assert.Empty(prior);
+        }
+        else
+        {
+            var earlier = Assert.Single(prior);
+            Assert.Equal(first, earlier.CaseId);
+            Assert.Equal("image_on_case", earlier.LinkReason);
+        }
+        var newer = Assert.Single(await LinksOfAsync(database, "newer"));
+        Assert.Equal(second, newer.CaseId);
+        Assert.Equal("image_on_case", newer.LinkReason);
+        Assert.Equal(second, Assert.Single(await LinksOfAsync(database, "only-newer")).CaseId);
+        var common = await LinksOfAsync(database, "between");
+        if (sameCase)
+        {
+            Assert.Equal(first, Assert.Single(common).CaseId);
+        }
+        else
+        {
+            Assert.Empty(common);
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentMergesInSeparateChatsKeepTheirOwnLinksAndAConcurrentMark()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var token = CancellationToken.None;
+        var first = await SeedCaseAsync(database, 86, registration: "ST34 UVW");
+        var second = await SeedCaseAsync(database, 87, registration: "AB12 CDE");
+        await ApplyAsync(database, Image("one", At, null), Message("text", At.AddMinutes(1), "Thank you"),
+            Image("two", At, null) with { ChatJid = HiddenChatJid });
+        var text = await MessageIdAsync(database, "text");
+        var time = new FixedTimeProvider(At.AddMinutes(3));
+        var reads = new MergeReads(beforeFirstLock: () => new EfWhatsAppTriageStore(Factory(database)).MarkAsync(
+            new(Staff, [text], WhatsAppTriageDecision.NoCaseNeeded, null, "mark-during-merge"), At.AddMinutes(2), token));
+
+        async Task<MergeImageInitiatedCaseRequest> PrepareAsync(Guid destination, string photo)
+        {
+            var receipt = await AddReceiptAsync(database, await MessageIdAsync(database, photo));
+            await PointMessageAtReceiptAsync(database, photo, receipt);
+            var id = await AddRecordAsync(database, receipt, null);
+            await AssociateAsync(database, receipt, destination, active: true, staff: true);
+            return new(id, destination, ActionActor.SystemWorker(ImageIntakeAutomation.ActorId),
+                "merge-" + photo, "Complete the linked record.", 1, ExpectedStaffOriginAssociationVersion: 0);
+        }
+
+        var one = await PrepareAsync(first, "one");
+        var two = await PrepareAsync(second, "two");
+        await Task.WhenAll(
+            new EfImageIntakeStore(Factory(database, reads), time).MergeAsync(one, token),
+            new EfImageIntakeStore(Factory(database), time).MergeAsync(two, token));
+
+        Assert.True(reads.Locks > 0);
+        Assert.Equal(IsolationLevel.Serializable, reads.LockIsolation);
+        Assert.Equal(first, Assert.Single(await LinksOfAsync(database, "one")).CaseId);
+        Assert.Equal(first, Assert.Single(await LinksOfAsync(database, "text")).CaseId);
+        Assert.Equal(second, Assert.Single(await LinksOfAsync(database, "two")).CaseId);
+        Assert.Equal("NoCaseNeeded", await database.ScalarAsync<string>(
+            $"SELECT TriageDisposition FROM RetainedWhatsAppMessages WHERE Id = '{text:D}'"));
+    }
+
+    [Fact]
+    public async Task RevokingTheAnchorAfterDiscoveryCannotLinkOrphanedChat()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 85, registration: "ST34 UVW");
+        await ApplyAsync(database, Image("anchor", At, null), Message("neighbour", At.AddMinutes(2), "Thank you"));
+        var receipt = await AddReceiptAsync(database, await MessageIdAsync(database, "anchor"));
+        await PointMessageAtReceiptAsync(database, "anchor", receipt);
+        var record = await AddRecordAsync(database, receipt, null);
+        await AssociateAsync(database, receipt, caseId, active: true, staff: true);
+        // The independent writer can commit here because discovery has
+        // finished and the merge has yet to lock any message.
+        var reads = new MergeReads(beforeFirstLock: () => database.ExecuteAsync(
+            "UPDATE RetainedWhatsAppMessages SET RevokedAtUtc = TimestampUtc WHERE ProviderMessageId = N'anchor'"));
+        var store = new EfImageIntakeStore(Factory(database, reads), new FixedTimeProvider(At.AddMinutes(5)));
+
+        var merged = await store.MergeAsync(new(record, caseId, ActionActor.SystemWorker(ImageIntakeAutomation.ActorId),
+            "merge-after-revoke", "Complete the linked record.", 1, ExpectedStaffOriginAssociationVersion: 0),
+            CancellationToken.None);
+
+        Assert.Equal(1, reads.Locks);
+        Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, merged.State);
+        Assert.Empty(await LinksOfAsync(database, "anchor"));
+        Assert.Empty(await LinksOfAsync(database, "neighbour"));
     }
 
     [Fact]
@@ -334,7 +723,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
     }
 
     [Fact]
-    public async Task AMessageWhoseTextNamesAnotherCaseIsLeftForStaff()
+    public async Task AMergedPhotographReachesItsCaseEvenWhenTheTextNamesAnother()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var mergedInto = await SeedCaseAsync(database, 73, registration: "ST34 UVW");
@@ -344,10 +733,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
 
         await SweepOf(database).ExecuteAsync(100, CancellationToken.None);
 
-        // The claim reference names one Case and the photograph is on another:
-        // no signal outranks the other, so nothing is left to agree on.
-        Assert.Empty(await LinksOfAsync(database, "m-shot"));
-        Assert.Equal(0, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageCaseLinks"));
+        Assert.Equal(mergedInto, Assert.Single(await LinksOfAsync(database, "m-shot")).CaseId);
         Assert.NotEqual(named, mergedInto);
     }
 
@@ -381,7 +767,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         var mergedInto = await SeedCaseAsync(database, 77, registration: "ST34 UVW");
         var reassignedTo = await SeedCaseAsync(database, 78);
         await ApplyAsync(database, Image("m-shot", At, null));
-        var receiptId = await AddReceiptAsync(database);
+        var receiptId = await AddReceiptAsync(database, await MessageIdAsync(database, "m-shot"));
         await AddRecordAsync(database, receiptId, mergedInto);
         // The receipt's association was reversed and moved to another Case after
         // the merge; the photographs stayed where the merge filed them.
@@ -393,6 +779,9 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         var link = Assert.Single(await LinksOfAsync(database, "m-shot"));
         Assert.Equal(mergedInto, link.CaseId);
         Assert.Equal("image_on_case", link.LinkReason);
+        var records = new EfImageIntakeStore(Factory(database));
+        Assert.Equal(receiptId, Assert.Single(await records.ListForCaseAsync(mergedInto, CancellationToken.None)).OriginReceiptId);
+        Assert.Empty(await records.ListForCaseAsync(reassignedTo, CancellationToken.None));
     }
 
     [Fact]
@@ -404,9 +793,9 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         var target = await SeedCaseAsync(database, 63);
         await ApplyAsync(
             database,
-            // Three minutes apart: no two of these are siblings under the rule's 75 seconds, so each
-            // scenario stands on its own evidence once the sweep runs.
-            Message("ok", At, "thanks"),
+            // "standing" links to another Case ten seconds earlier. Its
+            // link cannot veto the guarded link of "ok" to the target.
+            Message("ok", At.AddMinutes(18).AddSeconds(10), "thanks"),
             Message("same", At.AddMinutes(3), "GH78 IJK is the car"),
             Message("elsewhere", At.AddMinutes(6), "MN12 OPQ please"),
             Message("decided", At.AddMinutes(9), "decided"),
@@ -474,9 +863,10 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(Staff.SubjectId.ToString(), await database.ScalarAsync<string>(
             $"SELECT LinkedByActor FROM WhatsAppMessageCaseLinks WHERE MessageId = '{ids[1]:D}' AND UnlinkedAtUtc IS NULL"));
 
-        // The rule's own link still takes the message its evidence names (the stale, hidden and Triage-target ones it
-        // tries and leaves), and steps over the one already linked.
-        Assert.Equal(new WhatsAppAssociationSummary(4, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
+        // Four undecided messages and one mark are read for completed merges.
+        // Only the undecided messages can take an ordinary rule link.
+        Assert.Equal(new WhatsAppAssociationSummary(5, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
+        Assert.Empty(await LinksOfAsync(database, "decided"));
         Assert.Equal(anotherRulesCase, Assert.Single(await LinksOfAsync(database, "elsewhere")).CaseId);
         Assert.Single(await LinksOfAsync(database, "same"));
 
@@ -532,8 +922,8 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         var rulesCase = await SeedCaseAsync(database, 71, registration: "GH78 IJK");
         await ApplyAsync(
             database,
-            // Three minutes apart, so no message becomes a sibling of the one the rule links.
-            Message("chatter", At, "morning"),
+            // A standing link ten seconds earlier cannot block a mark.
+            Message("chatter", At.AddMinutes(18).AddSeconds(10), "morning"),
             Message("revoked", At.AddMinutes(3), "revoked") with { RevokedAtUtc = At.AddMinutes(4) },
             Message("ended", At.AddMinutes(6), "ended"),
             Message("rule", At.AddMinutes(9), "GH78 IJK thanks"),
@@ -611,8 +1001,11 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
             await database.ScalarAsync<int>(
                 $"SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_message_marked' AND CorrelationId = N'eligible-2'"));
 
-        // The rule takes the message it names, as the mark left it for it; the others it leaves.
-        Assert.Equal(new WhatsAppAssociationSummary(7, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
+        // Seven undecided messages and both marks are read once. No completed
+        // merge covers them, so neither mark can get an automatic link.
+        Assert.Equal(new WhatsAppAssociationSummary(9, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
+        Assert.Empty(await LinksOfAsync(database, "chatter"));
+        Assert.Empty(await LinksOfAsync(database, "decided"));
         Assert.Equal(rulesCase, Assert.Single(await LinksOfAsync(database, "rule")).CaseId);
 
         // Once the work item has failed for good, nothing more can come of the receipt: the photograph is offered and marked.
@@ -787,12 +1180,12 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
 
     private static async Task AddMergedRecordAsync(LocalDbTestDatabase database, string providerMessageId, Guid caseId)
     {
-        var receiptId = await AddReceiptAsync(database);
+        var receiptId = await AddReceiptAsync(database, await MessageIdAsync(database, providerMessageId));
         await AddRecordAsync(database, receiptId, caseId);
         await PointMessageAtReceiptAsync(database, providerMessageId, receiptId);
     }
 
-    private static async Task<Guid> AddReceiptAsync(LocalDbTestDatabase database)
+    private static async Task<Guid> AddReceiptAsync(LocalDbTestDatabase database, Guid? firstMessageId = null)
     {
         await using var context = await database.CreateContextAsync();
         var id = Guid.NewGuid();
@@ -804,7 +1197,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
             SourceLength = 3,
             SourceHash = $"{id:N}{id:N}",
             SourceChannel = "whatsapp",
-            ExternalReceiptToken = "wa-" + id.ToString("N"),
+            ExternalReceiptToken = WhatsAppBurstIntake.GroupToken(firstMessageId ?? id),
             ReceivedAtUtc = At,
             ProcessedAtUtc = At,
             SourceReaderKey = "test",
@@ -824,15 +1217,17 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
     /// The Vehicle images record a receipt originated: merged into
     /// <paramref name="mergedInto"/>, or still awaiting its Case when null.
     /// </summary>
-    private static async Task AddRecordAsync(LocalDbTestDatabase database, Guid receiptId, Guid? mergedInto)
+    private static async Task<Guid> AddRecordAsync(LocalDbTestDatabase database, Guid receiptId, Guid? mergedInto)
     {
         await using var context = await database.CreateContextAsync();
+        var id = Guid.NewGuid();
         context.ImageIntakes.Add(new ImageIntakeEntity
         {
-            Id = Guid.NewGuid(),
+            Id = id,
             OriginReceiptId = receiptId,
             SourceChannel = "whatsapp",
-            ExternalReceiptToken = $"wa-{receiptId:N}",
+            ExternalReceiptToken = await context.IntakeReceipts.Where(item => item.Id == receiptId)
+                .Select(item => item.ExternalReceiptToken).SingleAsync(),
             SourceHash = new string('s', 64),
             EvaluationRevisionId = Guid.NewGuid(),
             NormalizedVehicleRegistration = "ST34UVW",
@@ -849,9 +1244,10 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
             MergedIntoCaseReference = mergedInto is null ? null : "QDOS310071"
         });
         await context.SaveChangesAsync();
+        return id;
     }
 
-    private static async Task AssociateAsync(LocalDbTestDatabase database, Guid receiptId, Guid caseId, bool active)
+    private static async Task AssociateAsync(LocalDbTestDatabase database, Guid receiptId, Guid caseId, bool active, bool staff = false)
     {
         await using var context = await database.CreateContextAsync();
         context.IntakeManualAssociations.Add(new IntakeManualAssociationEntity
@@ -862,10 +1258,10 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
             Version = 0,
             LinkedAtUtc = At,
             UnlinkedAtUtc = active ? null : At.AddMinutes(5),
-            ActorKind = "SystemWorker",
-            ActorSubjectId = "image-intake-automation",
+            ActorKind = staff ? "Staff" : "SystemWorker",
+            ActorSubjectId = staff ? Staff.SubjectId : "image-intake-automation",
             ActorRolesJson = "[]",
-            Reason = "Automatic association: the confirmed registration matches its Case unambiguously.",
+            Reason = staff ? "Linked by staff." : "Automatic association: the confirmed registration matches its Case unambiguously.",
             LastOperationKey = $"image-intake-associate:{receiptId:N}"
         });
         await context.SaveChangesAsync();
@@ -939,8 +1335,70 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
     private static async Task<WhatsAppCaseLinkError> ErrorAsync(Func<Task> action) =>
         (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(action)).Error;
 
-    private static PooledDbContextFactory<PegasusDbContext> Factory(LocalDbTestDatabase database) =>
-        new(new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options);
+    private sealed class MergeReads(bool loseFirstWrite = false, Func<Task>? beforeFirstLock = null) : DbCommandInterceptor
+    {
+        public int MessageReads { get; private set; }
+        public int WindowSearches { get; private set; }
+        public int BurstSearches { get; private set; }
+        public int SearchesInTransaction { get; private set; }
+        public int Locks { get; private set; }
+        public IsolationLevel? LockIsolation { get; private set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            var text = command.CommandText;
+            if (text.Contains("[RetainedWhatsAppMessages] WITH (UPDLOCK, HOLDLOCK", StringComparison.Ordinal))
+            {
+                Assert.Contains("FORCESEEK", text, StringComparison.Ordinal);
+                Locks++;
+                LockIsolation = command.Transaction?.IsolationLevel;
+                if (Locks == 1 && beforeFirstLock is not null)
+                {
+                    await beforeFirstLock();
+                }
+                if (loseFirstWrite && Locks == 1)
+                {
+                    throw new DbUpdateConcurrencyException("Lost the first merge race.");
+                }
+            }
+            else if (beforeFirstLock is not null && Locks == 0
+                && command.Transaction?.IsolationLevel == IsolationLevel.Serializable)
+            {
+                Assert.Fail("The merge took another serializable read before locking the chat.");
+            }
+            else if (text.Contains("[RetainedWhatsAppMessages]", StringComparison.Ordinal))
+            {
+                MessageReads++;
+                if (command.Transaction is not null)
+                {
+                    SearchesInTransaction++;
+                }
+                if (text.Contains("[ImageIntakes]", StringComparison.Ordinal))
+                {
+                    WindowSearches++;
+                    Assert.Contains("[CreatedAtUtc] >=", text, StringComparison.Ordinal);
+                }
+                if (text.Contains("[MediaBurstKey]", StringComparison.Ordinal))
+                {
+                    BurstSearches++;
+                }
+            }
+            return await base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    private static PooledDbContextFactory<PegasusDbContext> Factory(
+        LocalDbTestDatabase database, DbCommandInterceptor? interceptor = null)
+    {
+        var builder = new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString);
+        if (interceptor is not null)
+        {
+            builder.AddInterceptors(interceptor);
+        }
+        return new(builder.Options);
+    }
 
     private static AssociateRetainedWhatsAppWithCase SweepOf(LocalDbTestDatabase database) =>
         new(

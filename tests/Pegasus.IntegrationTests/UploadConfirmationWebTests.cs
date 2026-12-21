@@ -215,7 +215,8 @@ public sealed class UploadConfirmationWebTests
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
         var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
-            factory, client, "AB12 GAR", "DECLARED-GARAGE-01");
+            factory, client, "AB12 GAR", "DECLARED-GARAGE-01",
+            additionalLines: IntakeTestEvidence.QdosReadinessDetails);
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             await using var context = await scope.ServiceProvider
@@ -234,29 +235,8 @@ public sealed class UploadConfirmationWebTests
             // The Case folder exists, so the upload is filed, not left pending.
             workflow.Case.CustodyState = "confirmed";
             workflow.Case.CustodyRootRemoteId = "case-root";
-            // The registration came with the instruction; the mileage is
-            // recorded here, so only the garage's estimate is missing.
-            if (!await context.CaseDataFields.AnyAsync(item =>
-                    item.WorkId == caseId && item.FieldName == Pegasus.Core.Cases.CaseDataFieldNames.VehicleMileage))
-            {
-                var now = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow();
-                context.CaseDataFields.Add(new()
-                {
-                    WorkId = caseId, FieldName = Pegasus.Core.Cases.CaseDataFieldNames.VehicleMileage,
-                    ValueKind = CaseDataCodes.Confirmed, ValueType = CaseDataCodes.Integer, Value = "41200",
-                    SourceKind = "intake_evidence", SourceIdentity = "mileage", SourceLabel = "garage upload fixture",
-                    PolicyKey = "garage-upload-fixture", PolicyVersion = 1,
-                    ConfirmedByActor = "staff", ConfirmedAtUtc = now
-                });
-                context.CaseDataFields.Add(new()
-                {
-                    WorkId = caseId, FieldName = Pegasus.Core.Cases.CaseDataFieldNames.VehicleMileageUnit,
-                    ValueKind = CaseDataCodes.Confirmed, ValueType = CaseDataCodes.Text, Value = "miles",
-                    SourceKind = "intake_evidence", SourceIdentity = "mileage-unit", SourceLabel = "garage upload fixture",
-                    PolicyKey = "garage-upload-fixture", PolicyVersion = 1,
-                    ConfirmedByActor = "staff", ConfirmedAtUtc = now
-                });
-            }
+            // Only the garage's estimate is missing.
+            Assert.True(workflow.Case.InstructionComplete);
             await context.SaveChangesAsync();
         }
 
@@ -1630,13 +1610,16 @@ public sealed class UploadConfirmationWebTests
             item.UnidentifiedItemId == groupItem.Id && item.NewState == nameof(UnidentifiedState.Resolved)));
     }
 
-    [Fact]
-    public async Task FailureBeforeCommitRollsBackEveryLinkAndTheSameFormCanRetryEvenIfTheCommitReplyIsLost()
+    [Theory]
+    [InlineData(false, 2)]
+    [InlineData(true, 1)]
+    public async Task FailureBeforeCommitRollsBackEveryLinkAndTheSameFormCanRetryEvenIfTheCommitReplyIsLost(
+        bool sameBytes, int expectedFiled)
     {
         using var factory = new IntakeWebApplicationFactory(
             "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
         using var client = IntakeWebDriver.CreateClient(factory);
-        var (groupId, caseId, reference) = await PrepareGroupAttachmentAsync(factory, client, sameBytes: true);
+        var (groupId, caseId, reference) = await PrepareGroupAttachmentAsync(factory, client, sameBytes);
         var worker = new FileFirstMemberImmediately(factory, groupId, caseId);
         var faults = new InterruptGroupCommit(caseId);
         using var attachmentFactory = factory.WithWebHostBuilder(builder =>
@@ -1653,6 +1636,13 @@ public sealed class UploadConfirmationWebTests
         var historyCount = await db.IntakeMutationHistory.CountAsync();
         var confirmation = await ConfirmGroupAttachAsync(factory, attachmentClient, groupId, caseId, reference);
         Assert.True(faults.InterruptedBeforeCommit);
+        var ids = confirmation.ReceiptVersions.Keys.ToArray();
+        var filings =
+            from filing in db.Set<CaseImageFilingEntity>().AsNoTracking()
+            join asset in db.IntakeAssets on filing.IntakeAssetId equals asset.Id
+            where filing.CaseId == caseId && ids.Contains(asset.IntakeReceiptId)
+            select new { asset.IntakeReceiptId, filing.OwnsHash, filing.VersionId, filing.ReleasedAtUtc };
+        Assert.Empty(await filings.ToListAsync());
         Assert.Equal(HttpStatusCode.OK, confirmation.StatusCode);
         Assert.Contains("Nothing from this submission could be added to that case.", confirmation.Body, StringComparison.Ordinal);
         Assert.Contains("data-dialog=\"upload-confirm\" data-dialog-open-on-load=\"true\"", confirmation.Body, StringComparison.Ordinal);
@@ -1680,16 +1670,37 @@ public sealed class UploadConfirmationWebTests
         Assert.True(faults.InterruptedAfterCommit);
         Assert.Empty(worker.Enqueued);
         Assert.Equal(UnidentifiedState.Resolved, (await unidentified.GetByOriginAsync(origin, CancellationToken.None))!.State);
-        foreach (var id in confirmation.ReceiptVersions.Keys)
+        foreach (var id in ids)
         {
             await AssertLinkedAsync(factory, id, caseId);
         }
 
-        // The lost acknowledgement prevented the direct handoff. The
-        // Worker's ordinary sweep can see and file both committed links.
+        // The lost acknowledgement prevented the direct handoff. Both links
+        // reach the sweep, but an already-held picture completes without a filing.
         var replay = await ActivatorUtilities.CreateInstance<ReplayCaseFilings>(scope.ServiceProvider).ExecuteAsync(50);
-        Assert.Equal(2, replay.Filed);
+        Assert.Equal(2, replay.Candidates);
+        Assert.Equal(expectedFiled, replay.Filed);
         Assert.Equal(0, replay.Failures);
+        var decisions = await filings.ToListAsync();
+        Assert.Equal(expectedFiled, decisions.Count(item => item.OwnsHash));
+        foreach (var id in ids)
+        {
+            var decision = Assert.Single(decisions, item => item.IntakeReceiptId == id);
+            Assert.Null(decision.ReleasedAtUtc);
+            var documents = await FiledDocumentsAsync(factory, id, caseId);
+            if (decision.OwnsHash)
+            {
+                Assert.Equal(Assert.Single(documents).VersionId, decision.VersionId);
+            }
+            else
+            {
+                Assert.Null(decision.VersionId);
+                Assert.Empty(documents);
+                Assert.Single(await db.IntakeMutationHistory.Where(item => item.IntakeReceiptId == id
+                    && item.CaseId == caseId && item.EventType == "intake_case_evidence_promotion_completed")
+                    .ToListAsync());
+            }
+        }
     }
 
     [Theory]

@@ -7,6 +7,7 @@ public sealed class GetCaseAssessment(ICaseAssessmentStore store) : IGetCaseAsse
 
     public async Task<CaseAssessmentProjection?> ExecuteAsync(
         Guid caseId,
+        Cases.CaseWorkSelector work,
         CancellationToken cancellationToken)
     {
         if (caseId == Guid.Empty)
@@ -14,7 +15,7 @@ public sealed class GetCaseAssessment(ICaseAssessmentStore store) : IGetCaseAsse
             throw new ArgumentException("A case identifier is required.", nameof(caseId));
         }
 
-        var projection = await _store.GetAsync(caseId, Cases.CaseWorkSelector.Current, cancellationToken);
+        var projection = await _store.GetAsync(caseId, work, cancellationToken);
         return projection is null
             ? null
             : projection with { Readiness = AssessmentPolicy.EvaluateReadiness(projection) };

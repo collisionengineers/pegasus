@@ -66,6 +66,25 @@ public sealed class ActionActor
     public bool ViaConnector => ConnectorGrant is not null;
 
     /// <summary>
+    /// The member of staff is signed in from Pegasus Desktop. Unlike
+    /// <see cref="ViaConnector"/> this is never recorded beside their name:
+    /// it is read only by the edit lease rules, which treat Desktop as they
+    /// treat a connector (<see cref="ThroughAssistant"/>).
+    /// </summary>
+    [JsonIgnore]
+    public bool FromDesktop { get; private init; }
+
+    /// <summary>
+    /// The member of staff acts through an assistant, their connector or Pegasus
+    /// Desktop: the one answer the edit lease rules read. A write by such an
+    /// actor keeps the lease it was made under, so one token carries several
+    /// writes, while a write from the person's own page ends it
+    /// (<see cref="Pegasus.Core.Workflow.CaseEditAuthority.WriteEndsLease"/>).
+    /// </summary>
+    [JsonIgnore]
+    public bool ThroughAssistant => ConnectorGrant is not null || FromDesktop;
+
+    /// <summary>
     /// Who a claim on an AI job belongs to: the connector grant, or the actor
     /// when no grant stands behind the call.
     /// </summary>
@@ -110,6 +129,16 @@ public sealed class ActionActor
         return new ActionActor(actor.Kind, actor.SubjectId, actor.Roles.ToFrozenSet())
         {
             ConnectorGrant = grantId.Trim()
+        };
+    }
+
+    /// <summary>A member of staff signed in from Pegasus Desktop.</summary>
+    public static ActionActor StaffFromDesktop(Guid staffId, IEnumerable<StaffRole> roles)
+    {
+        var actor = Staff(staffId, roles);
+        return new ActionActor(actor.Kind, actor.SubjectId, actor.Roles.ToFrozenSet())
+        {
+            FromDesktop = true
         };
     }
 
@@ -167,7 +196,8 @@ public enum SecurityEventOutcome
 /// on. Both are absent together when the request carried no attributable
 /// principal at all (an anonymous rate-limited call, a failed sign-in that never
 /// identified anyone); readers label such a row by what it is instead of
-/// inventing an actor.
+/// inventing an actor. <see cref="ClientAddress"/> is the network address a
+/// sign-in came from, as the host saw it; other events leave it absent.
 /// </summary>
 public sealed record SecurityEvent(
     Guid Id,
@@ -178,7 +208,8 @@ public sealed record SecurityEvent(
     string CorrelationId,
     string? ReasonCode = null,
     ActorKind? ActorKind = null,
-    string? ActorSubjectId = null)
+    string? ActorSubjectId = null,
+    string? ClientAddress = null)
 {
     /// <summary>
     /// The same event attributed to the principal that caused it, taken from the

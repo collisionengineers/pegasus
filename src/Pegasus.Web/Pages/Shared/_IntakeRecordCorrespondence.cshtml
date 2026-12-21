@@ -1,0 +1,58 @@
+@model Pegasus.Web.Pages.IntakeRecordPageModel
+@using Pegasus.Web.Pages.Cases
+@using Files = Pegasus.Web.Presentation.CaseWorkspaceLabels.Files
+@{
+    var item = Model is Pegasus.Web.Pages.Unidentified.DetailsModel;
+    var view = new CaseCorrespondenceView(Model.Mail is { } mail ? [mail] : [])
+    {
+        EmptyMessage = item ? "Nothing here yet." : Files.NoCorrespondence,
+        ImageIntakeId = item ? null : Model.RecordId,
+        UnidentifiedItemId = item ? Model.RecordId : null
+    };
+}
+<div id="record-correspondence" class="intake-pane" role="tabpanel" aria-labelledby="tab-correspondence" data-file-tab-panel="correspondence" tabindex="0">
+    @if (Model.Source is { MessageCount: > 0 })
+    {
+        var url = Url.Page(null, "WhatsAppTab", new { id = Model.RecordId });
+        <section class="panel" aria-label="WhatsApp" data-case-whatsapp-host data-case-whatsapp-url="@url">
+            <p class="empty-line" role="status">@OperatorLabels.Busy.Loading</p>
+            <noscript><a href="@url">WhatsApp</a></noscript>
+        </section>
+    }
+    else
+    {
+        <section class="panel" aria-labelledby="record-correspondence-title">
+            <div class="panel-head"><h2 id="record-correspondence-title">@Files.CorrespondenceTab</h2></div>
+            <div class="panel-body">
+                @if (Model.CorrespondenceFailed)
+                {
+                    <p class="muted" role="alert">@(Model.ChatFailed ? "WhatsApp messages could not be loaded." : "This section could not be loaded.")</p>
+                }
+                else
+                {
+                    <partial name="Cases/Shared/_CaseCorrespondence" model="view" />
+                }
+            </div>
+        </section>
+    }
+    @if (Model is Pegasus.Web.Pages.Unidentified.DetailsModel itemPage && itemPage.Source is { RegistrationMessages.Count: > 0 } chatSource)
+    {
+        <section class="panel" aria-labelledby="unidentified-chat-registrations-title" data-unidentified-chat-messages>
+            <div class="panel-head"><h2 id="unidentified-chat-registrations-title">Chat messages naming a registration</h2></div>
+            <table class="table table--compact">
+                <thead><tr><th scope="col">Sent</th><th scope="col">Sender</th><th scope="col">Registration</th><th scope="col">Message</th></tr></thead>
+                <tbody>
+                    @foreach (var message in chatSource.RegistrationMessages)
+                    {
+                        <tr data-unidentified-chat-message="@message.MessageId">
+                            <td class="nowrap">@OperatorLabels.OfficeTime(message.TimestampUtc)</td>
+                            <td>@message.Sender</td>
+                            <td class="mono">@string.Join(", ", message.Registrations)</td>
+                            <td>@message.Text</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </section>
+    }
+</div>

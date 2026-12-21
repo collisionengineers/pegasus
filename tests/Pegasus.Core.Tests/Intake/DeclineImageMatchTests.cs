@@ -231,7 +231,7 @@ public sealed class DeclineImageMatchTests
         public Task<IntakeSubmissionGroup> GetOrCreateAsync(
             Guid groupId, IntakeSourceChannel channel, string submissionToken, int expectedMemberCount,
             string actor, DateTimeOffset receivedAtUtc, Guid? parentReceiptId,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            DateTimeOffset? expectedClaimedAtUtc = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
         public Task<IntakeSubmissionGroupMember> AddMemberAsync(
             Guid groupId, int ordinal, ReceivedIntake received, CancellationToken cancellationToken = default) =>

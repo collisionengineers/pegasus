@@ -51,14 +51,15 @@ public interface IVrmRecognitionEngine
 
 /// <summary>
 /// The operator-accepted automatic-action bar (2026-08-03, closing open
-/// decision 1 from the full-cohort evaluation run 20260803-092906). Below
-/// the bar the pipeline records suggestions only and staff paths take over.
+/// decision 1 from the full-cohort evaluation run 20260803-092906). An
+/// unsure read needs independent confirmation. A linked Case in the same
+/// chat can supply that confirmation for a WhatsApp burst.
 /// </summary>
 public static class VrmRecognitionProvisionalBar
 {
     /// <summary>
     /// Minimum supplied candidate confidence for a read the pipeline may act
-    /// on automatically. Operator-accepted at 0.80 (2026-08-03): with the
+    /// on without corroboration. Operator-accepted at 0.80 (2026-08-03): with the
     /// accepted match rules the full cohort measured a 3.2% bounded
     /// genuine-misread rate among suggestions at five times the coverage of
     /// 0.90; third-party reads in multi-vehicle photos account for the rest
@@ -68,7 +69,7 @@ public static class VrmRecognitionProvisionalBar
 
     /// <summary>
     /// Automatic registration additionally requires exactly one distinct
-    /// normalised VRM across every confident read for the receipt.
+    /// normalised VRM across every accepted read for the receipt or group.
     /// </summary>
     public const int RequiredDistinctRegistrations = 1;
 
@@ -103,39 +104,38 @@ public static class VrmRecognitionProvisionalBar
             ? registrations[0]
             : null;
 
-    /// <summary>The distinct accepted registrations across an image group's member reads.</summary>
-    public static string[] DistinctAcceptedRegistrations(IEnumerable<ImageIntakeGroupMemberRecognition> members) =>
-        DistinctAccepted(members.Select(member => AcceptedRegistration(
-            member.Outcome,
-            member.NormalizedRegistration,
-            member.Confidence)));
+    /// <summary>Only a recorded suggestion below the bar can use the chat's evidence.</summary>
+    internal static bool NeedsConfirmation(ImageIntakeGroupMemberRecognition member) =>
+        !member.CouldNotBeRead && member.IsTerminal && member.Outcome == VrmRecognitionOutcomeKind.Suggested
+        && member.NormalizedRegistration is not null && member.Confidence < MinimumAutomaticConfidence;
 
     /// <summary>
-    /// The read one image offers from its usable plate candidates, or null
-    /// when there is none. Where the image's accepted reads carry more than
-    /// one distinct registration, the accepted read from the largest plate
-    /// area wins and confidence breaks a tie (operator, 15 October 2026); a
-    /// candidate without bounds has no area. Otherwise the most confident read.
+    /// An unsure read in a WhatsApp burst can take the confirmed registration
+    /// shared by all matching Cases linked to its chat. The stored suggestion
+    /// and score stay as read. Every other group uses the ordinary bar alone.
     /// </summary>
-    public static VrmPlateCandidate? OfferedCandidate(IReadOnlyList<VrmPlateCandidate> candidates)
-    {
-        var accepted = candidates
-            .Where(candidate => AcceptedRegistration(
-                VrmRecognitionOutcomeKind.Suggested,
-                candidate.NormalizedRegistration,
-                candidate.Confidence) is not null)
-            .ToArray();
-        if (DistinctAccepted(accepted.Select(candidate => candidate.NormalizedRegistration)).Length
-            <= RequiredDistinctRegistrations)
+    public static string[] DistinctAcceptedRegistrations(
+        IEnumerable<ImageIntakeGroupMemberRecognition> members, IReadOnlyList<string>? linkedRegistrations = null) =>
+        DistinctAccepted(members.Select(member =>
         {
-            return candidates.MaxBy(candidate => candidate.Confidence);
-        }
+            if (linkedRegistrations is { Count: > 0 } && NeedsConfirmation(member))
+            {
+                var matches = linkedRegistrations
+                    .Where(confirmed => VrmRegistrationMatching.IsMatch(member.NormalizedRegistration!, confirmed))
+                    .Distinct(StringComparer.Ordinal).Take(2).ToArray();
+                return matches is [var only] ? only : null;
+            }
 
-        return accepted
-            .OrderByDescending(PlateArea)
-            .ThenByDescending(candidate => candidate.Confidence)
-            .First();
-    }
+            return AcceptedRegistration(member.Outcome, member.NormalizedRegistration, member.Confidence);
+        }));
+
+    /// <summary>
+    /// The largest usable plate read speaks for the picture before the
+    /// confidence bar is applied. Confidence breaks an area tie, including
+    /// when no plate has bounds. A picture with no usable read offers none.
+    /// </summary>
+    public static VrmPlateCandidate? OfferedCandidate(IReadOnlyList<VrmPlateCandidate> candidates) =>
+        candidates.MaxBy(candidate => (PlateArea(candidate), candidate.Confidence));
 
     private static double PlateArea(VrmPlateCandidate candidate) =>
         candidate.Bounds is { } bounds

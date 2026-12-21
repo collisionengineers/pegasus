@@ -132,6 +132,8 @@ public sealed class SystemActionsPersistenceTests
                 CaseId = queryCase,
                 Source = "Mail",
                 IntakeReceiptId = mailReceipt,
+                CategoryType = "ClientQuery",
+                Category = "Pav",
                 RaisedAtUtc = At.AddMinutes(1),
                 RaisedByKind = "SystemWorker",
                 RaisedBySubjectId = "system-worker:query-criteria",

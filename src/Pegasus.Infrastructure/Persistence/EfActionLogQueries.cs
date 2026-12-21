@@ -105,6 +105,17 @@ internal sealed class EfActionLogQueries(IDbContextFactory<PegasusDbContext> con
                 item.CorrelationId
             });
 
+        // The overall page can contain at most offset + page size + one
+        // rows from either source. Limit each ordered branch before UNION ALL
+        // so the actor/time index can stop without sorting the whole history.
+        var branchLimit = checked(offset + filter.PageSize + 1);
+        actions = filter.OldestFirst
+            ? actions.OrderBy(item => item.OccurredAtUtc).ThenBy(item => item.Id).Take(branchLimit)
+            : actions.OrderByDescending(item => item.OccurredAtUtc).ThenByDescending(item => item.Id).Take(branchLimit);
+        securityEvents = filter.OldestFirst
+            ? securityEvents.OrderBy(item => item.OccurredAtUtc).ThenBy(item => item.Id).Take(branchLimit)
+            : securityEvents.OrderByDescending(item => item.OccurredAtUtc).ThenByDescending(item => item.Id).Take(branchLimit);
+
         var rows = await (filter.OldestFirst
                 ? actions.Concat(securityEvents).OrderBy(item => item.OccurredAtUtc).ThenBy(item => item.Id)
                 : actions.Concat(securityEvents).OrderByDescending(item => item.OccurredAtUtc).ThenByDescending(item => item.Id))

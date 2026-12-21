@@ -111,7 +111,8 @@ internal sealed record MailToolDetail(
     bool CanLinkCase,
     bool CanChangeLinkedCase,
     long? LinkedCaseVersion,
-    string CorrelationId);
+    string CorrelationId,
+    IReadOnlyList<string> FilesAlreadyHeld);
 
 /// <summary>One attachment's extracted text, as pegasus_mail_attachment_text returns it.</summary>
 internal sealed record MailToolAttachmentText(
@@ -195,7 +196,9 @@ internal sealed record MailOpenQueryToolResult(
     Guid QueryId,
     Guid CaseId,
     Guid MessageId,
-    string OperationKey);
+    string OperationKey,
+    string CategoryType,
+    string? Category);
 
 internal enum MailLinkAction
 {
@@ -215,6 +218,7 @@ internal enum MailLinkAction
 /// </summary>
 [McpServerToolType]
 internal sealed class MailMcpTools(
+    IUploadImageReview imageFilings,
     ListRetainedMail listRetainedMail,
     ListRetainedMailByCursor listRetainedMailByCursor,
     GetRetainedMail getRetainedMail,
@@ -339,7 +343,7 @@ internal sealed class MailMcpTools(
     [Description("Lists the retained mail workspace, newest first: one page of messages with the mailboxes that hold retained mail and how fresh the workspace is. Each message names its Case by caseId and caseReference; isTriageCase is true when that Case is a Triage Case, whose reference starts t. and which is not an instruction Case; classificationActor is who decided its current type (system-worker: for the pipeline). Defaults to every mailbox and the inbox scope. The first page, called without a continuation, also carries awaitingDecisionCount: the Inbox messages the pipeline decided that are Unclassified or have no Case, counted outside this list's filters. Reads the retained record only; nothing is marked read in any mailbox.")]
     public async Task<MailToolPage> ListAsync(
         [Description("Optional exact mailbox identity from the mailboxes list. Omit for every mailbox.")] string? mailbox = null,
-        [Description("Optional folder scope: inbox, sent, or dismissed. Defaults to inbox.")] string? folder = null,
+        [Description("Optional folder scope: inbox, sent, or dismissed. Defaults to inbox. dismissed lists messages dismissed in the last 30 days; an older one is still read by its id.")] string? folder = null,
         [Description("Opaque continuation returned by the preceding call.")] string? continuation = null,
         [Description("Page size from 1 to 100; 0 selects 50.")] int pageSize = 0,
         CancellationToken cancellationToken = default)
@@ -419,10 +423,12 @@ internal sealed class MailMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Opens a query on a retained message linked to a Report sent Case, as the Case's Open query does. The message must hold no non-withdrawn query. A new query is Unassigned. Needs a mcp:-prefixed operation key.")]
+    [Description("Opens a query on a retained message linked to a Report sent Case, as the Case's Open query does. The message must hold no non-withdrawn query. Requires categoryType (TpiQuery, ClientQuery or Miscellaneous) and category unless Miscellaneous. A new query is Unassigned. Needs a mcp:-prefixed operation key.")]
     public async Task<MailOpenQueryToolResult> OpenQueryAsync(
         [Description(MessageIdDescription)] Guid messageId,
         [Description(AutomationToolText.OperationKey)] string operationKey,
+        [Description(CaseQueryMcpTools.CategoryTypeDescription)] string categoryType,
+        [Description(CaseQueryMcpTools.CategoryDescription)] string? category = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -432,6 +438,7 @@ internal sealed class MailMcpTools(
             async (context, key) =>
             {
                 var id = AutomationMcpErrors.RequireId(messageId, "retained message identifier");
+                var (parsedType, parsedCategory) = CaseQueryMcpTools.ParseCategory(categoryType, category);
                 var detail = await getRetainedMail.ExecuteAsync(context.Actor, id, cancellationToken)
                     ?? throw new McpException("The retained message was not found.");
                 if (detail.Summary.CaseId is not { } caseId || detail.Summary.IsTriageCase)
@@ -440,9 +447,10 @@ internal sealed class MailMcpTools(
                 }
 
                 var queryId = await openCaseQuery.ExecuteAsync(
-                    new(caseId, context.Actor, key, id, null, null),
+                    new(caseId, context.Actor, key, id, null, null, parsedType, parsedCategory),
                     cancellationToken);
-                return new MailOpenQueryToolResult(queryId, caseId, id, key);
+                return new MailOpenQueryToolResult(
+                    queryId, caseId, id, key, parsedType.ToString(), parsedCategory?.ToString());
             },
             cancellationToken);
     }
@@ -590,10 +598,10 @@ internal sealed class MailMcpTools(
         [Description("The version last read of the Case caseId names: from pegasus_mail_link_destinations, or for unlink pegasus_mail_get's linkedCaseVersion.")] long expectedCaseVersion,
         [Description("Why, for the message's history (1 to 500 characters).")] string reason,
         [Description("Caller idempotency key, prefixed mcp:.")] string operationKey,
-        [Description("The edit lease token from pegasus_edit_begin of the Case caseId names; omit it and the tool holds the lease for this one command.")] string? caseEditLeaseToken = null,
+        [Description("The edit lease token from pegasus_edit_begin of the Case caseId names; omit it and the tool runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or else holds that authority for this one command.")] string? caseEditLeaseToken = null,
         [Description("link (the default), unlink or change.")] string? action = null,
         [Description("change only: the linked Case's version from pegasus_mail_get's linkedCaseVersion.")] long? linkedCaseVersion = null,
-        [Description("change only: the linked Case's edit lease token from pegasus_edit_begin; omit it and the tool holds that lease for this one command.")] string? linkedCaseEditLeaseToken = null,
+        [Description("change only: the linked Case's edit lease token from pegasus_edit_begin; omit it and the tool runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or else holds that authority for this one command.")] string? linkedCaseEditLeaseToken = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -774,9 +782,7 @@ internal sealed class MailMcpTools(
             await command(token);
             return true;
         };
-        return destination.IsTriageCase
-            ? leases.RunTriageAsync(destination.CaseId, expectedVersion, heldToken, actor, key, run, cancellationToken)
-            : leases.RunCaseAsync(destination.CaseId, expectedVersion, heldToken, actor, key, run, cancellationToken);
+        return leases.RunDestinationAsync(destination, expectedVersion, heldToken, actor, key, run, cancellationToken);
     }
 
     [McpServerTool(
@@ -894,7 +900,10 @@ internal sealed class MailMcpTools(
             receipt is not null && IntakeAssociationDestinationPolicy.CanOffer(receipt),
             receipt is not null && IntakeAssociationDestinationPolicy.CanOfferToChange(receipt),
             linked?.Version,
-            context.TraceIdentifier);
+            context.TraceIdentifier,
+            receipt?.CurrentCaseId is { } caseId
+                ? await imageFilings.FilesAlreadyHeldAsync([receipt.Id], caseId, cancellationToken)
+                : []);
     }
 
     /// <summary>

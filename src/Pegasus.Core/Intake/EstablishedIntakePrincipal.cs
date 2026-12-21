@@ -14,8 +14,25 @@ public static class EstablishedIntakePrincipal
     public static string? CodeFor(IntakeReceipt receipt)
     {
         ArgumentNullException.ThrowIfNull(receipt);
-        return Normalize(receipt.InstructionDraft?.SuggestedPrincipalCode)
-            ?? (SelectionConflicts(receipt.Evidence) ? null : RouteCode(receipt.MailRouteDecision));
+        return CodeFor(
+            receipt.InstructionDraft?.SuggestedPrincipalCode,
+            RouteCode(receipt.MailRouteDecision),
+            receipt.Evidence);
+    }
+
+    /// <summary>
+    /// The same answer from the stored parts: the draft's suggested
+    /// Principal, else the accepted route's unless the profile selection
+    /// conflicts with it or is ambiguous.
+    /// </summary>
+    public static string? CodeFor(
+        string? suggestedPrincipalCode,
+        string? acceptedRouteCode,
+        IEnumerable<IntakeEvidence> evidence)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+        return Normalize(suggestedPrincipalCode)
+            ?? (SelectionConflicts(evidence) ? null : Normalize(acceptedRouteCode));
     }
 
     /// <summary>The accepted mail route's Principal, whatever the profile selection said.</summary>

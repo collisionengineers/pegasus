@@ -19,6 +19,7 @@ public sealed partial class StaffSignInSecurityTests
 {
     private const string UserName = "sign-in-audit-user";
     private const string Password = "correct horse battery staple";
+    private const string ClientAddress = "203.0.113.7";
 
     [Fact]
     public async Task ShutdownPollDoesNotExtendAnActualIdleCookie()
@@ -120,6 +121,8 @@ public sealed partial class StaffSignInSecurityTests
                 AllowAutoRedirect = false,
                 BaseAddress = new Uri("https://localhost:7139")
             });
+        // Production reads the caller from the front end's forwarded header.
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", ClientAddress);
         using var signInPage = await client.GetAsync("/Account/SignIn");
         var signInHtml = await signInPage.Content.ReadAsStringAsync();
         Assert.True(
@@ -172,6 +175,11 @@ public sealed partial class StaffSignInSecurityTests
                 subjectId,
                 outcome: "Succeeded",
                 reasonCode: null));
+        // The refused password and the sign-in that followed each keep the
+        // address they came from (#2883).
+        Assert.Equal(
+            2L,
+            await CountSignInEventsFromAsync(testDatabase, subjectId, ClientAddress));
 
         userLookupCounter.Reset();
         using var authenticatedRequest = await client.GetAsync("/Account/PasswordChange");
@@ -428,6 +436,24 @@ public sealed partial class StaffSignInSecurityTests
         command.Parameters.AddWithValue("@outcome", outcome);
         command.Parameters.AddWithValue("@subjectId", subjectId.ToString("D"));
         command.Parameters.AddWithValue("@reasonCode", (object?)reasonCode ?? DBNull.Value);
+        return Convert.ToInt64(
+            await command.ExecuteScalarAsync(),
+            System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static async Task<long> CountSignInEventsFromAsync(
+        LocalDbTestDatabase database,
+        Guid subjectId,
+        string clientAddress)
+    {
+        await using var connection = database.CreateConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT COUNT(*) FROM SecurityEvents " +
+            "WHERE Type = 'SignIn' AND SubjectId = @subjectId AND ClientAddress = @clientAddress;";
+        command.Parameters.AddWithValue("@subjectId", subjectId.ToString("D"));
+        command.Parameters.AddWithValue("@clientAddress", clientAddress);
         return Convert.ToInt64(
             await command.ExecuteScalarAsync(),
             System.Globalization.CultureInfo.InvariantCulture);

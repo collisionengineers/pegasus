@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -989,6 +990,83 @@ public sealed partial class StandingCaptureWebTests
         var capture = await StandingCaptureDriver.CaptureAsync(factory, started.Capture.Id);
         Assert.False(capture.CaseId.HasValue, "The capture took a Case for a closed batch.");
         Assert.Equal(PhotoCaptureDestination.VehicleImages, capture.Destination);
+    }
+
+    [Theory]
+    [InlineData(PhotoCaptureOrigin.StandingStaff, "repairer", false, true)]
+    [InlineData(PhotoCaptureOrigin.StandingForwarded, "claim_source", true, true)]
+    [InlineData(PhotoCaptureOrigin.StandingStaff, "claim_source", false, false)]
+    [InlineData(PhotoCaptureOrigin.Website, null, false, false)]
+    public async Task AStandingLinkCanSupplyItsFirmAtMergeButNeverTheTypedRegistration(
+        PhotoCaptureOrigin origin, string? role, bool servesPrincipal, bool fills)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var links = scope.ServiceProvider.GetRequiredService<StandingPhotoLinkAdministration>();
+        var token = CancellationToken.None;
+        var firm = Guid.NewGuid();
+        if (role is not null)
+        {
+            await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+            db.Organizations.Add(new()
+            {
+                Id = firm, Active = true, Version = 1, Name = "Fixture firm", Role = role,
+                Address = "12 Oak Lane", Postcode = "OL1 3QR"
+            });
+            if (servesPrincipal)
+            {
+                var principal = await SeededPrincipals.QdosAsync(db);
+                db.Add(new ContactPrincipalLinkEntity { OrganizationId = firm, PrincipalId = principal.Id });
+            }
+            await db.SaveChangesAsync(token);
+        }
+
+        var link = role is null
+            ? await links.CreateWebsiteAsync(Administrator, "website", "ce-vehicle-photos", token)
+            : await links.CreateForContactAsync(Administrator, "contact", firm, token);
+        StartedCapture started;
+        if (origin == PhotoCaptureOrigin.StandingForwarded)
+        {
+            using var handedOn = await StandingCaptureDriver.SendAsync(
+                client, HttpMethod.Post, $"{Api}/handoff", StandingCaptureDriver.Standing(link),
+                StandingCaptureDriver.Json(JsonSerializer.Serialize(new { registration = UnheldRegistration })));
+            Assert.Equal(HttpStatusCode.Created, handedOn.StatusCode);
+            var url = (await StandingCaptureDriver.JsonAsync(handedOn)).GetProperty("url").GetString()!;
+            var customer = url[(url.LastIndexOf('/') + 1)..];
+            started = new(customer, await StandingCaptureDriver.CaptureByTokenAsync(factory, customer));
+        }
+        else
+        {
+            started = await StandingCaptureDriver.StartAsync(factory, client, link, UnheldRegistration);
+        }
+        Assert.Equal(origin, started.Capture.Origin);
+        var photograph = await StandingCaptureDriver.SendItemAsync(
+            factory, client, started, FirstOverview, MultiFormatFixture.Photograph(1), "image/jpeg");
+        var receiptId = await StandingCaptureDriver.DrainAsync(factory, photograph);
+        await StandingCaptureDriver.CompleteAsync(client, started.Token);
+        await SettleAndReconcileAsync(factory);
+        var record = await StandingCaptureDriver.RecordForGroupAsync(
+            factory, PhotoCaptureIntakeRules.BatchGroupId(started.Capture.Id, 1));
+        var caseId = await AssociatedMailEvidenceIntegrationTests.SeedCaseAsync(factory);
+        await MergeRecordIntoCaseAsync(factory, record.Id, [receiptId], caseId);
+
+        await using var read = await (await factory.DatabaseAsync).CreateContextAsync();
+        var fields = await read.CaseDataFields.Where(field => field.WorkId == caseId).ToListAsync(token);
+        Assert.DoesNotContain(fields, field => field.FieldName == CaseDataFieldNames.VehicleRegistration);
+        var names = fields.Where(field => field.FieldName is CaseDataFieldNames.RepairerName or CaseDataFieldNames.ClaimSourceName);
+        if (fills)
+        {
+            var name = Assert.Single(names);
+            Assert.Equal("Fixture firm", name.Value);
+            Assert.Equal(role == "repairer" ? CaseDataFieldNames.RepairerName : CaseDataFieldNames.ClaimSourceName, name.FieldName);
+            Assert.Equal(CaseDataCodes.PhotoLink, name.SourceKind);
+            Assert.Equal(started.Capture.Id.ToString("D"), name.SourceIdentity);
+        }
+        else
+        {
+            Assert.Empty(names);
+        }
     }
 
     /// <summary>The processed receipt an item learned when its staged receipt was drained.</summary>

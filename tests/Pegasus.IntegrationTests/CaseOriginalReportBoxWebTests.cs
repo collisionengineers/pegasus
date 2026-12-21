@@ -285,7 +285,7 @@ public sealed class CaseOriginalReportBoxWebTests
         Assert.Contains($"data-original-report-shown=\"{Second:D}\"", html, StringComparison.Ordinal);
         // The record's own links keep the choice.
         Assert.Matches($"<a class=\"section-link\"[^>]*original={Second:D}", html);
-        Assert.Matches($"<a class=\"blocker-name\"[^>]*original={Second:D}[^>]*>Images incomplete</a>", html);
+        Assert.Matches($"<a class=\"blocker-name\"[^>]*original={Second:D}[^>]*>Images missing</a>", html);
     }
 
     /// <summary>

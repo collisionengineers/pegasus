@@ -10,14 +10,45 @@ the Automation Actor all file and read documents through the same rules.
 ## In short
 
 - Box holds every Case file for good. Staging areas and caches are
-  temporary, rebuildable and never prove custody.
+  temporary, rebuildable and never prove custody. A generated report
+  recorded on its way to Box is opened from the Report section and sent from
+  the copy Pegasus keeps for filing it, checked against its hash, which is
+  the file Box is given.
 - Original bytes are kept before anything is read from them, and active
   content is never run.
 - Scanned document pages go to OCR. Photographs, readable pages and
   estimates never do.
 - Every document has one type. Staff and the Automation Actor may change it,
   with a reason, to anything but Original source.
+- An [image already on the Case](#images-already-on-the-case) stays out
+  when it arrives again, even after removal. Staff can override on Upload.
 - A regenerated document is the next Box version of the same file.
+
+## Missing Case folder
+
+When Box confirms that the Case's recorded folder is absent or in the trash,
+and the approved root can still be read, filing for that Case waits and Files
+and Health show the hold. Pending material remains kept; Pegasus does not make
+a new Case folder. An operations alert e-mail asks for the original folder to be restored.
+Pegasus rechecks the same folder at most every ten minutes and filing resumes
+automatically once Box proves it is back. A permission refusal, timeout,
+throttling, service failure, absent recorded folder ID or missing child folder
+is not proof that the Case folder is missing and keeps its existing path. A
+renamed folder or one moved within the approved root continues to accept
+ordinary document filing; a folder outside the approved root is refused as
+before.
+
+During the hold Pegasus can prepare a newly linked receipt and resume
+recording pending files after an interruption. A receipt waiting for
+another filing to finish recording a picture pauses until the folder
+returns. The Worker can keep filing receipts for other Cases. The usual
+limits on automatic filing still apply. If staff withdraw a pending
+receipt, another eligible copy of its picture can still take its place.
+
+When a Triage Case loses its folder, copying its files to the instruction
+Case pauses. The instruction Case can still take pictures from elsewhere
+if the copy has yet to start filing them. When copying resumes, Pegasus
+checks what the instruction Case now holds and leaves out any repeats.
 
 ## Readable files and extraction
 
@@ -35,7 +66,12 @@ MP4 and MOV video without reading it.
   files, package relationships, image pixels, a deadline). What happens to a
   source that breaks a bound is [intake](intake.md)'s. An attachment the
   reader does not keep is named (below); it never stops the rest of the
-  message being read.
+  message being read. An image budget (image objects, decoded pixels or
+  extracted image bytes) stops only the extraction of further images: the
+  text is read in full, the receipt records the limit's sentence as its
+  failure, and the source is routed, its sender identified, classified and its
+  instruction extracted, but held for sorting, allocating nothing and outside
+  image automation.
 - Macros, active content, external relationships and embedded instructions
   are never run or fetched.
 - A reading returns text, images and provenance, with explicit partial,
@@ -178,7 +214,8 @@ withdrawn type stays unfiled until its disposition is settled.
   valuation report and market research findings and files. Market research
   is not a type of its own. Valuation Evidence the Automation Actor filed is
   marked as AI.
-- **Image**: only a JPEG or PNG file.
+- **Image** is the type for a photograph. The routes below decide which
+  files they accept as Image.
 
 ### Type at filing
 
@@ -203,8 +240,8 @@ for it, never from its file name:
 - An Audatex costing that prints no assessment number (the invoice form
   Exclusive Repair Network sends) is an External estimate, never a Repair
   invoice.
-- A photo sheet, a PDF whose pages carry only photographs, is Other. Each
-  photograph in it is still filed as an Image.
+- A photo sheet, a PDF whose pages carry only photographs, is Other. Its
+  photographs are checked individually for filing as Images.
 - For an Audit of an original engineer's report, and for the instruction
   that created a PCH Inspection, a recognised third-party report is filed as
   Other. This includes every known report signature, Audaglass included,
@@ -268,6 +305,37 @@ Staff and the Automation Actor may change a filed document's type.
   ([reports-and-sending](reports-and-sending.md#the-initial-report)).
 - The type control is on the Case page's Documents tab; a Triage Case's Files
   tab offers view and download only.
+
+### Images already on the Case
+
+Before filing an incoming **Image**, Pegasus checks the SHA-256 of its
+stored bytes against the destination Case. The check applies whatever the
+declared media type, including WebP if filed as Image. It leaves each
+route's accepted file types alone. A file filed as Other, Valuation
+Evidence or any other type goes through as usual. This includes research
+screenshots, photo link paperwork and the documents photographs came from.
+
+- The same bytes under another name, in another message, in the same batch
+  or from another route are the same picture. A different Case can take
+  it. Cropping, rotation and tags leave the stored bytes alone. Previews
+  and thumbnails play no part. A compressed copy and its full-size original
+  can have different bytes and both file. There is no visual matching.
+- Any current Case document with those bytes counts, even if its type has
+  changed. Earlier image versions and pictures staff removed still count.
+  A pending copy counts while Pegasus keeps its bytes for filing on this
+  Case. Pending mail that has moved to another Case no longer counts here.
+  Pegasus then files the oldest eligible copy still linked here. A receipt
+  that has used up its filing attempts stays out. A hand add, a completed
+  Vehicle images merge and the instruction that created the Case do not run
+  again when the pending copy goes away. Staff can add the picture again.
+  A failed version does not count.
+- **Take snapshot** in the viewer still files the frame staff chose.
+  **Change type** to Image creates no new filing. Both count in later
+  checks. Changing a picture away from Image leaves its bytes on the Case.
+- Pegasus leaves out a repeat and files the rest. It leaves existing
+  copies alone. Staff can [override on Upload](intake.md#duplicate-pictures-on-upload)
+  to add a separate copy, including after removal. The removed version
+  stays removed.
 
 ### Images complete
 
@@ -364,7 +432,11 @@ Box is the custody system for every accepted Case file. SQL keeps each
 document's identity, versions, provenance and the Box folder that holds it.
 Intake staging keeps the original bytes until the handover to Box is
 verified. Derived images and cache copies serve processing and display, are
-rebuilt from the kept source, and are never a second custody owner.
+rebuilt from the kept source, and are never a second custody owner. A
+generated document keeps the copy it is filed from, under its own hash; the
+report and its companions are opened and sent from that copy, verified
+against the version's hash and length, while their filing is pending
+([reports-and-sending](reports-and-sending.md#sending-a-report)).
 
 ### Folders
 
@@ -437,7 +509,8 @@ files from 2; the numbers are part of their Box names.
   still yield to a live lease ([intake](intake.md),
   [image-intake](image-intake.md)).
 - A follow-up matched to a Case files its message, attachments and selected
-  photographs as Case documents with intake provenance. A partial write keeps
+  photographs as Case documents with intake provenance, leaving out
+  [images already on the Case](#images-already-on-the-case). A partial write keeps
   its pending identities and resumes through reconciliation; a replay never
   duplicates files or repeats the readiness change. Association, Case
   eligibility and edit authority are checked again when delayed custody
@@ -448,15 +521,24 @@ files from 2; the numbers are part of their Box names.
   folder yet (through `pegasus_document_add`, WhatsApp filing, a Repair Spec
   estimate drop or an AI market research job completion: every direct filing
   other than Pegasus Desktop market research above) is likewise staged and
-  recorded pending for reconciliation. Confirmation in Box completes the
-  Case's images or ends a garage wait when the file qualifies. If someone
-  is editing the Case, the garage wait ends on a later sweep once the edit
-  lease is no longer held.
-- A file still pending on a Case when its mail is linked to another Case is
-  not filed on the first Case and is not removed from it. Once the first
-  Case has its Box folder, reconciliation records that once, then stops
-  trying; it files the file only if the mail comes back to that Case. The
-  other Case files the mail's files as its own.
+  recorded pending for reconciliation. Mail-linked files and those directly
+  added files recorded for the Case's main folder while it has no Box folder
+  yet (and before any upload call begins) are filed on the next sweep once the
+  Case folder exists, without waiting the two-minute grace. Confirmation in
+  Box completes the Case's images or ends a garage wait when the file
+  qualifies. If someone is editing the Case, the garage wait ends on a later
+  sweep once the edit lease is no longer held.
+- A document Generate report makes (the report, its separate fee note, the
+  Principal's own invoice and the companion documents) is staged and recorded
+  pending in the same way, and the press ends there: no request uploads it.
+  The next sweep files it to Box once its folder exists, without waiting the
+  two-minute grace, and the report's own record is then marked stored
+  ([reports-and-sending](reports-and-sending.md)).
+- When mail moves to another Case its pending records stay on the first
+  Case. Once that Case has a Box folder, reconciliation records the move
+  once and stops trying. Filing can resume if the mail returns and the
+  picture has not arrived by another route. The other Case checks the
+  pictures against its own files.
 - Box offers no way around Pegasus's authorisation. Report sent does not
   lock a Case's files ([cases](cases.md)).
 
@@ -477,8 +559,9 @@ allocation, and material a member of staff links later.
   content and confirmed Box file and version ids. Holding requires Box's
   `sha1` on the uploaded file and fails closed when Box omits it; there is no
   fallback read-back.
-- When staff link held material to a Case, copies are filed on the Case and
-  the holding copies stay as retained intake.
+- When staff link held material to a Case, Pegasus files it on the Case,
+  leaving out pictures the Case already holds. The holding copies stay
+  as retained intake.
 - Each intake asset records the folder its confirmed copy is in (holding, the
   Case folder or the Vehicle images folder), and reads expect that folder.
   Unknown or pending holding custody is unfinished work, not success.
@@ -503,11 +586,12 @@ its asset.
 - Storing it is queued work. A Box failure never blocks or rolls back a
   registration or a merge; it retries on its own schedule
   ([Retries](#retries)), then the failure is recorded on the record.
-- When the record merges into a Case ([image-intake](image-intake.md)), the
-  folder's files move into the Case folder and the emptied folder is
-  removed. A name the Case folder already holds takes the record's reference
-  in front. Removal is non-recursive, so unexpected content makes the fold
-  fail closed.
+- When the record merges into a Case ([image-intake](image-intake.md)),
+  photographs the Case already holds stay in the record's folder with its
+  Box binding. The other files move into the Case folder. Only an emptied
+  folder is removed. A name the Case folder already holds takes the
+  record's reference in front. Removal is non-recursive, so unexpected
+  content makes the fold fail closed.
 - Moved files keep their Box file and version ids. The fold records each
   photograph as a Case image and each other file the record came from (such
   as the source PDF) as a Case document. Nothing is uploaded again and a
@@ -543,9 +627,10 @@ was remembered. The Box access token is renewed in the background.
   the trash.
 - A document filed on its own reads its folder and each folder above it up
   to the root. A batch of writes into one folder (such as a report and its
-  fee note) shares one read for that batch only. A Vehicle images fold shares
-  one read of each of its two folders for the fold only. Any fence failure
-  drops the shared read.
+  fee note) shares one read for that batch only; its documents are filed
+  together and take their Case document numbers in turn. A Vehicle images
+  fold shares one read of each of its two folders for the fold only. Any
+  fence failure drops the shared read.
 - An upload does not look for its name first. Box's answer must name the
   folder that was read as the parent. When Box refuses a name it already
   holds, Pegasus accepts the existing file only when it has the same length
@@ -575,14 +660,12 @@ below it. Nothing outside the root is written.
   ([Regenerated documents](#regenerated-documents)).
 - **Renames files.** Only a series file whose document's name changed, as
   part of its new version.
-- **Moves files.** Only a Vehicle images fold: each file moves from the
-  Vehicle images folder into the Case folder, keeping its Box file and
-  version ids, and takes the record's reference in front of its name when
-  the Case folder already holds that name.
+- **Moves files.** Only a [Vehicle images fold](#vehicle-images-folders)
+  moves files. Pictures the Case already holds stay in the source folder.
 - **Deletes**, and only these:
-  - after a fold, the emptied Vehicle images folder (non-recursive, so
-    anything left inside makes the fold fail closed) and the
-    `pegasus-case-binding.json` file in it, if there is one;
+  - after a fold that moved all the files, the empty Vehicle images folder
+    and its `pegasus-case-binding.json` file, if there is one. Unexpected
+    contents prevent removal.
   - a file Pegasus has just created whose record then failed to save and
     that no saved version references. It is deleted only while it is still
     in its folder at the version Pegasus created, with the same bytes;
@@ -603,11 +686,11 @@ is the answer at once.
 | What | Retry |
 | --- | --- |
 | An upload of a new Case's initial files or a Vehicle images folder's files, a holding upload, and every read of a Case document's content from Box | Within the call, three attempts in all. The wait is 250 ms, then 500 ms, or Box's `Retry-After` when longer, never over 10 seconds. Reads also share a limit of four Box reads at a time per process. A read whose bytes fail their check is not retried. |
-| Any later Case filing (uploads, generated documents, follow-up and Glass's or valuation files) | No resend within the call. The version stays pending and reconciliation offers it again after 1, 2, 4 and 8 minutes, then every 10 minutes, after a failed filing and after finding its Case with no Box folder yet alike (one history row for each attempt). A newly recorded version is left to its own request for two minutes first. |
+| Any later Case filing (uploads, generated documents, follow-up and Glass's or valuation files) | No resend within the call. The version stays pending and reconciliation offers it again after 1, 2, 4 and 8 minutes, then every 10 minutes, after a failed filing and after finding its Case with no Box folder yet alike (one history row for each attempt). A newly recorded version is left to its own request for two minutes first, except a version no request uploads: a mail-linked or directly added file recorded for the Case's main folder before that folder existed and before any upload began, or a document Generate report recorded for the Worker to file. The next sweep offers it once its folder is there, and if that upload does not complete the two-minute grace and failure waits apply as normal. |
 | A series upload Box answers 412 (another version arrived) | The file is read again and the upload retried once; a second 412 leaves the version pending ([Regenerated documents](#regenerated-documents)). |
 | Automatic intake evidence promotion | Any HTTP failure from Box is transient and goes back to intake's own bounded retry before the item fails ([intake](intake.md)). |
 | Queued holding custody after a 404 on the configured holding folder's own identity check | The work item waits without spending an attempt. Automatic recovery resumes it after a read-only proof confirms the folder is present; an inconclusive proof leaves it waiting. |
-| Storing a Vehicle images folder, its fold into a Case, and the copy of a Triage Case's files | A dependency failure, lost lease or cancellation retries after 1, 5 and 15 minutes, 1 hour and 6 hours, then fails visibly. A fold waiting for a folder still being stored waits 30 seconds without spending an attempt. |
+| Storing a Vehicle images folder, its fold into a Case, and the copy of a Triage Case's files | A dependency failure, lost lease or cancellation retries after 1, 5 and 15 minutes, 1 hour and 6 hours, then fails visibly. A fold waiting for a folder still being stored waits 30 seconds without spending an attempt. Once the Vehicle images folder is ready, a fold waiting on a [failed Case folder](image-intake.md#pairing-and-merge) stays off the timer until the Case folder is recorded. |
 | A failed initial custody or Audit folder | Never automatic; staff's **Retry storage**, or `retry_custody`. |
 
 ## Regenerated documents
@@ -644,11 +727,16 @@ Rules:
 
 ## Removing a document
 
-Staff remove a document logically, with a reason, under the usual edit lease
-and Case version guards. The version stays in SQL and in Box; nothing in Box
-is touched. A removed document that was the newest of its series stays the
-series file's current Box version until the next regeneration, which goes on
-the same file.
+Staff remove a file logically from either the **Documents** tab or the
+**Images** tab using **Remove file** with a reason, under the usual edit lease
+and Case version guards. Removing an image returns to the Images tab and drops
+the image from the Images tab, the Pop out window and the report image lists,
+marking any current generated report stale. The version stays in SQL and in
+Box; nothing in Box is touched, the Case's images-complete state is unchanged, and the removed
+image's bytes still count for duplicate suppression
+([Images already on the Case](#images-already-on-the-case)). A removed document
+that was the newest of its series stays the series file's current Box version
+until the next regeneration, which goes on the same file.
 
 ## Viewing and downloading
 
@@ -665,17 +753,23 @@ exact version are checked whatever the physical source.
   and type.
 - Every read re-verifies the content hash and serves only confirmed custody.
   A known file whose custody is unconfirmed answers with its availability,
-  never staging bytes; an unknown identity is not found. The one exception
-  for staff is the upload review, which shows an uploaded image from its
-  verified intake bytes before custody confirms it ([intake](intake.md)).
-  OCR and the instruction reading after it, which show nothing, also read
-  the retained copy before custody ([scanned pages and
+  never staging bytes; an unknown identity is not found. Two staff reads are
+  served before custody confirms: the upload review shows an uploaded image
+  from its verified intake bytes ([intake](intake.md)), and opening a
+  generated report from the Report section, or sending it, while its filing
+  is still pending serves Pegasus's own recovery copy verified against the
+  version's SHA-256 and length, with no cache entry ([reports and
+  sending](reports-and-sending.md)). The same document in Files shows its
+  usual placeholder until Box confirms it. OCR and
+  the instruction reading after it, which show nothing, also read the
+  retained copy before custody ([scanned pages and
   OCR](#scanned-pages-and-ocr)).
 - A gallery never hides an image whose custody is pending or failed: it shows
   a placeholder naming the file and its custody state. The Images and
   Documents tabs list every current, non-removed file whatever its custody,
-  and offer thumbnails, tags, Crop, Preview and Save as only where the bytes
-  are held.
+  offer thumbnails, tags, Crop, Preview and Save as only where the bytes are
+  held, and offer **Remove file** while editing on every current file on both
+  tabs.
 - A retained intake image is shown inline only when it is JPEG, PNG or WebP.
 - Export is the one Case export (below), not a per-document action.
 
@@ -685,11 +779,24 @@ A `.doc` or `.docx` file is previewed as a PDF rendering of its confirmed
 version, made by Box from its own copy. A file is Word by its media type, or
 by its name where it arrived as `application/octet-stream`.
 
-- A Case document's rendering is made at the first Preview, behind the busy
-  state, and kept in the rebuildable cache for 30 days after last use. A
-  request waits up to 3 seconds for a rendering still being made, then
-  answers that it is not ready yet. Background preparation is added only if
-  measured first views exceed the 3-second budget.
+- A Case document's rendering is made in the background when the file is
+  filed, so a first Preview finds it ready, and is kept in the rebuildable
+  cache for 30 days after last use. The Worker's minute sweep makes one
+  rendering per run beside the photograph thumbnails, as the system worker
+  through the viewer's own renderer: Box still making it is tried once more
+  the next run and then left for a day, and a version it could not make one
+  for, or could not keep in the cache, is left to its first view. A rendering
+  the sweep did not make in time is made at the first Preview, behind the busy
+  state ("Loading…", then "Still loading…" after five seconds): a request
+  waits up to 3 seconds for a rendering still being made, then answers that
+  it is not ready yet (`202` with a 2-second `Retry-After` to the viewer,
+  `503` to a plain link). That answer is an expected wait, logged as
+  information and not as an exception; for a Word rendering (`renderer=`),
+  the viewer on Case, Triage and message attachments keeps trying for 30
+  seconds from View (covering both `202` waits and up to two transient `503`
+  retries, while allowing a PDF already arriving to finish) before showing
+  "Preview unavailable", whereas report and ordinary PDF previews keep their
+  unbounded request and two `503` retries.
 - The rendering is never the document: Save as and Download give the Word
   file. A view writes no history.
 - A file not yet in Box, or one Box cannot render (protected, damaged, or a
@@ -717,10 +824,16 @@ whole and verified.
   queued work item or one reconciliation run) are skipped.
 - A cached file is kept 14 days after its last use, a plain gallery
   thumbnail and a Word rendering 30 days, a rotated or cropped thumbnail
-  24 hours.
+  24 hours. A photograph's picture prepared for a report is kept as long as
+  the file it is made from, 14 days after its last use, and a release keeps
+  these pictures unless it changes how a picture is prepared.
 - The Worker's minute sweep makes the plain thumbnail of each newly filed
   image, and of its saved rotation and crop, a few at a time. An image it
   cannot render gets its thumbnail on first view.
+- The same sweep prepares up to 12 report print pictures for in-report images
+  filed in the last 30 days, including the page-one picture for an Overview,
+  after thumbnails and within their 20-second budget. Generate report prepares
+  any picture the sweep missed.
 - Cache entries are addressed by content hash, so they are immutable and safe
   to share. A small thumbnail serves galleries and tiles; the full image
   serves the viewer and Crop.
@@ -793,7 +906,7 @@ The JSON is deterministic UTF-8 with these keys in this order:
 8. `Inspection Date` (the export date when blank, as a named system default)
 9. `Inspection Address`
 10. `Accident Circumstances`
-11. `VAT Status`
+11. `VAT Status` (Yes, No or empty)
 12. `Mileage`
 13. `Mileage Unit`
 

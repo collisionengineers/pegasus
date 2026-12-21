@@ -5,6 +5,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
+using Pegasus.Core.Intake;
 using Pegasus.Infrastructure.Custody;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -29,7 +30,9 @@ internal sealed class EfMarketResearchSubmissionStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
     IDocumentContentStore contentStore,
     TimeProvider timeProvider,
-    IDocumentContentCachePublisher? cachePublisher = null) : IMarketResearchSubmissionStore
+    IDocumentContentCachePublisher? cachePublisher = null,
+    IIntakeQuarantineArtifactStore? quarantineArtifactStore = null,
+    EfCaseFolderHold? caseFolderHold = null) : IMarketResearchSubmissionStore
 {
     private const string RequestCompletedEventKind = "ai_job_completed";
 
@@ -58,6 +61,10 @@ internal sealed class EfMarketResearchSubmissionStore(
         var command = filing.Command;
         var operationKey = command.OperationKey.Trim();
         var submissionId = Guid.NewGuid();
+        // A replay has already filed or retained its content and needs no Box proof.
+        var existing = await FindAsync(command.CaseId, operationKey, filing.InputHash, cancellationToken);
+        if (existing is not null) return existing;
+        var filingAvailable = caseFolderHold is null || await caseFolderHold.MayFileAsync(command.CaseId, cancellationToken);
         var documents = new AddCaseDocumentCommand[command.Files.Count];
         for (var index = 0; index < documents.Length; index++)
         {
@@ -84,7 +91,9 @@ internal sealed class EfMarketResearchSubmissionStore(
         // and without the Case edit lease or a Case version:
         // it is no Case field edit and the Case is not moved.
         CaseMutationGuard.RequireOpen(workflow, command.Actor);
-        var subfolders = await SubfoldersAsync(workflow.Case, command.Files, cancellationToken);
+        var subfolders = await SubfoldersAsync(workflow.Case, command.Files, filingAvailable, cancellationToken);
+        if (filingAvailable && caseFolderHold is not null)
+            filingAvailable = await caseFolderHold.MayFileAsync(command.CaseId, cancellationToken);
         var now = Now();
         List<EfDocumentCustodyStore.PendingDocumentAdd> written = [];
         MarketResearchSubmission submission;
@@ -106,7 +115,7 @@ internal sealed class EfMarketResearchSubmissionStore(
                     ordinal++,
                     cancellationToken);
             }
-            await WriteAsync(staged, documents, written, cancellationToken);
+            await WriteAsync(staged, documents, written, filingAvailable, cancellationToken);
 
             var recordedAt = LondonCalendar.TimeAt(now);
             var valuation = await MarketResearchFiling.WriteCardAsync(
@@ -284,6 +293,7 @@ internal sealed class EfMarketResearchSubmissionStore(
     private async Task<string?[]> SubfoldersAsync(
         CaseEntity caseEntity,
         IReadOnlyList<MarketResearchSubmissionFile> files,
+        bool filingAvailable,
         CancellationToken cancellationToken)
     {
         var subfolders = new string?[files.Count];
@@ -307,13 +317,19 @@ internal sealed class EfMarketResearchSubmissionStore(
                 subfolders[index] = CaseCustodyFolders.MarketResearch;
             }
         }
-        if (subfolders.Any(subfolder => subfolder is not null)
+        if (filingAvailable && subfolders.Any(subfolder => subfolder is not null)
             && string.IsNullOrWhiteSpace(caseEntity.MarketResearchCustodyRemoteId))
         {
-            caseEntity.MarketResearchCustodyRemoteId = await contentStore.EnsureCaseSubfolderAsync(
-                caseRoot,
-                CaseCustodyFolders.MarketResearch,
-                cancellationToken);
+            try
+            {
+                caseEntity.MarketResearchCustodyRemoteId = await contentStore.EnsureCaseSubfolderAsync(
+                    caseRoot, CaseCustodyFolders.MarketResearch, cancellationToken);
+            }
+            catch (CaseFolderMissingException exception) when (caseFolderHold is not null)
+            {
+                if (!await caseFolderHold.HoldAsync(caseEntity.Id, exception.FolderId, CancellationToken.None)) throw;
+                // The document store sees the hold and retains the bytes as pending.
+            }
         }
 
         return subfolders;
@@ -328,6 +344,7 @@ internal sealed class EfMarketResearchSubmissionStore(
         EfDocumentCustodyStore.StagedDocumentAdd[] staged,
         AddCaseDocumentCommand[] documents,
         List<EfDocumentCustodyStore.PendingDocumentAdd> written,
+        bool filingAvailable,
         CancellationToken cancellationToken)
     {
         using var proofs = contentStore is BoxDocumentContentStore boxStore
@@ -343,11 +360,10 @@ internal sealed class EfMarketResearchSubmissionStore(
                     MaxDegreeOfParallelism = MaximumConcurrentWrites,
                     CancellationToken = cancellationToken
                 },
-                async (index, token) => results[index] = await contentStore.StoreVersionAsync(
-                    staged[index].Address,
-                    documents[index].Content,
-                    staged[index].Version.Sha256,
-                    token));
+                async (index, token) => results[index] = filingAvailable
+                    ? await contentStore.StoreVersionAsync(
+                        staged[index].Address, documents[index].Content, staged[index].Version.Sha256, token)
+                    : new(DocumentContentWriteDisposition.Deferred, null));
         }
         finally
         {
@@ -355,7 +371,16 @@ internal sealed class EfMarketResearchSubmissionStore(
             {
                 if (results[index] is { } result)
                 {
-                    written.Add(staged[index].Written(result));
+                    if (result.Disposition == DocumentContentWriteDisposition.Deferred)
+                    {
+                        var pendingKey = await EfDocumentCustodyStore.StagePendingContentAsync(
+                            quarantineArtifactStore, documents[index].Content, staged[index].Version.Sha256, cancellationToken);
+                        written.Add(staged[index].Deferred(pendingKey));
+                    }
+                    else
+                    {
+                        written.Add(staged[index].Written(result));
+                    }
                 }
             }
         }

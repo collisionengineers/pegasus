@@ -382,7 +382,7 @@ public sealed class AllocateDefinitiveIntakeTests
         await sut.AttemptAutomaticAsync(receipt, Guid.NewGuid());
 
         var completeness = Assert.Single(accept.Requests).Completeness;
-        Assert.True(completeness.InstructionComplete);
+        Assert.False(completeness.InstructionComplete);
         Assert.False(completeness.ImagesComplete);
     }
 
@@ -479,6 +479,8 @@ public sealed class AllocateDefinitiveIntakeTests
         var request = Assert.Single(accept.Requests);
         Assert.Equal(created, request.CaseType);
         Assert.Equal(created == CaseType.Audit ? evidenceId : (Guid?)null, request.StandaloneAuditEvidenceId);
+        // A reviewed request still leaves this registration-only draft incomplete.
+        Assert.False(request.Completeness.InstructionComplete);
     }
 
     // "Keep PCH's declared type": the Principal API states its own.
@@ -857,10 +859,10 @@ public sealed class AllocateDefinitiveIntakeTests
     {
         public List<AddCaseNoteRequest> Requests { get; } = [];
 
-        public Task ExecuteAsync(AddCaseNoteRequest request, CancellationToken cancellationToken)
+        public Task<Guid> ExecuteAsync(AddCaseNoteRequest request, CancellationToken cancellationToken)
         {
             Requests.Add(request);
-            return Task.CompletedTask;
+            return Task.FromResult(Guid.NewGuid());
         }
     }
 

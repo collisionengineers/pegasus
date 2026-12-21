@@ -15,12 +15,16 @@ namespace Pegasus.Infrastructure.Persistence;
 /// </summary>
 internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> contextFactory) : ICaseAlertStore
 {
-    public Task RaiseAsync(
+    public async Task<Guid> RaiseAsync(
         RaiseCaseAlertRequest request,
-        Guid staffId,
         DateTimeOffset occurredAtUtc,
-        CancellationToken cancellationToken) =>
-        CaseRecordEvents.ActAsync(
+        CancellationToken cancellationToken)
+    {
+        // The alert's identifier travels with its history entry as a JSON object, since the
+        // timeline asks every entry's result for its guidance, so a repeat of the act answers
+        // the alert it raised.
+        var alertId = Guid.NewGuid();
+        var entry = await CaseRecordEvents.ActAsync(
             contextFactory,
             new(request.CaseId, request.Actor, request.OperationKey, RaiseCaseAlert.EventType, request.Text),
             occurredAtUtc,
@@ -29,19 +33,28 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
                 RequireNoColleagueEditing(workflow, request.Actor, occurredAtUtc);
                 context.CaseAlerts.Add(new()
                 {
-                    Id = Guid.NewGuid(),
+                    Id = alertId,
                     CaseId = request.CaseId,
                     Text = request.Text,
-                    RaisedByStaffId = staffId,
+                    RaisedByActorKind = request.Actor.Kind.ToString(),
+                    RaisedByActorSubjectId = CaseActivityActor.Of(request.Actor).SubjectId,
                     RaisedAtUtc = occurredAtUtc
                 });
                 return Task.FromResult<string?>(request.Text);
             },
-            cancellationToken);
+            cancellationToken,
+            JsonSerializer.Serialize(new { alertId })) ?? throw new InvalidDataException("A raised alert records a history entry.");
+        if (entry.ResultJson is not { } recorded)
+        {
+            throw new InvalidDataException("A raised alert's history entry names no alert.");
+        }
+
+        using var result = JsonDocument.Parse(recorded);
+        return result.RootElement.GetProperty("alertId").GetGuid();
+    }
 
     public Task AcknowledgeAsync(
         CaseAlertRequest request,
-        Guid staffId,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken) =>
         CaseRecordEvents.ActAsync(
@@ -51,11 +64,15 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
             async (context, _) =>
             {
                 var alert = await LoadAsync(context, request, cancellationToken);
+                // An acknowledgement is the actor's own, by kind and exact subject.
+                var by = CaseActivityActor.Of(request.Actor);
+                var kind = by.Kind.ToString();
                 // A colleague may have cancelled it while the pop-up was open:
                 // there is then nothing left to acknowledge.
                 if (alert.CancelledAtUtc is not null
                     || await context.CaseAlertAcknowledgements.AnyAsync(
-                        item => item.AlertId == alert.Id && item.StaffId == staffId, cancellationToken))
+                        item => item.AlertId == alert.Id && item.ActorKind == kind && item.ActorSubjectId == by.SubjectId,
+                        cancellationToken))
                 {
                     return null;
                 }
@@ -63,7 +80,8 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
                 context.CaseAlertAcknowledgements.Add(new()
                 {
                     AlertId = alert.Id,
-                    StaffId = staffId,
+                    ActorKind = kind,
+                    ActorSubjectId = by.SubjectId,
                     AcknowledgedAtUtc = occurredAtUtc
                 });
                 return alert.Text;
@@ -72,7 +90,6 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
 
     public Task CancelAsync(
         CaseAlertRequest request,
-        Guid staffId,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken) =>
         CaseRecordEvents.ActAsync(
@@ -88,7 +105,8 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
                     return null;
                 }
 
-                alert.CancelledByStaffId = staffId;
+                alert.CancelledByActorKind = request.Actor.Kind.ToString();
+                alert.CancelledByActorSubjectId = CaseActivityActor.Of(request.Actor).SubjectId;
                 alert.CancelledAtUtc = occurredAtUtc;
                 return alert.Text;
             },
@@ -116,13 +134,15 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
             .Where(user => user.IsEnabled && context.UserRoles.Any(role => role.UserId == user.Id))
             .Select(user => user.Id)
             .ToArrayAsync(cancellationToken)).ToHashSet();
-        var byAlert = acknowledgements.ToLookup(item => item.AlertId, item => item.StaffId);
+        var byAlert = acknowledgements.ToLookup(item => item.AlertId, item => ActorOf(item.ActorKind, item.ActorSubjectId));
         return new(
             [.. alerts.Select(item => new CaseAlertListing(
                 Map(item, [.. byAlert[item.Id]]),
-                byAlert[item.Id].Count(enabledStaff.Contains),
-                item is { CancelledByStaffId: { } cancelledBy, CancelledAtUtc: { } cancelledAt }
-                    ? new(cancelledBy, cancelledAt)
+                // The count is of enabled staff: the kind is checked, so a client whose id is
+                // shaped like a staff id is not counted as that person.
+                byAlert[item.Id].Count(by => by.StaffId is { } staffId && enabledStaff.Contains(staffId)),
+                item is { CancelledByActorKind: { } cancelledKind, CancelledByActorSubjectId: { } cancelledSubject, CancelledAtUtc: { } cancelledAt }
+                    ? new(ActorOf(cancelledKind, cancelledSubject), cancelledAt)
                     : null))],
             enabledStaff.Count);
     }
@@ -152,11 +172,12 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
                     {
                         alert.Id,
                         alert.Text,
-                        alert.RaisedByStaffId,
+                        alert.RaisedByActorKind,
+                        alert.RaisedByActorSubjectId,
                         alert.RaisedAtUtc,
                         AcknowledgedBy = context.CaseAlertAcknowledgements
                             .Where(acknowledgement => acknowledgement.AlertId == alert.Id)
-                            .Select(acknowledgement => acknowledgement.StaffId)
+                            .Select(acknowledgement => new { acknowledgement.ActorKind, acknowledgement.ActorSubjectId })
                             .ToList()
                     })
                     .ToList(),
@@ -173,7 +194,11 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
             && !CaseLifecycleRules.IsTerminal(Enum.Parse<CaseLifecycleState>(workflow.State));
         IReadOnlyList<CaseAlert> alerts = open
             ? [.. read.Alerts.Select(alert => new CaseAlert(
-                alert.Id, alert.Text, alert.RaisedByStaffId, alert.RaisedAtUtc, alert.AcknowledgedBy))]
+                alert.Id,
+                alert.Text,
+                ActorOf(alert.RaisedByActorKind, alert.RaisedByActorSubjectId),
+                alert.RaisedAtUtc,
+                [.. alert.AcknowledgedBy.Select(by => ActorOf(by.ActorKind, by.ActorSubjectId))]))]
             : [];
         if (read.Pins.Count == 0)
         {
@@ -198,8 +223,11 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
                     notes[pin.NoteId].OccurredAtUtc))]);
     }
 
-    private static CaseAlert Map(CaseAlertEntity item, IReadOnlyList<Guid> acknowledgedBy) =>
-        new(item.Id, item.Text, item.RaisedByStaffId, item.RaisedAtUtc, acknowledgedBy);
+    private static CaseAlert Map(CaseAlertEntity item, IReadOnlyList<CaseActivityActor> acknowledgedBy) =>
+        new(item.Id, item.Text, ActorOf(item.RaisedByActorKind, item.RaisedByActorSubjectId), item.RaisedAtUtc, acknowledgedBy);
+
+    private static CaseActivityActor ActorOf(string kind, string subjectId) =>
+        new(Enum.Parse<ActorKind>(kind), subjectId);
 
     private static async Task<CaseAlertEntity> LoadAsync(
         PegasusDbContext context,
@@ -276,14 +304,18 @@ internal static class CaseRecordEvents
     /// <summary>
     /// Runs one act under the Case's lock, on a Case neither closed nor
     /// archived. <paramref name="act"/> answers the history entry's words, or
-    /// null when there was nothing to do and nothing is recorded.
+    /// null when there was nothing to do and nothing is recorded. Answers the
+    /// entry a repeat of the act found, the one it wrote, or null when nothing
+    /// was recorded; <paramref name="resultJson"/> is kept on a written entry
+    /// for a later repeat to read back.
     /// </summary>
-    public static async Task ActAsync(
+    public static async Task<CaseWorkflowEventEntity?> ActAsync(
         IDbContextFactory<PegasusDbContext> contextFactory,
         CaseRecordAct request,
         DateTimeOffset occurredAtUtc,
         Func<PegasusDbContext, CaseWorkflowEntity, Task<string?>> act,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? resultJson = null)
     {
         var requestHash = CaseOperationReplay.Hash(JsonSerializer.Serialize(new
         {
@@ -300,17 +332,16 @@ internal static class CaseRecordEvents
         var replay = await context.CaseWorkflowEvents
             .AsNoTracking()
             .Where(item => item.CaseId == request.CaseId && item.OperationKey == request.OperationKey)
-            .Select(item => item.RequestHash)
             .SingleOrDefaultAsync(cancellationToken);
         if (replay is not null)
         {
-            if (!CaseOperationReplay.FixedTimeEquals(replay, requestHash))
+            if (!CaseOperationReplay.FixedTimeEquals(replay.RequestHash, requestHash))
             {
                 throw new InvalidOperationException(
                     "This operation key is already associated with a different Case action.");
             }
 
-            return;
+            return replay;
         }
 
         var workflow = await CaseMutationGuard.RequireMutableAsync(context, request.CaseId, cancellationToken);
@@ -318,7 +349,7 @@ internal static class CaseRecordEvents
         var words = await act(context, workflow);
         if (words is null)
         {
-            return;
+            return null;
         }
 
         if (request.AdvancesWorkflow)
@@ -327,9 +358,11 @@ internal static class CaseRecordEvents
         }
         var entry = Entry(workflow, request.Actor, request.EventType, request.OperationKey, requestHash, words, occurredAtUtc);
         entry.BeforeVersion = beforeVersion;
+        entry.ResultJson = resultJson;
         context.CaseWorkflowEvents.Add(entry);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        return entry;
     }
 
     public static CaseWorkflowEventEntity Entry(

@@ -200,6 +200,9 @@ public sealed class ProcessIntake(
                 ReaderVersion: "1");
         }
 
+        // Where the message arrived decides whether a staff message forwards anything.
+        readResult = PrincipalMailRoutePolicy.AsReceived(readResult, safeSource.ArrivedInMailbox);
+
         // One capture designation per reading: retention keeps its photographs
         // and the assessment reads from it that a capture PDF is no document.
         var capture = VehicleCaptureImages.Designate(readResult);
@@ -225,7 +228,7 @@ public sealed class ProcessIntake(
         // A photo link's item has nothing to identify either: its capture
         // declared its Case, or its capture settles into a Vehicle images
         // record; no principal, route, match or OCR work runs.
-        var assessment = safeSource.DeclaredCaseId is null
+        var assessment = WithReadLimit(safeSource.DeclaredCaseId is null
             && safeSource.SourceIdentity.Channel is not (IntakeSourceChannel.PhotoCapture or IntakeSourceChannel.WhatsApp)
             ? await AssessAsync(
                 readResult,
@@ -236,7 +239,8 @@ public sealed class ProcessIntake(
                 cancellationToken)
             : DeclaredDestinationAssessment(
                 readResult,
-                await PhotoLinkDestinationReasonAsync(safeSource, cancellationToken));
+                await PhotoLinkDestinationReasonAsync(safeSource, cancellationToken)),
+            readResult);
         var draft = new IntakeReceiptDraft(
             safeSource.FileName,
             safeSource.MediaType,
@@ -329,7 +333,8 @@ public sealed class ProcessIntake(
         PhotoCapture.PhotoCaptureIntakeRules.IsHeld(receipt.SourceIdentity.Channel)
         && receipt.AcceptedCaseId is null
         && receipt.Decision != IntakeDecision.ImageIntakeRegistered
-        && promotion is not (AutomaticCaseEvidencePromotionOutcome.Confirmed
+        && promotion is not (AutomaticCaseEvidencePromotionOutcome.AlreadyHeld
+            or AutomaticCaseEvidencePromotionOutcome.Confirmed
             or AutomaticCaseEvidencePromotionOutcome.Pending);
 
     /// <summary>
@@ -833,9 +838,11 @@ public sealed class ProcessIntake(
     {
         if (source.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp)
         {
-            return source.DeclaredCaseId is null
-                ? WhatsApp.WhatsAppBurstIntake.WaitingReason
-                : WhatsApp.WhatsAppBurstIntake.DeclaredDestinationReason;
+            return source.DeclaredCaseId is not null
+                ? WhatsApp.WhatsAppBurstIntake.DeclaredDestinationReason
+                : source.DeclaredRegistration is not null
+                    ? WhatsApp.WhatsAppBurstIntake.TypedRegistrationReason
+                    : WhatsApp.WhatsAppBurstIntake.WaitingReason;
         }
 
         if (source.SourceIdentity.Channel != IntakeSourceChannel.PhotoCapture)
@@ -873,7 +880,7 @@ public sealed class ProcessIntake(
                 photoLinkReason ?? ProcessQueuedIntake.DeclaredDestinationReason,
                 [
                     .. readerEvidence,
-                    .. (readResult.IsIncomplete ? new[] { IncompleteReadEvidence() } : []),
+                    .. (readResult.IsIncomplete || readResult.ImageBudgetStopped ? new[] { IncompleteReadEvidence() } : []),
                     new IntakeEvidence(
                         IntakeEvidenceSource.SystemDefault,
                         IntakeEvidenceStrength.Strong,
@@ -900,6 +907,66 @@ public sealed class ProcessIntake(
                 issue.Code,
                 issue.Reason))
             .ToArray();
+
+    /// <summary>
+    /// A read a limit cut short is recorded with the limit's own sentence as
+    /// the receipt's failure, and never allocates: an incomplete read is held
+    /// for sorting before anything else runs, and a read whose image budget
+    /// stopped ran the whole assessment (route, sender, classification and the
+    /// instruction's fields stay) but is held for sorting here, with
+    /// <see cref="IntakeEvidenceSignals.IncompleteRead"/> keeping it out of
+    /// image automation.
+    /// </summary>
+    private static IntakeAssessment WithReadLimit(IntakeAssessment assessment, IntakeSourceReadResult readResult)
+    {
+        if (!readResult.IsIncomplete && !readResult.ImageBudgetStopped)
+        {
+            return assessment;
+        }
+
+        var limit = readResult.Issues.FirstOrDefault(issue => issue.Code == "intake_limit_exceeded");
+        var limited = limit is null
+            ? assessment
+            : assessment with
+            {
+                FailureCode = assessment.FailureCode ?? limit.Code,
+                FailureReason = assessment.FailureReason ?? limit.Reason
+            };
+        if (!readResult.ImageBudgetStopped
+            || limited.Decision is not (IntakeDecision.CaseCreated or IntakeDecision.OcrRequired or IntakeDecision.NeedsSorting))
+        {
+            return limited;
+        }
+
+        // Held for sorting whatever the policies found: nothing allocates from a source that broke a reader bound.
+        return limited with
+        {
+            Decision = IntakeDecision.NeedsSorting,
+            DecisionReason = limited.Decision == IntakeDecision.NeedsSorting ? limited.DecisionReason : IncompleteReadReason,
+            Evidence = limited.Evidence.Any(item => item.Signal == IntakeEvidenceSignals.IncompleteRead)
+                ? limited.Evidence
+                : [.. limited.Evidence, IncompleteReadEvidence()],
+            FailureCode = limit?.Code ?? (limited.Decision == IntakeDecision.OcrRequired ? null : limited.FailureCode),
+            FailureReason = limit?.Reason ?? (limited.Decision == IntakeDecision.OcrRequired ? null : limited.FailureReason)
+        };
+    }
+
+    /// <summary>
+    /// Whether the receipt's read was cut short by a reader bound: a source that
+    /// broke one allocates nothing, so it stays out of image automation and
+    /// opens no Triage ([intake](docs/product/intake.md)).
+    /// </summary>
+    public static bool CarriesIncompleteRead(IntakeReceipt receipt)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        return receipt.Evidence.Any(item =>
+            item is
+            {
+                Source: IntakeEvidenceSource.SystemDefault,
+                Finding: IntakeEvidenceFinding.Information,
+                Signal: IntakeEvidenceSignals.IncompleteRead
+            });
+    }
 
     private const string IncompleteReadReason =
         "The source was retained, but processing could not be completed safely and requires manual sorting.";
@@ -1046,13 +1113,44 @@ public sealed class ProcessIntake(
                 : null);
         var mailRouteDecision = await EvaluateMailRouteAsync(
             readResult, sourceChannel, instructionSelection, cancellationToken);
+        if (sourceChannel == IntakeSourceChannel.Mailbox
+            && instructionSelection.Outcome == InstructionPolicySelectionOutcome.NotApplicable
+            && mailRouteDecision is
+            {
+                Disposition: MailRouteDisposition.NoMatch
+            } or
+            {
+                Disposition: MailRouteDisposition.Accepted,
+                SelectedRoute.PrincipalCode: PchInstructionExtractionPolicy.SupportedPrincipalCode
+            })
+        {
+            var provisionalPch = extractionPolicies.SelectProvisionalPchCandidate(readResult);
+            if (provisionalPch.Outcome == InstructionPolicySelectionOutcome.Selected)
+            {
+                var recheckedRoute = await EvaluateMailRouteAsync(
+                    readResult, sourceChannel, provisionalPch, cancellationToken);
+                mailRouteDecision = recheckedRoute;
+                if (recheckedRoute is
+                    {
+                        Disposition: MailRouteDisposition.Accepted,
+                        SelectedRoute.PrincipalCode: PchInstructionExtractionPolicy.SupportedPrincipalCode
+                    })
+                {
+                    instructionSelection = provisionalPch;
+                }
+            }
+        }
         if (mailRouteDecision is not null
             && mailRouteDecision.Disposition != MailRouteDisposition.Accepted)
         {
             return new(
                 IntakeDecision.NeedsSorting,
                 mailRouteDecision.Reason,
-                readerEvidence,
+                AppendImageAutomationBlockerEvidence(
+                    readerEvidence,
+                    extractionPolicies.RecognisesInstructionInBody(readResult)
+                        ? IntakeEvidenceSignals.InstructionInBody
+                        : null),
                 [],
                 null,
                 [],
@@ -1087,8 +1185,15 @@ public sealed class ProcessIntake(
                 Companions = CompanionContent(readResult, instructionSelection.InstructionContent)
             }
             : principalContext?.PrincipalCode == QdosInstructionExtractionPolicy.SupportedPrincipalCode
+                && !PrincipalMailRoutePolicy.HasMultipleInlineOriginals(readResult.TransportEvidence)
                 ? readResult
-                : readResult with { Content = PrincipalMailRoutePolicy.CurrentInstructionContent(readResult).ToArray() };
+                : readResult with
+                {
+                    Content = PrincipalMailRoutePolicy.CurrentInstructionContent(readResult).ToArray(),
+                    Companions = PrincipalMailRoutePolicy.HasMultipleInlineOriginals(readResult.TransportEvidence)
+                        ? PrincipalMailRoutePolicy.CurrentInstructionContent(readResult with { Content = readResult.CompanionContent }).ToArray()
+                        : readResult.Companions
+                };
         // Every mail message leaves with a decision, so staff can correct one no
         // policy classified; an uploaded or API file without a route keeps none.
         var mailClassificationDecision = retainedClassification
@@ -1560,8 +1665,10 @@ public sealed class ProcessIntake(
             return null;
         }
 
-        // No intermediary is accepted without a selected instruction profile.
+        // Multi-sender forwards must also rule out every other sender's
+        // intermediary route, even when no instruction profile was selected.
         var intermediaries = instruction.Outcome == InstructionPolicySelectionOutcome.Selected
+            || PrincipalMailRoutePolicy.HasMultipleInlineOriginals(readResult.TransportEvidence)
             ? await intermediaryRegistry.LoadAsync(cancellationToken)
             : null;
         var result = mailRoutePolicy.Evaluate(readResult, instruction, intermediaries);

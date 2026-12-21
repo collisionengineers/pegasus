@@ -78,21 +78,21 @@ internal sealed class SendMcpTools(
         Idempotent = true,
         OpenWorld = true,
         UseStructuredContent = true)]
-    [Description("Sends a Case's generated report to the Principal, as Send report on the Case page does: the work's current confirmed generation (or generationId), the reviewed To and Cc recipients, the companion documents chosen and the covering message. It is a reply to the Case's instruction e-mail; a Case with no instruction e-mail to reply to sends a new message. It leaves from the Outgoing mailbox named by fromMailbox; a reply from another mailbox than the one holding the e-mail is sent as a new message. A Collision Engineers staff forward held in instructions@ is answered as though the original had arrived directly, to the original sender. The Principal's report sending rules apply as on the Case page; this tool ticks no hold and overrides no Stop, so a send the rules hold or stop is refused. The report attaches under its delivery name. The Case must be open in a state its report can be sent in. On a Case that has its Audit, otherReport also attaches the other work's current confirmed report (the primary report beside the Audit's, or the Audit's beside the primary one) to the same e-mail, under its own delivery name, as the Case page's send form offers it. Needs automation.send and the expected case version. The result is the send's state and attachments, the file names the e-mail carries: report what was sent from attachments, not from what was asked for. Submitted is accepted, not yet Sent; Unknown must never be resent, replay the same operation key instead. An accepted send of a Garage authorisation and invoice Audit's initial report puts the Case on hold awaiting the repair invoice, in the sender's name.")]
+    [Description("Sends a Case's generated report to the Principal, as Send report on the Case page does: the work's current generation (or generationId), whose report is stored or storing, the reviewed To and Cc recipients, the companion documents chosen and the covering message. It is a reply to the Case's instruction e-mail; a Case with no instruction e-mail to reply to sends a new message. It leaves from the Outgoing mailbox named by fromMailbox; a reply from another mailbox than the one holding the e-mail is sent as a new message. A Collision Engineers staff forward held in instructions@ is answered as though the original had arrived directly, to the original sender. The Principal's report sending rules apply as on the Case page; this tool ticks no hold and overrides no Stop, so a send the rules hold or stop is refused. The report attaches under its delivery name. The Case must be open in a state its report can be sent in. On a Case that has its Audit, otherReport also attaches the other work's current confirmed report (the primary report beside the Audit's, or the Audit's beside the primary one) to the same e-mail, under its own delivery name, as the Case page's send form offers it. Needs automation.send and the expected case version. The result is the send's state and attachments, the file names the e-mail carries: report what was sent from attachments, not from what was asked for. Submitted is accepted, not yet Sent; Unknown must never be resent, replay the same operation key instead. An accepted send of a Garage authorisation and invoice Audit's initial report puts the Case on hold awaiting the repair invoice, in the sender's name.")]
     public async Task<ReportSendToolResult> SendReportAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key returns the same send without sending again.")] string operationKey,
         [Description("The covering message sent with the report, as written (plain text, line breaks kept).")] string coveringMessage,
-        [Description(ReportMcpTools.WorkDescription)] string? work = null,
-        [Description("The confirmed generation to send (pegasus_report_list); omit for the work's current generation. Only the work's current generation is sendable.")] Guid? generationId = null,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
+        [Description("The generation to send (pegasus_report_list), one whose report is stored or storing; omit for the work's current generation. Only the work's current generation is sendable.")] Guid? generationId = null,
         [Description("The generation version the caller observed; omit to send the generation as it stands now.")] long? expectedGenerationVersion = null,
         [Description("To recipients, plain e-mail addresses; omit both to and cc for the Principal's suggested recipients.")] string[]? to = null,
         [Description("Cc recipients, plain e-mail addresses. An address also in To is sent once, in To.")] string[]? cc = null,
-        [Description("The companion documents to attach beside the report: FeeNote, PrincipalInvoice, RepairSpecification and/or ImagePack. Each must be confirmed on the generation. Omit for every document of the generation, the fee note included; the whole send is then refused while any of them is not confirmed. An empty list sends the report alone, with any companion the Principal requires.")] string[]? attach = null,
-        [Description("true to send the other work's current confirmed report in the same e-mail; only on a Case that has its Audit.")] bool? otherReport = null,
-        [Description("The other report's companion documents, as attach takes them; omit for every document of its generation (the send is refused while any of them is not confirmed), or give an empty list for its report alone, with any companion the Principal requires. Read only with otherReport.")] string[]? otherAttach = null,
-        [Description("Edit lease token from pegasus_edit_begin for multi-step work, presented on every write until pegasus_edit_end; omit it and the tool holds the lease for this one send.")] string? editLeaseToken = null,
+        [Description("The companion documents to attach beside the report: FeeNote, PrincipalInvoice, RepairSpecification and/or ImagePack. Each must be stored or storing. Omit for every document of the generation, the fee note included; the whole send is then refused while any of them is neither stored nor storing. An empty list sends the report alone, with any companion the Principal requires.")] string[]? attach = null,
+        [Description("true to send the other work's current report, stored or storing, in the same e-mail; only on a Case that has its Audit.")] bool? otherReport = null,
+        [Description("The other report's companion documents, as attach takes them; omit for every document of its generation (the send is refused while any of them is neither stored nor storing), or give an empty list for its report alone, with any companion the Principal requires. Read only with otherReport.")] string[]? otherAttach = null,
+        [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
         [Description("The address of the Outgoing approved mailbox to send from; omit for the default: the approved mailbox the instruction e-mail arrived in (for a staff forward held in instructions@, the mailbox that forwarded it), else the Principal's Send from.")] string? fromMailbox = null,
         [Description("The e-mail's subject, as the Case page's Subject field takes it: a subject other than the derived one is at most 500 characters, and a line break becomes a space; omit for the derived subject: Re: and the instruction's subject, else the registration and Report.")] string? subject = null,
         [Description("Names for this report's documents in the send, keyed by kind (AssessmentReport, FeeNote, PrincipalInvoice, RepairSpecification, ImagePack), each ending in .pdf and at most 120 characters with it; a character no file name can hold becomes _. A kind not named, or named blank, attaches under its delivery name. The Case's files are named by caseDocumentNames; a document given a name another attachment of the send already carries is numbered, as Name (2).pdf.")] Dictionary<string, string>? attachmentNames = null,
@@ -110,7 +110,7 @@ internal sealed class SendMcpTools(
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
                 var actor = context.Actor;
-                var (selector, workName) = await ReportMcpTools.ReadWorkAsync(getCaseHeader, caseId, actor, work, cancellationToken);
+                var (selector, workName) = await AutomationCaseWork.ReadWorkAsync(getCaseHeader, caseId, actor, work, cancellationToken);
                 var kinds = ParseAttach(attach);
                 var names = ParseAttachmentNames(attachmentNames);
                 var fileNames = ParseCaseDocumentNames(caseDocumentNames);
@@ -186,6 +186,10 @@ internal sealed class SendMcpTools(
                     // Recorded Unknown: answered as a returned Unknown is.
                     operation = OutcomeUnknown(unknown);
                 }
+                catch (ScheduledReportConflictException exception)
+                {
+                    throw new McpException(exception.Message);
+                }
                 catch (KeyNotFoundException)
                 {
                     throw new McpException("The case was not found.");
@@ -229,10 +233,10 @@ internal sealed class SendMcpTools(
         [Description("To recipients, plain e-mail addresses: required for chaser and forward; triage_reply defaults to the original sender; reply and reply_all take none.")] string[]? to = null,
         [Description("Cc recipients, plain e-mail addresses: chaser, forward and triage_reply only.")] string[]? cc = null,
         [Description("Not for forward. The address of the Outgoing approved mailbox to send from; omit for the default: the approved mailbox the e-mail answered arrived in (for a staff forward held in instructions@, the mailbox that forwarded it), else the Principal's Send from.")] string? fromMailbox = null,
-        [Description("Files to attach: Case document version ids (documentVersionId from pegasus_case_get), or for triage_reply the origin item's assetIds (pegasus_intake_get).")] Guid[]? attachments = null,
+        [Description("Files to attach: Case document version ids (versionId of a document in pegasus_case_get), or for triage_reply the origin item's assetIds (pegasus_intake_get).")] Guid[]? attachments = null,
         [Description("reply and reply_all only: mark the replied message's open query done once the Sent item is observed, as the composer's Mark query done tick does.")] bool markQueryDone = false,
-        [Description("reply and reply_all only: the Draft ready QueryResponse job (pegasus_ai_job_list) whose draft this reply was composed on; an accepted send completes it, as the staff composer's Send does. A job that is not that message's Draft ready reply is left as it is.")] Guid? aiJobId = null,
-        [Description("reply, reply_all and triage_reply only: true to move the Case's received e-mails to Deleted Items once the Sent item is observed, as the composer's Delete case correspondence tick does. A reply takes it only when the message holds an open query on the Case; triage_reply only for the outcome reply, not the chaser. The move is recoverable and leaves Pegasus's copies, links and history as they are.")] bool deleteCaseCorrespondence = false,
+        [Description("reply and reply_all only: the Draft ready QueryResponse job whose draft this reply was composed on; an accepted send completes it, as the staff composer's Send does. A job that is not that message's Draft ready reply is left as it is.")] Guid? aiJobId = null,
+        [Description("reply, reply_all and triage_reply only: true to move the Case's received e-mails to Deleted Items once the Sent item is observed, as the composer's Delete case correspondence tick does. A reply takes it when the message holds an open query on the Case or is the instruction of a Case closed as Collision Engineers rejected; triage_reply only for the outcome reply, not the chaser. The move is recoverable and leaves Pegasus's copies, links and history as they are.")] bool deleteCaseCorrespondence = false,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -276,7 +280,7 @@ internal sealed class SendMcpTools(
                     throw new McpException("deleteCaseCorrespondence applies to reply, reply_all and triage_reply only.");
                 }
 
-                var (command, message) = verb switch
+                var (command, message, caseHeader) = verb switch
                 {
                     "chaser" => await ChaserAsync(
                         context.Actor, caseId, expectedVersion, to, cc, fromMailbox, attachments, cancellationToken),
@@ -286,20 +290,29 @@ internal sealed class SendMcpTools(
                         context.Actor, verb, caseId, expectedVersion, messageId, to, cc, fromMailbox, attachments, cancellationToken),
                 };
 
-                // The tick is taken where the composers offer it: a reply to a
-                // message that holds an open query on the Case, and the outcome reply.
+                // The query reply, rejection reply and Triage outcome reply
+                // take the same tick as their staff composers.
                 if (deleteCaseCorrespondence && command is not null)
                 {
                     if (command.Purpose == StaffMailPurpose.TriageChaser)
                     {
                         throw new McpException("deleteCaseCorrespondence applies to the Triage outcome reply, not the chaser.");
                     }
-                    if (command.Purpose == StaffMailPurpose.GeneralCorrespondence
-                        && !(message is { } replied
-                            && await CaseQueryRules.HoldsOpenQueryAsync(
-                                caseQueries, command.ContextId, replied, cancellationToken)))
+                    if (command.Purpose == StaffMailPurpose.GeneralCorrespondence)
                     {
-                        throw new McpException("deleteCaseCorrespondence applies to a reply to a message that holds an open query on the Case.");
+                        var holdsQuery = message is { } replied
+                            && await CaseQueryRules.HoldsOpenQueryAsync(
+                                caseQueries, command.ContextId, replied, cancellationToken);
+                        var isRejection = false;
+                        if (!holdsQuery && command.ComposeMode == StaffMailComposeMode.Reply)
+                        {
+                            var instruction = await caseSendFrom.GetAsync(command.ContextId, cancellationToken);
+                            isRejection = CaseRejectionFacts.IsInstructionReply(caseHeader, command.ComposeMode, message, instruction);
+                        }
+                        if (!holdsQuery && !isRejection)
+                        {
+                            throw new McpException("deleteCaseCorrespondence applies to a reply to a message that holds an open query on the Case, or a reply to the instruction e-mail of a Case closed as Collision Engineers rejected.");
+                        }
                     }
                 }
 
@@ -369,7 +382,7 @@ internal sealed class SendMcpTools(
     /// message when there is none to reply to, from the named Outgoing
     /// mailbox or else the default (<see cref="ResolveCaseMailSender"/>).
     /// </summary>
-    private async Task<(StaffMailSendCommand? Command, Guid? MessageId)> ChaserAsync(
+    private async Task<(StaffMailSendCommand? Command, Guid? MessageId, CaseHeader? Header)> ChaserAsync(
         ActionActor actor,
         Guid caseId,
         long expectedVersion,
@@ -404,7 +417,7 @@ internal sealed class SendMcpTools(
                 Body: string.Empty,
                 await CaseAttachmentsAsync(actor, header.Summary.CaseId, attachments, cancellationToken),
                 OperationKey: string.Empty),
-            sender.ReplyTo?.RetainedMessageId);
+            sender.ReplyTo?.RetainedMessageId, header);
     }
 
     /// <summary>The send-ready Outgoing mailbox among <paramref name="sending"/> at <paramref name="address"/>.</summary>
@@ -435,7 +448,7 @@ internal sealed class SendMcpTools(
     }
 
     /// <summary>The message page's Reply, Reply all or Forward of one retained message.</summary>
-    private async Task<(StaffMailSendCommand? Command, Guid? MessageId)> RetainedReplyAsync(
+    private async Task<(StaffMailSendCommand? Command, Guid? MessageId, CaseHeader? Header)> RetainedReplyAsync(
         ActionActor actor,
         string verb,
         Guid caseId,
@@ -503,7 +516,7 @@ internal sealed class SendMcpTools(
                 Body: string.Empty,
                 await CaseAttachmentsAsync(actor, header.Summary.CaseId, attachments, cancellationToken),
                 OperationKey: string.Empty),
-            detail.Summary.Id);
+            detail.Summary.Id, header);
     }
 
     /// <summary>
@@ -512,7 +525,7 @@ internal sealed class SendMcpTools(
     /// null means the outcome reply of the current completion is already Sent,
     /// which a repeated call reads back rather than sending twice.
     /// </summary>
-    private async Task<(StaffMailSendCommand? Command, Guid? MessageId)> TriageReplyAsync(
+    private async Task<(StaffMailSendCommand? Command, Guid? MessageId, CaseHeader? Header)> TriageReplyAsync(
         ActionActor actor,
         Guid caseId,
         long expectedVersion,
@@ -538,7 +551,7 @@ internal sealed class SendMcpTools(
             ?? throw new McpException("The Triage's originating retained message was not found.");
         if (TriageLifecycleRules.OutcomeReplySent(triage))
         {
-            return (null, detail.Summary.Id);
+            return (null, detail.Summary.Id, null);
         }
         if (triage.Record.Version != expectedVersion)
         {
@@ -590,7 +603,7 @@ internal sealed class SendMcpTools(
                 Body: string.Empty,
                 resolved,
                 OperationKey: string.Empty),
-            detail.Summary.Id);
+            detail.Summary.Id, null);
     }
 
     /// <summary>

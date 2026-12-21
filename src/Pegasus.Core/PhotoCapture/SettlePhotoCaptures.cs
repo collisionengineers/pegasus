@@ -642,6 +642,10 @@ public static class PhotoCaptureFiling
             return PhotoCaptureFilingState.Evaluated;
         }
 
+        if (filing.AlreadyHeld)
+        {
+            return PhotoCaptureFilingState.AlreadyHeld;
+        }
         if (filing.Filed)
         {
             return PhotoCaptureFilingState.Filed;
@@ -765,6 +769,8 @@ public static class PhotoCaptureCaseFields
         return values;
     }
 
+    public const string StandingSourceLabel = "Photo link (standing)";
+
     public static string SourceLabel(PhotoCapture capture)
     {
         ArgumentNullException.ThrowIfNull(capture);
@@ -772,7 +778,7 @@ public static class PhotoCaptureCaseFields
         {
             PhotoCaptureOrigin.CaseLink => "Photo link",
             PhotoCaptureOrigin.Website => "Photo link (website)",
-            _ => "Photo link (standing)"
+            _ => StandingSourceLabel
         };
     }
 }

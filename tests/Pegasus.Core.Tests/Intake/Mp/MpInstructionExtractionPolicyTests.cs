@@ -7,6 +7,32 @@ namespace Pegasus.Core.Tests.Intake.Mp;
 [Collection(ParserRegexBudgetSerialTests.Name)]
 public sealed class MpInstructionExtractionPolicyTests
 {
+    [Fact]
+    public void ReportDateIsReadFromTheHeaderWithoutTreatingThePlannedInspectionAsCompleted()
+    {
+        var result = Extract("Inspection: 03/12/2026\nReport: 04/12/2026\n" + UnreadableInstruction);
+        Assert.Equal("04/12/2026", Field(result, "Report date").SuggestedValue);
+        Assert.Equal(new DateOnly(2026, 12, 4), MpInstructionExtractionPolicy.ReportDate(result.Fields));
+        Assert.Null(Assert.IsType<InstructionDraft>(result.InstructionDraft).InspectionDate);
+    }
+
+    [Fact]
+    public void ReportDateInTheBodyOrMissingFromTheLetterIsNotRead()
+    {
+        var absent = Extract(UnreadableInstruction);
+        Assert.Null(Field(absent, "Report date").SuggestedValue);
+        var body = Extract(UnreadableInstruction + "\nReport: 04/12/2026");
+        Assert.Null(Field(body, "Report date").SuggestedValue);
+    }
+
+    [Fact]
+    public void InvalidReportDateRemainsVisibleAsReviewEvidence()
+    {
+        var result = Extract("Report: 31/02/2026\n" + UnreadableInstruction);
+        Assert.Equal("31/02/2026", Field(result, "Report date").SuggestedValue);
+        Assert.Equal("31/02/2026", Assert.Single(Field(result, "Report date").Candidates).Value);
+        Assert.Null(MpInstructionExtractionPolicy.ReportDate(result.Fields));
+    }
     [ReferencePackTheory]
     [Trait("Category", "Corpus")]
     [InlineData("6ca905773ea2", "MP PDF 01.pdf", "79097baeec1eac46bb9a34afe67945d398df93a621857179c793f2cff5d5d3f4", "Mr Ali Ahmed Qurban", "RA6458832", "FG21DGV", "Toyota Prius (Private Hire)", "2026-04-15", "Lewisham Park London SE13")]

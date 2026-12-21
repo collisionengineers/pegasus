@@ -676,6 +676,20 @@ public sealed class CaseReportGenerationTests
     }
 
     [Fact]
+    public void AnInstructionFilledReportDateIsTheDateTheReportUses()
+    {
+        var input = ReadyInput();
+        var recorded = new AssessmentFieldValue(AssessmentVocabulary.ReportDate, "2026-12-04",
+            ActorKind.Automation, InstructionReportDate.RecorderId, DateTimeOffset.UnixEpoch);
+        var readiness = CaseReportReadiness.Evaluate(input with
+        {
+            Assessment = input.Assessment with { Fields = [.. input.Assessment.Fields, recorded] }
+        });
+        Assert.Equal(new DateOnly(2026, 12, 4),
+            CaseReportReadiness.ResolveReportDate(readiness.RecordedReportDate, new DateOnly(2026, 12, 20)));
+    }
+
+    [Fact]
     public async Task NotReadyRefusesBeforeAnyRenderOrCustodyCall()
     {
         var store = new FakeStore
@@ -828,27 +842,80 @@ public sealed class CaseReportGenerationTests
         Assert.Equal(["freeze", "ask", "render", "retain", "confirm"], store.Sequence);
     }
 
+    /// <summary>
+    /// A document custody has recorded for the Worker to file answers Pending
+    /// with the version custody gave it, as the stored record reads it. The
+    /// request asks for no upload, and no second transaction records the
+    /// outcome.
+    /// </summary>
     [Fact]
-    public async Task APendingCustodyOutcomeIsRetainedWithItsLogicalIdentities()
+    public async Task ARecordedDocumentAnswersPendingWithItsVersionAndRecordsNoOutcome()
     {
         var store = new FakeStore();
         var custody = new RecordingCustody
         {
             Result = new CaseArtifactCustodyResult(
                 CaseArtifactCustodyDisposition.Pending, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
-                "box-file", "box-version", null, null, null, null, "pending-key"),
+                null, null, null, 3, "application/pdf", "case_custody_pending", "pending-key"),
         };
 
         var result = await Use(store, new RecordingRenderer(), custody).ExecuteAsync(Request(), default);
 
         Assert.Equal(CaseReportGenerationOutcome.Pending, result.Outcome);
-        var recorded = Assert.Single(store.Outcomes);
+        Assert.False(custody.LastRequest!.FileInline);
+        var recorded = Assert.Single(result.Generation!.Artifacts);
         Assert.Equal(CaseReportArtifactStatus.Pending, recorded.Status);
         Assert.Equal(custody.Result.DocumentId, recorded.DocumentId);
         Assert.Equal(custody.Result.VersionId, recorded.VersionId);
-        Assert.Equal("box-file", recorded.BoxFileId);
-        Assert.Equal("box-version", recorded.BoxVersionId);
+        Assert.Equal(custody.Result.ContentLength, recorded.ContentLength);
+        Assert.Equal("application/pdf", recorded.MediaType);
         Assert.Equal("pending-key", recorded.PendingContentStorageKey);
+        Assert.Equal("case_custody_pending", recorded.FailureCode);
+        Assert.Equal(CaseReportArtifactFiling.BeingStored, recorded.Filing);
+        Assert.Empty(store.Outcomes);
+        Assert.Empty(store.Confirmations);
+        Assert.Equal(["freeze", "ask", "render", "retain"], store.Sequence);
+    }
+
+    /// <summary>
+    /// A press of Generate report ends once each of its documents is recorded.
+    /// The report and its fee note each ask custody for a recording and no
+    /// upload, answer Pending with the version custody gave them, and nothing
+    /// is confirmed or recorded through the report's store.
+    /// </summary>
+    [Fact]
+    public async Task APressEndsOnceEachDocumentIsRecorded()
+    {
+        var store = new FakeStore();
+        var custody = new RecordingCustody
+        {
+            Result = new CaseArtifactCustodyResult(
+                CaseArtifactCustodyDisposition.Pending, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+                null, null, null, 3, "application/pdf", "case_custody_pending", "pending-key"),
+        };
+
+        var documents = await Acts(generator: Use(store, new RecordingRenderer(), custody)).GenerateReportAsync(
+            Request(), new CaseReportCompanionKeys("fee-note-1", null, null, null), CancellationToken.None);
+
+        Assert.Equal(
+            [CaseReportArtifactKind.AssessmentReport, CaseReportArtifactKind.FeeNote],
+            documents.Select(document => document.Request.Kind));
+        Assert.All(documents, document =>
+        {
+            Assert.Null(document.Failure);
+            Assert.Equal(CaseReportGenerationOutcome.Pending, document.Result!.Outcome);
+            var artifact = Assert.Single(document.Result.Generation!.Artifacts);
+            Assert.Equal(document.Request.Kind, artifact.Kind);
+            Assert.Equal(CaseReportArtifactStatus.Pending, artifact.Status);
+            Assert.Equal(custody.Result.VersionId, artifact.VersionId);
+            Assert.Equal("pending-key", artifact.PendingContentStorageKey);
+        });
+        Assert.All(
+            CaseReportActs.GenerationAfter(documents)!.Artifacts,
+            artifact => Assert.Equal(CaseReportArtifactFiling.BeingStored, artifact.Filing));
+        Assert.Equal(2, custody.Calls);
+        Assert.False(custody.LastRequest!.FileInline);
+        Assert.Empty(store.Outcomes);
         Assert.Empty(store.Confirmations);
     }
 
@@ -979,6 +1046,40 @@ public sealed class CaseReportGenerationTests
         Assert.Equal(["freeze", "ask", "record"], store.Sequence);
     }
 
+    /// <summary>
+    /// A press of a report already recorded on its way to Box under this
+    /// artifact (its row holds the version custody still has Pending) answers
+    /// it as recorded: nothing is drawn, uploaded or written again, and the
+    /// answer reads as the recorded report the page opens and sends.
+    /// </summary>
+    [Fact]
+    public async Task AReportAlreadyRecordedOnItsWayToBoxIsAnsweredWithoutWritingItsOutcomeAgain()
+    {
+        var documentId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        var store = new FakeStore { PendingDocumentId = documentId, PendingVersionId = versionId };
+        var renderer = new RecordingRenderer();
+        var custody = new RecordingCustody();
+        var held = new CaseArtifactCustodyResult(
+            CaseArtifactCustodyDisposition.Pending, documentId, versionId, Guid.NewGuid(),
+            null, null, Sha256Of([1, 2, 3]), 3, "application/pdf", "case_custody_pending", "pending-key");
+        var status = new RecordingCustodyStatus { Result = held };
+
+        var result = await Use(store, renderer, custody, status).ExecuteAsync(Request(), default);
+
+        Assert.Equal(CaseReportGenerationOutcome.Pending, result.Outcome);
+        Assert.Empty(renderer.Kinds);
+        Assert.Equal(0, custody.Calls);
+        Assert.Empty(store.Outcomes);
+        Assert.Empty(store.Confirmations);
+        Assert.Equal(["freeze", "ask"], store.Sequence);
+        var artifact = Assert.Single(result.Generation!.Artifacts);
+        Assert.Equal(versionId, artifact.VersionId);
+        Assert.Equal(held.Sha256, artifact.Sha256);
+        Assert.Equal("pending-key", artifact.PendingContentStorageKey);
+        Assert.True(CaseReportDeliveryPolicy.IsDeliverable(artifact));
+    }
+
     [Fact]
     public async Task AFailedFileIsRecordedAsFailedWithoutRenderingAgain()
     {
@@ -1070,7 +1171,23 @@ public sealed class CaseReportGenerationTests
         var spans = new List<System.Diagnostics.Activity>();
         using var scope = new System.Diagnostics.Activity(nameof(AnAlreadyConfirmedArtifactIsReplayedWithoutRendering))
             .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
-        using var listener = new System.Diagnostics.ActivityListener
+        using var listener = ListenToReport(scope, spans);
+
+        var result = await Use(store, renderer, custody).ExecuteAsync(Request(), default);
+
+        Assert.Equal(CaseReportGenerationOutcome.Generated, result.Outcome);
+        Assert.Empty(renderer.Kinds);
+        Assert.Equal(0, custody.Calls);
+        Assert.Equal(["report.freeze", "report.artifact"], spans.Select(item => item.DisplayName));
+        Assert.Equal("AssessmentReport", spans[1].GetTagItem("artifact.kind"));
+        Assert.Same(spans[1], spans[0].Parent);
+        Assert.Same(spans[0], store.FreezeActivity);
+    }
+
+    private static System.Diagnostics.ActivityListener ListenToReport(
+        System.Diagnostics.Activity scope, List<System.Diagnostics.Activity> spans)
+    {
+        var listener = new System.Diagnostics.ActivityListener
         {
             ShouldListenTo = source => source.Name == DocumentReadTelemetry.ActivitySourceName,
             Sample = static (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
@@ -1081,16 +1198,7 @@ public sealed class CaseReportGenerationTests
             },
         };
         System.Diagnostics.ActivitySource.AddActivityListener(listener);
-
-        var result = await Use(store, renderer, custody).ExecuteAsync(Request(), default);
-
-        Assert.Equal(CaseReportGenerationOutcome.Generated, result.Outcome);
-        Assert.Empty(renderer.Kinds);
-        Assert.Equal(0, custody.Calls);
-        var artifact = Assert.Single(spans);
-        Assert.Equal("report.artifact", artifact.DisplayName);
-        Assert.Equal("AssessmentReport", artifact.GetTagItem("artifact.kind"));
-        Assert.Same(artifact, store.FreezeActivity);
+        return listener;
     }
 
     [Fact]
@@ -1115,9 +1223,20 @@ public sealed class CaseReportGenerationTests
         Assert.Empty(store.Sequence);
     }
 
+    [Fact]
+    public async Task ACompanionCannotCarryAFeeNoteOperationKey()
+    {
+        var store = new FakeStore();
+        var request = Request() with { Kind = CaseReportArtifactKind.FeeNote, FeeNoteOperationKey = "other-fee" };
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            Use(store, new RecordingRenderer(), new RecordingCustody()).ExecuteAsync(request, default));
+        Assert.Empty(store.Freezes);
+    }
+
     /// <summary>
-    /// The report and its fee note are filed inside the one custody batch the
-    /// caller opens, so the Case folder is proved once for both (#1952).
+    /// The report and its fee note of one press are filed inside the one
+    /// custody batch the press opens, so the Case folder is proved once for
+    /// both (#1952).
     /// </summary>
     [Fact]
     public async Task BeginBatchIsCustodysDocumentBatch()
@@ -1126,23 +1245,177 @@ public sealed class CaseReportGenerationTests
         var custody = new RecordingCustody();
         var generate = Use(store, new RecordingRenderer(), custody);
 
-        await using (generate.BeginBatch())
-        {
-            await generate.ExecuteAsync(Request(), default);
-            await generate.ExecuteAsync(
-                Request(CaseReportArtifactKind.FeeNote) with { TargetGenerationId = store.GenerationId },
-                default);
-        }
+        var spans = new List<System.Diagnostics.Activity>();
+        using var scope = new System.Diagnostics.Activity(nameof(BeginBatchIsCustodysDocumentBatch))
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        using var listener = ListenToReport(scope, spans);
+        using var resource = DocumentReadTelemetry.Start("web.case.resource");
+        var documents = await Acts(generator: generate).GenerateReportAsync(
+            Request(), new CaseReportCompanionKeys("fee-note-1", null, null, null), default);
 
+        Assert.Equal("fee-note-1", store.Freezes[0].FeeNoteOperationKey);
+
+        Assert.Equal(
+            [CaseReportArtifactKind.AssessmentReport, CaseReportArtifactKind.FeeNote],
+            documents.Select(document => document.Request.Kind));
+        Assert.Equal(store.GenerationId, documents[1].Request.TargetGenerationId);
         Assert.Equal(1, custody.BatchesBegun);
         Assert.Equal([1, 1], custody.BatchDepthAtRetain);
         Assert.Equal(0, custody.OpenBatches);
+        Assert.Same(resource, System.Diagnostics.Activity.Current);
+        var disposal = Assert.Single(spans, item => item.DisplayName == "report.batch.dispose");
+        Assert.Same(scope, disposal.Parent);
+        Assert.Empty(disposal.TagObjects);
+        foreach (var kind in new[] { "AssessmentReport", "FeeNote" })
+        {
+            var artifact = Assert.Single(spans, item => item.DisplayName == "report.artifact"
+                && item.GetTagItem("artifact.kind") as string == kind);
+            var phases = spans.Where(item => item.Parent == artifact).ToArray();
+            Assert.Equal(["report.freeze", "report.custody.lookup", "report.compose", "report.confirm"],
+                phases.Select(item => item.DisplayName));
+            Assert.All(phases, phase => Assert.Equal(kind, phase.GetTagItem("artifact.kind")));
+        }
     }
 
     /// <summary>
-    /// A fee note is made for a report request whose generation is Confirmed
-    /// with a Confirmed report and no Confirmed fee note; for nothing else.
-    /// A null generation state is no generation at all.
+    /// One press files its documents together: the fee note's filing starts
+    /// while the report's is still going on. The report's upload here waits
+    /// for the fee note's to begin, so a press that waited for the report's
+    /// filing before making the fee note would leave the report timed out.
+    /// </summary>
+    [Fact]
+    public async Task APressStartsTheFeeNotesFilingBeforeTheReportsHasFinished()
+    {
+        var store = new FakeStore();
+        var custody = new FeeNoteFirstCustody();
+        var generate = new GenerateCaseReport(
+            store,
+            new FakeContentSource(),
+            new RecordingRenderer(),
+            new RefusingRepairSpecificationDocuments(),
+            custody,
+            new RecordingCustodyStatus(),
+            TimeProvider.System);
+
+        var documents = await Acts(generator: generate).GenerateReportAsync(
+            Request(), new CaseReportCompanionKeys("fee-note-1", null, null, null), CancellationToken.None);
+
+        Assert.Equal(
+            [CaseReportArtifactKind.AssessmentReport, CaseReportArtifactKind.FeeNote],
+            documents.Select(document => document.Request.Kind));
+        Assert.All(documents, document =>
+        {
+            Assert.Null(document.Failure);
+            Assert.Equal(CaseReportGenerationOutcome.Generated, document.Result!.Outcome);
+        });
+        Assert.Equal(
+            [CaseReportArtifactKind.AssessmentReport, CaseReportArtifactKind.FeeNote],
+            custody.Begun);
+    }
+
+    /// <summary>
+    /// A report that cannot be drawn answers its own failure and makes no
+    /// companion: nothing else is frozen or filed.
+    /// </summary>
+    [Fact]
+    public async Task AReportThatCannotBeDrawnMakesNoCompanion()
+    {
+        var store = new FakeStore();
+        var custody = new RecordingCustody();
+        var renderer = new RecordingRenderer { Refuses = CaseReportArtifactKind.AssessmentReport };
+
+        var documents = await Acts(
+                dispatchFacts: DispatchFacts(Requiring(images: true, breakdown: true)),
+                generator: Use(store, renderer, custody))
+            .GenerateReportAsync(
+                Request(),
+                new CaseReportCompanionKeys("fee-note-1", "invoice-1", "images-1", "breakdown-1"),
+                CancellationToken.None);
+
+        var report = Assert.Single(documents);
+        Assert.Equal(CaseReportArtifactKind.AssessmentReport, report.Request.Kind);
+        Assert.IsType<InvalidOperationException>(report.Failure);
+        Assert.Null(report.Result);
+        Assert.Equal(CaseReportArtifactKind.AssessmentReport, Assert.Single(store.Freezes).Kind);
+        Assert.Equal(0, custody.Calls);
+    }
+
+    /// <summary>
+    /// A report that is not frozen answers alone, and a missing key makes
+    /// none of its kind.
+    /// </summary>
+    [Fact]
+    public async Task AReportNotFrozenOrAMissingKeyMakesNoCompanion()
+    {
+        var refused = await Acts(generator: Use(
+                new FakeStore { FreezeOutcome = CaseReportFreezeOutcome.NotFound },
+                new RecordingRenderer(),
+                new RecordingCustody()))
+            .GenerateReportAsync(
+                Request(),
+                new CaseReportCompanionKeys("fee-note-1", null, null, null),
+                CancellationToken.None);
+        Assert.Equal(CaseReportGenerationOutcome.NotFound, Assert.Single(refused).Result!.Outcome);
+
+        var store = new FakeStore();
+        var withoutKeys = await Acts(generator: Use(store, new RecordingRenderer(), new RecordingCustody()))
+            .GenerateReportAsync(Request(), CaseReportCompanionKeys.None, CancellationToken.None);
+        Assert.Equal(CaseReportArtifactKind.AssessmentReport, Assert.Single(withoutKeys).Request.Kind);
+        Assert.Single(store.Freezes);
+    }
+
+    [Fact]
+    public async Task AThrowingFreezeEndsReportFreezeOnceWithErrorStatusAndRethrowsTheSameException()
+    {
+        var failure = new InvalidOperationException("Version changed.");
+        var store = new FakeStore { FreezeException = failure };
+        var spans = new List<System.Diagnostics.Activity>();
+        using var scope = new System.Diagnostics.Activity(nameof(AThrowingFreezeEndsReportFreezeOnceWithErrorStatusAndRethrowsTheSameException))
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        using var listener = ListenToReport(scope, spans);
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Use(store, new RecordingRenderer(), new RecordingCustody()).ExecuteAsync(Request(), default));
+
+        Assert.Same(failure, thrown);
+        var freeze = Assert.Single(spans, item => item.DisplayName == "report.freeze");
+        var artifact = Assert.Single(spans, item => item.DisplayName == "report.artifact");
+        Assert.Same(artifact, freeze.Parent);
+        Assert.Equal("AssessmentReport", freeze.GetTagItem("artifact.kind"));
+        Assert.Equal(System.Diagnostics.ActivityStatusCode.Error, freeze.Status);
+        Assert.Equal(System.Diagnostics.ActivityStatusCode.Error, artifact.Status);
+    }
+
+    [Fact]
+    public async Task AFailingBatchDisposeStillThrowsAndRecordsTheTimedPhaseWithErrorStatus()
+    {
+        var failure = new IOException("Cache publish failed.");
+        var custody = new RecordingCustody { DisposeBatchException = failure };
+        var generate = Use(new FakeStore(), new RecordingRenderer(), custody);
+        var spans = new List<System.Diagnostics.Activity>();
+        using var scope = new System.Diagnostics.Activity(nameof(AFailingBatchDisposeStillThrowsAndRecordsTheTimedPhaseWithErrorStatus))
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        using var listener = ListenToReport(scope, spans);
+
+        var thrown = await Assert.ThrowsAsync<IOException>(async () =>
+        {
+            await using (generate.BeginBatch())
+            {
+            }
+        });
+
+        Assert.Same(failure, thrown);
+        Assert.Equal(0, custody.OpenBatches);
+        var disposal = Assert.Single(spans, item => item.DisplayName == "report.batch.dispose");
+        Assert.Same(scope, disposal.Parent);
+        Assert.Equal(System.Diagnostics.ActivityStatusCode.Error, disposal.Status);
+    }
+
+    /// <summary>
+    /// A fee note is made for a report request whose generation carries its
+    /// report, confirmed or not, is not Stale and has no Confirmed fee note;
+    /// for nothing else. A null generation state is no generation at all, and
+    /// a null report status a generation without its report.
     /// </summary>
     public static TheoryData<
         CaseReportArtifactKind,
@@ -1157,11 +1430,11 @@ public sealed class CaseReportGenerationTests
         },
         {
             CaseReportArtifactKind.AssessmentReport, CaseReportGenerationState.Confirmed,
-            CaseReportArtifactStatus.Pending, null, false
+            CaseReportArtifactStatus.Pending, null, true
         },
         {
             CaseReportArtifactKind.AssessmentReport, CaseReportGenerationState.Confirmed,
-            CaseReportArtifactStatus.Failed, null, false
+            CaseReportArtifactStatus.Failed, null, true
         },
         {
             CaseReportArtifactKind.AssessmentReport, CaseReportGenerationState.Confirmed,
@@ -1169,8 +1442,18 @@ public sealed class CaseReportGenerationTests
         },
         {
             CaseReportArtifactKind.AssessmentReport, CaseReportGenerationState.Pending,
-            CaseReportArtifactStatus.Confirmed, null, false
+            CaseReportArtifactStatus.Confirmed, null, true
         },
+        // The generation a press has just frozen, its report still being drawn.
+        {
+            CaseReportArtifactKind.AssessmentReport, CaseReportGenerationState.Pending,
+            CaseReportArtifactStatus.Pending, null, true
+        },
+        {
+            CaseReportArtifactKind.AssessmentReport, CaseReportGenerationState.Pending,
+            CaseReportArtifactStatus.Pending, CaseReportArtifactStatus.Confirmed, false
+        },
+        { CaseReportArtifactKind.AssessmentReport, CaseReportGenerationState.Pending, null, null, false },
         {
             CaseReportArtifactKind.AssessmentReport, CaseReportGenerationState.Stale,
             CaseReportArtifactStatus.Confirmed, null, false
@@ -1188,7 +1471,7 @@ public sealed class CaseReportGenerationTests
 
     [Theory]
     [MemberData(nameof(FeeNoteTargets))]
-    public void AFeeNoteIsMadeOnlyForAConfirmedReportWithoutAConfirmedFeeNote(
+    public void AFeeNoteIsMadeOnlyForAReportGenerationWithoutAConfirmedFeeNote(
         CaseReportArtifactKind requested,
         CaseReportGenerationState? state,
         CaseReportArtifactStatus? reportStatus,
@@ -1283,6 +1566,49 @@ public sealed class CaseReportGenerationTests
     }
 
     /// <summary>
+    /// A fee note or Principal's invoice recorded on its way to Box (Pending,
+    /// with its version and hash) is made: a later press of Generate report
+    /// does not make it again, as for a stored one (operator, 19 December
+    /// 2026: "Yes, as before"). One Pending with no version is still made.
+    /// </summary>
+    [Fact]
+    public void AFeeNoteOrInvoiceRecordedOnItsWayToBoxIsNotMadeAgain()
+    {
+        var store = new FakeStore();
+        var frozen = AssessmentReportRenderingTests.Snapshot(AssessmentReportOutcome.Repairable) with
+        {
+            PrincipalInvoice = InvoiceFacts,
+        };
+        CaseReportArtifactRecord Recorded(CaseReportArtifactKind kind) =>
+            store.Artifact(kind, CaseReportArtifactStatus.Pending) with
+            {
+                DocumentId = Guid.NewGuid(),
+                VersionId = Guid.NewGuid(),
+                Sha256 = new string('a', 64),
+            };
+        var report = Recorded(CaseReportArtifactKind.AssessmentReport);
+
+        var recorded = store.Generation(
+            CaseReportGenerationState.Pending,
+            [report, Recorded(CaseReportArtifactKind.FeeNote), Recorded(CaseReportArtifactKind.PrincipalInvoice)],
+            frozen);
+        Assert.Equal(CaseReportArtifactFiling.BeingStored, recorded.Artifacts[1].Filing);
+        Assert.Null(GenerateCaseReport.FeeNoteTargetOf(CaseReportArtifactKind.AssessmentReport, recorded));
+        Assert.Null(GenerateCaseReport.PrincipalInvoiceTargetOf(CaseReportArtifactKind.AssessmentReport, recorded));
+
+        var notRecorded = store.Generation(
+            CaseReportGenerationState.Pending,
+            [
+                report,
+                store.Artifact(CaseReportArtifactKind.FeeNote, CaseReportArtifactStatus.Pending),
+                store.Artifact(CaseReportArtifactKind.PrincipalInvoice, CaseReportArtifactStatus.Pending),
+            ],
+            frozen);
+        Assert.Equal(store.GenerationId, GenerateCaseReport.FeeNoteTargetOf(CaseReportArtifactKind.AssessmentReport, notRecorded));
+        Assert.Equal(store.GenerationId, GenerateCaseReport.PrincipalInvoiceTargetOf(CaseReportArtifactKind.AssessmentReport, notRecorded));
+    }
+
+    /// <summary>
     /// What the Principal's own invoice prints beyond the report, as a
     /// generation for a Principal whose setting asks for it freezes it.
     /// </summary>
@@ -1293,10 +1619,10 @@ public sealed class CaseReportGenerationTests
 
     /// <summary>
     /// The Principal's own invoice (the ULA Invoice) is made for a report
-    /// request whose generation is Confirmed with a Confirmed report, whose
-    /// frozen report holds the invoice's facts and has an invoice outcome, and
-    /// which has no Confirmed invoice yet; for nothing else.
-    /// A null generation state is no generation at all.
+    /// request whose generation carries its report, confirmed or not, and is
+    /// not Stale, whose frozen report holds the invoice's facts and has an
+    /// invoice outcome, and which has no Confirmed invoice yet; for nothing
+    /// else. A null generation state is no generation at all.
     /// </summary>
     public static TheoryData<
         CaseReportArtifactKind,
@@ -1342,11 +1668,24 @@ public sealed class CaseReportGenerationTests
         },
         {
             CaseReportArtifactKind.AssessmentReport, CaseReportGenerationState.Confirmed,
-            CaseReportArtifactStatus.Pending, null, AssessmentReportOutcome.Repairable, true, false
+            CaseReportArtifactStatus.Pending, null, AssessmentReportOutcome.Repairable, true, true
         },
         {
             CaseReportArtifactKind.AssessmentReport, CaseReportGenerationState.Pending,
-            CaseReportArtifactStatus.Confirmed, null, AssessmentReportOutcome.Repairable, true, false
+            CaseReportArtifactStatus.Confirmed, null, AssessmentReportOutcome.Repairable, true, true
+        },
+        // The generation a press has just frozen, its report still being drawn.
+        {
+            CaseReportArtifactKind.AssessmentReport, CaseReportGenerationState.Pending,
+            CaseReportArtifactStatus.Pending, null, AssessmentReportOutcome.Repairable, true, true
+        },
+        {
+            CaseReportArtifactKind.AssessmentReport, CaseReportGenerationState.Pending,
+            CaseReportArtifactStatus.Pending, null, AssessmentReportOutcome.TotalLoss, true, false
+        },
+        {
+            CaseReportArtifactKind.AssessmentReport, CaseReportGenerationState.Pending,
+            null, null, AssessmentReportOutcome.Repairable, true, false
         },
         {
             CaseReportArtifactKind.AssessmentReport, CaseReportGenerationState.Stale,
@@ -1364,7 +1703,7 @@ public sealed class CaseReportGenerationTests
 
     [Theory]
     [MemberData(nameof(PrincipalInvoiceTargets))]
-    public void APrincipalInvoiceIsMadeOnlyForAConfirmedReportThatHasOne(
+    public void APrincipalInvoiceIsMadeOnlyForAReportGenerationThatHasOne(
         CaseReportArtifactKind requested,
         CaseReportGenerationState? state,
         CaseReportArtifactStatus? reportStatus,
@@ -1424,7 +1763,7 @@ public sealed class CaseReportGenerationTests
     }
 
     [Fact]
-    public void AConfirmedReportGoesOnToItsFeeNoteUnderTheSameLeaseVersionAndWork()
+    public void AReportGoesOnToItsFeeNoteUnderTheSameLeaseVersionAndWork()
     {
         var store = new FakeStore();
         var report = CaseReportActs.RequestFor(
@@ -1447,10 +1786,25 @@ public sealed class CaseReportGenerationTests
             },
             CaseReportActs.FeeNoteRequestAfter(report, confirmed, "operation-1:fee-note"));
 
-        // Nothing confirmed to pair with, or a companion request: no fee note.
+        // The generation a press has just frozen pairs it the same way.
+        var frozen = new CaseReportGenerationResult(
+            CaseReportGenerationOutcome.Pending,
+            store.Generation(
+                CaseReportGenerationState.Pending,
+                [store.Artifact(CaseReportArtifactKind.AssessmentReport, CaseReportArtifactStatus.Pending)]),
+            []);
+        Assert.Equal(
+            store.GenerationId,
+            CaseReportActs.FeeNoteRequestAfter(report, frozen, "operation-1:fee-note")?.TargetGenerationId);
+
+        // No generation, a Stale one, or a companion request: no fee note.
         Assert.Null(CaseReportActs.FeeNoteRequestAfter(
             report,
             new CaseReportGenerationResult(CaseReportGenerationOutcome.Pending, null, []),
+            "operation-1:fee-note"));
+        Assert.Null(CaseReportActs.FeeNoteRequestAfter(
+            report,
+            frozen with { Generation = frozen.Generation! with { State = CaseReportGenerationState.Stale } },
             "operation-1:fee-note"));
         Assert.Null(CaseReportActs.FeeNoteRequestAfter(
             report with { Kind = CaseReportArtifactKind.RepairSpecification },
@@ -1459,7 +1813,7 @@ public sealed class CaseReportGenerationTests
     }
 
     [Fact]
-    public void AConfirmedReportGoesOnToThePrincipalsInvoiceUnderTheSameLeaseVersionAndWork()
+    public void AReportGoesOnToThePrincipalsInvoiceUnderTheSameLeaseVersionAndWork()
     {
         var store = new FakeStore();
         var report = CaseReportActs.RequestFor(
@@ -1490,8 +1844,22 @@ public sealed class CaseReportGenerationTests
             },
             CaseReportActs.PrincipalInvoiceRequestAfter(report, confirmed, "operation-1:principal-invoice"));
 
-        // Nothing confirmed to pair with, a Principal with no invoice, a Total
-        // loss, or a companion request: no invoice.
+        // The generation a press has just frozen pairs it the same way.
+        Assert.Equal(
+            store.GenerationId,
+            CaseReportActs.PrincipalInvoiceRequestAfter(
+                report,
+                confirmed with
+                {
+                    Generation = store.Generation(
+                        CaseReportGenerationState.Pending,
+                        [store.Artifact(CaseReportArtifactKind.AssessmentReport, CaseReportArtifactStatus.Pending)],
+                        withInvoiceFacts),
+                },
+                "operation-1:principal-invoice")?.TargetGenerationId);
+
+        // No generation, a Principal with no invoice, a Total loss, or a
+        // companion request: no invoice.
         Assert.Null(CaseReportActs.PrincipalInvoiceRequestAfter(
             report,
             new CaseReportGenerationResult(CaseReportGenerationOutcome.Pending, null, []),
@@ -1623,9 +1991,46 @@ public sealed class CaseReportGenerationTests
         Assert.Equal([CaseReportArtifactKind.RepairSpecification], requests.Select(request => request.Kind));
     }
 
-    /// <summary>A report still being filed leaves its companions to the next Generate report.</summary>
+    /// <summary>
+    /// A companion recorded on its way to Box is made, as a stored one is
+    /// (operator, 19 December 2026: "Yes, as before"): the next press makes
+    /// only the one outstanding. One left without a recorded copy is still
+    /// made again.
+    /// </summary>
     [Fact]
-    public async Task AReportNotYetConfirmedMakesNoCompanion()
+    public async Task ACompanionRecordedOnItsWayToBoxIsNotMadeAgain()
+    {
+        var store = new FakeStore();
+        var recorded = ConfirmedReport(
+            store,
+            withImage: true,
+            store.Artifact(CaseReportArtifactKind.ImagePack, CaseReportArtifactStatus.Pending) with
+            {
+                DocumentId = Guid.NewGuid(),
+                VersionId = Guid.NewGuid(),
+                Sha256 = new string('a', 64),
+            });
+        var unrecorded = ConfirmedReport(
+            store, withImage: true, store.Artifact(CaseReportArtifactKind.ImagePack, CaseReportArtifactStatus.Pending));
+        var acts = Acts(dispatchFacts: DispatchFacts(Requiring(images: true, breakdown: true)));
+
+        var afterRecorded = await acts
+            .RequiredCompanionRequestsAfterAsync(ReportRequest(), recorded, CompanionKey, CancellationToken.None);
+        var afterUnrecorded = await acts
+            .RequiredCompanionRequestsAfterAsync(ReportRequest(), unrecorded, CompanionKey, CancellationToken.None);
+
+        Assert.Equal([CaseReportArtifactKind.RepairSpecification], afterRecorded.Select(request => request.Kind));
+        Assert.Equal(
+            [CaseReportArtifactKind.ImagePack, CaseReportArtifactKind.RepairSpecification],
+            afterUnrecorded.Select(request => request.Kind));
+    }
+
+    /// <summary>
+    /// A report still being filed makes its companions with it, from the
+    /// generation it froze; a Stale generation makes none.
+    /// </summary>
+    [Fact]
+    public async Task AReportNotYetConfirmedMakesItsCompanionsWithIt()
     {
         var store = new FakeStore();
         var pending = new CaseReportGenerationResult(
@@ -1634,11 +2039,21 @@ public sealed class CaseReportGenerationTests
                 CaseReportGenerationState.Pending,
                 [store.Artifact(CaseReportArtifactKind.AssessmentReport, CaseReportArtifactStatus.Pending)]),
             []);
+        var acts = Acts(dispatchFacts: DispatchFacts(Requiring(images: true, breakdown: true)));
 
-        var requests = await Acts(dispatchFacts: DispatchFacts(Requiring(images: true, breakdown: true)))
+        var requests = await acts
             .RequiredCompanionRequestsAfterAsync(ReportRequest(), pending, CompanionKey, CancellationToken.None);
+        var stale = await acts.RequiredCompanionRequestsAfterAsync(
+            ReportRequest(),
+            pending with { Generation = pending.Generation! with { State = CaseReportGenerationState.Stale } },
+            CompanionKey,
+            CancellationToken.None);
 
-        Assert.Empty(requests);
+        // The generation froze no image, so the figure breakdown alone.
+        var breakdown = Assert.Single(requests);
+        Assert.Equal(CaseReportArtifactKind.RepairSpecification, breakdown.Kind);
+        Assert.Equal(store.GenerationId, breakdown.TargetGenerationId);
+        Assert.Empty(stale);
     }
 
     [Fact]
@@ -1719,11 +2134,29 @@ public sealed class CaseReportGenerationTests
 
     private static CaseReportActs Acts(
         IGetAssessmentAccess? access = null,
-        ReportDispatchFacts? dispatchFacts = null) =>
+        ReportDispatchFacts? dispatchFacts = null,
+        IGenerateCaseReport? generator = null) =>
         new(
             access ?? new FixedAssessmentAccess(null),
             new FixedDispatchFacts(dispatchFacts),
-            TimeProvider.System);
+            TimeProvider.System,
+            generator ?? Use(new FakeStore(), new RecordingRenderer(), new RecordingCustody()));
+
+    /// <summary>
+    /// Adds one entry to a sequence several fakes share. A press runs its
+    /// documents' filings together, so every fake writes under the list's lock.
+    /// </summary>
+    private static void Note(List<string>? sequence, string entry)
+    {
+        if (sequence is null)
+        {
+            return;
+        }
+        lock (sequence)
+        {
+            sequence.Add(entry);
+        }
+    }
 
     private sealed class FixedDispatchFacts(ReportDispatchFacts? facts) : IReportRecipientSuggestionQueries
     {
@@ -1766,7 +2199,7 @@ public sealed class CaseReportGenerationTests
     private sealed class RefusingRepairSpecificationDocuments : IRenderCaseEstimateDocument
     {
         public Task<RenderCaseEstimateDocumentResult> ExecuteAsync(
-            Guid caseId, Guid estimateId, ActionActor actor, CancellationToken cancellationToken = default) =>
+            Guid caseId, Guid estimateId, ActionActor actor, CaseWorkSelector work, CancellationToken cancellationToken = default) =>
             throw new InvalidOperationException("No repair specification document was expected.");
     }
 
@@ -1776,7 +2209,7 @@ public sealed class CaseReportGenerationTests
         public Guid EstimateId { get; private set; }
 
         public Task<RenderCaseEstimateDocumentResult> ExecuteAsync(
-            Guid caseId, Guid estimateId, ActionActor actor, CancellationToken cancellationToken = default)
+            Guid caseId, Guid estimateId, ActionActor actor, CaseWorkSelector work, CancellationToken cancellationToken = default)
         {
             EstimateId = estimateId;
             return Task.FromResult(new RenderCaseEstimateDocumentResult(
@@ -1878,6 +2311,8 @@ public sealed class CaseReportGenerationTests
 
         public CaseReportFreezeResult? Freeze { get; init; }
 
+        public Exception? FreezeException { get; init; }
+
         public Guid? PendingDocumentId { get; init; }
 
         public Guid? PendingVersionId { get; init; }
@@ -1894,9 +2329,16 @@ public sealed class CaseReportGenerationTests
         public Task<CaseReportFreezeResult> FreezeAsync(
             FreezeCaseReportGenerationRequest request, CancellationToken cancellationToken)
         {
-            Sequence.Add("freeze");
-            FreezeActivity = System.Diagnostics.Activity.Current;
-            Freezes.Add(request);
+            Note(Sequence, "freeze");
+            lock (Freezes)
+            {
+                FreezeActivity = System.Diagnostics.Activity.Current;
+                Freezes.Add(request);
+            }
+            if (FreezeException is { } failure)
+            {
+                return Task.FromException<CaseReportFreezeResult>(failure);
+            }
             if (Freeze is not null)
             {
                 return Task.FromResult(Freeze);
@@ -1913,16 +2355,22 @@ public sealed class CaseReportGenerationTests
         public Task<CaseReportGenerationRecord> ConfirmArtifactAsync(
             ConfirmCaseReportArtifactRequest request, CancellationToken cancellationToken)
         {
-            Sequence.Add("confirm");
-            Confirmations.Add(request);
+            Note(Sequence, "confirm");
+            lock (Confirmations)
+            {
+                Confirmations.Add(request);
+            }
             return Task.FromResult(Record(CaseReportArtifactKind.AssessmentReport));
         }
 
         public Task<CaseReportGenerationRecord> RecordArtifactOutcomeAsync(
             RecordCaseReportArtifactOutcomeRequest request, CancellationToken cancellationToken)
         {
-            Sequence.Add("record");
-            Outcomes.Add(request);
+            Note(Sequence, "record");
+            lock (Outcomes)
+            {
+                Outcomes.Add(request);
+            }
             return Task.FromResult(Record(CaseReportArtifactKind.AssessmentReport));
         }
 
@@ -1946,7 +2394,7 @@ public sealed class CaseReportGenerationTests
         public Task<int> MarkStaleAsync(
             Guid caseId, string reasonCode, CancellationToken cancellationToken)
         {
-            Sequence.Add("stale");
+            Note(Sequence, "stale");
             return Task.FromResult(1);
         }
 
@@ -1955,7 +2403,7 @@ public sealed class CaseReportGenerationTests
         public Task RecordDraftPreviewedAsync(
             RecordCaseReportDraftPreviewedRequest request, CancellationToken cancellationToken)
         {
-            Sequence.Add("preview");
+            Note(Sequence, "preview");
             Previews.Add(request);
             return Task.CompletedTask;
         }
@@ -2017,6 +2465,9 @@ public sealed class CaseReportGenerationTests
 
         public List<CaseReportArtifactKind> Kinds { get; } = [];
 
+        /// <summary>The kind this renderer refuses to draw, if any.</summary>
+        public CaseReportArtifactKind? Refuses { get; init; }
+
         public string EngineVersion => "fake";
 
         public Task<RenderedReportArtifact> RenderAsync(
@@ -2024,8 +2475,16 @@ public sealed class CaseReportGenerationTests
             CaseReportArtifactKind kind,
             CancellationToken cancellationToken = default)
         {
-            Kinds.Add(kind);
-            Sequence?.Add("render");
+            lock (Kinds)
+            {
+                Kinds.Add(kind);
+            }
+            Note(Sequence, "render");
+            if (kind == Refuses)
+            {
+                return Task.FromException<RenderedReportArtifact>(
+                    new InvalidOperationException("The renderer refused the document."));
+            }
             byte[] pdf = [1, 2, 3];
             return Task.FromResult(new RenderedReportArtifact(
                 $"{kind}.pdf", pdf, 1, Sha256Of(pdf),
@@ -2054,13 +2513,18 @@ public sealed class CaseReportGenerationTests
         /// <summary>How many batches were open when each retain ran.</summary>
         public List<int> BatchDepthAtRetain { get; } = [];
 
+        public Exception? DisposeBatchException { get; init; }
+
         public Task<CaseArtifactCustodyResult> RetainAsync(
             CaseArtifactCustodyRequest request, CancellationToken cancellationToken)
         {
-            Calls++;
-            LastRequest = request;
-            BatchDepthAtRetain.Add(OpenBatches);
-            Sequence?.Add("retain");
+            lock (BatchDepthAtRetain)
+            {
+                Calls++;
+                LastRequest = request;
+                BatchDepthAtRetain.Add(OpenBatches);
+            }
+            Note(Sequence, "retain");
             return Task.FromResult(Result with { Sha256 = Result.Sha256 ?? request.Sha256 });
         }
 
@@ -2076,7 +2540,9 @@ public sealed class CaseReportGenerationTests
             public ValueTask DisposeAsync()
             {
                 custody.OpenBatches--;
-                return ValueTask.CompletedTask;
+                return custody.DisposeBatchException is { } failure
+                    ? ValueTask.FromException(failure)
+                    : ValueTask.CompletedTask;
             }
         }
     }
@@ -2110,8 +2576,45 @@ public sealed class CaseReportGenerationTests
             CancellationToken cancellationToken)
         {
             LastOperationKey = operationKey;
-            Sequence?.Add("ask");
+            Note(Sequence, "ask");
             return Task.FromResult(Result);
+        }
+    }
+
+    /// <summary>
+    /// Custody whose report upload waits until the fee note's upload has
+    /// begun: only a press that files them together gets both filed. The wait
+    /// gives up after 30 seconds, so a press that does not fails rather than
+    /// hangs.
+    /// </summary>
+    private sealed class FeeNoteFirstCustody : ICaseArtifactCustody
+    {
+        private readonly TaskCompletionSource feeNoteBegun = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>The kinds whose upload began, in the order they began.</summary>
+        public List<CaseReportArtifactKind> Begun { get; } = [];
+
+        public async Task<CaseArtifactCustodyResult> RetainAsync(
+            CaseArtifactCustodyRequest request, CancellationToken cancellationToken)
+        {
+            var kind = request.OccurrenceIdentity.EndsWith(":FeeNote", StringComparison.Ordinal)
+                ? CaseReportArtifactKind.FeeNote
+                : CaseReportArtifactKind.AssessmentReport;
+            lock (Begun)
+            {
+                Begun.Add(kind);
+            }
+            if (kind == CaseReportArtifactKind.FeeNote)
+            {
+                feeNoteBegun.TrySetResult();
+            }
+            else
+            {
+                await feeNoteBegun.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+            }
+            return new(
+                CaseArtifactCustodyDisposition.Confirmed, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+                "box-file", "box-version", request.Sha256, 3, "application/pdf", null, null);
         }
     }
 }

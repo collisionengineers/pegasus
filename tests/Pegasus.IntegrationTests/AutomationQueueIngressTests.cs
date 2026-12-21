@@ -77,6 +77,10 @@ public sealed class AutomationQueueIngressTests
             expectedReceiptVersion = version,
             claimantName = "Automation Claimant",
             claimNumber = "AUTO-1",
+            vehicleMake = "Ford",
+            vehicleModel = "Focus",
+            vehicleMileage = 44_200,
+            incidentDate = "2031-04-01",
             operationKey = "mcp:intake-accept"
         };
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_intake_action", accept)))
@@ -125,8 +129,11 @@ public sealed class AutomationQueueIngressTests
     /// starts Not ready, its instruction naming Inspection address as missing,
     /// as a Case made from New case with a blank address does.
     /// </summary>
-    [Fact]
-    public async Task AnUnsettledInspectionAddressDoesNotRefuseTheCaseWhichStartsNotReadyNamingIt()
+    [Theory]
+    [InlineData(null, "Unresolved")]
+    [InlineData("1 Test Street, London", "Suggested")]
+    public async Task AnUnsettledInspectionAddressDoesNotRefuseTheCaseWhichStartsNotReadyNamingIt(
+        string? suggestion, string expectedState)
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var mcpFactory = WithAutomationMcp(factory);
@@ -136,7 +143,9 @@ public sealed class AutomationQueueIngressTests
         var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
             mcpFactory.Services,
             CaseType.Inspection,
-            QdosPrincipal.Code);
+            QdosPrincipal.Code,
+            includeVehicleAndIncident: true,
+            suggestedAddress: suggestion);
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, "automation.intake");
 
@@ -144,7 +153,7 @@ public sealed class AutomationQueueIngressTests
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_intake_get", new { receiptId = receipt.Id })))
         {
             var detail = await ReadStructuredContentAsync(response);
-            Assert.Equal("Unresolved", detail.GetProperty("inspectionAddressState").GetString());
+            Assert.Equal(expectedState, detail.GetProperty("inspectionAddressState").GetString());
             Assert.Equal(QdosPrincipal.Code, detail.GetProperty("establishedPrincipalCode").GetString());
             version = detail.GetProperty("version").GetInt64();
         }
@@ -157,6 +166,7 @@ public sealed class AutomationQueueIngressTests
             expectedReceiptVersion = version,
             claimantName = "Automation Claimant",
             claimNumber = "AUTO-2",
+            vehicleMileage = 44_200,
             operationKey = "mcp:intake-accept-no-address"
         })))
         {
@@ -175,7 +185,8 @@ public sealed class AutomationQueueIngressTests
             (await context.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId)).State);
         var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: false)
             .SingleAsync(item => item.WorkId == caseId);
-        Assert.Contains("Inspection address", CaseInstructionCompleteness.Missing(snapshot));
+        Assert.Null(CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.InspectionAddress));
+        Assert.Equal(["Inspection address"], CaseInstructionCompleteness.Missing(snapshot));
     }
 
     /// <summary>
@@ -300,8 +311,16 @@ public sealed class AutomationQueueIngressTests
             mcpFactory.Services,
             Route(MailRouteDisposition.NeedsSorting, null, "rowan.staff@collisionengineers.co.uk") with { EffectiveSender = null },
             []);
+        // No sender step ran for this one (an incomplete or limited read stores no route decision).
+        var noSenderStep = await StoreUnprofiledReceiptAsync(mcpFactory.Services, null, []);
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, "automation.intake");
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_intake_get", new { receiptId = noSenderStep.Id })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.True(IsAbsent(detail, "hasEffectiveSender"));
+        }
 
         long version;
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_intake_get", new { receiptId = fromThePrincipal.Id })))
@@ -537,7 +556,7 @@ public sealed class AutomationQueueIngressTests
     /// </summary>
     private static async Task<IntakeReceipt> StoreUnprofiledReceiptAsync(
         IServiceProvider services,
-        MailRouteEvaluationResult route,
+        MailRouteEvaluationResult? route,
         IReadOnlyList<IntakeEvidence> evidence,
         string? messageBody = null)
     {
@@ -566,7 +585,7 @@ public sealed class AutomationQueueIngressTests
                 null,
                 null,
                 MailRouteDecision: route,
-                MailClassificationDecision: MailClassificationResult.Classified(
+                MailClassificationDecision: route is null ? null : MailClassificationResult.Classified(
                     MailCategory.NewInstruction,
                     [],
                     "The sender asks for an inspection.",
@@ -1161,6 +1180,13 @@ public sealed class AutomationQueueIngressTests
         using var mcpFactory = WithAutomationMcp(factory);
         using var client = mcpFactory.CreateClient();
         var recordId = Guid.NewGuid();
+
+        var casesClient = await RequestTokenAsync(client, "automation.cases");
+        using (var serviceDenied = await PostMcpAsync(client, casesClient,
+            ToolCallPayload(0, "pegasus_work_centre_list", new { tab = "new-cases" })))
+        {
+            Assert.Contains("not authorized", await ReadErrorTextAsync(serviceDenied), StringComparison.OrdinalIgnoreCase);
+        }
 
         var intakeOnly = await RequestTokenAsync(client, "automation.intake");
         using (var denied = await PostMcpAsync(client, intakeOnly, ToolCallPayload(1, "pegasus_work_centre_dismiss", new

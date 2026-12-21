@@ -192,6 +192,11 @@ public static partial class OperatorLabels
         /// </summary>
         public static string Failure(string failureCode)
         {
+            // A stop before the send names no refusal: the existing sentence alone.
+            if (Pegasus.Core.Operations.StaffMailFailureCodes.IsPreSendStop(failureCode))
+            {
+                return "Nothing was sent.";
+            }
             var reason = failureCode switch
             {
                 "graph_rejected_403" =>
@@ -304,10 +309,19 @@ public static partial class OperatorLabels
         public const string State = "State";
         public const string ReplaceCode = "Replace code";
         public const string PrincipalApi = "Principal API";
+        public const string SalvageMatrix = "Salvage matrix";
+        public const string SalvageFrom = "From (£)";
+        public const string SalvageTo = "To (£)";
+        public const string SalvagePercentage = "Percentage paid (%)";
+        public const string AddSalvageBand = "Add band";
+        public const string RemoveSalvageBand = "Remove";
+        public const string SaveSalvageMatrix = "Save salvage matrix";
         public const string DefaultFee = "Default fee (£)";
         // The VAT number the Principal's fee notes print.
         public const string FeeNoteVatNumber = "Fee note VAT number";
         public const string FeeNoteVatNumberHint = "Empty: the standard number.";
+        /// <summary>Whether the Principal's fee notes print Collision Engineers' bank details (operator, 15 December 2026).</summary>
+        public const string FeeNoteBankDetails = "Show bank details on fee note";
         // What the Principal's standalone Audits work from.
         public const string AuditWorkflow = "Audit workflow";
         public static string AuditWorkflowChoice(AuditWorkflowKind workflow) => workflow switch
@@ -327,14 +341,17 @@ public static partial class OperatorLabels
         };
         public const string InvoiceVatNumber = "Invoice VAT number";
         public const string InvoicePaymentTerms = "Invoice payment terms";
-        // What the Principal's reports are called, filed and sent.
-        public const string InspectionReportName = "Inspection report name";
-        public const string AuditReportName = "Audit report name";
+        // What the Principal's reports are called, filed and sent (six Case-type and work groups; #2630).
+        public const string InspectionReportName = "Inspection only: Inspection report name";
+        public const string AuditReportName = "Audit only: Audit report name";
+        public const string InspectionAndAuditInspectionReportName = "Inspection + Audit: Inspection report name";
+        public const string InspectionAndAuditAuditReportName = "Inspection + Audit: Audit report name";
+        public const string AuditWithSecondAuditReportName = "Audit with second Audit: Audit report name";
         /// <summary>A standalone Audit's second Audit report, its ap. report (operator, 8 December 2026).</summary>
-        public const string SecondAuditReportName = "Second Audit report name";
+        public const string SecondAuditReportName = "Audit with second Audit: Second Audit report name";
         public const string ReportNameFirst = "First send";
         public const string ReportNameResend = "Re-send";
-        /// <summary>An Audit's initial report, before the repairer's invoice (operator, 2 December 2026).</summary>
+        /// <summary>An Audit only report's initial report, before the repairer's invoice (operator, 2 December 2026).</summary>
         public const string ReportNameInitial = "Initial";
         public const string ReportNameHint = "Use {REG}, {CASE REF} and {OUTCOME}. Empty: the standard name.";
         /// <summary>The standard names an empty box stands for, shown greyed in it.</summary>
@@ -346,8 +363,11 @@ public static partial class OperatorLabels
         public static string ReportNameRefused(Pegasus.Core.Reports.ReportNameGroup group, Pegasus.Core.Reports.ReportNamesRule rule) =>
             group switch
             {
-                Pegasus.Core.Reports.ReportNameGroup.Inspection => InspectionReportName,
-                Pegasus.Core.Reports.ReportNameGroup.Audit => AuditReportName,
+                Pegasus.Core.Reports.ReportNameGroup.InspectionOnly => InspectionReportName,
+                Pegasus.Core.Reports.ReportNameGroup.AuditOnly => AuditReportName,
+                Pegasus.Core.Reports.ReportNameGroup.InspectionAndAuditInspection => InspectionAndAuditInspectionReportName,
+                Pegasus.Core.Reports.ReportNameGroup.InspectionAndAuditAudit => InspectionAndAuditAuditReportName,
+                Pegasus.Core.Reports.ReportNameGroup.AuditWithSecondAudit => AuditWithSecondAuditReportName,
                 Pegasus.Core.Reports.ReportNameGroup.SecondAudit => SecondAuditReportName,
                 _ => throw new ArgumentOutOfRangeException(nameof(group))
             } + rule switch
@@ -468,6 +488,7 @@ public static partial class OperatorLabels
         public const string SubmittedValueInvalid = "The submitted value is not valid.";
         public const string SettingsNotAccepted = "The settings were not accepted.";
         public const string ReportSettingsUpdated = "The principal's report settings were updated.";
+        public const string SalvageMatrixUpdated = "The principal's salvage matrix was updated.";
         public const string ReportSendingUpdated = "The principal's report sending rules were updated.";
         public const string AddressRequired = "An address is required.";
         public const string NewCodeRequired = "A new principal code is required.";

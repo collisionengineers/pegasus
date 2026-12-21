@@ -170,7 +170,9 @@ When a Case is made from a received item, by any route, its Claim Source is:
    made it an intermediary; otherwise
 3. the one active Claim Source linked to the Case's Principal that the
    instruction's text (subject, body and attachment text) names, by name key
-   ("Car Claims" names "CarClaims").
+   ("Car Claims" names "CarClaims"). An e-mail or web address in the text
+   names nothing: a signature's "jo@car-claims.co.uk" does not name Car
+   Claims.
 
 A name key is a name's letters and digits in capitals, with "&" read as
 "and" and the words Ltd and Limited left out, so "M.a Bodyshop Ltd", "M A
@@ -185,12 +187,15 @@ Its Repairer is, in order:
    Introducer (SBL's and OAK's), when the introducer is a garage held as a
    Repairer; it need not be linked to the Principal;
 3. the one active Repairer linked to the Case's Principal that the
-   instruction's text names, ignoring capitals and spaces.
+   instruction's text names, ignoring capitals and spaces; an e-mail or web
+   address in the text names nothing here either.
 
 - Two or more matches, or none, fill nothing. A name that is not a contact
   never creates one.
 - The fill is recorded as a choice on the Case, so staff change or clear it.
-  It applies to new Cases only.
+  It applies when a Case is made, and when a later instruction is linked to a
+  Case whose Claim Source or Repairer is empty
+  ([intake](intake.md#details-from-a-later-instruction)).
 - A filled Claim Source carries its contact details and notes. A filled
   Repairer link copies the contact's identity, version and name; the address
   stays the instruction's.
@@ -209,6 +214,24 @@ Its Repairer is, in order:
   when that contact's confirmed WhatsApp chat supplied Vehicle images that
   completed a merge into the Case ([case-workspace](case-workspace.md#inspection-details));
   setting a Claim Source on a Case does not add its address to Inspect at.
+
+### An inspection address from a named contact
+
+DFD's form usually gives only a name as its Vehicle location, such as "SMC"
+or "Car2Go". Where that name's key is that of exactly one active contact,
+of any type, and that contact has an address, the Case's inspection address
+is the contact's address and postcode, written as Inspect at writes a
+contact's address. Operator, 17 December 2026, to taking the contact's
+address when the name matches exactly one contact: “yes”.
+
+- Two matching contacts, none, or a contact with no address keep the form's
+  text.
+- The value is still the form's (tagged Extracted); its record names the
+  contact rule as what supplied the address.
+- On Create case, accepting the form's suggested location accepts the
+  contact's address; a corrected or supplied address stays as staff gave it.
+- It applies when the form makes the Case and when it fills a Case that
+  already exists ([intake](intake.md#details-from-a-later-instruction)).
 
 ### Repairer on a Case
 
@@ -265,12 +288,14 @@ data.
 - A failed sign-in, including a disabled or unknown account, gives one
   generic message that does not say which part was wrong, and is recorded in
   the security log. Accounts are never locked out: sign-in is limited to 10
-  attempts a minute per client address and 100 a minute overall, and an
-  attempt over the limit is answered 429 and recorded.
+  attempts a minute per client address, with no limit shared across
+  addresses, and an attempt over the limit is answered 429 and recorded.
 - A session ends after 2 hours idle and 8 hours after sign-in, whatever its
   use. An account that must change its password is sent to do so first.
 - Staff may also sign in from Pegasus Desktop where a deployment configures
   it ([automation](automation.md)).
+- `/robots.txt` is answered without sign-in and asks every crawler to stay
+  out of the whole application.
 
 ### Account actions
 
@@ -342,7 +367,9 @@ page and its confirmation are [administration](administration.md)'s.
   succeeds unrecorded. History is append-only: a correction adds an event and
   never rewrites one.
 - Sign-ins (succeeded and refused), refused sessions, rate-limited calls,
-  password and security-stamp changes go to the separate security log.
+  password and security-stamp changes go to the separate security log. A
+  sign-in's entry keeps the client address it came from; Action logs does
+  not show it.
 - Routine views, searches, refreshes, polling, retries, lease renewal and
   expiry, heartbeats and adapter mechanics are content-safe telemetry, not
   history.

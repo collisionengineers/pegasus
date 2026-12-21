@@ -60,11 +60,16 @@ settings ([administration](administration.md)).
   Incoming-only mailbox that copy goes to intake like any other e-mail. A
   staff forward from one approved mailbox into another is unaffected.
 - desk@, info@ and engineers@ are the ordinary intake mailboxes.
-  instructions@ receives only staff forwards of Principal mail from them, a
-  temporary route until those three are fully switched on. Its forwards are
-  recognised per message, by a Collision Engineers transport sender with an
-  external original ([intake](intake.md)), and are answered from the
-  mailbox that forwarded them
+  instructions@ takes staff forwards of Principal mail from them, a temporary
+  route until those three are fully switched on; copies of replies staff send
+  also arrive there. Its forwards are
+  recognised per message from the message's own recipients: a message from a
+  Collision Engineers address is a staff forward only when the mailbox it
+  arrived in is in its own To. A staff message that names the mailbox only in
+  Cc or Bcc, To holding someone else (a reply sent in Outlook and copied to
+  instructions@ to log it), is our own message: it shows as sent by its staff
+  sender with its whole text, and nothing calls it forwarded. Forwards are
+  answered from the mailbox that forwarded them
   ([reports-and-sending](reports-and-sending.md)).
 - The Brego valuation account's mailbox is read only for Brego's sign-in
   mail and is not an approved mailbox
@@ -329,7 +334,7 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
 | --- | --- |
 | All | Every received message not dismissed, No Case Found mail included |
 | No Case Found (`queue=no_case_found`) | Received, not dismissed mail whose receipt holds no Case (no active association, accepted link, Case created by its allocation or Triage it opened), has registered no Vehicle images record (awaiting instruction or staff-closed), and is not a Pre-Pegasus case |
-| Dismissed | Dismissed messages, and nowhere else |
+| Dismissed | Messages dismissed less than 30 days ago; a search in this scope finds dismissed messages of any age |
 
 - The Automation Actor's inbox list follows the same scopes.
 - The list filters by search, Principal and mailbox, and orders by received
@@ -429,9 +434,9 @@ classification, association, read state, Case state or custody.
 
 **Settings menu.** The cog holds, in order: Case (the Case or None, with
 Link to Case, **Change** or Unlink), Type (one select), **Query** (Open query
-or Mark query done, the Case's own handlers), **Change case** (Place on Hold
-and Close case, only where the linked Case allows the act) and a Decided
-line. The menu holds no Case / PO field.
+with a required query category select, or Mark query done, the Case's own
+handlers), **Change case** (Place on Hold and Close case, only where the linked
+Case allows the act) and a Decided line. The menu holds no Case / PO field.
 
 - **Type** applies at once and records the fixed reason "Corrected from the
   Inbox"; no reason is typed. The New instruction options carry their work
@@ -464,11 +469,33 @@ Next walk that section's messages; Reply, Reply all and Forward open the
 composer in place with that Case chosen. While the Case is being edited on
 that page, the dialog offers no Link, Change or Unlink for it.
 
+**On Vehicle images or Unidentified.** The subject under
+[Correspondence](image-intake.md#the-two-record-pages) opens this dialog
+for the retained original, including an uploaded .eml. Open message on
+the record still opens the Inbox. That shortcut and Unidentified's
+Request again or Reply apply to mailbox mail only.
+
+A write from the dialog returns to the record's tab and reopens the
+message with its result, including a failed send. Dismiss returns to the
+tab with the message shut. Request again and Reply from Files return to
+Files. Pegasus checks that the staff member can read the record and the
+message is its original before returning there. An unchecked destination
+falls back to the Inbox.
+
+The record lists only the received original. A sent reply can join a
+Case's Correspondence. It gets no separate link to the record. The
+conversation inside the dialog still follows the mailbox rule above.
+
 ## Dismiss and Restore
 
-Dismiss hides a received message in Pegasus: it leaves every other scope and
-appears only under Dismissed, with its evidence, associations and history
-kept. Restore brings it back.
+Dismiss hides a received message in Pegasus: it leaves the other Inbox scopes
+and appears under Dismissed for 30 days from dismissal. A search in Dismissed
+finds dismissed messages of any age; a mailbox or Principal filter is not a
+search and keeps the 30 days. The Automation's mail list follows the same 30
+days and reads an older message by its id. The message, evidence, associations and
+history stay retained, and a linked message remains on its Case. Restore brings
+it back; a later dismissal starts a new 30-day period. The period matches the
+bell notifications' retention.
 
 - A row or the dialog offers Dismiss. In the dialog, Dismiss moves on to the
   next message, else the one before, else the list.
@@ -505,10 +532,13 @@ correspondence tidy's messages are; the Sent Items copy is left. Nothing else mo
 not for a send that is not a report, not for one never confirmed Sent, and
 not for a report sent without a retained instruction.
 
-**Delete case correspondence.** Send report, a reply that answers a query and
-a Triage Case's Reply with finding offer an optional **Delete case
-correspondence** tick, ticked on Send report and unticked on the other two,
-on every open and after a refused send's redisplay
+**Delete case correspondence.** Send report, the Case rejection reply to its
+instruction e-mail, a reply that answers a query and a Triage Case's Reply
+with finding offer an optional **Delete case correspondence** tick. It starts
+ticked on Send report and the rejection reply, unticked on the other two; a
+rejection reply refused by validation or by the mail provider keeps the staff
+member's choice. A rejection new
+message with no instruction e-mail has no tick
 ([reports-and-sending](reports-and-sending.md)). Once a ticked send's Sent
 item is confirmed, the Worker moves the Case's received e-mails, after the
 instruction tidy.

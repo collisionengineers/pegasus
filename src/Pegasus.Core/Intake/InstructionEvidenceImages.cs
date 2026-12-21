@@ -19,6 +19,9 @@ namespace Pegasus.Core.Intake;
 /// </summary>
 public static class InstructionEvidenceImages
 {
+    public const string JpegMediaType = "image/jpeg";
+    public const string PngMediaType = "image/png";
+
     /// <summary>
     /// The shortest side, in pixels, below which an image is a logo, icon or
     /// signature graphic rather than a photograph (operator, 26 October
@@ -76,6 +79,12 @@ public static class InstructionEvidenceImages
     public static IReadOnlyList<IntakeAssetRecord> Select(
         IEnumerable<IntakeAssetRecord> assets)
     {
+        return Ordered(assets).DistinctBy(asset => asset.ContentHash, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    /// <summary>Filing needs the same order with each repeated arrival still identifiable.</summary>
+    public static IEnumerable<IntakeAssetRecord> Ordered(IEnumerable<IntakeAssetRecord> assets)
+    {
         ArgumentNullException.ThrowIfNull(assets);
         return assets
             .Where(asset => IsImage(asset.MediaType))
@@ -86,9 +95,7 @@ public static class InstructionEvidenceImages
                 _ => 2
             })
             .ThenBy(asset => asset.FileName, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(asset => asset.Id)
-            .DistinctBy(asset => asset.ContentHash, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+            .ThenBy(asset => asset.Id);
     }
 
     /// <summary>
@@ -259,8 +266,8 @@ public static class InstructionEvidenceImages
     /// active markup and document graphics rather than a vehicle photograph.
     /// </summary>
     public static bool IsImage(string? mediaType) =>
-        string.Equals(mediaType, "image/jpeg", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(mediaType, "image/png", StringComparison.OrdinalIgnoreCase);
+        string.Equals(mediaType, JpegMediaType, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(mediaType, PngMediaType, StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed record DownloadIntakeAssetQuery(

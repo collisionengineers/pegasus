@@ -24,6 +24,29 @@ internal sealed class CaseDocumentEntity
     public string? SeriesIdentity { get; set; }
 }
 
+/// <summary>
+/// One Case image arrival. An owner can precede the Box write and keeps its
+/// hash on removal. Only a proved abandonment can release it. A duplicate
+/// keeps its own identity so a staff override can file it exactly once,
+/// without taking the first arrival's ownership.
+/// </summary>
+internal sealed class CaseImageFilingEntity
+{
+    public Guid Id { get; set; }
+    public Guid CaseId { get; set; }
+    public string OperationKey { get; set; } = string.Empty;
+    public string Sha256 { get; set; } = string.Empty;
+    public Guid? IntakeAssetId { get; set; }
+    public Guid? StagedReceiptId { get; set; }
+    public string? RequestFingerprint { get; set; }
+    public bool OwnsHash { get; set; }
+    public DateTimeOffset RecordedAtUtc { get; set; }
+    public Guid? VersionId { get; set; }
+    public DateTimeOffset? ReleasedAtUtc { get; set; }
+    public string? OverriddenBy { get; set; }
+    public DateTimeOffset? OverriddenAtUtc { get; set; }
+}
+
 internal sealed class DocumentVersionEntity
 {
     public Guid Id { get; set; }
@@ -43,6 +66,17 @@ internal sealed class DocumentVersionEntity
     public bool IsLogicallyRemoved { get; set; }
     public string? RemovalReason { get; set; }
     public string? RemovalOperationKey { get; set; }
+
+    /// <summary>
+    /// True once when a pending version is recorded that no request will
+    /// upload: a mail-linked or directly added file recorded for the Case's
+    /// main folder while that Case still has no Box root and before any upload
+    /// call begins, or a document Generate report leaves to the Worker. The
+    /// sweep offers it on its next run once the document's folder exists,
+    /// without the inline grace, and consumes it to false before that one
+    /// early upload. Null for older rows and every other path.
+    /// </summary>
+    public bool? CanFileBeforeInlineGrace { get; set; }
 
     /// <summary>Whether the Worker read this version as an estimate; null until it has.</summary>
     public bool? IsRecognisedEstimate { get; set; }

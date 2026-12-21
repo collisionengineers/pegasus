@@ -359,6 +359,23 @@ describe("WhatsApp classifier tools", () => {
     assert.equal(pegasus.writes.length, 0);
   });
 
+  it("refuses link_case on picture messages and records abstention for staff", async () => {
+    const { call, outcomes, pegasus } = await setupTools();
+    await call("read_window", { windowId: "W-SYN-02" });
+
+    const linkImg = await call("link_case", {
+      windowId: "W-SYN-02",
+      caseId: "10000000-0000-4000-8000-000000000002",
+      messageIds: ["40000000-0000-4000-8000-000000000002"],
+      reason: "Attempt to link an image message with a plate read.",
+    });
+    assert.equal(linkImg.isError, true);
+    assert.match(linkImg.text, /picture/i);
+    assert.equal(pegasus.writes.length, 0);
+    assert.equal(outcomes.decisions.get("40000000-0000-4000-8000-000000000002")?.action, "abstain");
+    assert.equal(outcomes.acts.get("40000000-0000-4000-8000-000000000002")?.action, "left_for_staff");
+  });
+
   it("pages large read_window responses (64 messages / 58 targets with long text) under ReadWindowMaxResponseChars while preserving full-window safety checks", async () => {
     const base = loadSyntheticFixture();
     const templateWin = base.windows.find((w) => w.windowId === "W-SYN-01");

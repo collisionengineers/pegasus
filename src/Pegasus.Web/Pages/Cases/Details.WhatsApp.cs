@@ -472,17 +472,25 @@ public sealed partial class DetailsModel
         var successNotice = target == WhatsAppFileTarget.Image
             ? OperatorLabels.WhatsApp.FiledToCaseImages
             : OperatorLabels.WhatsApp.FiledToCaseDocuments;
-        return ExecuteCaseCommandAsync(
+        return ExecuteCommandAsync(
             id,
             editLeaseToken,
             "file_whatsapp_media",
-            actor => fileWhatsAppMediaToCase.ExecuteAsync(
-                new WhatsAppFileToCase(actor, id, messageId, target, key, expectedVersion, editLeaseToken),
-                cancellationToken),
-            successNotice,
+            async actor =>
+            {
+                var result = await fileWhatsAppMediaToCase.ExecuteAsync(
+                    new WhatsAppFileToCase(actor, id, messageId, target, key, expectedVersion, editLeaseToken),
+                    cancellationToken);
+                if (result.DocumentOccurrenceId is null)
+                {
+                    ContinueSession(editLeaseToken);
+                    return null;
+                }
+                return successNotice;
+            },
+            ex => ex is WhatsAppCaseLinkException wa ? OperatorLabels.WhatsApp.CaseLinkErrorText(wa.Error) : CaseCommandRefused,
             caseId => RedirectToCaseWhatsApp(caseId, isTriage: false),
-            keepEditing: true,
-            refusal: ex => ex is WhatsAppCaseLinkException wa ? OperatorLabels.WhatsApp.CaseLinkErrorText(wa.Error) : null);
+            keepEditing: true);
     }
 
     public Task<IActionResult> OnPostRecordWhatsAppChaseAsync(
@@ -547,6 +555,9 @@ public sealed partial class DetailsModel
         Guid messageId,
         string? details,
         string? operationKey,
+        string? queryCategory = null,
+        string? categoryType = null,
+        string? category = null,
         CancellationToken cancellationToken = default)
     {
         if (!WhatsAppConfigured)
@@ -559,11 +570,25 @@ public sealed partial class DetailsModel
             return Forbid();
         }
 
+        if (!CaseWorkspaceLabels.Queries.TryParseCategory(
+                queryCategory, categoryType, category, out var parsedType, out var parsedCategory))
+        {
+            TempData[ErrorTempDataKey] = CaseWorkspaceLabels.Queries.CategoryRequired;
+            return RedirectToCaseWhatsApp(id, isTriage: false);
+        }
+
         try
         {
             var key = string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey.Trim();
             await openWhatsAppCaseQuery.ExecuteAsync(
-                new WhatsAppQueryOnMessage(actor, id, messageId, key, string.IsNullOrWhiteSpace(details) ? null : details.Trim()),
+                new WhatsAppQueryOnMessage(
+                    actor,
+                    id,
+                    messageId,
+                    key,
+                    string.IsNullOrWhiteSpace(details) ? null : details.Trim(),
+                    parsedType,
+                    parsedCategory),
                 cancellationToken);
             TempData[StatusTempDataKey] = OperatorLabels.WhatsApp.QueryOpenedNotice;
         }

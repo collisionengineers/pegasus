@@ -82,12 +82,25 @@
     }
 
     // A preview the viewer fetches before it shows it: a rendered report, or
-    // the PDF rendering of a Word document. The route answers a rendering
-    // still being made with 503 and Retry-After, so the fetch comes back for
-    // it twice at that pace, as a gallery tile does. Resolves to a Blob URL
-    // and the file name the answer gave; rejects with the words to show.
+    // the PDF rendering of a Word document. A Word rendering (carrying
+    // renderer=) still being made answers 202 with Retry-After, so the viewer
+    // keeps trying for 30 seconds from View (bounding both 202 and up to two
+    // 503 retries while letting a PDF already arriving finish). Report and
+    // ordinary PDF previews carry no renderer= parameter and keep their
+    // unbounded request and two 503 retries. Resolves to a Blob URL and the
+    // file name the answer gave; rejects with the words to show.
     function fetchPreview(url) {
         var unavailable = 'Preview unavailable';
+        var waitLimitMs = 30000;
+        function isWordRenditionUrl(address) {
+            try {
+                return Boolean(new URL(address, window.location.origin).searchParams.get('renderer'));
+            } catch (error) {
+                return /[?&]renderer=[^&]+/i.test(address);
+            }
+        }
+        var isWordRendition = isWordRenditionUrl(url);
+        var deadline = isWordRendition ? Date.now() + waitLimitMs : 0;
         function mediaType(response) {
             return (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
         }
@@ -104,14 +117,57 @@
                 return unavailable;
             });
         }
+        function retryAfterSeconds(delayMs, nextRetries) {
+            if (isWordRendition) {
+                var remaining = deadline - Date.now();
+                if (remaining <= 0) {
+                    return Promise.reject({ refusal: unavailable });
+                }
+                if (delayMs >= remaining) {
+                    return new Promise(function (resolve) {
+                        window.setTimeout(resolve, remaining);
+                    }).then(function () {
+                        return Promise.reject({ refusal: unavailable });
+                    });
+                }
+            }
+            return new Promise(function (resolve) {
+                window.setTimeout(resolve, delayMs);
+            }).then(function () {
+                if (isWordRendition && Date.now() >= deadline) {
+                    return Promise.reject({ refusal: unavailable });
+                }
+                return attempt(nextRetries);
+            });
+        }
         function attempt(retries) {
-            return fetch(url, { credentials: 'same-origin', headers: { 'X-Pegasus-Document-Preview': '1' } })
+            var remaining = isWordRendition ? deadline - Date.now() : 0;
+            if (isWordRendition && remaining <= 0) {
+                return Promise.reject({ refusal: unavailable });
+            }
+            var controller = isWordRendition && typeof AbortController === 'function' ? new AbortController() : null;
+            var abortTimer = controller
+                ? window.setTimeout(function () { controller.abort(); }, remaining)
+                : 0;
+            function clearAbortTimer() {
+                if (abortTimer) {
+                    window.clearTimeout(abortTimer);
+                    abortTimer = 0;
+                }
+            }
+            var requestInit = { credentials: 'same-origin', headers: { 'X-Pegasus-Document-Preview': '1' } };
+            if (controller) {
+                requestInit.signal = controller.signal;
+            }
+            return fetch(url, requestInit)
                 .then(function (response) {
+                    clearAbortTimer();
                     var seconds = Number(response.headers.get('retry-after'));
+                    if (isWordRendition && response.status === 202 && seconds > 0) {
+                        return retryAfterSeconds(Math.min(seconds, 30) * 1000, retries);
+                    }
                     if (response.status === 503 && retries < 2 && seconds > 0) {
-                        return new Promise(function (resolve) {
-                            window.setTimeout(resolve, Math.min(seconds, 30) * 1000);
-                        }).then(function () { return attempt(retries + 1); });
+                        return retryAfterSeconds(Math.min(seconds, 30) * 1000, retries + 1);
                     }
                     if (!response.ok || mediaType(response) !== 'application/pdf') {
                         return refusal(response).then(function (words) { throw { refusal: words }; });
@@ -120,6 +176,9 @@
                     return response.blob().then(function (blob) {
                         return { url: URL.createObjectURL(blob), name: named ? named[1] : '' };
                     });
+                }, function (error) {
+                    clearAbortTimer();
+                    throw error;
                 });
         }
         return attempt(0).catch(function (error) {
@@ -2434,7 +2493,7 @@
 
     var CONTEXT = ['mailbox', 'folder', 'pageNumber', 'search', 'queue', 'sort'];
     // What a landing names for the message it opens, beside `open` itself.
-    var LANDING = ['compose', 'mailOperationId', 'correspondenceCaseReference', 'markQueryDone', 'aiJob', 'template'];
+    var LANDING = ['compose', 'mailOperationId', 'correspondenceCaseReference', 'markQueryDone', 'aiJob', 'template', 'rejectionDeleteCaseCorrespondence'];
     var DIALOG = 'mailMessageDialog';
     var latest = 0;
     var opener = null;
@@ -2726,6 +2785,11 @@
         if (openedLink) {
             // The row's own link carries the Inbox's list context.
             var linked = new URL(openedLink.href, window.location.href);
+            // A composer opened from Files on Unidentified uses its
+            // Correspondence row again, but still returns to Files.
+            if (address.hash === '#record-files' && linked.searchParams.has('returnItem')) {
+                linked.searchParams.set('returnSection', 'files');
+            }
             url.searchParams.forEach(function (value, key) { linked.searchParams.set(key, value); });
             url = linked;
         }
@@ -2976,8 +3040,8 @@
 
 // --- Delete case correspondence ----------------------------------------------
 // The tick returns to the way the server drew it each time its form opens, a
-// refused send's redisplay included: ticked on Send report, unticked on the
-// reply composers. A dialog closed without sending keeps its fields while the
+// refused send's redisplay included: Send report and rejection replies start
+// ticked; query and Triage replies start unticked. A dialog closed without sending keeps its fields while the
 // page lives, and the Send report dialog is carried across the Case page's
 // in-place updates, so a tick changed on one would ride a later send.
 (function () {
@@ -4196,10 +4260,45 @@ window.pegasusPreferences = (function () {
             if (!strip || !panels.length || !buttons.length) { return; }
             wrap.dataset.fileTabsBound = 'true';
             var prefix = '#' + (wrap.getAttribute('data-file-tabs-hash') || 'case-files-');
+            var record = wrap.classList.contains('intake-record');
+            if (record) {
+                var block = wrap.querySelector('[data-sticky-block]');
+                if (block && window.ResizeObserver) {
+                    new ResizeObserver(function () {
+                        wrap.style.setProperty('--sticky-h', block.offsetHeight + 'px');
+                    }).observe(block);
+                }
+                strip.addEventListener('keydown', function (event) {
+                    var index = buttons.indexOf(event.target);
+                    if (index < 0) { return; }
+                    switch (event.key) {
+                        case 'ArrowLeft': index = (index + buttons.length - 1) % buttons.length; break;
+                        case 'ArrowRight': index = (index + 1) % buttons.length; break;
+                        case 'Home': index = 0; break;
+                        case 'End': index = buttons.length - 1; break;
+                        default: return;
+                    }
+                    event.preventDefault();
+                    buttons[index].click();
+                    buttons[index].focus();
+                });
+            }
             function show(name, remember) {
                 panels.forEach(function (panel) { panel.hidden = panel.getAttribute('data-file-tab-panel') !== name; });
                 buttons.forEach(function (button) { button.setAttribute('aria-selected', button.getAttribute('data-file-tab') === name ? 'true' : 'false'); });
                 wrap.setAttribute('data-file-tabs-active', name);
+                if (record) {
+                    buttons.forEach(function (button) { button.tabIndex = button.getAttribute('data-file-tab') === name ? 0 : -1; });
+                    // A form returning to this record carries the selected fragment.
+                    // That includes Refresh and the action dialogs outside the article.
+                    Array.prototype.forEach.call(document.forms, function (form) {
+                        var target = new URL(form.action || location.href, location.href);
+                        if (target.origin === location.origin && target.pathname === location.pathname) {
+                            target.hash = prefix + name;
+                            form.action = target.href;
+                        }
+                    });
+                }
                 if (remember && window.history && window.history.replaceState) {
                     window.history.replaceState(null, '', prefix + name);
                 }
@@ -4348,12 +4447,13 @@ window.pegasusPreferences = (function () {
         root.setAttribute('data-maintenance-active', '');
 
         var heading = root.getAttribute('data-maintenance-heading') || '';
+        var message = root.getAttribute('data-maintenance-message') || '';
         var envBanner = document.querySelector('[data-test-environment-banner]');
         var existingMark = document.querySelector('.brand img');
         var existingCopy = document.querySelector('.brand .brand-copy');
 
         var shell = document.createElement('div');
-        shell.className = 'external-shell';
+        shell.className = 'external-shell external-shell--maintenance';
 
         var identity = document.createElement('aside');
         identity.className = 'auth-identity';
@@ -4391,17 +4491,54 @@ window.pegasusPreferences = (function () {
         main.setAttribute('tabindex', '-1');
 
         var card = document.createElement('section');
-        card.className = 'auth-card';
+        card.className = 'auth-card auth-card--maintenance';
         card.setAttribute('role', 'status');
         card.setAttribute('aria-live', 'polite');
+
+        var svgNs = 'http://www.w3.org/2000/svg';
+        var emblem = document.createElement('div');
+        emblem.className = 'maintenance-emblem';
+        emblem.setAttribute('aria-hidden', 'true');
+
+        var icon = document.createElementNS(svgNs, 'svg');
+        icon.setAttribute('class', 'maintenance-icon');
+        icon.setAttribute('width', '48');
+        icon.setAttribute('height', '48');
+        icon.setAttribute('viewBox', '0 0 24 24');
+        icon.setAttribute('fill', 'none');
+        icon.setAttribute('stroke', 'currentColor');
+        icon.setAttribute('stroke-width', '1.6');
+        icon.setAttribute('stroke-linecap', 'round');
+        icon.setAttribute('stroke-linejoin', 'round');
+        icon.setAttribute('aria-hidden', 'true');
+        icon.setAttribute('focusable', 'false');
+
+        var wrenchPath = document.createElementNS(svgNs, 'path');
+        wrenchPath.setAttribute('d', 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z');
+        icon.appendChild(wrenchPath);
+        emblem.appendChild(icon);
+        card.appendChild(emblem);
 
         var title = document.createElement('h1');
         title.textContent = heading;
         card.appendChild(title);
+
+        if (message) {
+            var body = document.createElement('p');
+            body.className = 'maintenance-message';
+            body.textContent = message;
+            card.appendChild(body);
+        }
+
+        var bar = document.createElement('div');
+        bar.className = 'maintenance-bar';
+        bar.setAttribute('aria-hidden', 'true');
+        card.appendChild(bar);
         main.appendChild(card);
         shell.appendChild(main);
 
         var kept = envBanner ? [envBanner, shell] : [shell];
+        document.body.classList.remove('has-viewer', 'has-expanded');
         document.body.replaceChildren.apply(document.body, kept);
         document.title = heading ? heading + ' \u00b7 Pegasus' : 'Pegasus';
         interval = window.setInterval(poll, maintenancePollMs);
@@ -4579,3 +4716,19 @@ window.pegasusPreferences = (function () {
     interval = window.setInterval(poll, inMaintenance ? maintenancePollMs : 60000);
     poll();
 }());
+
+// The composer can be mounted after page load, including in the Inbox dialog.
+function updateSendTiming(event) {
+    var field = event.target;
+    if (!(field instanceof HTMLInputElement)) { return; }
+    var timing = field.closest('[data-send-timing]');
+    if (!timing) { return; }
+    if (field.name === 'sendAt') {
+        timing.querySelector('[value="later"]').checked = true;
+    } else if (field.name === 'sendTiming' && field.value === 'now') {
+        timing.querySelector('[name="sendAt"]').value = '';
+    }
+}
+document.addEventListener('input', updateSendTiming);
+document.addEventListener('change', updateSendTiming);
+document.documentElement.dataset.sendTimingEnhanced = 'true';

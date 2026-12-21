@@ -223,8 +223,9 @@ public sealed class CaseSectionQueryValidationTests
     /// </summary>
     [Theory]
     [InlineData(CaseTaskState.Open, 1)]
+    [InlineData(CaseTaskState.Scheduled, 1)]
     [InlineData(CaseTaskState.Completed, 0)]
-    public async Task TheTasksSectionReadsTheEnabledStaffOnlyWhileATaskIsOpenOrAssigned(
+    public async Task TheTasksSectionReadsTheEnabledStaffOnlyWhileATaskOffersAssignOrIsAssigned(
         CaseTaskState state,
         int expectedReads)
     {
@@ -350,7 +351,7 @@ public sealed class CaseSectionQueryValidationTests
         var caseId = Guid.NewGuid();
         var oldestOpenQuery = new CaseOpenQueryRoute(Guid.NewGuid(), CaseQuerySource.Mail, Guid.NewGuid());
         var takeover = new CaseOpenTask(Guid.NewGuid(), "Ring the claimant", TakesOverNextAction: true);
-        var alert = new CaseAlert(Guid.NewGuid(), "Speak to the office first", Guid.NewGuid(), DateTimeOffset.UnixEpoch, []);
+        var alert = new CaseAlert(Guid.NewGuid(), "Speak to the office first", CaseActivityActor.Staff(Guid.NewGuid()), DateTimeOffset.UnixEpoch, []);
         var note = new CasePinnedNote(
             Guid.NewGuid(), "Keys are with the garage", Guid.NewGuid().ToString("D"), nameof(ActorKind.Staff), DateTimeOffset.UnixEpoch);
         var store = new RecordingStore
@@ -433,7 +434,7 @@ public sealed class CaseSectionQueryValidationTests
             new(text),
             new(text, text, text, text, new(null, null, null), text),
             new(date, text),
-            new(new DateOnly(1970, 1, 1), text),
+            new(new DateOnly(1970, 1, 1), new CaseField<bool>(null, null, null)),
             new(date, date, text, new(null, null, null)));
     }
 

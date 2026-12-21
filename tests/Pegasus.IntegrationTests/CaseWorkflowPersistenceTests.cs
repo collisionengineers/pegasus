@@ -17,6 +17,7 @@ using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure;
 using Pegasus.Infrastructure.Email;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Web.Presentation;
 
 namespace Pegasus.IntegrationTests;
 
@@ -179,6 +180,135 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     [Fact]
+    public async Task ReturnToEngineerLetsTheNextSendLinkAndKeepsTheEarlierSendAndTasks()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var caseId = harness.CaseId;
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var lease = await harness.Store.ClaimAsync(new(caseId, 0, actor, "claim-start-revision"), default);
+        await new StartCaseWork(harness.Store).ExecuteAsync(
+            new ChangeCaseStateRequest(caseId, 0, actor, "start-revision", "Inspection work started", lease.Token),
+            default);
+
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(5));
+        var now = harness.TimeProvider.GetUtcNow();
+        var earlier = await RetainReportEvidenceAsync(harness, "earlier", now.AddMinutes(-2), now.AddMinutes(-1));
+        var generationId = await SeedConfirmedReportGenerationAsync(harness, caseId);
+        var send = await SeedReportSendAsync(harness, actor, "immutable-item-earlier", AfterSendTasks, generationId);
+        var poll = new AutoLinkReportEvidence(harness.Store);
+        var worker = ActionActor.SystemWorker("approved-mailbox-sent-poll");
+        var linked = await poll.ExecuteAsync(
+            new(caseId, earlier.EvidenceId, worker, "link-earlier", "Exact approved-mailbox match",
+                send.GenerationId, SendOperationId: send.OperationId), default);
+        var version = Assert.IsType<AutoLinkedReportEvidence>(linked.Link).Version;
+        Assert.Equal(AfterSendTasks.Length, linked.TasksCreated.Count);
+        var history = new EfCaseReportSendHistoryQueries(harness.Factory);
+        Assert.True((await history.GetAsync(caseId, CaseWorkSelector.Current, default)).Accepted);
+        var heldMileage = await SeedHeldMileageCandidateAsync(harness);
+
+        harness.TimeProvider.Advance(TimeSpan.FromDays(2));
+        var returning = new ReturnCaseToEngineer(harness.Store);
+        var returnLease = await harness.Store.ClaimAsync(new(caseId, version, actor, "claim-revision"), default);
+        var request = new ReturnCaseToEngineerRequest(
+            caseId, version, actor, "return-for-revision", "New images", returnLease.Token);
+        var returned = await returning.ExecuteAsync(request, default);
+        Assert.Equal(version + 1, returned.Version);
+        Assert.Equal(CaseLifecycleState.ReportPreparation, returned.State);
+        Assert.Null(returned.ReportSentEvidence);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var retained = await context.CaseReportSentEvidence.SingleAsync(item => item.Id == earlier.EvidenceId);
+            Assert.Null(retained.CaseId);
+            Assert.Null(retained.LinkedAtUtc);
+            Assert.True(await context.CaseWorkflowEvents.AnyAsync(item => item.CaseId == caseId
+                && item.OperationKey == "link-earlier"));
+            Assert.Equal(nameof(CaseReportGenerationState.Stale), await context.Set<CaseReportGenerationEntity>()
+                .Where(item => item.Id == generationId).Select(item => item.State).SingleAsync());
+            Assert.Equal("Standing", await context.WorkMileageDecisions.Where(item => item.CandidateId == heldMileage)
+                .OrderByDescending(item => item.Sequence).Select(item => item.Decision).FirstAsync());
+        }
+        Assert.Equal(linked.TasksCreated.Select(task => task.Id).Order(),
+            (await harness.TaskStore.ListAsync(caseId, default)).Select(task => task.Id).Order());
+
+        var beforeResend = await history.GetAsync(caseId, CaseWorkSelector.Current, default);
+        Assert.False(beforeResend.Accepted);
+        Assert.Equal(1, beforeResend.SentCount);
+        Assert.Equal(now.AddMinutes(-2), beforeResend.LastSentAtUtc);
+        var revised = CaseViewsWebTests.ReportsPerWork.Generation(caseId, returned.Identity.Reference, CaseWorkKind.Primary);
+        var next = CaseNextAction.Of(returned, CaseType.Inspection, null, null, [], _ => null, revised,
+            beforeResend.Accepted, hasOpenTasks: true);
+        Assert.Equal(CaseWorkspaceLabels.ReportDelivery.SendReport, next?.Label);
+
+        // An Outlook send has no Pegasus submission. The approved Sent item
+        // alone can now move this Case back to Report sent.
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(50));
+        var later = await RetainReportEvidenceAsync(harness, "revised",
+            harness.TimeProvider.GetUtcNow().AddMinutes(-1), harness.TimeProvider.GetUtcNow());
+        var relinked = await poll.ExecuteAsync(
+            new(caseId, later.EvidenceId, worker, "link-revised", "Exact approved-mailbox match"), default);
+        Assert.Equal(AutoLinkReportEvidenceDisposition.Linked, relinked.Disposition);
+        var replay = await returning.ExecuteAsync(request, default);
+        Assert.Equal(CaseLifecycleState.ReportSent, replay.State);
+        Assert.Equal(later.EvidenceId, replay.ReportSentEvidence?.EvidenceId);
+    }
+
+    /// <summary>
+    /// A report is marked sent as it is sent: once it is recorded on its way
+    /// to Box (the generation, its report and the version Pending, with the
+    /// copy kept for filing), not only once Box confirms it. A report whose
+    /// filing reads failed is refused.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AReportOnItsWayToBoxCanBeMarkedSent(bool failed)
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var started = await new StartCaseWork(harness.Store).ExecuteAsync(
+            new ChangeCaseStateRequest(
+                harness.CaseId, 0, actor, "start-storing-mark", "Inspection work started",
+                (await harness.Store.ClaimAsync(new(harness.CaseId, 0, actor, "claim-start-storing-mark"), default)).Token),
+            default);
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(5));
+        var generationId = await SeedConfirmedReportGenerationAsync(harness, harness.CaseId);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.Set<CaseReportGenerationEntity>().Where(item => item.Id == generationId)
+                .ExecuteUpdateAsync(set => set.SetProperty(item => item.State, nameof(CaseReportGenerationState.Pending)));
+            var versionId = await context.Set<GeneratedCaseArtifactEntity>()
+                .Where(item => item.GenerationId == generationId)
+                .Select(item => item.VersionId!.Value)
+                .SingleAsync();
+            await context.Set<GeneratedCaseArtifactEntity>().Where(item => item.GenerationId == generationId)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(item => item.State, failed
+                        ? nameof(CaseReportArtifactStatus.Failed)
+                        : nameof(CaseReportArtifactStatus.Pending))
+                    .SetProperty(item => item.Sha256, (string?)null));
+            await context.Set<DocumentVersionEntity>().Where(item => item.Id == versionId)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(item => item.CustodyStatus, DocumentCustodyStatus.Pending)
+                    .SetProperty(item => item.PendingContentStorageKey, "sha256/DD/" + new string('D', 64)));
+        }
+        var markLease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, started.Version, actor, "claim-storing-mark"), default);
+        var request = new MarkReportSentRequest(
+            harness.CaseId, started.Version, actor, "mark-storing-report", string.Empty,
+            markLease.Token, CaseWorkSelector.Current, generationId, ReportSendChannel.WhatsApp);
+
+        if (failed)
+        {
+            var refused = await Assert.ThrowsAnyAsync<InvalidOperationException>(
+                () => harness.Store.MarkReportSentAsync(request, default));
+            Assert.Equal("Generate and confirm the report before marking it sent.", refused.Message);
+            return;
+        }
+        var marked = await harness.Store.MarkReportSentAsync(request, default);
+        Assert.Equal(CaseLifecycleState.ReportSent, marked.Workflow.State);
+    }
+
+    [Fact]
     public async Task WhatsAppMarkCreatesTasksAndRemovalRetiresOnlyTheMark()
     {
         await using var harness = await WorkflowHarness.CreateIsolatedAsync();
@@ -250,6 +380,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var returned = await new ReturnCaseToEngineer(harness.Store).ExecuteAsync(
             new(harness.CaseId, reopened.Version, actor, "return-declared-send",
                 "The repair needs more work.", returnLease.Token), default);
+        Assert.True((await new EfCaseReportSendHistoryQueries(harness.Factory)
+            .GetAsync(harness.CaseId, CaseWorkSelector.Current, default)).Accepted);
         await using (var boundaryContext = await harness.Factory.CreateDbContextAsync())
         {
             Assert.True(await WorkMileageSentBoundary.HasSentReportAsync(
@@ -899,6 +1031,21 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             .SingleAsync(item => item.Id == evidence.EvidenceId);
         Assert.Equal(firstLinkedAtUtc, finalEvidence.LinkedAtUtc);
         Assert.Equal(firstLinkedBySubjectId, finalEvidence.LinkedBySubjectId);
+
+        // This one message still proves the primary report after the Audit returns.
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
+        var lease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, second.Workflow.Version, staff, "claim-return-paired-send"), default);
+        var back = await new ReturnCaseToEngineer(harness.Store).ExecuteAsync(
+            new(harness.CaseId, second.Workflow.Version, staff, "return-paired-send",
+                "Revise the Audit.", lease.Token), default);
+        Assert.Null(back.ReportSentEvidence);
+        Assert.Equal(harness.CaseId, await harness.ReadReportEvidenceCaseIdAsync(evidence.EvidenceId));
+        Assert.Equal(evidence.EvidenceId, await after.CaseWorks.Where(item => item.Id == harness.CaseId)
+            .Select(item => item.ReportSentEvidenceId).SingleAsync());
+        var history = new EfCaseReportSendHistoryQueries(harness.Factory);
+        Assert.True((await history.GetAsync(harness.CaseId, CaseWorkSelector.Primary, default)).Accepted);
+        Assert.False((await history.GetAsync(harness.CaseId, CaseWorkSelector.Current, default)).Accepted);
     }
 
     private static readonly string[] PairedEmailTasks = ["Paired e-mail task"];
@@ -1414,15 +1561,11 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var returned = await new ReturnCaseToEngineer(harness.Store).ExecuteAsync(
             new(harness.CaseId, linked.Workflow.Version, actor, "return-same-replacement",
                 "Correct the linked report evidence.", returnLease.Token), default);
-        var unlinkLease = await harness.Store.ClaimAsync(
-            new(harness.CaseId, returned.Version, actor, "claim-unlink-same-replacement"), default);
-        var unlinked = await new UnlinkReportEvidence(harness.Store).ExecuteAsync(
-            new(harness.CaseId, returned.Version, actor, "unlink-same-replacement",
-                "Correct the linked report evidence.", unlinkLease.Token, evidence.EvidenceId), default);
+        Assert.Null(returned.ReportSentEvidence);
         var relinkLease = await harness.Store.ClaimAsync(
-            new(harness.CaseId, unlinked.Version, actor, "claim-relink-same-replacement"), default);
+            new(harness.CaseId, returned.Version, actor, "claim-relink-same-replacement"), default);
         var relinked = await new LinkReportEvidence(harness.Store).ExecuteAsync(
-            new(harness.CaseId, unlinked.Version, actor, "relink-same-replacement",
+            new(harness.CaseId, returned.Version, actor, "relink-same-replacement",
                 "Restore the exact report evidence.", relinkLease.Token, evidence.EvidenceId), default);
 
         Assert.Empty(relinked.TasksCreated);
@@ -1645,7 +1788,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         await SetStateAsync(harness, harness.CaseId, CaseLifecycleState.ReportSent);
 
         var queryId = await harness.Store.OpenQueryAsync(
-            new(harness.CaseId, actor, "log-phone-query", null, CaseQueryChannel.Phone, "  Asked about the labour rate.  "),
+            new(harness.CaseId, actor, "log-phone-query", null, CaseQueryChannel.Phone, "  Asked about the labour rate.  ",
+                CaseQueryCategoryType.TpiQuery, CaseQueryCategory.RepairCosts),
             CancellationToken.None);
         var raised = await harness.Store.GetAsync(harness.CaseId, CancellationToken.None)
             ?? throw new InvalidOperationException("The case was not found.");
@@ -1661,6 +1805,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.Equal(nameof(CaseQuerySource.Staff), query.Source);
         Assert.Equal(nameof(CaseQueryChannel.Phone), query.Channel);
         Assert.Equal("Asked about the labour rate.", query.Details);
+        Assert.Equal(nameof(CaseQueryCategoryType.TpiQuery), query.CategoryType);
+        Assert.Equal(nameof(CaseQueryCategory.RepairCosts), query.Category);
         Assert.Null(query.IntakeReceiptId);
         Assert.Null(query.ClosedAtUtc);
         Assert.Null(query.ClosedAs);
@@ -1678,7 +1824,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => harness.Store.OpenQueryAsync(
-            new(harness.CaseId, actor, "log-review-query", null, CaseQueryChannel.Email, null),
+            new(harness.CaseId, actor, "log-review-query", null, CaseQueryChannel.Email, null,
+                CaseQueryCategoryType.Miscellaneous, null),
             CancellationToken.None));
 
         var persisted = await harness.Store.GetAsync(harness.CaseId, CancellationToken.None);
@@ -1748,7 +1895,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         await RefusedAsync(
             "A query can be opened only once the report is sent.",
             () => new OpenCaseQuery(harness.Store).ExecuteAsync(
-                new(caseId, actor, "open-in-review", null, CaseQueryChannel.Phone, null), default));
+                new(caseId, actor, "open-in-review", null, CaseQueryChannel.Phone, null,
+                    CaseQueryCategoryType.Miscellaneous, null), default));
         await RefusedAsync(
             "Only a terminal case can be archived.",
             () => new ArchiveCase(harness.Store).ExecuteAsync(
@@ -1878,7 +2026,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         foreach (var (key, channel) in new[] { ("log-email-query", CaseQueryChannel.Email), ("log-whatsapp-query", CaseQueryChannel.WhatsApp) })
         {
             await harness.Store.OpenQueryAsync(
-                new(harness.CaseId, actor, key, null, channel, null),
+                new(harness.CaseId, actor, key, null, channel, null, CaseQueryCategoryType.Miscellaneous, null),
                 CancellationToken.None);
             version = (await harness.Store.GetAsync(harness.CaseId, CancellationToken.None))!.Version;
             await AssertOpenQueryMarkMatchesRowsAsync(harness, harness.CaseId);
@@ -1929,6 +2077,210 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         await AssertOpenQueryMarkMatchesRowsAsync(harness, harness.CaseId);
     }
 
+    /// <summary>
+    /// Category change works on an open or Done query of a non-archived Case,
+    /// writes a case_query_category_changed history entry, replays idempotently,
+    /// and is refused on a withdrawn query or an archived Case.
+    /// </summary>
+    [Fact]
+    public async Task ChangeQueryCategoryUpdatesOpenAndDoneQueriesAndRecordsHistory()
+    {
+        await using var harness = await WorkflowHarness.CreateAsync(database);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await SetStateAsync(harness, harness.CaseId, CaseLifecycleState.ReportSent);
+        var queryId = await harness.Store.OpenQueryAsync(
+            new(harness.CaseId, actor, "open-for-cat-change", null, CaseQueryChannel.Phone, "Asked about value.",
+                CaseQueryCategoryType.Miscellaneous, null),
+            CancellationToken.None);
+
+        var openChange = new ChangeCaseQueryCategoryRequest(
+            queryId, actor, "cat-change-1", CaseQueryCategoryType.ClientQuery, CaseQueryCategory.Pav);
+        var afterFirst = await new ChangeCaseQueryCategory(harness.Store).ExecuteAsync(openChange, CancellationToken.None);
+        var replayed = await new ChangeCaseQueryCategory(harness.Store).ExecuteAsync(openChange, CancellationToken.None);
+        Assert.Equal(afterFirst.Version, replayed.Version);
+
+        await harness.Store.MarkQueryDoneAsync(new(queryId, actor, "done-before-cat-change"), CancellationToken.None);
+        await new ChangeCaseQueryCategory(harness.Store).ExecuteAsync(
+            new(queryId, actor, "cat-change-2", CaseQueryCategoryType.TpiQuery, CaseQueryCategory.Consistency),
+            CancellationToken.None);
+
+        await using (var verify = await harness.Factory.CreateDbContextAsync())
+        {
+            var row = await verify.CaseQueries.AsNoTracking().SingleAsync(item => item.Id == queryId);
+            Assert.Equal(nameof(CaseQueryCategoryType.TpiQuery), row.CategoryType);
+            Assert.Equal(nameof(CaseQueryCategory.Consistency), row.Category);
+
+            var events = await verify.CaseWorkflowEvents.AsNoTracking()
+                .Where(item => item.CaseId == harness.CaseId && item.EventType == "case_query_category_changed")
+                .OrderBy(item => item.AfterVersion)
+                .ToListAsync();
+            Assert.Collection(events,
+                first => Assert.Equal("Changed from Miscellaneous to Client Query · PAV", first.Reason),
+                second => Assert.Equal("Changed from Client Query · PAV to TPI Query · Consistency", second.Reason));
+        }
+
+        // Withdrawn query is refused.
+        var withdrawnId = Guid.NewGuid();
+        await using (var seed = await harness.Factory.CreateDbContextAsync())
+        {
+            seed.CaseQueries.Add(new()
+            {
+                Id = withdrawnId,
+                CaseId = harness.CaseId,
+                Source = nameof(CaseQuerySource.Staff),
+                Channel = nameof(CaseQueryChannel.Phone),
+                Details = "Withdrawn fixture",
+                CategoryType = nameof(CaseQueryCategoryType.Miscellaneous),
+                RaisedAtUtc = harness.TimeProvider.GetUtcNow(),
+                RaisedByKind = nameof(ActorKind.Staff),
+                RaisedBySubjectId = actor.SubjectId,
+                RaisedOperationKey = "withdrawn-cat-fixture",
+                ClosedAs = nameof(CaseQueryClosure.Withdrawn),
+                ClosedAtUtc = harness.TimeProvider.GetUtcNow(),
+                ClosedByKind = nameof(ActorKind.Staff),
+                ClosedBySubjectId = actor.SubjectId
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new ChangeCaseQueryCategory(harness.Store).ExecuteAsync(
+                new(withdrawnId, actor, "cat-change-withdrawn", CaseQueryCategoryType.TpiQuery, CaseQueryCategory.Pav),
+                CancellationToken.None));
+
+        // Archived Case is refused.
+        await using (var archive = await harness.Factory.CreateDbContextAsync())
+        {
+            var workflow = await archive.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.ArchivedAtUtc = harness.TimeProvider.GetUtcNow();
+            workflow.ArchivedByKind = nameof(ActorKind.Staff);
+            workflow.ArchivedBySubjectId = actor.SubjectId;
+            workflow.ArchivedByRolesJson = System.Text.Json.JsonSerializer.Serialize(
+                actor.Roles.OrderBy(role => role));
+            workflow.ArchiveReason = "Archived for test.";
+            await archive.SaveChangesAsync();
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new ChangeCaseQueryCategory(harness.Store).ExecuteAsync(
+                new(queryId, actor, "cat-change-archived", CaseQueryCategoryType.Miscellaneous, null),
+                CancellationToken.None));
+    }
+
+    /// <summary>
+    /// Runs the migration's own back-fill over rows as its new columns first hold
+    /// them: a criterion-opened query becomes Client Query / PAV, every other
+    /// existing query stays Miscellaneous, and a second run changes nothing.
+    /// </summary>
+    [Fact]
+    public async Task QueryCategoryBackfillAssignsPavCriterionRowsAndMiscellaneousIdempotently()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        await SetStateAsync(harness, harness.CaseId, CaseLifecycleState.ReportSent);
+
+        var receiptId = Guid.NewGuid();
+        var manualReceiptId = Guid.NewGuid();
+        var criterionQueryId = Guid.NewGuid();
+        var manualMailQueryId = Guid.NewGuid();
+        var staffQueryId = Guid.NewGuid();
+        var nowUtc = harness.TimeProvider.GetUtcNow();
+
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+        {
+            db.IntakeReceipts.AddRange(
+                new()
+                {
+                    Id = receiptId,
+                    SourceFileName = "pav-dispute.eml",
+                    MediaType = "message/rfc822",
+                    SourceLength = 100,
+                    SourceHash = new string('B', 64),
+                    SourceChannel = "mailbox",
+                    ExternalReceiptToken = $"backfill-token:{receiptId:N}",
+                    ReceivedAtUtc = nowUtc,
+                    ProcessedAtUtc = nowUtc,
+                    SourceReaderKey = "test",
+                    SourceReaderVersion = "1",
+                    ExtractionPolicyKey = "test",
+                    ExtractionPolicyVersion = 1,
+                    Version = 0,
+                    Decision = "case_created",
+                    DecisionReason = "backfill fixture",
+                    EvidenceJson = "{\"version\":1,\"data\":[]}",
+                    FieldsJson = "{\"version\":1,\"data\":[]}",
+                    OcrCandidatesJson = "{\"version\":1,\"data\":[]}"
+                },
+                new()
+                {
+                    Id = manualReceiptId,
+                    SourceFileName = "manual-query.eml",
+                    MediaType = "message/rfc822",
+                    SourceLength = 100,
+                    SourceHash = new string('C', 64),
+                    SourceChannel = "mailbox",
+                    ExternalReceiptToken = $"backfill-token:{manualReceiptId:N}",
+                    ReceivedAtUtc = nowUtc,
+                    ProcessedAtUtc = nowUtc,
+                    SourceReaderKey = "test",
+                    SourceReaderVersion = "1",
+                    ExtractionPolicyKey = "test",
+                    ExtractionPolicyVersion = 1,
+                    Version = 0,
+                    Decision = "case_created",
+                    DecisionReason = "backfill manual fixture",
+                    EvidenceJson = "{\"version\":1,\"data\":[]}",
+                    FieldsJson = "{\"version\":1,\"data\":[]}",
+                    OcrCandidatesJson = "{\"version\":1,\"data\":[]}"
+                });
+            await db.SaveChangesAsync();
+
+            // The state the migration's AddColumn leaves before its back-fill: every query
+            // Miscellaneous by the column default, and no category yet on a decision that opens a query.
+            await db.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE [dbo].[IntakeMailClassificationDecisions] DROP CONSTRAINT [CK_IntakeMailClassificationDecisions_QueryCategory];");
+
+            const string emptyPredicates = """{"version":1,"data":[]}""";
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO [dbo].[IntakeMailClassificationDecisions]
+                    ([IntakeReceiptId], [Outcome], [Category], [IsReplyContext], [OpensQuery], [PredicatesJson], [Reason], [PolicyKey], [PolicyVersion], [DecidedByActor], [DecidedAtUtc], [Version], [ConcurrencyToken])
+                VALUES
+                    ({receiptId}, N'unclassified', NULL, 0, 1, {emptyPredicates}, N'PAV dispute', N'principal_mail_classification', 13, N'system-worker', {nowUtc}, 1, {Guid.NewGuid()});
+
+                INSERT INTO [dbo].[CaseQueries]
+                    ([Id], [CaseId], [Source], [IntakeReceiptId], [Channel], [Details], [RaisedAtUtc], [RaisedByKind], [RaisedBySubjectId], [RaisedOperationKey])
+                VALUES
+                    ({criterionQueryId}, {harness.CaseId}, N'Mail', {receiptId}, NULL, NULL, {nowUtc}, N'SystemWorker', N'system-worker:query-criteria', N'backfill-criterion'),
+                    ({manualMailQueryId}, {harness.CaseId}, N'Mail', {manualReceiptId}, NULL, NULL, {nowUtc.AddMinutes(1)}, N'Staff', N'staff-1', N'backfill-manual-mail'),
+                    ({staffQueryId}, {harness.CaseId}, N'Staff', NULL, N'Phone', N'Called in', {nowUtc.AddMinutes(2)}, N'Staff', N'staff-1', N'backfill-staff');
+                """);
+
+            const string backfillSql = Pegasus.Infrastructure.Persistence.Migrations.AddCaseQueryCategories.BackfillSql;
+
+            var firstRunAffected = await db.Database.ExecuteSqlRawAsync(backfillSql);
+            Assert.Equal(2, firstRunAffected);
+
+            var secondRunAffected = await db.Database.ExecuteSqlRawAsync(backfillSql);
+            Assert.Equal(0, secondRunAffected);
+
+            var criterion = await db.CaseQueries.AsNoTracking().SingleAsync(item => item.Id == criterionQueryId);
+            Assert.Equal(nameof(CaseQueryCategoryType.ClientQuery), criterion.CategoryType);
+            Assert.Equal(nameof(CaseQueryCategory.Pav), criterion.Category);
+
+            var manualMail = await db.CaseQueries.AsNoTracking().SingleAsync(item => item.Id == manualMailQueryId);
+            Assert.Equal(nameof(CaseQueryCategoryType.Miscellaneous), manualMail.CategoryType);
+            Assert.Null(manualMail.Category);
+
+            var staff = await db.CaseQueries.AsNoTracking().SingleAsync(item => item.Id == staffQueryId);
+            Assert.Equal(nameof(CaseQueryCategoryType.Miscellaneous), staff.CategoryType);
+            Assert.Null(staff.Category);
+
+            var decision = await db.IntakeMailClassificationDecisions.AsNoTracking()
+                .SingleAsync(item => item.IntakeReceiptId == receiptId);
+            Assert.Equal(nameof(CaseQueryCategoryType.ClientQuery), decision.QueryCategoryType);
+            Assert.Equal(nameof(CaseQueryCategory.Pav), decision.QueryCategory);
+        }
+    }
+
     /// <summary>A hold the migration left on a Report sent Case still releases back to Report sent, its open query untouched.</summary>
     [Fact]
     public async Task AHoldMigratedFromReportSentStillReleases()
@@ -1937,7 +2289,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
         await SetStateAsync(harness, harness.CaseId, CaseLifecycleState.ReportSent);
         await harness.Store.OpenQueryAsync(
-            new(harness.CaseId, actor, "log-before-hold", null, CaseQueryChannel.Other, "By letter."),
+            new(harness.CaseId, actor, "log-before-hold", null, CaseQueryChannel.Other, "By letter.",
+                CaseQueryCategoryType.Miscellaneous, null),
             CancellationToken.None);
         var logged = await harness.Store.GetAsync(harness.CaseId, CancellationToken.None)
             ?? throw new InvalidOperationException("The case was not found.");
@@ -6745,7 +7098,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             ContextId = selectedGenerationId,
             ContextVersion = 1,
             ComposeMode = Pegasus.Core.Operations.StaffMailComposeMode.New,
-            RecipientsJson = "[]",
+            RecipientsJson = """{"To":[],"Cc":[]}""",
             Subject = "Report",
             Body = "Please see attached.",
             AttachmentsJson = "[]",

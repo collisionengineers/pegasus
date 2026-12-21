@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
+using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.Infrastructure.Custody;
 
@@ -12,7 +13,7 @@ namespace Pegasus.Infrastructure.Custody;
 /// and original filename. Remote and internal identifiers stay in SQL and
 /// provenance rather than in Box names or sidecar files.
 /// </summary>
-internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocumentContentStore
+internal sealed class BoxDocumentContentStore(BoxContentClient client, EfCaseFolderHold? caseFolderHold = null) : IDocumentContentStore
 {
     public bool RequiresCaseRootFolder => true;
 
@@ -87,19 +88,20 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
     internal async Task<BoxContentClient.ProvedFolder> ProveFolderAsync(
         string folderId,
         bool configuredHoldingFolder = false,
+        string? recordedCaseFolderId = null,
         CancellationToken cancellationToken = default)
     {
         var proofs = batchProofs.Value;
         if (proofs is null)
         {
             return await client.ProveFolderAsync(
-                folderId, configuredHoldingFolder, cancellationToken);
+                folderId, configuredHoldingFolder, recordedCaseFolderId, cancellationToken);
         }
         var key = new FolderProofKey(folderId, configuredHoldingFolder);
         var proof = proofs.GetOrAdd(
             key,
             id => new Lazy<Task<BoxContentClient.ProvedFolder>>(
-                () => client.ProveFolderAsync(id.FolderId, id.ConfiguredHoldingFolder, cancellationToken)));
+                () => client.ProveFolderAsync(id.FolderId, id.ConfiguredHoldingFolder, recordedCaseFolderId, cancellationToken)));
         try
         {
             return await proof.Value;
@@ -165,6 +167,8 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
         CancellationToken cancellationToken)
     {
         Validate(address);
+        if (caseFolderHold is not null && !await caseFolderHold.MayFileAsync(address.CaseId, cancellationToken))
+            return new(DocumentContentWriteDisposition.Deferred, null);
         var normalizedHash = NormalizeSha256(expectedSha256);
         Verify(content.Span, normalizedHash, content.Length);
         return await StoreVerifiedVersionAsync(
@@ -209,6 +213,8 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
             throw new ArgumentException("The managed document stream must be readable.", nameof(content));
         }
 
+        if (caseFolderHold is not null && !await caseFolderHold.MayFileAsync(address.CaseId, cancellationToken))
+            return new(DocumentContentWriteDisposition.Deferred, null);
         var normalizedHash = NormalizeSha256(expectedSha256);
         await using var staged = await StageVerifiedStreamAsync(
             content,
@@ -216,7 +222,7 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
             normalizedHash,
             cancellationToken);
         return await StoreVerifiedStreamAsync(
-            address, staged, contentLength, normalizedHash, cancellationToken);
+            address, staged, contentLength, normalizedHash, cancellationToken, holdChecked: true);
     }
 
     /// <summary>
@@ -230,9 +236,12 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
         Stream verified,
         long contentLength,
         string normalizedSha256,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool holdChecked = false)
     {
         Validate(address);
+        if (!holdChecked && caseFolderHold is not null && !await caseFolderHold.MayFileAsync(address.CaseId, cancellationToken))
+            return new(DocumentContentWriteDisposition.Deferred, null);
         return await StoreVerifiedVersionAsync(
             address,
             contentLength,
@@ -305,7 +314,18 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
         // document pending with nothing filed. A new version is never
         // rolled back: removing it would need Box to drop the file's current
         // version, so it is not remembered as a created file.
-        var folder = await ProveFolderAsync(caseFolder, cancellationToken: cancellationToken);
+        var recordedRoot = caseFolderHold is null ? null : await caseFolderHold.RecordedRootAsync(address.CaseId, cancellationToken);
+        BoxContentClient.ProvedFolder folder;
+        try
+        {
+            folder = await ProveFolderAsync(caseFolder, recordedCaseFolderId: recordedRoot, cancellationToken: cancellationToken);
+        }
+        catch (CaseFolderMissingException exception) when (caseFolderHold is not null)
+        {
+            if (await caseFolderHold.HoldAsync(address.CaseId, exception.FolderId, cancellationToken))
+                return new(DocumentContentWriteDisposition.Deferred, null);
+            throw;
+        }
         BoxContentClient.BoxUpload upload;
         try
         {
@@ -514,6 +534,7 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
         var folder = await client.CreateFolderAsync(
             caseRootRemoteId,
             CustodyNames.SafeName(name),
+            caseRootRemoteId,
             cancellationToken);
         return folder.Id;
     }

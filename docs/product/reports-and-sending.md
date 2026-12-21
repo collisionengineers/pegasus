@@ -12,7 +12,7 @@ names and sending rules.
 - Core picks the outcome and computes every figure; the renderer only draws.
 - Generating, sending and Report sent are separate recorded events.
 - Only staff with casework rights or the Automation Actor send, from a
-  send-ready Outgoing approved mailbox; nothing sends on its own.
+  send-ready Outgoing approved mailbox. Staff can schedule a send.
 - A Principal's sending rules plan the report's recipients and files; the
   sender reviews them. Only the exact Sent item proves a send.
 
@@ -20,12 +20,98 @@ names and sending rules.
 
 - Only a signed-in member of staff with casework rights, or the Automation
   Actor under the `automation.send` scope ([automation](automation.md)),
-  starts a send. The Worker, the system and a Principal never send.
+  starts a send. A Principal cannot send.
 - The sender must stay current (enabled casework account, or enabled
   Automation registration) at every provider step, or the send fails. A
   staff send always opens a dialogue first; no button sends on its own.
-- There is no automatic or scheduled send, chasers included. The Worker's
-  chaser drafts for due work ([cases](cases.md)) are never sent.
+- Staff choose **Immediately** (the default) or **At a specific time** for
+  Send report, new messages, replies, reply-all and forwards. Automation
+  and chasers remain immediate-only. Due chaser drafts never send themselves.
+  With script, the date and time box appears for **At a specific time**;
+  without script it remains visible and optional, so staff can clear it when
+  choosing **Immediately**. The dialogue and **Scheduled emails** show no
+  timezone suffix. Times are entered and displayed as UK local minutes and
+  stored in UTC. Invalid or past times are refused with **Choose a future time.**
+- Choose any future UK minute. A missing spring minute is refused and a
+  repeated autumn minute uses the later occurrence. The Worker dispatches
+  during that minute in the original staff member's name. A missed minute
+  requires review. Provider acceptance and Sent evidence can arrive later.
+  A missed minute is shown as **The scheduled time has passed.** A booking
+  that cannot be read is shown as **The scheduled email could not be read.**
+  A definite failure is shown as **The email was not sent.**
+  A definite provider refusal is shown as **The email was refused.**
+- **Files → Correspondence → Scheduled emails** renders as an expandable
+  **Scheduled emails (n)** panel above the correspondence table: each row
+  summarises the UK time, subject, recipient preview, attachment count and
+  status chip (amber with a left rule when needing review or unknown), and
+  expands to show any hold/failure warning notice (with inline **Check Sent
+  Items** for unknown outcomes), From/To/Cc, the message body and attachment
+  file names. Staff with casework rights can cancel or reschedule before
+  dispatch using the **Send at** input and **Reschedule** when the original
+  booking can still be sent; otherwise **Cancel and compose again.** is shown
+  beside danger **Cancel**. To change content, cancel and compose again.
+- A Case with outstanding bookings has a **Scheduled emails** link and count
+  to Correspondence. The Work Centre's **Scheduled emails** tab shows all
+  outstanding bookings to casework staff, including the owner, due time,
+  status and reason; the list has search and paging and is independent of Mine.
+  A submitted send stays visible until matching Sent evidence arrives.
+- On the Cases list's **With Engineer** tab, an open scheduled report booking
+  appears as a compact tag above Last Update. It reads **Scheduled** with the
+  UK local booked time, **Sending**, **Send · Review required**, or **Send
+  outcome unknown**, according to the booking state. The expanded row's
+  **Scheduled report** fact links to Files → Correspondence and shows the full
+  UK local timestamp. Sent or cancelled bookings no longer appear in the list.
+  When a Case has more than one open report booking, review or unknown comes
+  before sending, which comes before a pending send; within each status group
+  the earliest due time appears first, with booking id as the stable tie-break.
+- An unknown outcome offers **Check Sent Items**. Until the exact sent email
+  is found, it stays **Send outcome unknown** with **The send result is not yet
+  known.** and the report remains blocked. A send that stops before it is sent
+  (while the draft or an attachment is being prepared) is not unknown: it is
+  **Review required** with **The email was not sent.**
+  Nothing is sent again automatically.
+- Booking freezes the reviewed send, including attachment versions and
+  mailbox generation. A report uses the edit lease at booking. Dispatch
+  checks the Case's changes, report readiness, mailbox and sender eligibility
+  again. Changes hold the send for review. Rescheduling changes time alone.
+  An uncertain provider outcome must never be sent again automatically.
+  If a scheduled attempt is interrupted, the recorded send stage determines
+  whether it needs review or its outcome is unknown. A send that may have
+  reached the provider is not retried; later matching Sent evidence resolves it.
+- A booking holds if the Case is closed, on hold or changed, the matched
+  suggested recipients or Principal's report sending rules changed, the report
+  is no longer ready, or a selected attachment changed or is unavailable.
+  Changed means changed by a person since the booking: a member of staff in
+  Pegasus, Pegasus Desktop or their connector. Anything else holds a booking
+  only through the other reasons, such as a fill that makes the report no
+  longer ready. That includes Pegasus's own background work (reading a filed
+  estimate, a vehicle lookup, an automatic fill) and a Principal API
+  submission. It also includes what the Sent poll does by itself in a
+  sender's name: the after-send tasks of a Sent item it links, and a query
+  marked done when the reply is seen in Sent Items. A change Pegasus cannot
+  attribute counts as a person's.
+  All applicable reasons are shown; closed or on hold replaces the general
+  Case-changed reason. Addresses that did not match a suggestion stay as typed;
+  nothing is replaced automatically. Rejection replies and new rejection
+  messages are immediate only; a scheduling attempt or existing booking is
+  held with **The Case is closed.**
+  The other hold reasons are **The Case is on hold.**, **The Case has changed.**,
+  **The recipients' details have changed.**, **The Principal's report sending rules have changed.**,
+  **The report is no longer ready to send.**, and
+  **One or more selected attachments changed or are no longer available.**
+  A sender, mailbox or original-message hold says **The staff account is no longer available.**,
+  **The mailbox has changed or is no longer available.**,
+  or **The original message is no longer available.**
+- A second booking or immediate send of either exact generated report is
+  refused while that report has an outstanding booking. A fresh generation is
+  a different report. The refusals are **This report is already scheduled.
+  Cancel the scheduled email first.**, **This report is already being sent.**,
+  or **Send outcome unknown. Check Sent Items first.**, according to its state.
+  A booking is also refused while an immediate send of that report is underway
+  or accepted but not yet matched in Sent Items, with **This report is already
+  being sent.** An unreadable booking blocks report sends on that Case with
+  **The scheduled email could not be read. Check Scheduled emails first.**
+  Other Cases and ordinary correspondence are unaffected.
 - The send and the Case's Notes record whether staff or Automation sent it.
 
 ## Report outcomes and content
@@ -77,8 +163,9 @@ names and sending rules.
   (required) and qualifications (optional) from that account, never typed
   identity. Who may be chosen is in [cases](cases.md); the account's data in
   [contacts-and-access](contacts-and-access.md).
-- The report date is the Case's Report date, else the generation day, never
-  written back. Instructions received is the Received date. Dates are London.
+- The report date is the Case's Report date (for MP, filled at intake from
+  the instruction), else the generation day, never written back. Instructions
+  received is the Received date. Dates are London.
 
 ## Report wording
 
@@ -120,10 +207,20 @@ Settlement (Contract Repair on a contract repair) and Salvage.
   order; with none the block is not offered. The Case's Incident narrative
   reads this block.
 - Engineer's Comments composes the mileage sentence for the recorded source
-  (an estimate prints "The mileage has been calculated from online data.")
-  and, when unroadworthy, "Please note the vehicle is unroadworthy" then the
-  reason and one full stop. The Engineer's comments are its wording; there
-  is no separate field.
+  (an estimate prints "The mileage has been calculated from online data."),
+  then, when unroadworthy, "Please note the vehicle is unroadworthy" with the
+  reason and one full stop, then the charges sentence, each its own
+  paragraph. The Engineer's comments are its wording; there is no separate
+  field.
+- The charges sentence follows the recovery charge and storage per day. A
+  figure prints with the pound sign, thousands separators and pence; blank or
+  zero is not a charge, and with neither there is no line:
+  - Both: "We understand recovery and storage charges are accruing at
+    {recovery} and {storage}pd, plus VAT."
+  - Recovery charge only: "We understand recovery charges of {recovery} have
+    been incurred, plus VAT."
+  - Storage per day only: "We understand storage charges are accruing at
+    {storage}pd, plus VAT."
 - Supplementary damage is the Current repair spec's statement, Vehicle
   History Check the recorded check verbatim, Salvage the category's
   paragraph. A value the wording does not cover fails before rendering.
@@ -154,21 +251,34 @@ Settlement (Contract Repair on a contract repair) and Salvage.
 role while the Case is writable and nothing blocks. Outside edit mode it
 takes the edit lease for that one generation (a colleague's live lease
 refuses it); in edit mode it saves first. The Automation Actor's
-`generate_report` runs the same command. In order it makes:
+`generate_report` runs the same command. One press makes, from one frozen
+generation:
 
 1. the report, which ends with its fee note in the same file;
-2. once the report is confirmed, the separate fee note from the same frozen
-   date and fee;
+2. the separate fee note, from the same frozen date and fee;
 3. the ULA Invoice where due ([below](#the-ula-invoice));
 4. each companion the Principal's sending rules would require at send, the
    images document before the figure breakdown.
 
-Each later step stands or fails alone, and Generate report is offered again
-while one is outstanding (a report still being filed leaves them to the next
-one, which replays the report). The section menu's Generate makes the Repair
-Spec or images alone. A fee note failing after its report shows beside the
+The documents are made together: each is
+drawn in that order and recorded while the next is drawn, and the press
+ends once every document is recorded. No upload is waited for: the Worker's
+pending-custody sweep files each document to Box on its next run, and the
+report's own record is marked stored once its file is in Box
+([documents](documents.md)). A report that cannot be frozen or drawn makes
+none of the others. Each document stands or fails alone, and Generate report
+is offered again while one is outstanding. The section menu's Generate makes
+the Repair Spec or images alone. A companion that fails shows beside the
 report's success; the Automation call fails.
 
+- **Report filing fails, companion filed.** The report reads Storing or
+  Storage failed with the usual sentences. A generation is confirmed once its
+  report is stored and can be sent once its report is recorded: a report
+  reading Storing is sent from the copy Pegasus keeps for filing it, and one
+  reading Storage failed, Not confirmed or Not generated cannot be sent. A
+  companion filed beside it stays filed. The next Generate report replays the
+  report's key and makes nothing twice; a document stored or recorded is not
+  made again.
 - **Companions.** The Repair Spec (figure breakdown) is drawn from the
   estimate the generation pinned and fails closed if that has moved on. The
   images document is the report's images alone, in its rows and page style.
@@ -176,21 +286,38 @@ report's success; the Automation call fails.
   fee note VAT number (free text, at most 20 characters, as typed) in its
   company block and footer, else 262 0937 10. It is frozen with the
   generation and stales nothing ([principals](principals.md)).
+- **Bank details.** A fee note prints its Payment Details grid (Account
+  Name, Bank, Sort Code, Account Number, Payment Reference and Remittance
+  Email) unless the Principal's "Show bank details on fee note" is off, when
+  the whole grid is left off. It is frozen with the generation the same way
+  and stales nothing ([principals](principals.md)).
 - **Freeze.** A generation freezes the Case version, signatory, Current
   estimate, Engineer's Value and applied valuation (with its guide), content
-  switches, report date, wording, fee, VAT number, source documents and each
+  switches, report date, wording, fee, VAT number, whether the fee note
+  prints bank details, source documents and each
   image's order, rotation and crop.
 - **Staleness.** A generation goes stale only when an accepted report fact,
   its source evidence or its signatory changes; notes, no-op saves and
-  recipient edits do not. A stale generation cannot be sent or given a
+  recipient edits do not. A signatory change that lands while the press or
+  the Worker is confirming the report waits for that confirmation to
+  commit and then stales the generation; a confirmation never writes over a
+  stale generation. A stale generation cannot be sent or given a
   separate fee note. Generation refuses a Case version the browser no
   longer holds.
-- **Storage.** A stored report opens once in the viewer. The section reads
-  Stored, Storing, Storage failed, Not confirmed or Not generated; "The
-  report is still being filed to Box." is never a confirmation. The Worker
-  marks a late-filed file stored (leaving the last three minutes alone); a
-  retry never redraws a held file; regenerations are Box versions
-  ([documents](documents.md)).
+- **Storage.** A generated report with a recorded copy opens once in the
+  viewer straight after the press, and Open report is offered while Storing
+  as well as once Stored, read from Pegasus's verified recovery copy until
+  Box confirms it. A document recorded on its way to Box is, for everything
+  the page offers and says after a press, the stored document (operator, 19
+  December 2026: "Yes, as before"): the press reads "The report was
+  generated.", the companions are offered, and the next press makes only
+  what is outstanding, not what is recorded. The section reads Stored,
+  Storing, Storage failed, Not confirmed or Not generated; "The report is
+  still being filed to Box." is never a confirmation, and is shown only for
+  a press with a document custody could not account for. The Worker's run that
+  files a report to Box marks its own record stored too; a retry never
+  redraws a held file;
+  regenerations are Box versions ([documents](documents.md)).
 - **Failures** read one sentence naming the document: "… took too long to
   generate.", "… could not be stored in Box just now.", the refusal's reason,
   or "… could not be generated.".
@@ -198,7 +325,8 @@ report's success; the Automation call fails.
   opening a stored file records `case_report_artifact_downloaded` once per
   file, staff member and London day.
 - **Approval** is a separate act of the Automation Actor's report tool, not a
-  send; state changes are in [cases](cases.md). An issued file keeps its
+  send, on a generated document stored or storing; state changes are in
+  [cases](cases.md). An issued file keeps its
   identity and hash; a correction is a new generation.
 
 **Print Repair Spec** prints any saved estimate version as an unretained
@@ -215,9 +343,9 @@ of the overall one, Total Disc their sum, and the Labour rate 0.00%.
 ### The ULA Invoice
 
 A Principal whose "Principal's own invoice" setting is ULA Invoice gets it
-after the fee note, from the same generation, on a Repairable or Contract
-repair outcome with a claim reference and something to bill; an initial
-report has none. A failure leaves the report standing: "The ULA Invoice
+with the report and its fee note, from the same generation, on a Repairable
+or Contract repair outcome with a claim reference and something to bill; an
+initial report has none. A failure leaves the report standing: "The ULA Invoice
 could not be generated."
 
 - It reproduces the draft invoice's layout, logo and footer banner as
@@ -299,7 +427,7 @@ switches' commentary and unrelated damage.
 - A Garage authorisation & invoice Audit, unless Total loss or Cash in lieu,
   also waits for "Authorise garage" ("Case record · The garage has not been
   authorised.", cleared by the Next action's Mark done). Not ready names
-  "External estimate incomplete". They hold Generate, not the preview.
+  "External estimate missing". They hold Generate, not the preview.
 - The agreed fee starts as the Principal's default fee
   ([principals](principals.md)). No blocker names a value for who recorded
   it (a lookup, an extraction or the Automation Actor).
@@ -367,29 +495,46 @@ attachment.
   (likewise its repeats, its `a.` Audit and its `ap.` second Audit).
 - **Initial report**: `{Case/PO} {REG} {Outcome} initial report.pdf`, the
   registration dropped likewise, never dotted.
-- **Principal's names** (Report generation settings): an Inspection, an
-  Audit and a Second Audit name, each with First send and Re-send patterns,
-  and the Audit an Initial pattern for its initial report, using `{REG}`,
-  `{CASE REF}` (the report's Our Ref, `a.`, `ap.` and `-p` included) and
-  `{OUTCOME}` in any case. The Second Audit name is the `ap.` report's, a
-  standalone Audit's second Audit, which never takes the Audit name; the
-  first Audit (`a.`) and an Inspection's further Audit take the Audit
-  name. An empty token leaves nothing; an empty pattern, or one whose tokens
-  are all empty, gives the standard name (the standard initial name for
-  Initial). A report made after its work was sent is filed under Re-send,
-  and the attachment takes Re-send whenever its work was sent before. No
-  Principal is named apart: PCH's reports take PCH's names as any other's do.
+- **Principal's names** (Report generation settings): six independent First
+  send and Re-send pattern pairs plus one Initial pattern (`{REG}`,
+  `{CASE REF}` for the report's Our Ref with `a.`, `ap.` and `-p`, and
+  `{OUTCOME}` in any case):
+  - **Inspection only: Inspection report name** (until `Create audit`)
+  - **Audit only: Audit report name** (plus **Initial** for its initial
+    report before `Create audit`)
+  - **Inspection + Audit: Inspection report name** (the
+    Inspection's report once `Create audit` has added its Audit)
+  - **Inspection + Audit: Audit report name**
+  - **Audit with second Audit: Audit report name** (a paired standalone Audit's
+    first Audit once `Create audit` has added the second Audit)
+  - **Audit with second Audit: Second Audit report name** (the `ap.` report)
+
+  Each group never borrows another group's pattern: an Inspection only Case
+  changes group in the same way, and an Audit only Case uses
+  the `Audit only` pattern until `Create audit` adds its second Audit, after
+  which new generations and later sends of the first Audit (including an
+  initial report re-sent after pairing) use `Audit with second Audit: Audit
+  report name`. Already filed generations and copies stored in Box keep the
+  name they were filed under, and already prepared mail keeps its name. An
+  empty token leaves nothing; an empty pattern, or one whose tokens are all
+  empty, gives the standard name (the standard initial name for Initial). A
+  report generated after its work was sent is filed under Re-send, and the
+  attachment takes Re-send whenever its work was sent before. No Principal is
+  named apart: PCH's reports take PCH's names as any other's do.
 - Unfileable characters become `_`; a pattern that could pass 120 characters
   or uses another token is refused on save. The hint reads "Use {REG}, {CASE
   REF} and {OUTCOME}. Empty: the standard name.", the buttons' group
-  "Placeholders", and refusals "Inspection report name: use only {REG},
-  {CASE REF} and {OUTCOME}." and "Inspection report name: too long to name a
-  file." (Audit and Second Audit likewise).
+  "Placeholders", and refusals prefix the exact group heading (`"{Heading}: use
+  only {REG}, {CASE REF} and {OUTCOME}."` and `"{Heading}: too long to name a
+  file."`).
 
 ## Sending a report
 
 **Send report** opens only in the viewer's edit session with the report
-stored, and stays offered after a send. A Case with active alerts shows them
+stored or storing, and stays offered after a send. A report or companion
+still storing is attached from the copy Pegasus keeps for filing it, checked
+against the version's hash and length, so the e-mail carries the bytes Box
+is given. A Case with active alerts shows them
 before Generate report and before this dialogue opens
 ([Case alerts](case-workspace.md#case-alerts)). The dialogue holds From, To, Cc,
 Subject, the covering message, Files and the Delete case correspondence tick.
@@ -402,8 +547,8 @@ Subject, the covering message, Files and the Delete case correspondence tick.
   companions are ticked and fixed; the send is refused while one is not
   generated.
 - **Choice.** No choice (Automation only) sends every document of the
-  generation, and the whole send is refused while any of them is not
-  confirmed; any choice, an empty one included, sends the report plus exactly
+  generation, and the whole send is refused while any of them is neither
+  stored nor storing; any choice, an empty one included, sends the report plus exactly
   the chosen documents and the required companions.
 - **Renames** hold for that send only. Generated documents keep `.pdf`, Case
   files their own extension; Reset restores the name. Unfileable characters
@@ -417,7 +562,8 @@ Subject, the covering message, Files and the Delete case correspondence tick.
 - **Message** starts as the Case report delivery template
   ([administration](administration.md)); not blank, at most 5,000 characters.
 - **Recheck.** Just before sending, readiness, the generation, every
-  attachment (byte for byte), the sender and the mailbox are rechecked. A
+  attachment (byte for byte, whether its document is stored or still
+  storing), the sender and the mailbox are rechecked. A
   file no longer offered refuses with "One or more selected attachments
   changed or are no longer available. Review the attachments and try
   again." A report stale at this check is recorded Failed (not sent).
@@ -569,15 +715,59 @@ Progress survives a restart without a second send.
 | --- | --- |
 | Submitted | The provider accepted it; not yet sent |
 | Sent | Its exact Sent item was matched |
-| Failed | Refused; nothing was sent |
-| Unknown | Ambiguous answer (server error, 408, 429, time-out) |
+| Failed | Refused or stopped before the send; nothing was sent |
+| Unknown | Ambiguous answer to the send itself (server error, 408, 429, time-out) |
 
-- Unknown stays Unknown until the Sent Items check finds it. Nothing
-  settles, lists or counts it, and it is never resent; its key replays it.
+- A stop proved to be before the send is Failed, and staff can send again at
+  once. The proof is the operation's stage: it had not reached the send and
+  nothing was submitted. That covers a fault or the caller leaving while the
+  draft was being created or an attachment added, a draft that could not be
+  found among the drafts read, and a stop before the send step. The failure
+  codes are `staff_mail_pre_send_failed`, `staff_mail_pre_send_cancelled` and
+  `staff_mail_draft_lookup_incomplete`; staff read the existing wording ("The
+  report send failed." for a report, "Nothing was sent." for every other send)
+  and Automation reads the state Failed and the code. The fault is logged
+  once at Error with the step.
+- A refusal at any step is Failed with its own code, as before. A fault in the
+  send itself, or after it was started, is Unknown.
+- A report sent at once from the Case page and refused gives its reason there
+  in the Mail pages' words, where they have them: for a message that could not
+  be prepared, "The message could not be prepared for sending. It may be larger
+  than the mailbox allows. Nothing was sent.", and likewise for a refusal by
+  the mail service or lost authorisation. Any send refused for its content is logged once at Warning
+  with the operation, the generation or other context, the number of
+  attachments and their bytes, and the mailbox's limit.
+- Each preparation step (creating the draft, an attachment, an upload
+  session) is tried up to three times, waiting a quarter then half a second,
+  or the wait Microsoft asks for (Retry-After on a 429, 408 or server error)
+  up to 10 seconds; a longer wait stops the step at once. A scheduled send
+  stops trying once it is outside its booked minute, and that is checked
+  again just before a write is repeated. The send itself is never repeated.
+- What a repeat is allowed to assume depends on what was lost.
+  - A 429 means the request was not carried out, so it is made again from the
+    same bytes.
+  - A lost response to creating an upload session is repeated: no file bytes
+    went to that session, so nothing can be duplicated.
+  - A lost response to creating the draft is settled by looking: the draft is
+    used only when exactly one item in Drafts is marked as a draft and carries
+    the operation's markers.
+  - A lost response to a small attachment, or to the last chunk of an upload,
+    is settled by finding the attachment on the draft with its name, type,
+    size and hash. A lost chunk response in the middle of an upload is settled
+    by asking the live session where it stands, even at zero.
+  - Where that cannot be shown the step stops and the send is Failed with
+    nothing sent. A late first request could still land and a second one
+    could duplicate the attachment, so staff start a fresh send instead of
+    Pegasus guessing.
+- Unknown stays Unknown until the Sent Items check finds it. It is never
+  resent automatically; its key replays it. An outstanding scheduled send
+  remains visible in Scheduled emails.
 - Staff stay on the page they sent from and see "The send result is not yet
   known." with the send's status; Automation tools return the operation.
-- An Unknown send blocks nothing: staff send again under a new key. A send
-  still under way does block. Send status lines show the newest send.
+- An immediate Unknown send does not block a new key. An Unknown scheduled
+  report booking blocks another booking or immediate send of that report
+  until resolved. A send still under way also blocks a booking of that report.
+  Send status lines show the newest send.
 
 ## Sent evidence
 
@@ -611,11 +801,16 @@ draft or staff note never does.
 
 ## Delete case correspondence
 
-Send report, a Reply or Reply all answering a query (where Mark query done
-is) and Reply with finding carry an optional **Delete case correspondence**
-tick, ticked on Send report and unticked on the others, on every open and
-after a refused send; any other send naming it is refused (Automation:
-`deleteCaseCorrespondence`, off unless the caller sets it).
+Send report, the Case rejection reply to the instruction e-mail, a Reply or
+Reply all answering a query (where Mark query done is), and Reply with finding
+carry an optional **Delete case correspondence** tick. It starts ticked on
+Send report and the rejection reply, and unticked on the query and Triage
+replies. A rejection reply refused by validation or by the mail provider
+reopens with the staff member's choice; the other composers return to their
+usual default. A rejection sent as a new message
+because the Case has no instruction e-mail has no tick. Any other send naming
+it is refused (Automation: `deleteCaseCorrespondence`, off unless the caller
+sets it).
 
 - Once the Sent item is confirmed, the Worker's every-minute run moves the
   Case's received e-mails to Deleted Items, recoverably, changing nothing in
@@ -623,14 +818,19 @@ after a refused send; any other send naming it is refused (Automation:
   prepared (and a Triage's request e-mail), dismissed ones included, in a
   mailbox still activated with at least one use ticked; our Sent items,
   uploaded `.eml` files and later mail stay.
+  For a scheduled send, Pegasus freezes the eligible correspondence and
+  forwarding originals when staff book it. Messages that arrive or are linked
+  after booking stay where they are; before moving a frozen item, Pegasus
+  checks that it is still eligible. Rescheduling does not change the selection.
 - A staff forward in instructions@ (or the test instance's mailbox) takes its
   original (named by its In-Reply-To, else its last References entry), found
   in the forwarding mailbox by Message-ID wherever filed, if a move may run in
   that mailbox; its Sent copy stays. Earlier thread messages go
   only if linked; an original linked to another Case stays; a forward sent
   as an attachment goes alone.
-- If the query was resolved before Send, the Inbox reply still goes without
-  either tick; the Automation tool refuses.
+- If the query was resolved before Send, an ordinary Inbox query reply goes
+  without either tick and the Automation tool refuses the query-only request.
+  A verified rejection reply still takes its correspondence tick.
 - One failed move leaves the rest moved; later runs retry, stopping after
   three failed runs. Throttling and a Graph server error are not failures
   ([mailbox](mailbox.md) says what each leaves).

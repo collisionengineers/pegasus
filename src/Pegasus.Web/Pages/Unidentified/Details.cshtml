@@ -5,6 +5,7 @@
 @using Pegasus.Web.Presentation
 @using Record = Pegasus.Web.Pages.Unidentified.DetailsModel
 @{
+    ViewData["RefreshFields"] = Model.RefreshFields;
     ViewData["Title"] = Model.Item.Reference;
     var reason = OperatorLabels.UnidentifiedReason(Model.Item.ReasonCode);
     string OnLoad(string dialog) => string.Equals(Model.OpenDialog, dialog, StringComparison.Ordinal) ? "true" : "false";
@@ -12,7 +13,21 @@
 
 @section Styles {
     <link rel="stylesheet" href="~/css/unidentified.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/image-record.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/triage.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/inbox.css" asp-append-version="true" />
+    @if (Model.WhatsAppConfigured)
+    {
+        <link rel="stylesheet" href="~/css/whatsapp.css" asp-append-version="true" />
+    }
     <link rel="stylesheet" href="~/css/pre-case-images.css" asp-append-version="true" />
+}
+
+@section Scripts {
+    @if (Model.WhatsAppConfigured)
+    {
+        <script src="~/js/whatsapp.js" asp-append-version="true"></script>
+    }
 }
 
 @if (Model.StatusMessage is { } status)
@@ -35,8 +50,8 @@
 @* The record frame is the Case record's: no page
    header, a sticky ribbon whose first cell is the page's heading, the retained
    material in the wide column and the item's actions in the aside beside it. *@
-<article class="record unidentified-record" data-unidentified-record data-unidentified-state="@(Model.IsOpen ? "open" : Model.Item.IsClosed ? "closed" : "resolved")">
-    <div class="sticky-block">
+<article class="record unidentified-record intake-record" data-file-tabs-wrap data-file-tabs-hash="record-" data-unidentified-record data-unidentified-state="@(Model.IsOpen ? "open" : Model.Item.IsClosed ? "closed" : "resolved")">
+    <div class="triage-sticky" data-sticky-block>
         <div class="ribbon" aria-label="Unidentified material">
             <div class="ribbon-facts">
                 <div class="ribbon-item ribbon-ref"><div class="ribbon-label">Unidentified</div><h1 class="ribbon-value">@Model.Item.Reference</h1></div>
@@ -67,238 +82,166 @@
                 <partial name="Shared/_RefreshButton" />
             </div>
         </div>
+        <partial name="Shared/_IntakeRecordTabs" model="Model" />
     </div>
 
     <div class="workspace">
         <div class="workspace-main">
-            <section class="panel" aria-labelledby="unidentified-material-title">
-                <div class="panel-head">
-                    <h2 id="unidentified-material-title">@(Model.IsEmail ? "Retained e-mail" : "Retained files")</h2>
-                    <div class="panel-actions" data-unidentified-material-actions>
-                        @if (Model.OpenFileHref is { } fileHref)
-                        {
-                            <a class="btn btn--small" href="@fileHref" target="_blank" rel="noopener" data-unidentified-action="open-file">
-                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-eye")" /></svg><span>Open file</span>
-                            </a>
-                        }
-                        @if (Model.OpenMessageHref is { } messageHref)
-                        {
-                            <a class="btn btn--small" href="@messageHref" data-unidentified-action="open-message">
-                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-mail")" /></svg><span>Open message</span>
-                            </a>
-                        }
-                        @if (Model.ReplyHref is { } replyHref)
-                        {
-                            <a class="btn btn--small" href="@replyHref" data-unidentified-action="reply">
-                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-reply")" /></svg><span>@OperatorLabels.StaffMail.Reply</span>
-                            </a>
-                        }
-                        @if (Model.RequestAgainHref is { } requestHref)
-                        {
-                            <a class="btn btn--small" href="@requestHref" data-unidentified-action="request-again">
-                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-undo")" /></svg><span>Request again</span>
-                            </a>
-                        }
-                        @if (Model.IsUploadGroup && Model.SubmissionGroup is { } openGroup)
-                        {
-                            <a class="btn btn--small" asp-page="/UploadGroupStatus" asp-route-id="@openGroup.Id">View files</a>
-                        }
-                    </div>
-                </div>
-                <div class="panel-section stack">
-                    @if (Model.CouldNotBeRead is { } unreadable)
-                    {
-                        <div class="notice notice--warning" data-unidentified-unreadable>
-                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
-                            <span>@unreadable@(string.IsNullOrWhiteSpace(Model.Item.SafeDetail) ? null : " — " + Model.Item.SafeDetail)</span>
-                        </div>
-                    }
-                    @* The ribbon's Kind already says it when the source channel reads the same (U6). *@
-                    @if (!string.Equals(Model.SourceLabel, Model.MaterialLabel, StringComparison.OrdinalIgnoreCase))
-                    {
-                        <dl class="fact-grid unidentified-facts">
-                            <div class="fact"><dt>Source</dt><dd>@Model.SourceLabel</dd></div>
-                        </dl>
-                    }
-                    @* The chat a WhatsApp burst came from, read from its messages: the confirmed
-                       contacts by type, who sent, and the Principals they suggest. Never stored. *@
-                    @if (Model.Source is { } imageSource)
-                    {
-                        <dl class="fact-grid unidentified-facts">
-                            <div class="fact">
-                                <dt>Image Source</dt>
-                                <dd data-unidentified-image-source="@(imageSource.Contacts.Count == 0 ? "none" : "contact")">
-                                    @if (imageSource.Contacts.Count == 0)
-                                    {
-                                        <span class="muted">No confirmed contact</span>
-                                    }
-                                    @foreach (var contact in imageSource.Contacts)
-                                    {
-                                        <span>@contact.Name</span>
-                                        <span class="muted">@OperatorLabels.Contacts.Type(contact.Role)</span>
-                                    }
-                                    <span class="muted">@imageSource.ChatName@if (imageSource.Senders.Count > 0) {<text> · </text>}@string.Join(", ", imageSource.Senders)</span>
-                                </dd>
-                            </div>
-                            @if (imageSource.SuggestedPrincipals.Count > 0)
-                            {
-                                <div class="fact"><dt>Suggested Principal</dt><dd data-unidentified-suggested-principal="@(string.Join(", ", imageSource.SuggestedPrincipals.Select(principal => principal.Code)))"></dd></div>
-                            }
-                            @if (imageSource.ChatRegistrations.Count > 0)
-                            {
-                                <div class="fact"><dt>Chat registration</dt><dd class="mono" data-unidentified-chat-registrations="@(string.Join(", ", imageSource.ChatRegistrations))">@string.Join(", ", imageSource.ChatRegistrations)</dd></div>
-                            }
-                        </dl>
-                    }
-                    @if (Model.RetainedFiles.Count > 0)
-                    {
-                        <ul class="unidentified-files" aria-label="Retained files">
-                            @foreach (var file in Model.RetainedFiles)
-                            {
-                                <li>
-                                    <strong>@(file.IsSource ? "Original file" : "Attached file")</strong>
-                                    @if (file.IsStored)
-                                    {
-                                        <a href="@file.Href" target="_blank" rel="noopener">@file.Asset.FileName</a>
-                                    }
-                                    else
-                                    {
-                                        <span>@file.Asset.FileName</span>
-                                    }
-                                    <span class="unidentified-file-custody">@Record.CustodyLabel(file.Asset.CustodyState)</span>
-                                </li>
-                            }
-                        </ul>
-                    }
-                    else if (Model.SubmissionGroup is { } group)
-                    {
-                        <ul class="unidentified-files unidentified-files--names" aria-label="Retained files">
-                            @foreach (var member in group.Members.OrderBy(member => member.Ordinal))
-                            {
-                                <li><span>@member.SourceFileName</span></li>
-                            }
-                        </ul>
-                    }
-                    @* A stored e-mail opens through Open message; only an unstored original reads unavailable. *@
-                    @if (Model.OpenFileHref is null && !Model.IsSourceStored && Model.SourceAsset is { } unavailableSource)
-                    {
-                        <p class="muted" data-unidentified-source-unavailable>
-                            Original file unavailable — @Record.CustodyLabel(unavailableSource.CustodyState).
-                        </p>
-                    }
-                </div>
-            </section>
-
-            @if (Model.EvidenceImages.Count > 0)
-            {
-                var gallery = Model.EvidenceImages
-                    .Select(image =>
-                    {
-                        var href = IntakeImageAddress.Asset(image.ReceiptId, image.Asset.Id, image.Asset.ContentHash);
-                        return new GalleryImage(
-                            href,
-                            href,
-                            image.Asset.FileName,
-                            image.Asset.MediaType,
-                            IsStored: image.Asset.CustodyState == Pegasus.Core.Intake.IncomingArtifactCustodyState.Confirmed,
-                            IntakeAssetId: image.Asset.Id,
-                            Preparation: Model.Preparations.GetValueOrDefault(image.Asset.Id),
-                            IntakeReceiptId: image.ReceiptId,
-                            CustodyState: image.Asset.CustodyState,
-                            ContentHash: image.Asset.ContentHash);
-                    })
-                    .ToArray();
-                ViewData["PreCaseImageTags"] = Model.ImageTags;
-                <section class="panel" aria-labelledby="unidentified-photographs-title" data-unidentified-photographs>
+            <div class="intake-pane" id="record-files" role="tabpanel" aria-labelledby="tab-files" data-file-tab-panel="files" tabindex="0">
+                <section class="panel" aria-labelledby="unidentified-material-title">
                     <div class="panel-head">
-                        <h2 id="unidentified-photographs-title">Extracted photographs</h2>
-                        <span class="meta">@gallery.Length photograph@(gallery.Length == 1 ? string.Empty : "s") extracted from the retained file@(Model.MaterialReceipts.Count == 1 ? string.Empty : "s").</span>
-                    </div>
-                    <div class="panel-section">
-                        <partial name="Shared/_ImageGallery" model="gallery" />
-                    </div>
-                </section>
-            }
-
-            @if (Model.RegistrationReadings.Count > 0)
-            {
-                <section class="panel" aria-labelledby="unidentified-readings-title" data-unidentified-readings>
-                    <div class="panel-head"><h2 id="unidentified-readings-title">Registration readings</h2></div>
-                    <table class="table table--compact">
-                        <thead><tr><th scope="col">Read</th><th scope="col">Reading</th><th scope="col">Decision</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
-                        <tbody>
-                            @foreach (var reading in Model.RegistrationReadings)
+                        <h2 id="unidentified-material-title">@(Model.IsEmail ? "Retained e-mail" : "Retained files")</h2>
+                        <div class="panel-actions" data-unidentified-material-actions>
+                            @if (Model.OpenFileHref is { } fileHref)
                             {
-                                <tr data-unidentified-reading="@reading.Id">
-                                    <td class="nowrap">@OperatorLabels.OfficeTime(reading.OccurredAtUtc)</td>
-                                    <td class="@(reading.Outcome == VrmRecognitionOutcomeKind.Suggested ? "mono" : null)">@Record.ReadingLabel(reading)</td>
-                                    <td>@Record.DispositionLabel(reading.Disposition)</td>
-                                    <td class="unidentified-reading-action">
-                                        @if (Model.Context.OffersDismiss(reading))
-                                        {
-                                            <details class="unidentified-dismiss">
-                                                <summary class="btn btn--small">Dismiss</summary>
-                                                <form method="post" asp-page-handler="DismissReading" asp-route-id="@Model.Item.Id" class="stack">
-                                                    <input type="hidden" name="suggestionId" value="@reading.Id" />
-                                                    <input type="hidden" name="operationKey" value="@Record.NewOperationKey()" />
-                                                    <label class="req" for="dismiss-reason-@reading.Id">Reason</label>
-                                                    <input id="dismiss-reason-@reading.Id" name="reason" maxlength="500" required />
-                                                    <button type="submit" class="btn btn--small btn--dark" data-busy-label="@OperatorLabels.Busy.Dismissing">Dismiss reading</button>
-                                                </form>
-                                            </details>
-                                        }
-                                    </td>
-                                </tr>
+                                <a class="btn btn--small" href="@fileHref" target="_blank" rel="noopener" data-unidentified-action="open-file">
+                                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-eye")" /></svg><span>Open file</span>
+                                </a>
                             }
-                        </tbody>
-                    </table>
-                </section>
-            }
-
-            @if (Model.Source is { RegistrationMessages.Count: > 0 } chatSource)
-            {
-                <section class="panel" aria-labelledby="unidentified-chat-registrations-title" data-unidentified-chat-messages>
-                    <div class="panel-head"><h2 id="unidentified-chat-registrations-title">Chat messages naming a registration</h2></div>
-                    <table class="table table--compact">
-                        <thead><tr><th scope="col">Sent</th><th scope="col">Sender</th><th scope="col">Registration</th><th scope="col">Message</th></tr></thead>
-                        <tbody>
-                            @foreach (var message in chatSource.RegistrationMessages)
+                            @if (Model.OpenMessageHref is { } messageHref)
                             {
-                                <tr data-unidentified-chat-message="@message.MessageId">
-                                    <td class="nowrap">@OperatorLabels.OfficeTime(message.TimestampUtc)</td>
-                                    <td>@message.Sender</td>
-                                    <td class="mono">@string.Join(", ", message.Registrations)</td>
-                                    <td>@message.Text</td>
-                                </tr>
+                                <a class="btn btn--small" href="@messageHref" data-unidentified-action="open-message">
+                                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-mail")" /></svg><span>Open message</span>
+                                </a>
                             }
-                        </tbody>
-                    </table>
-                </section>
-            }
-
-            @if (Model.History.Count > 0)
-            {
-                <section class="panel" aria-labelledby="unidentified-history-title">
-                    <div class="panel-head"><h2 id="unidentified-history-title">History</h2></div>
-                    <div class="panel-section">
-                        <div class="timeline">
-                            @foreach (var entry in Model.History.OrderByDescending(history => history.OccurredAtUtc))
+                            @if (Model.ReplyHref is { } replyHref)
                             {
-                                <div class="timeline-item">
-                                    <div class="timeline-title">
-                                        @OperatorLabels.UnidentifiedState(entry.NewState)
-                                        @if (entry.TargetKind is { } targetKind)
-                                        {
-                                            @:· @OperatorLabels.UnidentifiedResolutionTarget(targetKind)
-                                        }
-                                    </div>
-                                    <div class="timeline-meta">@OperatorLabels.OfficeTime(entry.OccurredAtUtc) · @entry.Reason</div>
-                                </div>
+                                <a class="btn btn--small" href="@replyHref" data-unidentified-action="reply" data-mail-compose-open>
+                                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-reply")" /></svg><span>@OperatorLabels.StaffMail.Reply</span>
+                                </a>
+                            }
+                            @if (Model.RequestAgainHref is { } requestHref)
+                            {
+                                <a class="btn btn--small" href="@requestHref" data-unidentified-action="request-again" data-mail-compose-open>
+                                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-undo")" /></svg><span>Request again</span>
+                                </a>
+                            }
+                            @if (Model.IsUploadGroup && Model.SubmissionGroup is { } openGroup)
+                            {
+                                <a class="btn btn--small" asp-page="/UploadGroupStatus" asp-route-id="@openGroup.Id">View files</a>
                             }
                         </div>
                     </div>
+                    <div class="panel-section stack">
+                        @if (Model.CouldNotBeRead is { } unreadable)
+                        {
+                            <div class="notice notice--warning" data-unidentified-unreadable>
+                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+                                <span>@unreadable@(string.IsNullOrWhiteSpace(Model.Item.SafeDetail) ? null : " — " + Model.Item.SafeDetail)</span>
+                            </div>
+                        }
+                        @* The ribbon's Kind already says it when the source channel reads the same (U6). *@
+                        @if (!string.Equals(Model.SourceLabel, Model.MaterialLabel, StringComparison.OrdinalIgnoreCase))
+                        {
+                            <dl class="fact-grid unidentified-facts">
+                                <div class="fact"><dt>Source</dt><dd>@Model.SourceLabel</dd></div>
+                            </dl>
+                        }
+                        @* The chat a WhatsApp burst came from, read from its messages: the confirmed
+                           contacts by type, who sent, and the Principals they suggest. Never stored. *@
+                        @if (Model.Source is { } imageSource)
+                        {
+                            <dl class="fact-grid unidentified-facts">
+                                <div class="fact">
+                                    <dt>Image Source</dt>
+                                    <dd data-unidentified-image-source="@(imageSource.Contacts.Count == 0 ? "none" : "contact")">
+                                        @if (imageSource.Contacts.Count == 0)
+                                        {
+                                            <span class="muted">No confirmed contact</span>
+                                        }
+                                        @foreach (var contact in imageSource.Contacts)
+                                        {
+                                            <span>@contact.Name</span>
+                                            <span class="muted">@OperatorLabels.Contacts.Type(contact.Role)</span>
+                                        }
+                                        <span class="muted">@imageSource.ChatName@if (imageSource.Senders.Count > 0) {<text> · </text>}@string.Join(", ", imageSource.Senders)</span>
+                                    </dd>
+                                </div>
+                                @if (imageSource.SuggestedPrincipals.Count > 0)
+                                {
+                                    <div class="fact"><dt>Suggested Principal</dt><dd data-unidentified-suggested-principal="@(string.Join(", ", imageSource.SuggestedPrincipals.Select(principal => principal.Code)))">@(string.Join(", ", imageSource.SuggestedPrincipals.Select(principal => principal.Code)))</dd></div>
+                                }
+                                @if (imageSource.ChatRegistrations.Count > 0)
+                                {
+                                    <div class="fact"><dt>Chat registration</dt><dd class="mono" data-unidentified-chat-registrations="@(string.Join(", ", imageSource.ChatRegistrations))">@string.Join(", ", imageSource.ChatRegistrations)</dd></div>
+                                }
+                            </dl>
+                        }
+                        @if (Model.RetainedFiles.Count > 0)
+                        {
+                            <ul class="unidentified-files" aria-label="Retained files">
+                                @foreach (var file in Model.RetainedFiles)
+                                {
+                                    <li>
+                                        <strong>@(file.IsSource ? "Original file" : "Attached file")</strong>
+                                        @if (file.IsStored)
+                                        {
+                                            <a href="@file.Href" target="_blank" rel="noopener">@file.Asset.FileName</a>
+                                        }
+                                        else
+                                        {
+                                            <span>@file.Asset.FileName</span>
+                                        }
+                                        <span class="unidentified-file-custody">@Record.CustodyLabel(file.Asset.CustodyState)</span>
+                                    </li>
+                                }
+                            </ul>
+                        }
+                        else if (Model.SubmissionGroup is { } group && Model.EvidenceImages.Count == 0)
+                        {
+                            <ul class="unidentified-files unidentified-files--names" aria-label="Retained files">
+                                @foreach (var member in group.Members.OrderBy(member => member.Ordinal))
+                                {
+                                    <li><span>@member.SourceFileName</span></li>
+                                }
+                            </ul>
+                        }
+                        @* A stored e-mail opens through Open message; only an unstored original reads unavailable. *@
+                        @if (Model.OpenFileHref is null && !Model.IsSourceStored && Model.SourceAsset is { } unavailableSource)
+                        {
+                            <p class="muted" data-unidentified-source-unavailable>
+                                Original file unavailable — @Record.CustodyLabel(unavailableSource.CustodyState).
+                            </p>
+                        }
+                    </div>
                 </section>
-            }
+
+                @if (Model.EvidenceImages.Count > 0)
+                {
+                    var gallery = Model.EvidenceImages
+                        .Select(image =>
+                        {
+                            var href = IntakeImageAddress.Asset(image.ReceiptId, image.Asset.Id, image.Asset.ContentHash);
+                            return new GalleryImage(
+                                href,
+                                href,
+                                image.Asset.FileName,
+                                image.Asset.MediaType,
+                                IsStored: image.Asset.CustodyState == Pegasus.Core.Intake.IncomingArtifactCustodyState.Confirmed,
+                                IntakeAssetId: image.Asset.Id,
+                                Preparation: Model.Preparations.GetValueOrDefault(image.Asset.Id),
+                                IntakeReceiptId: image.ReceiptId,
+                                CustodyState: image.Asset.CustodyState,
+                                ContentHash: image.Asset.ContentHash);
+                        })
+                        .ToArray();
+                    if (Model.IsOpen)
+                    {
+                        ViewData["PreCaseImageTags"] = Model.ImageTags;
+                    }
+                    <section class="panel" aria-labelledby="unidentified-photographs-title" data-unidentified-photographs>
+                        <div class="panel-head">
+                            <h2 id="unidentified-photographs-title">Extracted photographs</h2>
+                            <span class="meta">@gallery.Length photograph@(gallery.Length == 1 ? string.Empty : "s") extracted from the retained file@(Model.MaterialReceipts.Count == 1 ? string.Empty : "s").</span>
+                        </div>
+                        <div class="panel-section">
+                            <partial name="Shared/_ImageGallery" model="gallery" />
+                        </div>
+                    </section>
+                }
+            </div>
+            <partial name="Shared/_IntakeRecordCorrespondence" model="Model" />
+            <partial name="Shared/_IntakeRecordTimeline" model="Model" />
         </div>
 
         <aside class="workspace-aside">
@@ -417,7 +360,6 @@
                                         <form method="post" asp-page-handler="LinkCase" asp-route-id="@Model.Item.Id">
                                             <input type="hidden" name="caseId" value="@candidate.CaseId" />
                                             <input type="hidden" name="operationKey" value="@Record.NewOperationKey()" />
-                                            <input type="hidden" name="caseQuery" value="@Model.CaseQuery" />
                                             <button type="submit" class="btn btn--small btn--dark" data-busy-label="@OperatorLabels.Busy.Linking">Link</button>
                                         </form>
                                     </td>
@@ -528,4 +470,5 @@ else
         </section>
     </div>
 }
+<div data-mail-dialog-root></div>
 <partial name="Shared/_EvidenceViewer" />

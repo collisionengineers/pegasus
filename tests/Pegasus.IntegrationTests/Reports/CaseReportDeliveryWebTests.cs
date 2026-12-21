@@ -226,8 +226,8 @@ public sealed partial class AssessmentReportDraftWebTests
                 ("expectedCaseVersion", InputValue(form, "expectedCaseVersion"))));
 
         Assert.Equal(HttpStatusCode.Redirect, generated.StatusCode);
-        // The one press makes the report, then its separate fee note from
-        // the generation the report confirmed.
+        // The one press makes the report and, with it, its separate fee note
+        // from the generation the report froze.
         Assert.Collection(
             generator.Requests,
             report =>
@@ -482,6 +482,56 @@ public sealed partial class AssessmentReportDraftWebTests
         Assert.NotEqual(Guid.Empty, Guid.Parse(InputValue(form, "targetGenerationId")));
     }
 
+    /// <summary>
+    /// A report recorded on its way to Box, with its fee note, is offered what
+    /// a stored one is (operator, 19 December 2026: "Yes, as before"): Generate
+    /// Repair Spec and the images, and no Generate report retrying the report
+    /// under its own key. Only its filing reads Storing.
+    /// </summary>
+    [Fact]
+    public async Task AReportRecordedOnItsWayToBoxIsOfferedWhatAStoredReportIs()
+    {
+        var stored = await ReportSectionForAsync(
+            CaseReportArtifactStatus.Confirmed, recorded: false);
+        var storing = await ReportSectionForAsync(
+            CaseReportArtifactStatus.Pending, recorded: true);
+
+        Assert.Contains("data-report-filing>Storing</span>", storing, StringComparison.Ordinal);
+        Assert.Contains("handler=GenerateRepairSpec", storing, StringComparison.Ordinal);
+        Assert.Equal(Offers(stored), Offers(storing));
+
+        static (bool RepairSpec, bool Images, bool Report) Offers(string section) => (
+            section.Contains("handler=GenerateRepairSpec", StringComparison.Ordinal),
+            section.Contains("handler=GenerateImagePack", StringComparison.Ordinal),
+            section.Contains("handler=GenerateReport\"", StringComparison.Ordinal)
+                || section.Contains("handler=GenerateReport&", StringComparison.Ordinal));
+    }
+
+    /// <summary>The Report section, in edit mode, of a Case whose report and fee note are as given.</summary>
+    private static async Task<string> ReportSectionForAsync(CaseReportArtifactStatus status, bool recorded)
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        using var factory = Compose(
+            baseFactory,
+            new FakeGetCase(caseId),
+            FullAssessmentProjection(caseId),
+            new FakeProjectionSource(ReadyInput(caseId)),
+            new FakeRenderer([1]))
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ICaseReportGenerationStore>();
+                services.AddSingleton<ICaseReportGenerationStore>(new FakeCurrentGeneration(
+                    caseId,
+                    feeNoteStatus: status,
+                    reportStatus: status,
+                    reportFiled: recorded,
+                    feeNoteFiled: recorded));
+            }));
+        using var client = Client(factory);
+        return ReportSection(WebUtility.HtmlDecode(await EnterEditModeAsync(client, caseId)));
+    }
+
     [Fact]
     public async Task FailedReportRedirectKeepsItsFrozenCommandForASuccessfulRetry()
     {
@@ -665,14 +715,15 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
-    /// Open report is offered only for a stored report, and opens it in the
-    /// page's document viewer as Preview opens the draft: the same viewer
-    /// attributes and the eye glyph, the file name the viewer titles it with,
-    /// and a real link for a browser without script.
+    /// Open report is offered for a stored report and for a report still being
+    /// stored once a recovery copy is recorded, and opens it in the page's
+    /// document viewer as Preview opens the draft: the same viewer attributes
+    /// and the eye glyph, the file name the viewer titles it with, and a real
+    /// link for a browser without script.
     /// </summary>
     [Theory]
     [InlineData(CaseReportArtifactStatus.Confirmed, true, true)]
-    [InlineData(CaseReportArtifactStatus.Pending, true, false)]
+    [InlineData(CaseReportArtifactStatus.Pending, true, true)]
     [InlineData(CaseReportArtifactStatus.Pending, false, false)]
     [InlineData(CaseReportArtifactStatus.Failed, true, false)]
     [InlineData(CaseReportArtifactStatus.Unknown, true, false)]
@@ -749,6 +800,100 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
+    /// Between Box confirmation clearing PendingContentStorageKey and the
+    /// settle pass confirming the artifact row, the report artifact is still
+    /// Pending with a recorded VersionId and a null pending key: the page
+    /// still offers Open report and marks it to open on arrival.
+    /// </summary>
+    [Fact]
+    public async Task APendingReportWithClearedPendingKeyBeforeSettlementStillOffersAndMarksOpenReport()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        var generator = new RecordingGenerationJourney(
+            caseId, failFirst: false, pending: true, clearPendingKey: true);
+        using var factory = WithGenerationJourney(baseFactory, caseId, generator);
+        using var client = Client(factory);
+        var initialHtml = await EnterEditModeAsync(client, caseId);
+        var form = FormHtml(initialHtml, "GenerateReport");
+
+        using var generated = await PostGenerateReportAsync(client, caseId, initialHtml, form);
+
+        Assert.Equal(HttpStatusCode.Redirect, generated.StatusCode);
+        var arrived = WebUtility.HtmlDecode(await GetHtmlAsync(client, generated.Headers.Location!.OriginalString));
+        var card = ReportCard(arrived);
+        Assert.Contains("data-report-filing>Storing</span>", card, StringComparison.Ordinal);
+        var link = OpenReportLink(card);
+        Assert.Contains("data-open-on-arrival=\"true\"", link, StringComparison.Ordinal);
+        Assert.Contains("data-document-preview", link, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A press that ends at recorded reads as a generated report did before
+    /// (operator, 19 December 2026: "Yes, as before"): the green Report
+    /// generated, no amber notice, and the report marked to open once in the
+    /// viewer on arrival. Only its filing reads Storing.
+    /// </summary>
+    [Fact]
+    public async Task ThePageThatFollowsAPressThatRecordedItsReportConfirmsAndMarksTheReportToOpenOnce()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        var generator = new RecordingGenerationJourney(caseId, failFirst: false, pending: true);
+        using var factory = WithGenerationJourney(baseFactory, caseId, generator);
+        using var client = Client(factory);
+        var initialHtml = await EnterEditModeAsync(client, caseId);
+        var form = FormHtml(initialHtml, "GenerateReport");
+
+        using var generated = await PostGenerateReportAsync(client, caseId, initialHtml, form);
+
+        Assert.Equal(HttpStatusCode.Redirect, generated.StatusCode);
+        var arrived = WebUtility.HtmlDecode(await GetHtmlAsync(client, generated.Headers.Location!.OriginalString));
+        Assert.Contains(
+            Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.ReportGenerated, arrived, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerationPending, arrived, StringComparison.Ordinal);
+        var card = ReportCard(arrived);
+        Assert.Contains("data-report-filing>Storing</span>", card, StringComparison.Ordinal);
+        var link = OpenReportLink(card);
+        Assert.Contains("data-open-on-arrival=\"true\"", link, StringComparison.Ordinal);
+        Assert.Contains("data-document-preview", link, StringComparison.Ordinal);
+
+        var later = WebUtility.HtmlDecode(await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=report"));
+        Assert.DoesNotContain("data-open-on-arrival=\"true\"", later, StringComparison.Ordinal);
+        Assert.Contains("data-document-preview", OpenReportLink(ReportCard(later)), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A pending separate fee note that carries a recorded copy offers both
+    /// Open fee note on the card and Download fee note on the Fee tab.
+    /// </summary>
+    [Fact]
+    public async Task APendingSeparateFeeNoteWithARecordedCopyIsOfferedOnTheCardAndFeeTab()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        var generation = new FakeCurrentGeneration(
+            caseId,
+            feeNoteStatus: CaseReportArtifactStatus.Pending,
+            reportStatus: CaseReportArtifactStatus.Pending,
+            reportFiled: true,
+            feeNoteFiled: true);
+        using var factory = WithCurrentGeneration(baseFactory, caseId, generation);
+        using var client = Client(factory);
+
+        var html = WebUtility.HtmlDecode(await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=report"));
+        var card = ReportCard(html);
+        var feeNote = generation.Record.Artifacts.Single(artifact => artifact.Kind == CaseReportArtifactKind.FeeNote);
+
+        var cardLink = CardLink(card, "data-report-fee-card", "Open fee note");
+        Assert.Contains($"artifactId={feeNote.Id:D}", cardLink, StringComparison.Ordinal);
+        Assert.Contains("data-document-preview", cardLink, StringComparison.Ordinal);
+        Assert.Contains("data-report-fee-artifact", html, StringComparison.Ordinal);
+        Assert.Contains($"artifactId={feeNote.Id:D}", html, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A generation that stored nothing leaves nothing to open: the page that
     /// follows a failed Generate report carries no mark.
     /// </summary>
@@ -820,17 +965,17 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
-    /// Delivery is the next action only once the report is stored. While its
-    /// file is on its way to Box the aside says it is waited for; a report
-    /// never drawn, failed or not confirmed is generated again.
+    /// Delivery is the next action once the report is stored or recorded on
+    /// its way to Box; a report never drawn, failed or not confirmed is
+    /// generated again.
     /// </summary>
     [Theory]
     [InlineData(CaseReportArtifactStatus.Confirmed, true, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendReport)]
-    [InlineData(CaseReportArtifactStatus.Pending, true, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.WaitingForStorage)]
+    [InlineData(CaseReportArtifactStatus.Pending, true, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendReport)]
     [InlineData(CaseReportArtifactStatus.Pending, false, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerateReport)]
     [InlineData(CaseReportArtifactStatus.Failed, true, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerateReport)]
     [InlineData(CaseReportArtifactStatus.Unknown, true, Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerateReport)]
-    public async Task TheNextActionIsDeliveryOnlyOnceTheReportIsStored(
+    public async Task TheNextActionIsDeliveryOnceTheReportIsRecorded(
         CaseReportArtifactStatus status, bool filed, string expected)
     {
         using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
@@ -1106,6 +1251,10 @@ public sealed partial class AssessmentReportDraftWebTests
         CaseReportDeliveryPolicy.DispatchChanged,
         CaseReportDeliveryPolicy.SubjectTooLong,
         CaseReportDeliveryNaming.FileNameTooLong,
+        ScheduledReportConflictException.Booked,
+        ScheduledReportConflictException.Sending,
+        ScheduledReportConflictException.Unknown,
+        ScheduledReportConflictException.Unreadable,
     };
 
     /// <summary>
@@ -1297,6 +1446,46 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
+    /// A report recorded on its way to Box is sent from the copy Pegasus keeps
+    /// for filing it: while editing, Send report is offered with the report
+    /// still Storing, and the dialog's Files hold it and its storing fee note.
+    /// A report never drawn offers no send.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SendReportIsOfferedWhileTheReportIsStoring(bool recorded)
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        var generation = new FakeCurrentGeneration(
+            caseId,
+            feeNoteStatus: CaseReportArtifactStatus.Pending,
+            reportStatus: CaseReportArtifactStatus.Pending,
+            reportFiled: recorded,
+            feeNoteFiled: recorded);
+        var facts = new ReportDispatchFacts(
+            "QDOS26001", "PK12TMZ", "Principal Ltd", PrincipalReportSendingRules.Default, null);
+        using var factory = WithDispatchFacts(baseFactory, caseId, generation, facts, CaseReportSendHistory.None);
+        using var client = Client(factory);
+
+        var html = WebUtility.HtmlDecode(await EnterEditModeAsync(client, caseId));
+
+        var section = ReportSection(html);
+        if (!recorded)
+        {
+            Assert.DoesNotContain("data-report-send-open", section, StringComparison.Ordinal);
+            Assert.DoesNotContain("case-send-report-dialog", html, StringComparison.Ordinal);
+            return;
+        }
+        Assert.Contains("data-report-filing>Storing</span>", section, StringComparison.Ordinal);
+        Assert.Contains("data-dialog-open=\"case-send-report-dialog\" data-report-send-open", section, StringComparison.Ordinal);
+        Assert.Contains("id=\"case-send-report-dialog\"", html, StringComparison.Ordinal);
+        AttachChoice(html, CaseReportArtifactKind.AssessmentReport);
+        AttachChoice(html, CaseReportArtifactKind.FeeNote);
+    }
+
+    /// <summary>
     /// v48 (operator, 4 November 2026): while editing with the report stored,
     /// the section head offers Send report, which opens the composer dialog
     /// among the Case dialogs; the section itself holds no form. The dialog's
@@ -1342,6 +1531,14 @@ public sealed partial class AssessmentReportDraftWebTests
         {
             Assert.Contains($"<input type=\"hidden\" name=\"{name}\"", dialog, StringComparison.Ordinal);
         }
+        Assert.Contains("data-send-timing", dialog, StringComparison.Ordinal);
+        Assert.Contains("class=\"mail-compose-timing\" data-send-timing", dialog, StringComparison.Ordinal);
+        Assert.Contains("id=\"case-send-report-dialog-send-timing-later\"", dialog, StringComparison.Ordinal);
+        Assert.Contains("name=\"sendTiming\" value=\"now\" checked", dialog, StringComparison.Ordinal);
+        var sendAt = InputTag(dialog, "name=\"sendAt\"");
+        Assert.Contains("aria-labelledby=\"case-send-report-dialog-send-timing-later\"", sendAt, StringComparison.Ordinal);
+        Assert.DoesNotContain("required", sendAt, StringComparison.Ordinal);
+        Assert.DoesNotContain("UK time", dialog, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("name=\"fromMailboxId\"", dialog, StringComparison.Ordinal);
         Assert.Matches("<span class=\"recip-box\">\\s*<input name=\"toRecipients\"[^>]*>\\s*<button type=\"button\" class=\"btn btn--small btn--icon\" data-remove-mail-recipient", dialog);
         Assert.Matches("<span class=\"recip-box\">\\s*<input name=\"ccRecipients\"[^>]*>\\s*<button type=\"button\" class=\"btn btn--small btn--icon\" data-remove-mail-recipient", dialog);
@@ -2146,7 +2343,7 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
-    /// One press of Generate report makes the report and then, in the same
+    /// One press of Generate report makes the report and, with it in the same
     /// custody batch, the companion the Principal requires and the generation
     /// does not hold yet, under the form's key for it.
     /// </summary>
@@ -2503,16 +2700,21 @@ public sealed partial class AssessmentReportDraftWebTests
     /// same report can be sent again (operator, 6 October 2026).
     /// </summary>
     [Theory]
-    [InlineData(StaffMailState.Sent)]
-    [InlineData(StaffMailState.Submitted)]
-    [InlineData(StaffMailState.Unknown)]
-    [InlineData(StaffMailState.Failed)]
+    [InlineData(StaffMailState.Sent, null)]
+    [InlineData(StaffMailState.Submitted, null)]
+    [InlineData(StaffMailState.Unknown, null)]
+    [InlineData(StaffMailState.Failed, null)]
+    [InlineData(StaffMailState.Failed, "report_not_ready")]
+    [InlineData(StaffMailState.Failed, "staff_mail_pre_send_failed")]
+    [InlineData(StaffMailState.Failed, "staff_send_content_invalid")]
+    [InlineData(StaffMailState.Failed, "staff_send_authorization_lost")]
+    [InlineData(StaffMailState.Failed, "graph_rejected_403")]
     public async Task SendReportStatesTheTransportOutcomeAndOffersTheFormAgain(
-        StaffMailState returnedState)
+        StaffMailState returnedState, string? failureCode)
     {
         using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
         var caseId = Guid.NewGuid();
-        var send = new RecordingSendReport(returnedState);
+        var send = new RecordingSendReport(returnedState, failureCode);
         var generation = new FakeCurrentGeneration(caseId);
         var snapshots = new RecordingRepairSpecificationSnapshots();
         using var factory = Compose(
@@ -2553,10 +2755,17 @@ public sealed partial class AssessmentReportDraftWebTests
         {
             StaffMailState.Sent => Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendObservedSent,
             StaffMailState.Submitted => Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendAccepted,
-            StaffMailState.Failed => Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendFailed,
+            StaffMailState.Failed => failureCode switch
+            {
+                "staff_send_content_invalid" =>
+                    "The message could not be prepared for sending. It may be larger than the mailbox allows. Nothing was sent.",
+                "staff_send_authorization_lost" or "graph_rejected_403" =>
+                    Pegasus.Web.Presentation.OperatorLabels.StaffMail.Failure(failureCode),
+                _ => Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendFailed
+            },
             _ => Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendUnknown
         };
-        Assert.Contains(expectedMessage, reloaded, StringComparison.Ordinal);
+        Assert.Contains(expectedMessage, WebUtility.HtmlDecode(reloaded), StringComparison.Ordinal);
         if (returnedState != StaffMailState.Sent)
         {
             Assert.DoesNotContain(
@@ -2790,7 +2999,8 @@ public sealed partial class AssessmentReportDraftWebTests
         CaseReportArtifactStatus? principalInvoiceStatus = null,
         string? principalInvoiceOperationKey = null,
         UlaInvoiceSnapshot? principalInvoice = null,
-        bool initial = false)
+        bool initial = false,
+        bool feeNoteFiled = false)
         : ICaseReportGenerationStore
     {
         private readonly CaseReportGenerationRecord record = Marked(GenerationRecord(
@@ -2806,7 +3016,8 @@ public sealed partial class AssessmentReportDraftWebTests
             reportFiled,
             principalInvoiceStatus,
             principalInvoiceOperationKey,
-            principalInvoice) is var generation && stale
+            principalInvoice,
+            feeNoteFiled) is var generation && stale
                 ? generation with { State = CaseReportGenerationState.Stale }
                 : generation,
             initial);
@@ -2850,7 +3061,8 @@ public sealed partial class AssessmentReportDraftWebTests
 
     }
 
-    private sealed class RecordingGenerationJourney(Guid caseId, bool failFirst, bool initial = false)
+    private sealed class RecordingGenerationJourney(
+        Guid caseId, bool failFirst, bool initial = false, bool pending = false, bool clearPendingKey = false)
         : IGenerateCaseReport, ICaseReportGenerationStore
     {
         private CaseReportGenerationRecord? current;
@@ -2871,27 +3083,40 @@ public sealed partial class AssessmentReportDraftWebTests
             {
                 current = Marked(GenerationRecord(
                     caseId,
-                    feeNoteStatus: CaseReportArtifactStatus.Confirmed,
+                    feeNoteStatus: pending ? CaseReportArtifactStatus.Pending : CaseReportArtifactStatus.Confirmed,
                     feeNoteOperationKey: request.OperationKey,
+                    reportStatus: pending ? CaseReportArtifactStatus.Pending : CaseReportArtifactStatus.Confirmed,
                     reportOperationKey: current!.Artifacts
                         .Single(artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport)
-                        .OperationKey), initial);
+                        .OperationKey,
+                    reportFiled: pending,
+                    feeNoteFiled: pending,
+                    clearPendingKey: clearPendingKey), initial);
                 return Task.FromResult(new CaseReportGenerationResult(
-                    CaseReportGenerationOutcome.Generated, current, []));
+                    pending ? CaseReportGenerationOutcome.Pending : CaseReportGenerationOutcome.Generated,
+                    current,
+                    []));
             }
             var status = failFirst && Requests.Count == 1
                 ? CaseReportArtifactStatus.Failed
-                : CaseReportArtifactStatus.Confirmed;
+                : pending
+                    ? CaseReportArtifactStatus.Pending
+                    : CaseReportArtifactStatus.Confirmed;
             current = Marked(GenerationRecord(
                 caseId,
                 feeNoteStatus: null,
                 feeNoteOperationKey: null,
                 reportStatus: status,
-                reportOperationKey: request.OperationKey), initial);
+                reportOperationKey: request.OperationKey,
+                reportFiled: pending,
+                clearPendingKey: clearPendingKey), initial);
             ReportGenerationId = current.Id;
-            LastOutcome = status == CaseReportArtifactStatus.Failed
-                ? CaseReportGenerationOutcome.Failed
-                : CaseReportGenerationOutcome.Generated;
+            LastOutcome = status switch
+            {
+                CaseReportArtifactStatus.Failed => CaseReportGenerationOutcome.Failed,
+                CaseReportArtifactStatus.Pending => CaseReportGenerationOutcome.Pending,
+                _ => CaseReportGenerationOutcome.Generated,
+            };
             return Task.FromResult(new CaseReportGenerationResult(
                 LastOutcome.Value,
                 current,
@@ -2965,7 +3190,9 @@ public sealed partial class AssessmentReportDraftWebTests
         bool reportFiled = false,
         CaseReportArtifactStatus? principalInvoiceStatus = null,
         string? principalInvoiceOperationKey = null,
-        UlaInvoiceSnapshot? principalInvoice = null)
+        UlaInvoiceSnapshot? principalInvoice = null,
+        bool feeNoteFiled = false,
+        bool clearPendingKey = false)
     {
         reportOperationKey ??= "operation-1";
         var input = ReadyInput(caseId);
@@ -2993,20 +3220,29 @@ public sealed partial class AssessmentReportDraftWebTests
                 reportStatus, reportOperationKey,
                 reportHasFile ? Guid.NewGuid() : null,
                 reportHasFile ? Guid.NewGuid() : null,
-                reportConfirmed ? new string('c', 64) : null,
+                reportHasFile ? new string('c', 64) : null,
                 reportHasFile ? 3 : null,
                 reportHasFile ? "CE_100_report.pdf" : null,
                 reportHasFile ? "application/pdf" : null,
                 null, null,
-                reportHasFile && !reportConfirmed ? "pending/ce-100-assessment" : null,
+                reportHasFile && !reportConfirmed && !clearPendingKey ? "pending/ce-100-assessment" : null,
                 reportStatus == CaseReportArtifactStatus.Failed ? "transient_failure" : null),
         ];
         if (feeNoteStatus is { } status)
         {
+            var feeNoteConfirmed = status == CaseReportArtifactStatus.Confirmed;
+            var feeNoteHasFile = feeNoteFiled;
             artifacts.Add(new(
                 Guid.NewGuid(), generationId, CaseReportArtifactKind.FeeNote,
-                status, feeNoteOperationKey ?? "fee-note-operation", null,
-                null, null, null, null, null, null, null, null,
+                status, feeNoteOperationKey ?? "fee-note-operation",
+                feeNoteHasFile ? Guid.NewGuid() : null,
+                feeNoteHasFile ? Guid.NewGuid() : null,
+                feeNoteHasFile ? new string('d', 64) : null,
+                feeNoteHasFile ? 3 : null,
+                feeNoteHasFile ? "CE_100_fee_note.pdf" : null,
+                feeNoteHasFile ? "application/pdf" : null,
+                null, null,
+                feeNoteHasFile && !feeNoteConfirmed && !clearPendingKey ? "pending/ce-100-fee-note" : null,
                 status == CaseReportArtifactStatus.Failed ? "transient_failure" : null));
         }
         AddCompanionArtifact(
@@ -3084,7 +3320,7 @@ public sealed partial class AssessmentReportDraftWebTests
             Task.FromResult<CaseReportFreezeInputs?>(null);
     }
 
-    private sealed class RecordingSendReport(StaffMailState state) : ISendCaseReport
+    private sealed class RecordingSendReport(StaffMailState state, string? failureCode = null) : ISendCaseReport
     {
         public List<SendCaseReportRequest> Requests { get; } = [];
 
@@ -3096,7 +3332,7 @@ public sealed partial class AssessmentReportDraftWebTests
             return Task.FromResult(new StaffMailOperation(
                 Guid.NewGuid(), state, null, 1, ReportFixtureAtUtc,
                 state == StaffMailState.Submitted ? ReportFixtureAtUtc : null,
-                null, null, Guid.NewGuid(), 1, new string('a', 64), null, null,
+                null, failureCode, Guid.NewGuid(), 1, new string('a', 64), null, null,
                 StaffMailPurpose.CaseReport, request.GenerationId,
                 request.ExpectedGenerationVersion, null));
         }
@@ -3122,7 +3358,7 @@ public sealed partial class AssessmentReportDraftWebTests
             CancellationToken cancellationToken) =>
             throw new StaffMailOutcomeUnknownException(
                 new StaffMailOperation(
-                    Guid.NewGuid(), StaffMailState.Unknown, StaffMailAttemptStage.CreateDraft, 2,
+                    Guid.NewGuid(), StaffMailState.Unknown, StaffMailAttemptStage.Send, 2,
                     ReportFixtureAtUtc, null, null, "provider_outcome_unknown", Guid.NewGuid(), 1,
                     new string('a', 64), null, null, StaffMailPurpose.CaseReport,
                     request.GenerationId, request.ExpectedGenerationVersion, null),

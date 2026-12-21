@@ -375,7 +375,7 @@ public sealed class CaseEditModeWebTests
             Assert.Matches($"<(input|textarea|select)[^>]*name=\"{Regex.Escape(name)}\"[^>]*form=\"case-edit-form\"", html);
         }
         Assert.Single(Regex.Matches(html, "id=\"case-edit-form\""));
-        var vatName = CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.SettlementClaimantVatRegistered);
+        const string vatName = "vatStatus";
         Assert.Equal(1, Occurrences(html, $"name=\"{vatName}\""));
         var claimStart = html.IndexOf("id=\"section-claim\"", StringComparison.Ordinal);
         var settlementStart = html.IndexOf("id=\"section-settlement\"", StringComparison.Ordinal);
@@ -395,7 +395,7 @@ public sealed class CaseEditModeWebTests
         var fields = new (string Name, string Value)[]
         {
             (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.UnroadworthyReason), "Brake line severed"),
-            (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.SettlementClaimantVatRegistered), "false"),
+            ("vatStatus", "false"),
             (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.HistoryCheck), ""),
             // The Vehicle section renders this select in every engineering edit form.
             (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.VehicleCondition), "good"),
@@ -408,9 +408,8 @@ public sealed class CaseEditModeWebTests
         AssertPrg(response, store.CaseId);
         var saved = Assert.Single(store.Saves);
         AssertLeasedMutation(workspace, saved, DetailsModelOperationKey, "Correct recorded settlement");
-        Assert.Null(saved.Overview);
+        Assert.False(saved.Overview!.VatStatus);
         Assert.Equal("Brake line severed", saved.Settlement!.AssessmentFields![AssessmentVocabulary.UnroadworthyReason]);
-        Assert.Equal("false", saved.Settlement.AssessmentFields[AssessmentVocabulary.SettlementClaimantVatRegistered]);
         Assert.Null(saved.Vehicle!.AssessmentFields![AssessmentVocabulary.HistoryCheck]);
         Assert.Equal("good", saved.Vehicle.AssessmentFields[AssessmentVocabulary.VehicleCondition]);
         Assert.Equal("Engineering assessment", saved.Report!.AssessmentFields![AssessmentVocabulary.FeeDescriptionLines]);
@@ -1298,19 +1297,21 @@ public sealed class CaseEditModeWebTests
 
     /// <summary>
     /// Generate report makes the separate fee note too (operator, 7 October
-    /// 2026): once the report is confirmed the handler generates the fee note
-    /// from the generation the report confirmed, under the one lease it
-    /// claimed, and releases that lease once after both. Both run inside one
-    /// custody batch, so the Case folder is proved once for the two (#1952).
+    /// 2026), together with the report (operator, 18 December 2026): the
+    /// handler makes the fee note from the generation the report froze, even
+    /// while the report is still being filed, under the one lease it claimed,
+    /// and releases that lease once after both. Both run inside one custody
+    /// batch, so the Case folder is proved once for the two (#1952).
     /// </summary>
     [Fact]
     public async Task GenerateReportOutsideEditModeMakesTheFeeNoteUnderTheSameLease()
     {
         var store = new RecordingCaseDetailsStore { State = CaseLifecycleState.ReportPreparation };
-        var generation = new AssessmentReportDraftWebTests.FakeCurrentGeneration(store.CaseId).Record;
+        var generation = new AssessmentReportDraftWebTests.FakeCurrentGeneration(
+            store.CaseId, reportStatus: CaseReportArtifactStatus.Pending, reportFiled: true).Record;
         var generator = new RecordingGenerateReport
         {
-            Outcome = CaseReportGenerationOutcome.Generated,
+            Outcome = CaseReportGenerationOutcome.Pending,
             Generation = generation,
         };
         using var workspace = await OpenEngineerWorkspaceAsync(store, services =>
@@ -1436,12 +1437,13 @@ public sealed class CaseEditModeWebTests
     }
 
     /// <summary>
-    /// A report still on its way to Box is not a success. The Case says so in
-    /// the warning notice, never the green confirmation, and marks no report
-    /// to open.
+    /// A press answered Pending with no report recorded (custody could not
+    /// account for the file) is not a success. The Case says so in the warning
+    /// notice, never the green confirmation, and marks no report to open. A
+    /// report recorded on its way to Box is the confirmation instead.
     /// </summary>
     [Fact]
-    public async Task AReportStillBeingFiledIsAWarningNotAConfirmation()
+    public async Task APendingPressWithNoRecordedReportIsAWarningNotAConfirmation()
     {
         var store = new RecordingCaseDetailsStore { State = CaseLifecycleState.ReportPreparation };
         var generator = new RecordingGenerateReport { Outcome = CaseReportGenerationOutcome.Pending };
@@ -1476,6 +1478,41 @@ public sealed class CaseEditModeWebTests
 
         var after = await GenerateReportAndReadTheCaseAsync(workspace);
 
+        var notices = Notices(after);
+        Assert.Contains("data-confirmation", notices, StringComparison.Ordinal);
+        Assert.Contains(
+            $"<span>{CaseWorkspaceLabels.ReportDelivery.ReportGenerated}</span>",
+            notices,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-warning", notices, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A press whose report is recorded on its way to Box reads as a generated
+    /// report did (operator, 19 December 2026: "Yes, as before"): the green
+    /// Report generated, no warning beside it.
+    /// </summary>
+    [Fact]
+    public async Task AReportRecordedOnItsWayToBoxIsAConfirmationNotAWarning()
+    {
+        var store = new RecordingCaseDetailsStore { State = CaseLifecycleState.ReportPreparation };
+        var generator = new RecordingGenerateReport
+        {
+            Outcome = CaseReportGenerationOutcome.Pending,
+            // The report and its fee note, both recorded on their way to Box.
+            Generation = new AssessmentReportDraftWebTests.FakeCurrentGeneration(
+                store.CaseId,
+                feeNoteStatus: CaseReportArtifactStatus.Pending,
+                reportStatus: CaseReportArtifactStatus.Pending,
+                reportFiled: true,
+                feeNoteFiled: true).Record,
+        };
+        using var workspace = await OpenEngineerWorkspaceAsync(store, services =>
+            ReadyReportPorts(services, store, generator));
+
+        var after = await GenerateReportAndReadTheCaseAsync(workspace);
+
+        Assert.Single(generator.Requests);
         var notices = Notices(after);
         Assert.Contains("data-confirmation", notices, StringComparison.Ordinal);
         Assert.Contains(

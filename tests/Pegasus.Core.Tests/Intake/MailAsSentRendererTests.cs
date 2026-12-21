@@ -36,14 +36,14 @@ public sealed class MailAsSentRendererTests
             Body = new TextPart("plain") { Text = "Only text." }
         };
 
-        Assert.Null(Renderer.Render(Bytes(message), isStaffForward: false));
+        Assert.Null(Renderer.Render(Bytes(message), isStaffForward: false, isStaffCopy: false));
     }
 
     [Fact]
     public void UnreadableBytesHaveNoRendering()
     {
-        Assert.Null(Renderer.Render(ReadOnlyMemory<byte>.Empty, isStaffForward: false));
-        Assert.Null(Renderer.Render(Encoding.ASCII.GetBytes("\0\u0001\u0002 not a message"), isStaffForward: false));
+        Assert.Null(Renderer.Render(ReadOnlyMemory<byte>.Empty, isStaffForward: false, isStaffCopy: false));
+        Assert.Null(Renderer.Render(Encoding.ASCII.GetBytes("\0\u0001\u0002 not a message"), isStaffForward: false, isStaffCopy: false));
     }
 
     [Fact]
@@ -326,6 +326,33 @@ public sealed class MailAsSentRendererTests
     }
 
     [Fact]
+    public void AStaffCopyShowsItsOwnMessageNotTheEmailItAttaches()
+    {
+        const string arrivalMailbox = "instructions@collisionengineers.co.uk";
+        var message = ForwardWithAttachedOriginal(new TextPart("html") { Text = "<p>Attached original words</p>" });
+        message.From.Clear();
+        message.From.Add(new MailboxAddress("Desk", "desk@collisionengineers.co.uk"));
+        message.To.Add(new MailboxAddress("Principal", "principal@example.invalid"));
+        message.Cc.Add(new MailboxAddress("Instructions", arrivalMailbox));
+
+        var copy = Renderer.Render(Bytes(message), isStaffForward: false, isStaffCopy: true);
+
+        Assert.Contains("Forwarder wrapper words", copy!.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Attached original words", copy.Html, StringComparison.Ordinal);
+        Assert.Contains(
+            "Forwarder wrapper words",
+            LocalEmailDisplayReader.Read(message, arrivedInMailbox: arrivalMailbox).Body,
+            StringComparison.Ordinal);
+
+        // The same e-mail with the mailbox in its To is a forward.
+        message.To.Add(new MailboxAddress("Instructions", arrivalMailbox));
+        Assert.Contains(
+            "Attached original words",
+            LocalEmailDisplayReader.Read(message, arrivedInMailbox: arrivalMailbox).Body,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void DisplayReaderSaysWhetherTheShownMessageHasHtml()
     {
         var htmlMessage = HtmlMessage("<p>Formatted</p>");
@@ -347,7 +374,7 @@ public sealed class MailAsSentRendererTests
 
     private static string RenderMessage(MimeMessage message, bool isStaffForward = false)
     {
-        var rendering = Renderer.Render(Bytes(message), isStaffForward);
+        var rendering = Renderer.Render(Bytes(message), isStaffForward, isStaffCopy: false);
         Assert.NotNull(rendering);
         return rendering.Html;
     }

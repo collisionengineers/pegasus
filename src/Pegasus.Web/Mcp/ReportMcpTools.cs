@@ -1,15 +1,14 @@
 using System.ComponentModel;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
-using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
-using DetailsModel = Pegasus.Web.Pages.Cases.DetailsModel;
 
 namespace Pegasus.Web.Mcp;
 
@@ -34,6 +33,7 @@ internal sealed record ReportGenerationToolItem(
     bool IsStale,
     DateTimeOffset GeneratedAtUtc,
     long CaseVersion,
+    long GenerationVersion,
     Guid? SupersededById,
     IReadOnlyList<ReportArtifactToolItem> Artifacts,
     [property: Description("Whether the generation is a Garage authorisation and invoice Audit's initial report: made once the garage is authorised and before the repairer's invoice, with no ULA Invoice.")]
@@ -81,7 +81,9 @@ internal sealed record ReportListToolResult(
     IReadOnlyList<ReportSendingMailboxToolItem> SendingMailboxes,
     IReadOnlyList<MatchingReportSentEvidenceToolItem> MatchingReportSentEvidence,
     DeclaredReportSendToolItem? DeclaredSend,
-    string CorrelationId);
+    string CorrelationId,
+    bool? ReadyToGenerate,
+    IReadOnlyList<ReportReadinessToolItem>? NotReadyReasons);
 
 internal sealed record ReportReadinessToolItem(
     string Requirement,
@@ -109,9 +111,9 @@ internal sealed record ReportActionToolResult(
 
 /// <summary>
 /// Automation Actor report tools: the Case's report
-/// generations, and the acts staff take on them — Generate report (which goes
-/// on to make the separate fee note, then the Principal's own invoice for a
-/// Principal whose setting asks for it, then the companions the
+/// generations, and the acts staff take on them — Generate report (which makes
+/// with the report the separate fee note, the Principal's own invoice for a
+/// Principal whose setting asks for it, and the companions the
 /// Principal's rules require), the Repair Spec and images companion
 /// documents, recording report approval, and linking or unlinking retained
 /// report-Sent evidence — through the same Core commands, lease and version
@@ -122,6 +124,7 @@ internal sealed record ReportActionToolResult(
 [McpServerToolType]
 internal sealed class ReportMcpTools(
     ICaseReportGenerationStore reportGenerations,
+    ICaseReportSnapshotSource reportSnapshotSource,
     IGenerateCaseReport generateReport,
     IRecordCaseReportApproval recordApproval,
     ILinkReportEvidence linkEvidence,
@@ -135,10 +138,6 @@ internal sealed class ReportMcpTools(
     AutomationMcpAuditor auditor,
     Pegasus.Web.Presentation.OneCommandEdit leases)
 {
-    /// <summary>The <c>work</c> argument of every tool that acts on one work's report.</summary>
-    internal const string WorkDescription =
-        "current (the default; the Audit once a Case has one), inspection (the Inspection report of an Inspection Case that has its Audit) or primary (the first report of a standalone Audit Case that has its second Audit).";
-
     private const string UnlinkScopeDescription = "unlink_sent_evidence removes linked evidence from the current work; declarationId may name an active mark from the selected work.";
 
     private static readonly string[] Actions =
@@ -155,10 +154,10 @@ internal sealed class ReportMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists a Case's report generations for one work, as the Case page reads them: each generation's identifier, state (Pending, Confirmed or Stale), whether it is the work's current one, when it was generated and at which case version, whether it is a Garage authorisation and invoice Audit's initial report (initial), and its artifacts (AssessmentReport, FeeNote, PrincipalInvoice, RepairSpecification, ImagePack) with filing state, file name, SHA-256 and whether the recorded report approval names it. Also returns the work's recorded report approval, its linked report-Sent evidence, its active report-sent mark (channel and time), retained Sent evidence available to link, sending mailboxes and all matching detected e-mails for the current confirmed report generation.")]
+    [Description("Lists a Case's report generations for one work, as the Case page reads them: each generation's identifier, state (Pending, Confirmed or Stale), whether it is the work's current one, when it was generated and at which case version, whether it is a Garage authorisation and invoice Audit's initial report (initial), and its artifacts (AssessmentReport, FeeNote, PrincipalInvoice, RepairSpecification, ImagePack) with filing state, file name, SHA-256 and whether the recorded report approval names it. Also returns the work's recorded report approval, its linked report-Sent evidence, its active report-sent mark (channel and time), retained Sent evidence available to link, sending mailboxes and all matching detected e-mails for the current report generation, which are returned only when that generation is not an initial report and its report is stored or storing. It returns readyToGenerate and notReadyReasons for the selected work, and generationVersion for each generation. Open its documents with pegasus_report_artifact_download.")]
     public async Task<ReportListToolResult> ListAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
-        [Description(WorkDescription)] string? work = null,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -167,14 +166,18 @@ internal sealed class ReportMcpTools(
             async context =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
-                var (selector, workName) = await ReadWorkAsync(getCaseHeader, caseId, context.Actor, work, cancellationToken);
+                var (selector, workName) = await AutomationCaseWork.ReadWorkAsync(getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 var header = await getCaseHeader.ExecuteAsync(new(caseId, context.Actor), cancellationToken)
                     ?? throw new McpException("The case was not found.");
+                var inputs = await reportSnapshotSource.GetAsync(caseId, context.Actor, selector, null, cancellationToken);
+                var readiness = inputs is null || await reportActs.GetAccessAsync(context.Actor, caseId, cancellationToken) == CaseReportActAccess.NotOpen
+                    ? null
+                    : CaseReportReadiness.Evaluate(inputs.Readiness);
                 var (approval, sent) = WorkEvidence(header, selector);
                 var generations = await reportGenerations.ListAsync(context.Actor, caseId, selector, cancellationToken);
                 var current = generations.FirstOrDefault(generation => generation.SupersededById is null);
                 var available = await availableEvidence.ListAsync(cancellationToken);
-                var markableGeneration = current is { State: CaseReportGenerationState.Confirmed, IsInitial: false }
+                var markableGeneration = current is { IsInitial: false } && CaseReportDeliveryPolicy.IsDeliverable(current)
                     ? current
                     : null;
                 var senders = markableGeneration is null
@@ -238,7 +241,10 @@ internal sealed class ReportMcpTools(
                             declared.MarkedAtUtc,
                             declared.MailboxAddress)
                         : null,
-                    context.TraceIdentifier);
+                    context.TraceIdentifier,
+                    readiness?.IsReady,
+                    readiness?.Reasons.Select(reason => new ReportReadinessToolItem(
+                        reason.Requirement, reason.Source, reason.WhyOutstanding, reason.HowToResolve)).ToArray());
             },
             cancellationToken);
     }
@@ -251,13 +257,13 @@ internal sealed class ReportMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Takes one report act a member of staff takes on the Case page: generate_report (freezes the Case's accepted facts and renders the immutable report, filed to the Case; once it is confirmed the separate fee note is made from the same generation, then the Principal's own invoice (the ULA Invoice), made after the report for a Principal whose setting asks for it, on a Repairable or Contract repair outcome, then the images document and the Repair Spec when the Principal's rules require them at send; a Garage authorisation and invoice Audit's initial report, made once the garage is authorised and before the repairer's invoice, makes no ULA Invoice), generate_repair_spec or generate_image_pack (a companion document of a confirmed generation, generationId defaulting to the work's current one), record_approval (records approval of one stored generated artifact, artifactId from pegasus_report_list; while the Case is With Engineer, or on the primary report of a Case that has its Audit; this is not a send), mark_report_sent (Mark the selected report sent by e-mail or WhatsApp. For e-mail, choose the sending mailbox. A matching detected e-mail links to the report. If several match, choose one by time sent. If none match, record the mark. Use the unlink action to remove a mark with a reason.), link_sent_evidence (links retained report-Sent evidence, evidenceId from pegasus_report_list; the current work's report moves the Case to Post report) or unlink_sent_evidence (reason; the currently linked evidence unless evidenceId names it, or declarationId names the active mark). Nothing here sends a report; pegasus_report_send does. A generation that is not ready answers outcome NotReady with the reasons and records nothing. Needs the expected case version. A generation keeps the lease; approval and the evidence acts end it.")]
+    [Description("Takes one report act a member of staff takes on the Case page: generate_report (freezes the Case's accepted facts and renders the immutable report, filed to the Case; with it the separate fee note is made from the same generation, then the Principal's own invoice (the ULA Invoice), made after the report for a Principal whose setting asks for it, on a Repairable or Contract repair outcome, then the images document and the Repair Spec when the Principal's rules require them at send; a Garage authorisation and invoice Audit's initial report, made once the garage is authorised and before the repairer's invoice, makes no ULA Invoice), generate_repair_spec or generate_image_pack (a companion document of a confirmed generation, generationId defaulting to the work's current one), record_approval (records approval of one stored generated artifact, artifactId from pegasus_report_list; while the Case is With Engineer, or on the primary report of a Case that has its Audit; this is not a send), mark_report_sent (Mark the selected report sent by e-mail or WhatsApp. For e-mail, choose the sending mailbox. A matching detected e-mail links to the report. If several match, choose one by time sent. If none match, record the mark. Use the unlink action to remove a mark with a reason.), link_sent_evidence (links retained report-Sent evidence, evidenceId from pegasus_report_list; the current work's report moves the Case to Report sent) or unlink_sent_evidence (reason; the currently linked evidence unless evidenceId names it, or declarationId names the active mark). Nothing here sends a report; pegasus_report_send does. A generation that is not ready answers outcome NotReady with the reasons and records nothing. Needs the expected case version. A generation keeps the lease it runs under (one claimed for it alone is released afterwards); approval and the evidence acts are writes, which keep the lease they run under.")]
     public async Task<ReportActionToolResult> ActAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key returns the same outcome without rendering again.")] string operationKey,
         [Description("The act: generate_report, generate_repair_spec, generate_image_pack, record_approval, mark_report_sent, link_sent_evidence or unlink_sent_evidence.")] string action,
-        [Description(WorkDescription + " " + UnlinkScopeDescription)] string? work = null,
+        [Description(AutomationCaseWork.WorkDescription + " " + UnlinkScopeDescription)] string? work = null,
         [Description("generate_repair_spec and generate_image_pack: the confirmed generation the companion document extends; omit for the work's current generation.")] Guid? generationId = null,
         [Description("record_approval: the stored generated artifact approved (pegasus_report_list).")] Guid? artifactId = null,
         [Description("link_sent_evidence: the retained report-Sent evidence to link; unlink_sent_evidence: the linked evidence, defaulting to the one linked now.")] Guid? evidenceId = null,
@@ -280,7 +286,7 @@ internal sealed class ReportMcpTools(
                 {
                     throw new McpException("The action must be one of: " + string.Join(", ", Actions) + ".");
                 }
-                var (selector, _) = await ReadWorkAsync(getCaseHeader, caseId, context.Actor, work, cancellationToken);
+                var (selector, _) = await AutomationCaseWork.ReadWorkAsync(getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 // Evidence unlink has no work of its own: refuse it before
                 // the current evidence is read or a lease is taken. A declared
                 // mark is addressed by its exact id from the selected work.
@@ -332,11 +338,12 @@ internal sealed class ReportMcpTools(
 
     /// <summary>
     /// One Generate, as the Case page's: the Case must be open in a state its
-    /// assessment can be read in. The report goes on to
-    /// make its separate fee note from the generation it confirmed, under the
-    /// same lease, and then the Principal's own invoice; a report not
-    /// yet confirmed leaves both to the next generate_report, which replays
-    /// the report's operation key.
+    /// assessment can be read in. generate_report is one press of Generate
+    /// report (<see cref="CaseReportActs.GenerateReportAsync"/>): the report,
+    /// its separate fee note, the Principal's own invoice and each companion
+    /// the Principal's rules require, made together from the one frozen
+    /// generation under the same lease. The call fails on the first document,
+    /// in that order, that was not found or ended in a fault.
     /// </summary>
     private async Task<ActOutcome> GenerateAsync(
         AutomationActorContext context,
@@ -368,67 +375,54 @@ internal sealed class ReportMcpTools(
             key,
             async token =>
             {
-                // One custody batch around the report and its companions: the
-                // Case folder is proved once for them all (#1952).
-                await using var batch = generateReport.BeginBatch();
                 var request = CaseReportActs.RequestFor(
                     actor, caseId, expectedVersion, token, key, kind, targetGenerationId, selector);
-                var result = await GenerateOneAsync(request, cancellationToken);
+                if (kind != CaseReportArtifactKind.AssessmentReport)
+                {
+                    // One custody batch around the document's filing, as for a press.
+                    await using var batch = generateReport.BeginBatch();
+                    var single = Answered(new(request, await GenerateOneAsync(request, cancellationToken), null));
+                    return new ActOutcome(
+                        single.Outcome.ToString(), single.Generation, single.Reasons, null, null);
+                }
+
+                var documents = await reportActs.GenerateReportAsync(
+                    request,
+                    new CaseReportCompanionKeys(
+                        OneCommandEditAuthority.DeriveOperationKey(key, ":fee-note"),
+                        OneCommandEditAuthority.DeriveOperationKey(key, ":principal-invoice"),
+                        OneCommandEditAuthority.DeriveOperationKey(key, ":image-pack"),
+                        OneCommandEditAuthority.DeriveOperationKey(key, ":repair-spec")),
+                    cancellationToken);
+                // Every document's outcome is read in the order they were made,
+                // so the first not found or faulted fails the call.
+                var report = Answered(documents[0]);
                 string? feeNote = null;
-                if (CaseReportActs.FeeNoteRequestAfter(
-                    request, result, OneCommandEditAuthority.DeriveOperationKey(key, ":fee-note")) is { } feeNoteRequest)
-                {
-                    // The report stands whatever the fee note's outcome (a
-                    // fee note's failure still fails this call, as it did).
-                    var feeNoteResult = await GenerateOneAsync(feeNoteRequest, cancellationToken);
-                    feeNote = feeNoteResult.Outcome.ToString();
-                    if (feeNoteResult.Generation is { } withFeeNote)
-                    {
-                        result = result with { Generation = withFeeNote };
-                    }
-                }
-                // The Principal's own invoice follows the fee note from the
-                // generation as the fee note left it.
                 string? principalInvoice = null;
-                if (CaseReportActs.PrincipalInvoiceRequestAfter(
-                    request, result, OneCommandEditAuthority.DeriveOperationKey(key, ":principal-invoice")) is { } invoiceRequest)
-                {
-                    var invoiceResult = await GenerateOneAsync(invoiceRequest, cancellationToken);
-                    principalInvoice = invoiceResult.Outcome.ToString();
-                    if (invoiceResult.Generation is { } withInvoice)
-                    {
-                        result = result with { Generation = withInvoice };
-                    }
-                }
-                // Then each companion the Principal's rules require at send,
-                // from the generation as the invoice left it.
                 string? imagePack = null;
                 string? repairSpec = null;
-                var companions = await reportActs.RequiredCompanionRequestsAfterAsync(
-                    request,
-                    result,
-                    companion => OneCommandEditAuthority.DeriveOperationKey(
-                        key, companion == CaseReportArtifactKind.ImagePack ? ":image-pack" : ":repair-spec"),
-                    cancellationToken);
-                foreach (var companionRequest in companions)
+                foreach (var document in documents.Skip(1))
                 {
-                    var companionResult = await GenerateOneAsync(companionRequest, cancellationToken);
-                    if (companionRequest.Kind == CaseReportArtifactKind.ImagePack)
+                    var outcome = Answered(document).Outcome.ToString();
+                    switch (document.Request.Kind)
                     {
-                        imagePack = companionResult.Outcome.ToString();
-                    }
-                    else
-                    {
-                        repairSpec = companionResult.Outcome.ToString();
-                    }
-                    if (companionResult.Generation is { } withCompanion)
-                    {
-                        result = result with { Generation = withCompanion };
+                        case CaseReportArtifactKind.FeeNote:
+                            feeNote = outcome;
+                            break;
+                        case CaseReportArtifactKind.PrincipalInvoice:
+                            principalInvoice = outcome;
+                            break;
+                        case CaseReportArtifactKind.ImagePack:
+                            imagePack = outcome;
+                            break;
+                        default:
+                            repairSpec = outcome;
+                            break;
                     }
                 }
                 return new ActOutcome(
-                    result.Outcome.ToString(), result.Generation, result.Reasons, feeNote, principalInvoice,
-                    imagePack, repairSpec);
+                    report.Outcome.ToString(), CaseReportActs.GenerationAfter(documents), report.Reasons,
+                    feeNote, principalInvoice, imagePack, repairSpec);
             },
             cancellationToken);
     }
@@ -437,16 +431,34 @@ internal sealed class ReportMcpTools(
         GenerateCaseReportRequest request,
         CancellationToken cancellationToken)
     {
-        CaseReportGenerationResult result;
         try
         {
-            result = await generateReport.ExecuteAsync(request, cancellationToken);
+            return await generateReport.ExecuteAsync(request, cancellationToken);
         }
         catch (ReportRenderRejectedException refusal)
         {
             // A render refusal says what stopped it, as the Case page shows it.
             throw new McpException(refusal.Message);
         }
+    }
+
+    /// <summary>
+    /// One document's answer, or the fault that fails the call: a render
+    /// refusal says what stopped it, as the Case page shows it; a document
+    /// not found says so; any other fault goes on as it is.
+    /// </summary>
+    private static CaseReportGenerationResult Answered(CaseReportPressDocument document)
+    {
+        switch (document.Failure)
+        {
+            case ReportRenderRejectedException refusal:
+                throw new McpException(refusal.Message);
+            case { } failure:
+                ExceptionDispatchInfo.Throw(failure);
+                break;
+        }
+        var result = document.Result
+            ?? throw new InvalidOperationException("A generated document answers its result.");
         return result.Outcome == CaseReportGenerationOutcome.NotFound
             ? throw new McpException("The case or report generation was not found.")
             : result;
@@ -486,7 +498,7 @@ internal sealed class ReportMcpTools(
                 approved = generations.FirstOrDefault(generation => generation.Artifacts.Any(item => item.Id == id))
                     ?? throw new McpException("The artifact is not a report artifact of this work.");
                 var artifact = approved.Artifacts.Single(item => item.Id == id);
-                if (artifact.Status != CaseReportArtifactStatus.Confirmed || string.IsNullOrWhiteSpace(artifact.Sha256))
+                if (!CaseReportDeliveryPolicy.IsDeliverable(artifact) || string.IsNullOrWhiteSpace(artifact.Sha256))
                 {
                     throw new McpException("Only a stored generated artifact can be approved.");
                 }
@@ -623,31 +635,6 @@ internal sealed class ReportMcpTools(
             : reason;
 
     /// <summary>
-    /// The work a tool's <c>work</c> argument names, and that name. The primary
-    /// work is named by its Case type's own key, as the Case page's view is; the
-    /// other type's key is refused.
-    /// </summary>
-    internal static async Task<(CaseWorkSelector Selector, string Name)> ReadWorkAsync(
-        IGetCaseHeader getCaseHeader,
-        Guid caseId,
-        ActionActor actor,
-        string? work,
-        CancellationToken cancellationToken)
-    {
-        var named = work?.Trim();
-        if (named is null or "" or "current")
-        {
-            return (CaseWorkSelector.Current, "current");
-        }
-        var header = await getCaseHeader.ExecuteAsync(new(caseId, actor), cancellationToken)
-            ?? throw new McpException("The case was not found.");
-        var key = DetailsModel.PrimaryViewKeyOf(header.Summary.CaseType);
-        return named == key
-            ? (CaseWorkSelector.Primary, key)
-            : throw new McpException($"The work must be current or {key}.");
-    }
-
-    /// <summary>
     /// The selected work's recorded approval and linked Sent evidence. The
     /// Case's current work keeps them on the Case's workflow; only the
     /// Inspection work of a Case that has its Audit, a past work, keeps its
@@ -676,6 +663,7 @@ internal sealed class ReportMcpTools(
         generation.State == CaseReportGenerationState.Stale || generation.SupersededById is not null,
         generation.GeneratedAtUtc,
         generation.CaseVersion,
+        generation.Version,
         generation.SupersededById,
         generation.Artifacts.Select(artifact => MapArtifact(artifact, approval?.ArtifactSha256)).ToArray(),
         generation.IsInitial);

@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Intake.ThirdPartyReports;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.Intake;
 
@@ -133,6 +134,8 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         // The dispute tell is matched case-exactly with only line wrapping tolerated, on the
         // current body alone: a notice quoted under a later reply is not fresh work.
         var hasPavDispute = bodyTexts.Any(text => PavDisputeLetterRegex().IsMatch(text));
+        var queryCategoryType = hasPavDispute ? CaseQueryCategoryType.ClientQuery : (CaseQueryCategoryType?)null;
+        var queryCategory = hasPavDispute ? CaseQueryCategory.Pav : (CaseQueryCategory?)null;
 
         MailClassificationPredicateResult[] predicates =
         [
@@ -197,7 +200,9 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                 "The subject carries the generated 'Automatic reply:' prefix; an automatic reply is not classified.",
                 Key,
                 Version,
-                hasPavDispute);
+                hasPavDispute,
+                queryCategoryType,
+                queryCategory);
         }
 
         var candidates = new List<ClassificationCandidate>();
@@ -231,7 +236,9 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                 "No accepted classification predicate matched; the message fails closed for staff review.",
                 Key,
                 Version,
-                hasPavDispute);
+                hasPavDispute,
+                queryCategoryType,
+                queryCategory);
         }
 
         if (candidates.Count > 1)
@@ -242,7 +249,9 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                 $"Predicates for more than one category matched simultaneously; no winner is invented. Candidates: {names}.",
                 Key,
                 Version,
-                hasPavDispute);
+                hasPavDispute,
+                queryCategoryType,
+                queryCategory);
         }
 
         var candidate = candidates[0];
@@ -262,7 +271,9 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
             caseType,
             standaloneAuditReport,
             isReplyPrefixed,
-            hasPavDispute);
+            hasPavDispute,
+            queryCategoryType,
+            queryCategory);
     }
 
     private static string CandidateName(
@@ -456,6 +467,12 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
     /// </summary>
     private static AuditAssessment? StatedOutcome(IReadOnlyList<IntakeContentFragment> fragments)
     {
+        // An Authority Note is not the report whose outcome the Audit reads;
+        // its terms can mention a total loss without stating one.
+        if (fragments.Any(fragment => AuthorityNoteTitleRegex().IsMatch(fragment.Text)))
+        {
+            return null;
+        }
         var repairable = fragments.Any(fragment => ContainsRepairable(fragment.Text));
         var totalLoss = fragments.Any(fragment => ContainsTotalLoss(fragment.Text));
         return repairable != totalLoss
@@ -606,6 +623,9 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
     // Audit identity. The report is accepted only on an unnegated literal.
     [GeneratedRegex(@"\brepairable\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RepairableLiteralRegex();
+
+    [GeneratedRegex(@"^[ \t]*Authority[ \t]+Note[ \t]*\r?$", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex AuthorityNoteTitleRegex();
 
     [GeneratedRegex(@"\b(?:not|no)\b(?:\s+(?:a|the))?[\s-]+repairable\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NegatedRepairableLiteralRegex();

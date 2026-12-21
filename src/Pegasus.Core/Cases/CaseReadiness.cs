@@ -42,7 +42,8 @@ public sealed record CaseReadinessFacts
 
     /// <summary>
     /// The instruction has been complete once. From then on, only the
-    /// registration and the mileage are asked for again.
+    /// registration and the mileage are asked for again, and on the way in the
+    /// make and the model with them.
     /// </summary>
     public required bool InstructionComplete { get; init; }
 
@@ -85,7 +86,7 @@ public sealed record CaseReadinessItem(
     /// </summary>
     public string Title => Key is CaseReadinessItemKey.DocumentStorage or CaseReadinessItemKey.OriginalReport
         ? Name
-        : $"{Name} incomplete";
+        : $"{Name} missing";
 }
 
 /// <param name="Missing">Everything missing, in order, whether or not it holds the Case.</param>
@@ -180,9 +181,11 @@ public static class CaseReadiness
         new(Field(CaseReadinessItemKey.VehicleRegistration, CaseDataFieldNames.VehicleRegistration),
             facts => facts.Requires.VehicleRegistration && !facts.VehicleRegistrationRecorded),
         new(Field(CaseReadinessItemKey.VehicleMake, CaseDataFieldNames.VehicleMake),
-            facts => facts.Requires.VehicleMake && !facts.InstructionComplete && !facts.VehicleMakeRecorded),
+            facts => facts.Requires.VehicleMake && (facts.OnTheWayIn || !facts.InstructionComplete)
+                && !facts.VehicleMakeRecorded),
         new(Field(CaseReadinessItemKey.VehicleModel, CaseDataFieldNames.VehicleModel),
-            facts => facts.Requires.VehicleModel && !facts.InstructionComplete && !facts.VehicleModelRecorded),
+            facts => facts.Requires.VehicleModel && (facts.OnTheWayIn || !facts.InstructionComplete)
+                && !facts.VehicleModelRecorded),
         new(Field(CaseReadinessItemKey.VehicleMileage, CaseDataFieldNames.VehicleMileage),
             facts => facts.Requires.VehicleMileage && !facts.VehicleMileageRecorded),
         new(Field(CaseReadinessItemKey.IncidentDate, CaseDataFieldNames.IncidentDate),
@@ -229,10 +232,10 @@ public static class CaseReadiness
             facts.ProfileVersion);
     }
 
-    /// <summary>An item a Case field answers, named by the label staff read on that field.</summary>
+    /// <summary>An item a Case field answers, named as every list of missing items names it.</summary>
     private static CaseReadinessItem Field(CaseReadinessItemKey key, string caseDataFieldName) =>
         new(key,
-            InstructionDraftFields.All.Single(field => field.CaseDataFieldName == caseDataFieldName).Label,
+            InstructionDraftFields.All.Single(field => field.CaseDataFieldName == caseDataFieldName).CaseLabel,
             caseDataFieldName,
             Holds: true);
 

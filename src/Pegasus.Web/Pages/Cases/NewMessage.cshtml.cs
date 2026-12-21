@@ -194,23 +194,27 @@ public sealed class NewMessageModel(
 
         try
         {
-            Operation = await staffMailSend.SendAsync(
-                new(
-                    actor,
-                    sender.Mailbox.Id,
-                    sender.Mailbox.Generation,
-                    StaffMailPurpose.GeneralCorrespondence,
-                    Id,
-                    ExpectedContextVersion,
-                    StaffMailComposeMode.New,
-                    OriginalMessage: null,
-                    to,
-                    cc,
-                    Subject!.Trim(),
-                    Body!.Trim(),
-                    selection.Attachments,
-                    OperationKey),
-                cancellationToken);
+            var command = new StaffMailSendCommand(
+                actor,
+                sender.Mailbox.Id,
+                sender.Mailbox.Generation,
+                StaffMailPurpose.GeneralCorrespondence,
+                Id,
+                ExpectedContextVersion,
+                StaffMailComposeMode.New,
+                OriginalMessage: null,
+                to,
+                cc,
+                Subject!.Trim(),
+                Body!.Trim(),
+                selection.Attachments,
+                OperationKey);
+            if (Request.HasFormContentType &&
+                (Request.Form["sendTiming"].ToString() is not ("" or "now") || Request.Form["sendAt"].ToString().Length != 0))
+            {
+                throw new ArgumentException("The Case is closed.");
+            }
+            Operation = await staffMailSend.SendAsync(command, cancellationToken);
         }
         catch (StaffAuthorizationException)
         {

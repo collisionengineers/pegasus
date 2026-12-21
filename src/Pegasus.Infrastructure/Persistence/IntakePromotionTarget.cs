@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
-using Pegasus.Core.PhotoCapture;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -62,10 +61,9 @@ internal static class IntakePromotionTarget
 
         var isStaffDecision = !string.Equals(
             association.ActorKind, nameof(ActorKind.SystemWorker), StringComparison.Ordinal);
-        // A photo link's kept files linked where its record merged file as a
-        // staff association does.
-        var followsRecordMerge = PhotoCaptureIntakeRules.FollowsRecordMerge(
-            association.ActorKind, association.ActorSubjectId);
+        // Kept files following a record onto a Case file as a staff link does.
+        var followsRecordMerge = !isStaffDecision
+            && CaseFilingTargetRule.RecordLinkActors.Contains(association.ActorSubjectId, StringComparer.Ordinal);
         var caseRow = await db.Cases.AsNoTracking()
             .Where(item => item.Id == caseId)
             .Select(item => new

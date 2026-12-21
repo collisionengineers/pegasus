@@ -15,6 +15,7 @@
     </text>;
     var composer = new MailComposerView
     {
+        ImmediateOnly = true,
         Id = "mailMessageDialog",
         InDialog = Model.InDialog,
         Eyebrow = Model.Case?.Summary.Reference,

@@ -15,8 +15,8 @@ Drafts.
 - Figures come only from typed lines, the deterministic Audatex and Glass's
   readers, or AI drafts. An estimate is never OCR'd, and an unreadable or
   ambiguous source refuses the whole import.
-- An import is keyed by Case and source hash; the same file replays the same
-  spec.
+- An import is keyed by Case work and source hash. The same file on that
+  work replays the same spec.
 - A Glass's estimate belongs to the spec its return landed: **Glass's** on
   that spec reopens it, and its return updates the same spec.
 - A spec with lines made outside Pegasus can be rebuilt in Glass's: **Glass's**
@@ -63,9 +63,11 @@ in lieu or Contract repair outcome no copy is Current and staff press **Use
 repair spec** on the Audit; otherwise the Current choice is copied too
 ([cases](cases.md)). From then on the primary work and the created Audit
 work each have their own Current spec, feeding their own report. The Case
-page's Audit view and every MCP act work on the created Audit's specs; the
-primary view still reads and writes the primary work's specs
-([case-workspace](case-workspace.md#inspection-and-audit-views)).
+page's Audit view and the [connector](automation.md) with `work` omitted
+or set to `current` read and write the created Audit's specs. To read or
+write the first report's specs, use `work` set to `inspection` on an
+Inspection or `primary` on a paired standalone Audit, as in the
+[primary view](case-workspace.md#inspection-and-audit-views).
 
 **Glass's** is available on either editable view. The launch records the
 work selected there. Its vehicle facts, build, latest refused return,
@@ -75,7 +77,8 @@ updated on return. The Case's kept vehicle choice and the provider login
 are still shared. A login in use on another work can be closed from the
 Case. An undone Audit's session cannot land on a replacement Audit, even
 with the same registration, reference or export. A new Audit starts from
-the primary work's current specs.
+the primary work's current specs. The
+connector's Glass's tools stay on the current work.
 
 ### What a spec holds
 
@@ -206,9 +209,9 @@ types; an ambiguous file is refused, never guessed.
   estimate; see [documents](documents.md)), then parses it in the same
   Import action. The stored source stays in Case Files even when the parse
   refuses it.
-- An import is keyed by Case and source hash. The same Case and hash is a
-  replay: it returns the existing live spec and leaves the spec in use as it
-  was. When the returned spec is not Current the page says "This file was
+- An import is keyed by Case work and source hash. The same file on that
+  work replays the same spec. A replay leaves the spec in use as it was.
+  When the returned spec is not Current the page says "This file was
   already imported. Its repair spec is shown; the repair spec in use is
   unchanged." An import onto the spec in view replays only to that spec's
   own source; another spec holding the same hash does not stop it. A retry
@@ -248,6 +251,10 @@ estimate.
 - The printed Total Paint And Material Cost lands on the first paint line,
   or on an added "Paint materials" line when there is none. Extras are fixed
   Specialist sums at their printed price.
+- On a full report whose assessor set a fixed paint and material cost (no
+  MATERIAL COST section), the Calculation block's `Paint Material Costs` row
+  gives the paint and material total, placed as Total Paint And Material Cost
+  is; a report printing both refuses the import.
 - A LABOUR line whose description starts with "Specialist" is a Specialist
   line by hours, costed at the labour rate.
 - The parts footer is read past Sub Total: `Deduction from RRP`,
@@ -274,8 +281,36 @@ estimate.
   labour hours (Total Work Units over the time basis), to the penny, and the
   paint rate is `Total Paintwork` over the paint hours. A rate is kept only
   when it gives the printed money back to the penny; otherwise there is
-  none, as for a report that prints no rate. The block's other rows are not
-  read.
+  none, as for a report that prints no rate.
+- The Calculation block's Additional Costs list is the rows printed indented
+  under its `Additional Costs` heading, above `Total Additional Costs`. Its
+  `Cost of Specialist` row is the Extras total, already imported as the
+  Extras lines, and must equal `Total Extras`. Every other row above zero
+  becomes one fixed Specialist line named as printed, at its printed amount,
+  so the spec's Specialist figure equals `Total Additional Costs`; a row at
+  zero adds no line. A row whose amount cannot be read, an item or total
+  printed twice, or a VAT row whose "@ N %" cannot be read, refuses the
+  import. When an indented amount wraps its final pence digit to the next
+  line in the same money column, the reader joins the digit before checking
+  the printed totals.
+- When the Calculation block prints `Grand Total Excl VAT`, the document must
+  add up to it from what the lines carry: the Additional Costs rows to their
+  total (a block that prints no rows has `Total Additional Costs` equal to
+  `Total Extras`); `Total Labour` to `Total Panel/Mechanical` plus
+  `Total Paintwork`; its `Total Parts` to the parts total; a standard
+  report's `Total Paint/Material` to the MATERIAL COST total; Total Labour,
+  the paint and material total, Total Parts and Total Additional Costs, less
+  an `Overall Discount` that must be zero, to `Grand Total Excl VAT`; VAT at
+  its printed percentage to the VAT row; and a printed `Grand Total Incl VAT`
+  to Excl VAT plus a printed VAT. Four of these pass when they are within
+  1p: `Total Labour`, `Grand Total Excl VAT`, VAT and `Grand Total Incl VAT`;
+  anything more is still refused, and every other check is exact. Otherwise
+  the import is refused with "The document's printed totals do not
+  reconcile; nothing was imported." A
+  report that prints no Grand Total imports as before: its Additional Costs
+  list adds no line, and none of these rows refuses it. On the
+  invoice form, the amounts of Overall Discount, the Grand Total rows and
+  VAT print just above their labels, as the Total rows' do.
 - An imported Audatex line is tagged "imported · Auda".
 
 ### Glass's calculation sheets and XML exports
@@ -451,8 +486,9 @@ What it does depends on where it is pressed:
   because it was empty, it reopens that saved estimate in a new session under
   the pressing staff member's own login. No vehicle is made. Otherwise, and
   always on **New repair spec**, it starts a new estimate on a new stock vehicle.
-  This is how a Case holds a second Glass's spec. On a plate Glass's does not
-  know, the window first asks which vehicle
+  This is how a Case holds a second Glass's spec. When the plate is unknown
+  or its sole candidate has a different type number, the window can ask
+  which vehicle to use
   ([A plate Glass's does not know](#a-plate-glasss-does-not-know)).
 
 A launch is refused when the Case records no registration, no mileage or an
@@ -620,24 +656,44 @@ part of the build, so the list stays until the staff member's next press of
 
 ### A plate Glass's does not know
 
-A member of staff's press that starts a new estimate on a plate Glass's does
-not know opens a vehicle picker in the Glass's window, so the estimate starts
-on the real car (operator, 10 December 2026). Only a car, or a Case with no
-vehicle type recorded yet, gets the picker: a van, motorcycle, scooter,
-trailer or any other type opens on a blank vehicle exactly as before, with no
-tree read. A connector's session starts on a placeholder vehicle, as it did
-before; a reopen and a continued session do not search the plate.
+When Glass's returns one candidate with a different type number from the
+plate lookup, staff starting a new estimate choose the vehicle in the picker
+(operator, 11 December 2026, #2669). This includes **Import and open**.
+The picker also opens for a plate Glass's does not know. The Case's Vehicle
+type decides which search tree is available on each route.
 
-- The launch's plate search is made once. An answer without a type number
-  settles nothing. Pegasus then reads Glass's search tree once, and the session
+| Case Vehicle type | Unknown plate | Sole candidate with a different type number |
+| --- | --- | --- |
+| Car or unrecorded | Car (`10`) | Car (`10`) |
+| Van | Light commercial (`20`) | Light commercial (`20`) |
+| Motorcycle or Scooter | Blank vehicle | Motorcycle (`30`) |
+| Any other recorded type | Blank vehicle | Launch refused |
+
+The picker shows only the Case's type, or Car when unrecorded. To change
+trees, correct Vehicle type on the Case and start the estimate again.
+A connector gets a placeholder for an unknown plate and a refusal for the
+mismatch. A reopen, and a session whose vehicle is already known, do not search the plate. A launch continued before its plate search finished does search.
+
+- The launch searches the plate once. One matching candidate, even among
+  several, starts the estimate as usual. An empty or unreadable list,
+  several candidates with no match or more than one matching candidate
+  still refuse the launch. A different number on a sole candidate never
+  selects a vehicle for the Engineer.
+- When a choice is needed, Pegasus reads Glass's search tree once. The session
   waits, open and holding the account, with no vehicle and no estimate. A tree
   Glass's will not answer fails the launch (`glass.tree.request`) as any
-  launch stage does, and frees the account. The host log says the session
-  waits for its vehicle.
-- The picker says "Glass's does not know <registration>. Choose the vehicle."
-  Its filters are Vehicle type (Car), Plate year (1999 to the current year,
+  launch stage does, and frees the account. The same happens if a picker
+  read finds the Case has changed to a type with no tree. The host log says
+  when the session waits for its vehicle.
+- For a different type number the picker says "Choose the vehicle." For
+  an unknown plate it says "Glass's does not know <registration>. Choose
+  the vehicle." Its filters are Vehicle type, Plate year (1999 to the current year,
   where Glass's tree answers), Plate month, Make, Model,
-  Body type, Doors, Fuel, Transmission and Engine. They start from what the
+  Body type, Doors, Fuel, Transmission and Engine. The motorcycle tree
+  omits the Body type and Doors filters and gives Engine in cc. Any filter
+  option Glass's lists with neither a key nor words is left out of the filter,
+  and those vehicles are still listed when that filter is at Any. The
+  results still show all eight columns. Filters start from what the
   Case records: plate year and month from the vehicle lookup's first-use
   date, tagged Lookup, or without one the Case's Year, with the month left to
   the Engineer, and a year outside the picker's range is left unset; make
@@ -648,13 +704,17 @@ before; a reopen and a continued session do not search the plate.
   never preset. A filter the Case set is tagged Case.
 - Each filter change asks Glass's again, and Glass's narrows by every filter.
   Glass's counts and lists only with a make and a model, and lists every row
-  it has, so Pegasus asks for the count first and the rows only up to 200.
+  it has, so Pegasus asks for the count first. For 1 to 200 matches it asks
+  for the rows. Above 200 it asks the Engineer to narrow the choices while
+  any of Body type, Doors, Fuel, Transmission or Engine is at Any and offers
+  more than one choice. Once each is set or has at most one option, Pegasus
+  lists every match, even above 200.
   With no plate year the picker says "Choose the plate year to list the
-  vehicles."; with a year but no plate month, "Choose the plate month to list the
-  vehicles."; with no match, "No vehicle matches these choices."; above 200,
-  or with Make or Model at Any, "More than 200 vehicles match. Narrow the
-  choices." Otherwise it counts
-  them ("171 vehicles") and lists Derivative, On sale, Body type, Doors,
+  vehicles." With a year but no plate month it says "Choose the plate month
+  to list the vehicles." With no match it says "No vehicle matches these
+  choices." When further narrowing is needed or Make or Model is at Any,
+  it says "More than 200 vehicles match. Narrow the choices." Otherwise it
+  counts them ("171 vehicles") and lists Derivative, On sale, Body type, Doors,
   Engine, Power, Transmission and Fuel, one choice each. A single row is not
   chosen for the Engineer. Without script, Apply sends the filters.
 - **Use this vehicle** makes a stock vehicle from the chosen row at the Case's
@@ -673,7 +733,8 @@ before; a reopen and a continued session do not search the plate.
   carries on as after any press.
 - The vehicle chosen is kept for the Case, whoever chose it, and is already
   chosen the next time the picker opens on that Case while it records the
-  same registration. The picker still shows.
+  same registration and uses the same tree. A different tree starts from
+  the Case's facts again. The picker still shows.
 - A press of Glass's while the picker waits opens it again; the Case page does
   not report a stalled estimator while it shows. Close session ends the
   session and frees the account. A return from Glass's to a waiting session
@@ -690,7 +751,8 @@ before; a reopen and a continued session do not search the plate.
   names is recorded on the session, not compared, so an Engineer who chose the
   wrong trim corrects it inside the estimator. An export with no positions is
   not imported, and the next press reopens it.
-- Get valuation on such a plate is not valued
+- Get valuation never opens the picker. An unknown plate gives the no-data
+  notice. A candidate mismatch gives the unavailable notice
   ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md)).
 
 ### Proving the vehicle

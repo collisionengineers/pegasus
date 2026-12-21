@@ -1003,10 +1003,7 @@ public sealed partial class DetailsModel
             ? roster.FirstOrDefault(choice => choice.StaffId == assigneeId)?.DisplayName ?? "Assigned"
             : null;
 
-        view.ActiveFindings = triage.Findings
-            .Where(candidate => !triage.Findings.Any(
-                finding => finding.SupersedesFindingId == candidate.Id))
-            .ToArray();
+        view.ActiveFindings = TriageOutcomeReply.ActiveFindings(triage.Findings);
         if (triage.Record.LinkedInstructionCaseId is { } linkedCaseId)
         {
             var linkedCase = await ports.GetCaseHeader.ExecuteAsync(
@@ -1413,11 +1410,7 @@ public sealed partial class DetailsModel
     /// again under a new operation key, as on the Inbox reply.
     /// </summary>
     private static bool IsActiveTriageMailOperation(StaffMailOperation? operation) =>
-        operation is not null
-            && operation.State is not StaffMailState.Sent
-                and not StaffMailState.Failed
-                and not StaffMailState.Cancelled
-                and not StaffMailState.Unknown;
+        StaffMailOperations.IsActive(operation);
 
     private static string TriageReplySubject(RetainedMailSummary summary) =>
         StaffMailReplySubject.For(summary.Subject, summary.SenderAddress, summary.EffectiveSenderAddress);
