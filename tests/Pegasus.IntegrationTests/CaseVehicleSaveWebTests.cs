@@ -1469,7 +1469,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
             Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
             question = refused.Headers.Location!.OriginalString;
         }
-        Assert.Contains("proposed=", question, StringComparison.Ordinal);
+        Assert.Contains("emptied=true", question, StringComparison.Ordinal);
         foreach (var _ in new[] { 1, 2 })
         {
             var asking = await GetHtmlAsync(client, question);

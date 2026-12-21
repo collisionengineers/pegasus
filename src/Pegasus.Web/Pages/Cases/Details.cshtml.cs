@@ -731,7 +731,9 @@ public sealed partial class DetailsModel(
                 : dialog is "hold" or "close" or VehicleLookupDialogKey
                     // The question is asked only with what was proposed: an
                     // address without it never offers a change to nothing.
-                    || (dialog == RegistrationChangeDialogKey && Request.Query.ContainsKey(ProposedRegistrationQuery))
+                    || (dialog == RegistrationChangeDialogKey
+                        && (!string.IsNullOrEmpty(Request.Query[ProposedRegistrationQuery].ToString())
+                            || Request.Query[EmptiedRegistrationQuery] == "true"))
                     ? dialog
                     : null;
             ProposedRegistration = OpenDialog == RegistrationChangeDialogKey
@@ -1990,8 +1992,11 @@ public sealed partial class DetailsModel(
                     dialog = RegistrationChangeDialogKey,
                     // The proposal travels with the address, apart from the
                     // refused form's retained values: a full form drops
-                    // those, and a reload consumes them. Empty is a proposal.
-                    proposed = ProposedRegistrationOf(vehicleRegistration)
+                    // those, and a reload consumes them. An emptied registration
+                    // is a proposal too and has its own mark, since link
+                    // generation leaves an empty value out of the address.
+                    proposed = ProposedRegistrationOf(vehicleRegistration) is { Length: > 0 } text ? text : null,
+                    emptied = ProposedRegistrationOf(vehicleRegistration).Length == 0 ? "true" : null
                 })
                 : RedirectToSection(caseId, section, savedEstimate),
             keepEditing: true,
