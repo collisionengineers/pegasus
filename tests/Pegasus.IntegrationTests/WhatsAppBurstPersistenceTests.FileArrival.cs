@@ -19,7 +19,10 @@ public sealed partial class WhatsAppBurstPersistenceTests
             await StageContentAsync(database, staging, "reader-1", id, SyntheticProbeBytes, At);
 
         var burst = Assert.Single(await StoreOf(database).ListSettledAsync(At.AddMinutes(5), 10, CancellationToken.None));
-        Assert.Equal(new long?[] { 1, 2, 3 }, burst.Images.Select(image => image.RowId));
+        Assert.Collection(burst.Images,
+            image => Assert.Equal(1L, image.RowId),
+            image => Assert.Equal(2L, image.RowId),
+            image => Assert.Equal(3L, image.RowId));
         Assert.All(burst.Images, image => Assert.Equal("album", image.AlbumKey));
         Assert.Equal("order-1,order-2,order-3", await NamesAsync(database, burst));
     }

@@ -112,7 +112,9 @@ public sealed class WhatsAppPlateSplitTests
         run[2] = run[2] with { AlbumKey = "album-a" };
         run[3] = run[3] with { AlbumKey = "album-b" };
 
-        Assert.Equal([[0, 2], [1, 3]], Cut(run));
+        Assert.Collection(Cut(run),
+            group => Assert.Collection(group, item => Assert.Equal(0, item), item => Assert.Equal(2, item)),
+            group => Assert.Collection(group, item => Assert.Equal(1, item), item => Assert.Equal(3, item)));
     }
 
     [Fact]
@@ -126,7 +128,10 @@ public sealed class WhatsAppPlateSplitTests
             new WhatsAppGroupingPicture(Guid.NewGuid(), chat, "sender", "album", At) { RowId = 11 },
         };
         var ordered = WhatsAppVehicleGrouping.Order(images, item => item.TimestampUtc, item => item.RowId, item => item.MessageId).ToArray();
-        Assert.Equal(new long?[] { 10, 11, 12 }, ordered.Select(item => item.RowId));
+        Assert.Collection(ordered,
+            item => Assert.Equal(10L, item.RowId),
+            item => Assert.Equal(11L, item.RowId),
+            item => Assert.Equal(12L, item.RowId));
         Assert.Equal(ordered.Select(item => item.MessageId), Assert.Single(WhatsAppBurstIntake.SendGroups(images)).Select(item => item.MessageId));
     }
 
