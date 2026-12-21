@@ -92,10 +92,10 @@ public sealed partial class DetailsModel
             LookupRows(observation, data, offered, held, heldUnit));
     }
 
-    /// <summary>The Case's own value on each row, as it is stored.</summary>
     private static string CompactRegistration(string? value) =>
         (value ?? string.Empty).Replace(" ", string.Empty, StringComparison.Ordinal).ToUpperInvariant();
 
+    /// <summary>The Case's own value on each row, as it is stored.</summary>
     private Dictionary<VehicleLookupPick, string?> HeldVehicleValues(CaseDataProjection data) => new()
     {
         [VehicleLookupPick.Make] = (data.Vehicle.Make.Confirmed ?? data.Vehicle.Make.Fact)?.Value,
