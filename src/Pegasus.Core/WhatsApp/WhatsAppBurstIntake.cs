@@ -59,7 +59,7 @@ public static class WhatsAppBurstIntake
             return [];
         }
 
-        var ordered = pictures.OrderBy(item => item.TimestampUtc).ThenBy(item => item.MessageId).ToArray();
+        var ordered = WhatsAppVehicleGrouping.Order(pictures, item => item.TimestampUtc, item => item.RowId, item => item.MessageId).ToArray();
         var parents = Enumerable.Range(0, ordered.Length).ToArray();
 
         int Root(int index)
@@ -128,9 +128,8 @@ public static class WhatsAppBurstIntake
             group.Add(ordered[index]);
         }
 
-        return [.. groups.Values
-            .OrderBy(group => group[0].TimestampUtc)
-            .ThenBy(group => group[0].MessageId)];
+        return [.. WhatsAppVehicleGrouping.Order(groups.Values,
+            group => group[0].TimestampUtc, group => group[0].RowId, group => group[0].MessageId)];
     }
 
     private static DateTimeOffset LaterOf(DateTimeOffset baselineUtc, DateTimeOffset? candidateUtc) =>
