@@ -76,7 +76,7 @@ public sealed partial class ConnectorActorTableTests
         ("Pegasus.Infrastructure/Persistence/EfWhatsAppPartyFillStore.cs", 1, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/GlassVinFillWriter.cs", 3, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/InspectionAddressResolutionStore.cs", 2, "Reads a recorded settler back by kind."),
-        ("Pegasus.Infrastructure/Persistence/NewCaseAssessmentDefaults.cs", 3, "Names a system fill's recorder."),
+        ("Pegasus.Infrastructure/Persistence/NewCaseAssessmentDefaults.cs", 4, "Names system-fill recorders, including the MP instruction's report date; they are the same when staff create the Case."),
         ("Pegasus.Infrastructure/Persistence/OriginalReportPrefillWriter.cs", 1, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/TriageFindingFillWriter.cs", 3, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/VehicleCaptureFillWriter.cs", 3, "Names a system fill's recorder."),

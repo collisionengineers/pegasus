@@ -163,8 +163,9 @@ names and sending rules.
   (required) and qualifications (optional) from that account, never typed
   identity. Who may be chosen is in [cases](cases.md); the account's data in
   [contacts-and-access](contacts-and-access.md).
-- The report date is the Case's Report date, else the generation day, never
-  written back. Instructions received is the Received date. Dates are London.
+- The report date is the Case's Report date (for MP, filled at intake from
+  the instruction), else the generation day, never written back. Instructions
+  received is the Received date. Dates are London.
 
 ## Report wording
 
