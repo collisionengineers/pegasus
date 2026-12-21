@@ -2,6 +2,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Reports;
+using System.Globalization;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -24,9 +25,16 @@ internal static class NewCaseAssessmentDefaults
         PegasusDbContext context,
         Guid caseId,
         PrincipalEntity principal,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        DateOnly? instructionReportDate = null)
     {
         ArgumentNullException.ThrowIfNull(principal);
+        if (instructionReportDate is { } reportDate)
+        {
+            AssessmentFieldWriter.Write(context, caseId, existing: null, AssessmentVocabulary.ReportDate,
+                reportDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), ActorKind.Automation,
+                InstructionReportDate.RecorderId, now);
+        }
         AssessmentFieldWriter.Write(
             context,
             caseId,

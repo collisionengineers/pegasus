@@ -81,6 +81,45 @@ public sealed class PrincipalDefaultFeeCreationTests
         await AssertPrincipalFeeAsync(factory.Services, outcome.Identity.CaseId, "212.50");
     }
 
+    [Theory]
+    [InlineData("04/12/2026", false, "2026-12-04")]
+    [InlineData(null, false, null)]
+    [InlineData("", false, null)]
+    [InlineData("04/12/2026", true, null)]
+    [InlineData("not a date", false, null)]
+    public async Task MpAcceptanceFillsOnlyAnUnambiguousReviewedReportDate(
+        string? reviewed, bool conflict, string? expected)
+    {
+        using var factory = new IntakeWebApplicationFactory(initializeDevelopmentOffline: false);
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(factory.Services, CaseType.Inspection, "MP");
+        var fields = receipt.Fields.ToList();
+        if (reviewed is not null)
+        {
+            fields.Add(new("Report date", reviewed,
+                [new("03/12/2026", IntakeEvidenceSource.DocumentContent, "instruction")], false, conflict));
+        }
+        await using var scope = factory.Services.CreateAsyncScope();
+        await using (var setup = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var fieldsJson = EfIntakeReceiptStore.SerializeFields(fields);
+            await setup.IntakeReceipts.Where(item => item.Id == receipt.Id).ExecuteUpdateAsync(setters => setters
+                .SetProperty(item => item.FieldsJson, fieldsJson)
+                .SetProperty(item => item.ExtractionPolicyKey, MpInstructionExtractionPolicy.Key));
+        }
+        var outcome = await scope.ServiceProvider.GetRequiredService<IAcceptIntake>().ExecuteAsync(
+            new(receipt.Id, 0, ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]),
+                $"case-accept:{Guid.NewGuid():N}", CaseType.Inspection, "MP", new(true, true)), CancellationToken.None);
+        await using var context = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var field = await context.CaseAssessmentFields.AsNoTracking().SingleOrDefaultAsync(item =>
+            item.WorkId == outcome.Identity.CaseId && item.FieldPath == AssessmentVocabulary.ReportDate);
+        Assert.Equal(expected, field?.Value);
+        if (field is not null)
+        {
+            Assert.Equal(nameof(ActorKind.Automation), field.RecordedByKind);
+            Assert.Equal(InstructionReportDate.RecorderId, field.RecordedBy);
+        }
+    }
+
     [Fact]
     public async Task AManualCaseStartsWithItsPrincipalsDefaultFee()
     {

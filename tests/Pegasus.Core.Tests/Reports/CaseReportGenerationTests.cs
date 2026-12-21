@@ -676,6 +676,20 @@ public sealed class CaseReportGenerationTests
     }
 
     [Fact]
+    public void AnInstructionFilledReportDateIsTheDateTheReportUses()
+    {
+        var input = ReadyInput();
+        var recorded = new AssessmentFieldValue(AssessmentVocabulary.ReportDate, "2026-12-04",
+            ActorKind.Automation, InstructionReportDate.RecorderId, DateTimeOffset.UnixEpoch);
+        var readiness = CaseReportReadiness.Evaluate(input with
+        {
+            Assessment = input.Assessment with { Fields = [.. input.Assessment.Fields, recorded] }
+        });
+        Assert.Equal(new DateOnly(2026, 12, 4),
+            CaseReportReadiness.ResolveReportDate(readiness.RecordedReportDate, new DateOnly(2026, 12, 20)));
+    }
+
+    [Fact]
     public async Task NotReadyRefusesBeforeAnyRenderOrCustodyCall()
     {
         var store = new FakeStore
