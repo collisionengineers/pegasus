@@ -119,21 +119,21 @@ internal static class GlassVinFillWriter
 }
 
 /// <summary>
-/// Records a Glass's valuation's VIN on the work it valued, in a transaction
-/// of its own once the figures have been answered. Anything that stops the
-/// fill — a closed Case, a concurrent write, the database — is logged and the
-/// valuation stands without it.
+/// Checks the registration a guide valued and fills its VIN on the work, in a
+/// transaction of its own once the figures have been answered. A check or
+/// fill failure is logged and the valuation stands without the VIN.
 /// </summary>
 internal sealed partial class EfGlassVinFill(
     IDbContextFactory<PegasusDbContext> contextFactory,
     TimeProvider timeProvider,
     ILogger<EfGlassVinFill> logger) : IFillGlassVin
 {
-    public async Task FillAsync(
+    public async Task<bool> FillAsync(
         ActionActor actor,
         Guid caseId,
         CaseWorkSelector work,
-        string vin,
+        string? vin,
+        string registration,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(actor);
@@ -145,21 +145,28 @@ internal sealed partial class EfGlassVinFill(
             var workflow = await context.CaseWorkflows
                 .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken)
                 ?? throw new KeyNotFoundException($"Case '{caseId}' was not found.");
-            CaseMutationGuard.RequireOpen(workflow, actor);
             var workId = await CaseWorkScope.ResolveIdAsync(context, caseId, work, cancellationToken);
+            if (!await ValuationRegistrationGuard.MatchesAsync(context, workId, registration, cancellationToken))
+            {
+                return false;
+            }
+            if (vin is null) return true;
+            CaseMutationGuard.RequireOpen(workflow, actor);
             if (!await GlassVinFillWriter.ApplyAsync(
                     context, workflow, workId, vin, $"glass-vin:{Guid.NewGuid():N}", GlassVinFillWriter.GlassReason,
                     timeProvider.GetUtcNow(), cancellationToken))
             {
-                return;
+                return true;
             }
 
             await context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
+            return true;
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             LogNotFilled(logger, caseId, exception.GetType().Name);
+            return true;
         }
     }
 

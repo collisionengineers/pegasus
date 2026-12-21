@@ -41,16 +41,18 @@ public static class GlassVinFillPolicy
 }
 
 /// <summary>
-/// Records the VIN a Glass's valuation named on the work it valued, as system
-/// work that keeps whoever is editing in their session. A VIN that cannot be
-/// recorded never holds back the valuation it came with.
+/// Checks the valued registration under the workflow lock and records any VIN
+/// the guide named as system work, keeping whoever is editing in their session.
+/// False means the registration differs; a VIN or check that cannot be
+/// completed does not hold back the valuation.
 /// </summary>
 public interface IFillGlassVin
 {
-    Task FillAsync(
+    Task<bool> FillAsync(
         ActionActor actor,
         Guid caseId,
         CaseWorkSelector work,
-        string vin,
+        string? vin,
+        string registration,
         CancellationToken cancellationToken);
 }

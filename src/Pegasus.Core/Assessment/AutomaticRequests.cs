@@ -810,6 +810,10 @@ public sealed class RunAutomaticRequest(
             // nothing was asked, and the request ends as for a Case with none.
             return (AutomaticRequestOutcome.Waiting, null);
         }
+        catch (StaleVehicleAnswerException)
+        {
+            return (AutomaticRequestOutcome.NotRecorded, null);
+        }
 
         // If MarkAnsweredAsync returned null, this pass lost its fetch-ledger
         // claim (e.g. a slow original finishing after takeover); never record
@@ -950,6 +954,7 @@ public sealed class RunAutomaticRequest(
             or CaseVersionConflictException
             or CaseTerminalMutationException
             or CaseArchivedException
+            or StaleVehicleAnswerException
             or AcceptedVehicleRegistrationConflictException)
         {
             // The save refused: staff took the lease over, or the Case closed

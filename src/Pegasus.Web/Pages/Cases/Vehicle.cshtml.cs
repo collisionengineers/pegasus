@@ -79,6 +79,8 @@ public sealed class VehicleModel(
                     : null,
             exception => exception is VehicleHistoryCheckUnavailableException
                 ? Pegasus.Web.Presentation.CaseWorkspaceLabels.Vehicle.ExperianCheckUnavailable
+                : exception is StaleVehicleAnswerException
+                    ? Pegasus.Web.Presentation.CaseWorkspaceLabels.GlassSession.CaseChanged
                 : CaseCommandRefused,
             caseId => RedirectToPage("/Cases/Details", new { id = caseId, section = "vehicle", view = ReturnView }));
 }

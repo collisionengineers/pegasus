@@ -218,6 +218,12 @@ public sealed class AcceptedVehicleRegistrationConflictException(Guid caseId)
     : InvalidOperationException(
         $"Case '{caseId}' already has a different accepted vehicle registration. Use an explicit correction operation.");
 
+/// <summary>An external answer was for a registration the work no longer holds.</summary>
+public sealed class StaleVehicleAnswerException(Guid caseId) : InvalidOperationException
+{
+    public Guid CaseId { get; } = caseId;
+}
+
 /// <summary>
 /// The store boundary for the automatic-lookup sweep: enqueue one lookup for
 /// every active case whose current registration has no request yet, up to the
