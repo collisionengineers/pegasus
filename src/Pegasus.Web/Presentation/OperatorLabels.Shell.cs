@@ -31,20 +31,22 @@ public static partial class OperatorLabels
         public const string Administration = "Administration";
     }
 
-    /// <summary>
-    /// The Tools page's own words; its other words are the Case's.
-    /// "Percentage calculator" is the operator's; "Tools" and the
-    /// empty-registration message await the operator's approval.
-    /// </summary>
+    /// <summary>The Tools page's own words; its other words are the Case's.</summary>
     public static class Tools
     {
         public const string PercentageCalculator = "Percentage calculator";
         public const string EnterRegistration = "Enter a registration.";
 
-        /// <summary>
-        /// The calculator's answer. The operator is still to confirm the label.
-        /// </summary>
+        /// <summary>The calculator's answer, in the Case's words.</summary>
         public const string TargetRepairCost = CaseWorkspaceLabels.Frame.RepairCostIncVat;
+
+        // The next three await the operator's approval.
+        public const string TargetRepairCostExVat = "Repair cost ex VAT";
+        public const string FreeLookup = "Free lookup";
+        public const string PaidLookup = "Paid lookup";
+
+        /// <summary>The Case calculator's word for no previous total loss.</summary>
+        public const string NoPreviousTotalLoss = "None";
     }
 
     /// <summary>The administration areas (§1.12) — one list.</summary>

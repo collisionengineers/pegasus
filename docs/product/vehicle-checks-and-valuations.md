@@ -34,10 +34,11 @@ when it passes the MOT check.
   range or an abstention does not fill a mileage.
 - Run Experian check writes approved wording into the Vehicle history text,
   which the report prints verbatim.
-- Get valuation asks a paid guide source once for each registration and
-  mileage, and again at an earlier mileage once the card has moved on to a
-  later answer; Glass's, Brego and Cazana also file their own
-  PDF report and fill an empty VIN, CAP files neither.
+- Get valuation asks a guide source once for each registration and mileage,
+  and again at an earlier mileage once the card has moved on to a later
+  answer. Cazana and CAP lookups are paid; Glass's and Brego lookups are free.
+  Glass's, Brego and Cazana also file their own PDF report and fill an empty
+  VIN, CAP files neither.
 - A photograph's largest readable plate supplies its suggestion. A person
   can confirm it. An unambiguous read counts automatically at or above
   0.80 or with confirmation from a WhatsApp chat's linked Case.
@@ -859,29 +860,37 @@ database on every call ([administration](administration.md)).
 
 `/Tools` asks about a registration without opening a Case. Every staff role
 uses it. Nothing it asks is recorded (no Case, work item, valuation card,
-record of the ask or filed report), so asking again asks again, and a charged
-source charges again.
+record of the ask or filed report) and nothing is carried into a Case, so
+asking again asks again, and a paid source (Cazana, CAP) charges again.
 
-- **Look up.** Look up DVLA & MOT asks both services in the request and shows
-  make, model, year, vehicle type, engine, fuel, colour, tax expiry, MOT
-  expiry and the MOT mileage estimate. Spaces and punctuation in the
-  registration are ignored. The lookup line, "No MOT history", "No recent MOT"
-  and "MOT readings disagree" read as on a Case. The rest of the page is
-  offered only when a service describes the vehicle. A lookup is the only act
-  a page load performs.
+- **Look up.** Look up DVLA & MOT runs those two services only. The Web holds
+  their settings for this page and asks them in the request; a Case's lookup
+  stays with the Worker. It shows make, model, year, vehicle type, engine,
+  fuel, colour, tax expiry, MOT expiry and the MOT mileage estimate. Spaces
+  and punctuation in the registration are ignored. The lookup line, "No MOT
+  history", "No recent MOT" and "MOT readings disagree" read as on a Case. The
+  rest of the page is offered only when a service describes the vehicle. A
+  lookup is the only act a page load performs: the Experian check and each
+  valuation run only from their own button, one call per press.
 - **Vehicle history.** Run Experian check shows the wording a Case would
-  record.
+  record. Under it, whether or not Experian is connected, is the Case
+  calculator's previous total loss: a tick box, then −10 % or −20 %, with the
+  amount taken off the chosen retail. A check that finds a write-off ticks
+  −20 % unless staff have already set it.
 - **Valuation.** Glass's, Brego, Cazana and CAP each have their own Get
   valuation. It asks at the Mileage box's figure (whole miles, filled from the
   MOT estimate when there is one) for the row's guide month, the current
   London month unless changed; CAP is valued only as of today. Glass's saves
   the vehicle to its stock list as it does for a Case. Super CAP is not
-  connected and is not listed.
+  connected and is not listed. Each row says whether its lookup is free
+  (Glass's, Brego) or paid (Cazana, CAP).
 - **Percentage calculator.** It works out a repair cost to aim at. An answer
   with a retail figure chooses its row as the basis, as a Case card is chosen,
-  and staff may choose any row with a retail figure. A typed Target % of value,
-  1 to 100 with no default, gives that share of the chosen retail, to the
-  penny, as Repair cost inc VAT.
+  and staff may choose any row with a retail figure. The Engineer's Value is
+  that retail after any previous total loss, worked out as on a Case. A typed
+  Target % of value, 1 to 100 with no default, gives that share of the
+  Engineer's Value, to the penny, as Repair cost inc VAT, and the same sum
+  without VAT at the estimate VAT percentage as Repair cost ex VAT.
 
 The sources a host connects are those in
 [where sources are connected](#where-sources-are-connected).

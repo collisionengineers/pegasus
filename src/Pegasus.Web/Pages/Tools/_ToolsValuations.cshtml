@@ -58,10 +58,16 @@
                             var unavailable = !connected || answered?.Outcome == VehicleToolsValuationOutcome.Unavailable;
                             var says = unavailable || notValued is not null;
                             var month = Model.GuideMonth(source).ToString("yyyy-MM", CultureInfo.InvariantCulture);
+                            var figures = Pegasus.Web.Pages.Tools.IndexModel.Figures(quote);
 
                             <tr data-tools-source="@source" class="@(quote is null ? null : "selected")" aria-selected="@(quote is null ? null : "true")"
                                 data-retail="@quote?.RetailValue.ToString("0.00", CultureInfo.InvariantCulture)"
-                                data-basis-name="@string.Format(CultureInfo.InvariantCulture, ValuationLabels.FromRetail, name)">
+                                data-basis-name="@string.Format(CultureInfo.InvariantCulture, ValuationLabels.FromRetail, name)"
+                                data-value-none="@(figures?.Values["none"])"
+                                data-value-10="@(figures?.Values["10"])"
+                                data-value-20="@(figures?.Values["20"])"
+                                data-ptl-10="@(figures?.Losses["10"])"
+                                data-ptl-20="@(figures?.Losses["20"])">
                                 <th scope="row">
                                     <label class="sr-only" data-tools-pick hidden="@(quote is null ? "hidden" : null)">
                                         <input type="radio" name="basis" value="@source" checked="@(quote is null ? null : "checked")" data-tools-basis />
@@ -69,6 +75,14 @@
                                     </label>
                                     @name
                                     <span class="tools-chosen-word" data-tools-chosen hidden="@(quote is null ? "hidden" : null)">@ValuationLabels.Selected</span>
+                                    @if (VehicleTools.IsPaid(source))
+                                    {
+                                        <span class="status status--amber status--plain tools-cost"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-pound-sterling")" /></svg> @OperatorLabels.Tools.PaidLookup</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="status status--green status--plain tools-cost"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-check-circle")" /></svg> @OperatorLabels.Tools.FreeLookup</span>
+                                    }
                                 </th>
                                 <td data-tools-figure hidden="@(says ? "hidden" : null)">
                                     @if (ValuationSources.IsValuedTodayOnly(source))

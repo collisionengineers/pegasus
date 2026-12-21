@@ -83,6 +83,42 @@ public sealed class VehicleToolsTests
     }
 
     [Fact]
+    public async Task AWriteOffOnRecordIsSaidSoThePageCanPreselect()
+    {
+        var found = new StubHistory(() => VehicleHistoryCheckResult.Found([new("N", null, null)]));
+        var clean = new StubHistory(() => VehicleHistoryCheckResult.Found([]));
+
+        Assert.True((await Tools(history: found).CheckHistoryAsync(Staff, Registration, default)).WriteOffFound);
+        Assert.False((await Tools(history: clean).CheckHistoryAsync(Staff, Registration, default)).WriteOffFound);
+    }
+
+    [Fact]
+    public void TheEngineerValuesAreTheCaseCalculationForEachPreviousTotalLoss()
+    {
+        var values = VehicleTools.EngineerValues(2450m);
+
+        Assert.Equal([2450m, 2205m, 1960m], values.Select(calculation => calculation.Proposal));
+        Assert.Equal([0m, 245m, 490m], values.Select(calculation => calculation.PriorTotalLossAmount));
+        foreach (var calculation in values)
+        {
+            var asTheCase = ValuationCalculationPolicy.Calculate(
+                new(2450m, false, false, calculation.PriorTotalLossPercentage, [], 0m));
+            Assert.Equal(asTheCase.Proposal, calculation.Proposal);
+        }
+    }
+
+    [Theory]
+    [InlineData("glasses", ValuationSource.Glasses, false)]
+    [InlineData("brego", ValuationSource.Brego, false)]
+    [InlineData("cazana", ValuationSource.Cazana, true)]
+    [InlineData("cap", ValuationSource.Cap, true)]
+    public void CazanaAndCapAreThePaidGuides(string row, ValuationSource source, bool paid)
+    {
+        _ = row;
+        Assert.Equal(paid, VehicleTools.IsPaid(source));
+    }
+
+    [Fact]
     public async Task AFailedOrMissingHistoryProviderIsUnavailable()
     {
         var failing = new StubHistory(() => throw new VehicleHistoryCheckUnavailableException());

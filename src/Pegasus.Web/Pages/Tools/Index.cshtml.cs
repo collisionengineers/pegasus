@@ -41,6 +41,35 @@ public sealed class IndexModel(VehicleTools tools) : StaffPageModel
 
     public bool IsConnected(ValuationSource source) => tools.IsConnected(source);
 
+    /// <summary>
+    /// What a retail comes to after each previous total loss choice, keyed
+    /// "none", "10" and "20", for the script to pick from. None without a
+    /// retail figure.
+    /// </summary>
+    public static RetailFigures? Figures(GuideValuationQuote? quote)
+    {
+        if (quote is not { RetailValue: > 0m })
+        {
+            return null;
+        }
+
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        var losses = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var calculation in VehicleTools.EngineerValues(quote.RetailValue))
+        {
+            var choice = calculation.PriorTotalLossPercentage is { } percentage
+                ? (percentage * 100m).ToString("0", CultureInfo.InvariantCulture)
+                : "none";
+            values[choice] = calculation.Proposal.ToString("0.00", CultureInfo.InvariantCulture);
+            if (calculation.PriorTotalLossPercentage is not null)
+            {
+                losses[choice] = calculation.PriorTotalLossAmount.ToString("0.00", CultureInfo.InvariantCulture);
+            }
+        }
+
+        return new(values, losses);
+    }
+
     /// <summary>The month a source's month box holds.</summary>
     public DateOnly GuideMonth(ValuationSource source) =>
         Valuation?.Quote is { } quote && Valuation.Source == source
@@ -90,6 +119,7 @@ public sealed class IndexModel(VehicleTools tools) : StaffPageModel
                     _ => "unavailable",
                 },
                 text = history.Text,
+                previousTotalLoss = history.WriteOffFound,
             });
         }
 
@@ -123,6 +153,7 @@ public sealed class IndexModel(VehicleTools tools) : StaffPageModel
             actor, source, asked.Registration, mileage.Value, PostedMonth(source), cancellationToken);
         if (IsScriptRequest)
         {
+            var figures = Figures(valuation.Quote);
             return new JsonResult(valuation switch
             {
                 { Quote: { } quote } => (object)new
@@ -131,6 +162,8 @@ public sealed class IndexModel(VehicleTools tools) : StaffPageModel
                     retail = quote.RetailValue.ToString("0.00", CultureInfo.InvariantCulture),
                     trade = quote.TradeValue.ToString("0.00", CultureInfo.InvariantCulture),
                     guideMonth = quote.GuideMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+                    values = figures?.Values,
+                    ptl = figures?.Losses,
                 },
                 { Reason: { } reason } => new
                 {
@@ -159,3 +192,8 @@ public sealed class IndexModel(VehicleTools tools) : StaffPageModel
             ? month
             : null;
 }
+
+/// <summary>The Engineer's Value and the amount taken off for each previous total loss choice.</summary>
+public sealed record RetailFigures(
+    IReadOnlyDictionary<string, string> Values,
+    IReadOnlyDictionary<string, string> Losses);

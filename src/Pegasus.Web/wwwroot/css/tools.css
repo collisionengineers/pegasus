@@ -13,4 +13,17 @@
 .tools-page .tools-valuations tr[data-retail]:not([data-retail=""]){cursor:pointer}
 .tools-page .tools-chosen-word{margin-left:6px;font-size:9.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--red-dark)}
 .tools-page input[type=month]{max-width:150px;min-height:32px}
+.tools-page .tools-cost{display:flex;width:max-content;margin-top:4px}
+.tools-page .tools-valuations .row-actions .btn{white-space:nowrap}
+/* The Case's previous total loss look (case-workspace.css), scoped here. */
+.tools-page .valuation-ptl>.lbl{min-height:13px}
+.tools-page .fc .fi.valuation-ptl-row{border:0;padding:0;background:transparent;display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
+.tools-page .valuation-ptl-row .choice{min-height:var(--control)}
+.tools-page .valuation-ptl-switch{margin:0}
+.tools-page .valuation-ptl-switch label{position:relative;display:inline-flex;align-items:center;height:24px;padding:0 8px;border-radius:2px;font:600 11.5px var(--mono);color:var(--muted);cursor:pointer}
+.tools-page .valuation-ptl-switch input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+.tools-page .valuation-ptl-switch label:has(input:checked){background:var(--nav-2);color:var(--nav-text)}
+.tools-page .valuation-ptl-switch label:has(input:disabled){opacity:.45;cursor:default}
+.tools-page .valuation-ptl-switch label:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:1px}
+.tools-page .calc-amount{float:right;margin-left:8px;font:600 11px var(--mono);letter-spacing:0;text-transform:none;color:var(--ink)}
 @media (max-width:1100px){.tools-page .tools-grid{grid-template-columns:minmax(0,1fr)}}

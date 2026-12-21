@@ -5,8 +5,11 @@
     drawn again with the answer.
 *@
 @model Pegasus.Web.Pages.Tools.IndexModel
+@using System.Globalization
+@using Pegasus.Core.Assessment
 @using Pegasus.Core.Vehicle
 @using VehicleLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Vehicle
+@using ValuationLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Valuation
 @{
     var history = Model.History;
     var text = history?.Text;
@@ -42,6 +45,23 @@
         </div>
         <div class="fc ro">
             <div class="fv multi @(text is null ? "empty" : null)" data-tools-history-text>@(text ?? OperatorLabels.CaseWorkspace.AbsentValue)</div>
+        </div>
+        @* The Case calculator's previous total loss: a tick box, then its
+           percentages. Nothing is posted or stored; the script works the
+           amount out against the chosen valuation. *@
+        <div class="fc valuation-ptl" data-tools-ptl
+             data-preselect="@((ValuationCalculationPolicy.ExperianPriorTotalLossPercentage * 100m).ToString("0", CultureInfo.InvariantCulture))">
+            <span class="lbl"><span class="calc-amount" data-tools-ptl-amount></span></span>
+            <div class="fi chk valuation-ptl-row">
+                <label class="choice"><input type="checkbox" data-tools-ptl-toggle /><span>@ValuationLabels.PreviousTotalLoss</span></label>
+                <span class="case-layout-switch valuation-ptl-switch" role="radiogroup" aria-label="@ValuationLabels.PreviousTotalLoss">
+                    @foreach (var percentage in ValuationCalculationPolicy.PriorTotalLossPercentages)
+                    {
+                        var choice = (percentage * 100m).ToString("0", CultureInfo.InvariantCulture);
+                        <label><input type="radio" name="ptl" value="@choice" disabled data-tools-ptl-choice /><span>−@choice %</span></label>
+                    }
+                </span>
+            </div>
         </div>
     </div>
 </section>

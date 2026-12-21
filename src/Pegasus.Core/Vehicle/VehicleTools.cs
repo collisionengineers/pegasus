@@ -17,7 +17,11 @@ public enum VehicleToolsHistoryOutcome
     Unavailable,
 }
 
-public sealed record VehicleToolsHistory(VehicleToolsHistoryOutcome Outcome, string? Text = null);
+/// <summary><see cref="WriteOffFound"/> preselects the page's previous total loss, as on a Case.</summary>
+public sealed record VehicleToolsHistory(
+    VehicleToolsHistoryOutcome Outcome,
+    string? Text = null,
+    bool WriteOffFound = false);
 
 /// <summary>What one Get valuation asked from the Tools page came back with.</summary>
 public enum VehicleToolsValuationOutcome
@@ -65,6 +69,19 @@ public sealed class VehicleTools(
         ValuationSource.Brego,
         ValuationSource.Cazana,
         ValuationSource.Cap,
+    ];
+
+    /// <summary>Whether a lookup from the guide is paid for; the operator's list, not a derived fact.</summary>
+    public static bool IsPaid(ValuationSource source) => source is ValuationSource.Cazana or ValuationSource.Cap;
+
+    /// <summary>
+    /// The Case's calculation on a guide retail alone, with no previous total
+    /// loss and then with each of its percentages, in that order.
+    /// </summary>
+    public static IReadOnlyList<ValuationCalculation> EngineerValues(decimal retail) =>
+    [
+        EngineerValue(retail, null),
+        .. ValuationCalculationPolicy.PriorTotalLossPercentages.Select(percentage => EngineerValue(retail, percentage)),
     ];
 
     public bool IsHistoryConnected => _historyProvider is not null;
@@ -133,7 +150,10 @@ public sealed class VehicleTools(
 
         ArgumentNullException.ThrowIfNull(result);
         return result.VehicleFound
-            ? new(VehicleToolsHistoryOutcome.Checked, VehicleHistoryCheckNarrative.Compose(result))
+            ? new(
+                VehicleToolsHistoryOutcome.Checked,
+                VehicleHistoryCheckNarrative.Compose(result),
+                result.WriteOffs.Count > 0)
             : new(VehicleToolsHistoryOutcome.NoVehicleData);
     }
 
@@ -185,4 +205,7 @@ public sealed class VehicleTools(
             return new(source, VehicleToolsValuationOutcome.NotValued, Reason: notValued.Reason);
         }
     }
+
+    private static ValuationCalculation EngineerValue(decimal retail, decimal? percentage) =>
+        ValuationCalculationPolicy.Calculate(new(retail, false, false, percentage, [], 0m));
 }

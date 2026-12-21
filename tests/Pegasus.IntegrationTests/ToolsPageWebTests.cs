@@ -83,6 +83,10 @@ public sealed partial class ToolsPageWebTests
         Assert.Contains(CaseWorkspaceLabels.Settlement.SetInValuation, calculator, StringComparison.Ordinal);
         Assert.Contains(CaseWorkspaceLabels.Estimate.TargetPercentOfValue, calculator, StringComparison.Ordinal);
         Assert.Contains(OperatorLabels.Tools.TargetRepairCost, calculator, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.Tools.TargetRepairCostExVat, calculator, StringComparison.Ordinal);
+        Assert.Contains(CaseWorkspaceLabels.Frame.EngineersValue, calculator, StringComparison.Ordinal);
+        Assert.Contains(CaseWorkspaceLabels.Valuation.PreviousTotalLoss, calculator, StringComparison.Ordinal);
+        Assert.Contains("data-vat-percent=\"20\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain(CaseWorkspaceLabels.Frame.RepairCostOfValue, calculator, StringComparison.Ordinal);
         Assert.DoesNotContain("salvage", calculator, StringComparison.OrdinalIgnoreCase);
         var target = Regex.Match(calculator, "<input[^>]*data-tools-target[^>]*>").Value;
@@ -90,6 +94,42 @@ public sealed partial class ToolsPageWebTests
         Assert.DoesNotContain("value=", target, StringComparison.Ordinal);
         Assert.Equal(4, Regex.Count(html, "data-tools-source="));
         host.AssertNothingCharged();
+    }
+
+    [Theory]
+    [InlineData("glasses", "Glasses", false)]
+    [InlineData("brego", "Brego", false)]
+    [InlineData("cazana", "Cazana", true)]
+    [InlineData("cap", "Cap", true)]
+    public async Task EachGuideSaysWhetherItsLookupIsPaid(string row, string source, bool paid)
+    {
+        _ = row;
+        using var host = new ToolsHost(connected: false);
+
+        var html = await host.GetAsync(LookedUp);
+
+        var cells = Regex.Match(html, "data-tools-source=\"" + source + "\"[\\s\\S]*?</th>").Value;
+        Assert.Contains(paid ? OperatorLabels.Tools.PaidLookup : OperatorLabels.Tools.FreeLookup, cells, StringComparison.Ordinal);
+        Assert.DoesNotContain(paid ? OperatorLabels.Tools.FreeLookup : OperatorLabels.Tools.PaidLookup, cells, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("connected", true)]
+    [InlineData("unconnected", false)]
+    public async Task PreviousTotalLossIsOfferedUntickedWithoutStoringAnything(string row, bool connected)
+    {
+        _ = row;
+        using var host = new ToolsHost(connected: connected);
+
+        var html = await host.GetAsync(LookedUp);
+
+        var toggle = Regex.Match(html, "<input[^>]*data-tools-ptl-toggle[^>]*>").Value;
+        Assert.Contains("type=\"checkbox\"", toggle, StringComparison.Ordinal);
+        Assert.DoesNotContain("checked", toggle, StringComparison.Ordinal);
+        var choices = Regex.Matches(html, "<input[^>]*data-tools-ptl-choice[^>]*>");
+        Assert.Equal(2, choices.Count);
+        Assert.All(choices, choice => Assert.Contains("disabled", choice.Value, StringComparison.Ordinal));
+        Assert.Contains("data-preselect=\"20\"", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -142,6 +182,7 @@ public sealed partial class ToolsPageWebTests
 
         Assert.Equal("ok", root.GetProperty("status").GetString());
         Assert.Equal(VehicleHistoryCheckNarrative.Clean, root.GetProperty("text").GetString());
+        Assert.False(root.GetProperty("previousTotalLoss").GetBoolean());
         Assert.Equal(1, host.History.Calls);
     }
 
@@ -178,6 +219,11 @@ public sealed partial class ToolsPageWebTests
         Assert.Equal("ok", root.GetProperty("status").GetString());
         Assert.Equal("2450.00", root.GetProperty("retail").GetString());
         Assert.Equal("1675.00", root.GetProperty("trade").GetString());
+        Assert.Equal("2450.00", root.GetProperty("values").GetProperty("none").GetString());
+        Assert.Equal("2205.00", root.GetProperty("values").GetProperty("10").GetString());
+        Assert.Equal("1960.00", root.GetProperty("values").GetProperty("20").GetString());
+        Assert.Equal("245.00", root.GetProperty("ptl").GetProperty("10").GetString());
+        Assert.Equal("490.00", root.GetProperty("ptl").GetProperty("20").GetString());
         Assert.Equal("2031-03", root.GetProperty("guideMonth").GetString());
         Assert.Equal(42_000, host.Guide.Asked!.Mileage);
         Assert.Equal(1, host.Guide.Calls);
@@ -202,6 +248,8 @@ public sealed partial class ToolsPageWebTests
         Assert.Contains("£2,450.00", html, StringComparison.Ordinal);
         Assert.Matches("data-tools-source=\"Brego\" class=\"selected\" aria-selected=\"true\"", html);
         Assert.Contains("from Brego retail", html, StringComparison.Ordinal);
+        Assert.Contains("data-value-20=\"1960.00\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-ptl-20=\"490.00\"", html, StringComparison.Ordinal);
         Assert.Matches("name=\"mileage\"[\\s\\S]*?value=\"42000\"", html);
     }
 
