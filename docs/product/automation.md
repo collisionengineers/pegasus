@@ -1195,4 +1195,4 @@ Documents content URL; a document still being stored can be opened from its
 recovery copy as inline content without a content URL. A report PDF is returned
 as complete text pages, with scanned pages as image blocks, like the single
 document download. A recovery copy that cannot be returned inline has no URL;
-the tool returns its metadata.
+  the tool returns its metadata and says "Open it on the Case page."

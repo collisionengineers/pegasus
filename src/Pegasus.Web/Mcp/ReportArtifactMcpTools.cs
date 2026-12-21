@@ -34,6 +34,8 @@ internal sealed class ReportArtifactMcpTools(
     IExtractPdfPageText pdfText,
     AutomationMcpAuditor auditor)
 {
+    private const string NoUrlStep = "Open it on the Case page.";
+
     [McpServerTool(
         Name = "pegasus_report_artifact_download",
         Title = "Open generated report document",
@@ -85,7 +87,9 @@ internal sealed class ReportArtifactMcpTools(
                 return AutomationFileContent.ToResult([], Metadata(false, null));
             if (!AutomationFileContent.CanDeliverInline(mediaType, length.Value, limit))
             {
-                if (url is null) return AutomationFileContent.ToResult([], Metadata(false, null));
+                if (url is null)
+                    return AutomationFileContent.ToResult(
+                        AutomationFileContent.Withheld(fileName, mediaType, length.Value, sha256, NoUrlStep, null), Metadata(false, NoUrlStep));
                 var notice = AutomationFileContent.InlineLimitNotice(length.Value, mediaType, limit);
                 return AutomationFileContent.ToResult(
                     AutomationFileContent.Withheld(fileName, mediaType, length.Value, sha256, notice, url), Metadata(false, notice));
@@ -99,6 +103,9 @@ internal sealed class ReportArtifactMcpTools(
                 : await AutomationFileContent.DeliverAsync(images, pdfText, content.FileName, content.MediaType,
                     content.ContentLength, content.Sha256, buffer.ToArray(), limit, url, cancellationToken, fromPage,
                     renderScannedPages: true, requirePageContent: true);
+            if (url is null && !delivery.ContentIncluded)
+                return AutomationFileContent.ToResult(
+                    AutomationFileContent.Withheld(fileName, mediaType, length.Value, sha256, NoUrlStep, null), Metadata(false, NoUrlStep));
             if (delivery.ContentIncluded)
                 await artifacts.RecordDeliveredAsync(context.Actor, caseId, generationId, artifactId, cancellationToken);
             return AutomationFileContent.ToResult(delivery, Metadata(delivery.ContentIncluded, delivery.Notice));

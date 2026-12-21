@@ -215,7 +215,7 @@ public sealed class AutomationReportArtifactIngressTests
         {
             var result = await ReadStructuredContentAsync(tooSmallPending);
             Assert.False(result.GetProperty("contentIncluded").GetBoolean());
-            Assert.Equal(JsonValueKind.Null, result.GetProperty("notice").ValueKind);
+            Assert.Equal("Open it on the Case page.", result.GetProperty("notice").GetString());
         }
         Assert.Equal(6, artifacts.Opens);
         Assert.Equal(3, artifacts.Records);
@@ -239,7 +239,7 @@ public sealed class AutomationReportArtifactIngressTests
         {
             var result = await ReadStructuredContentAsync(partialPending);
             Assert.False(result.GetProperty("contentIncluded").GetBoolean());
-            Assert.Equal(JsonValueKind.Null, result.GetProperty("notice").ValueKind);
+            Assert.Equal("Open it on the Case page.", result.GetProperty("notice").GetString());
         }
         Assert.Equal(3, artifacts.Records);
         Assert.Equal(2, await DownloadHistoryCountAsync(host, caseId));
@@ -259,7 +259,7 @@ public sealed class AutomationReportArtifactIngressTests
             var result = await ReadStructuredContentAsync(largePending);
             Assert.False(result.GetProperty("contentIncluded").GetBoolean());
             Assert.Equal(JsonValueKind.Null, result.GetProperty("contentUrl").ValueKind);
-            Assert.Equal(JsonValueKind.Null, result.GetProperty("notice").ValueKind);
+            Assert.Equal("Open it on the Case page.", result.GetProperty("notice").GetString());
         }
         Assert.Equal(8, artifacts.Opens);
         Assert.Equal(3, artifacts.Records);
