@@ -62,9 +62,13 @@ settings ([administration](administration.md)).
 - desk@, info@ and engineers@ are the ordinary intake mailboxes.
   instructions@ receives only staff forwards of Principal mail from them, a
   temporary route until those three are fully switched on. Its forwards are
-  recognised per message, by a Collision Engineers transport sender with an
-  external original ([intake](intake.md)), and are answered from the
-  mailbox that forwarded them
+  recognised per message from the message's own recipients: a message from a
+  Collision Engineers address is a staff forward only when the mailbox it
+  arrived in is in its own To. A staff message that names the mailbox only in
+  Cc or Bcc, To holding someone else (a reply sent in Outlook and copied to
+  instructions@ to log it), is our own message: it shows as sent by its staff
+  sender with its whole text, and nothing calls it forwarded. Forwards are
+  answered from the mailbox that forwarded them
   ([reports-and-sending](reports-and-sending.md)).
 - The Brego valuation account's mailbox is read only for Brego's sign-in
   mail and is not an approved mailbox

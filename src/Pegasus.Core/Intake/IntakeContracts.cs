@@ -434,6 +434,13 @@ public sealed record IntakeSource(
     /// is identified by its plates and for every other source.
     /// </summary>
     public string? DeclaredRegistration { get; init; }
+
+    /// <summary>
+    /// The address of the approved mailbox the message arrived in, for the
+    /// mailbox channel; null for every other source. A staff message is a
+    /// forward only when this address is in its own To.
+    /// </summary>
+    public string? ArrivedInMailbox { get; init; }
 }
 
 /// <param name="ContentSha256">
@@ -698,6 +705,12 @@ public sealed record IntakeSourceReadResult(
     bool CarriesWordDocument = false,
     bool ImageBudgetStopped = false)
 {
+    /// <summary>
+    /// Our own staff message, only copied to the mailbox it arrived in: no
+    /// original sender is read from it and it is routed by its own sender.
+    /// </summary>
+    public bool IsStaffCopy { get; init; }
+
     public IReadOnlyList<IntakeAssetCandidate> AssetCandidates => Assets ?? [];
 
     public IReadOnlyList<IntakePdfReading> PdfReadings => Pdfs ?? [];

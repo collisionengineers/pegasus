@@ -158,9 +158,12 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
 
     public static string? ProvisionalEffectiveSender(
         string? transportSenderAddress,
-        string? retainedBodyPlainText)
+        string? retainedBodyPlainText,
+        string? arrivedInMailbox,
+        IReadOnlyList<string>? toAddresses)
     {
-        if (string.IsNullOrWhiteSpace(transportSenderAddress)
+        if (IsStaffCopy(transportSenderAddress, arrivedInMailbox, toAddresses)
+            || string.IsNullOrWhiteSpace(transportSenderAddress)
             || string.IsNullOrWhiteSpace(retainedBodyPlainText)
             || !TryGetMailboxDomain(transportSenderAddress, out var transportDomain)
             || !string.Equals(
@@ -183,6 +186,50 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
         }
 
         return originalSender;
+    }
+
+    /// <summary>
+    /// Whether a staff message is our own copy rather than a forward: a staff
+    /// message is a forward only when the mailbox it arrived in is in its own
+    /// To (operator, 21 December 2026). In Cc or Bcc only, with To holding
+    /// someone else, it is a reply or message of ours that the mailbox was
+    /// copied into. A source with no arriving mailbox is never judged a copy.
+    /// </summary>
+    public static bool IsStaffCopy(
+        string? transportSenderAddress,
+        string? arrivedInMailbox,
+        IReadOnlyList<string>? toAddresses) =>
+        !string.IsNullOrWhiteSpace(arrivedInMailbox)
+        && IsStaffTransportSender(transportSenderAddress)
+        && !(toAddresses ?? []).Any(address =>
+            string.Equals(address?.Trim(), arrivedInMailbox.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// A read as the arrival proves it: our own copied message carries no
+    /// original sender, so the quoted or attached message's "From" is not
+    /// taken for one, and it is marked <see cref="IntakeSourceReadResult.IsStaffCopy"/>.
+    /// Every other read is unchanged.
+    /// </summary>
+    public static IntakeSourceReadResult AsReceived(IntakeSourceReadResult readResult, string? arrivedInMailbox)
+    {
+        ArgumentNullException.ThrowIfNull(readResult);
+        var transport = SenderIdentities(readResult.TransportEvidence, IntakeSenderIdentityKind.Transport);
+        if (transport.Length != 1
+            || readResult.RootEmail is not { } email
+            || !IsStaffCopy(transport[0].Address, arrivedInMailbox, email.ToAddresses))
+        {
+            return readResult;
+        }
+
+        return readResult with
+        {
+            TransportEvidence =
+            [
+                .. readResult.TransportEvidence.Where(item => item.SenderIdentityKind
+                    is not (IntakeSenderIdentityKind.InlineForwardedOriginal or IntakeSenderIdentityKind.AttachedOriginal))
+            ],
+            IsStaffCopy = true
+        };
     }
 
     /// <summary>
@@ -226,6 +273,7 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
         var hasValidTransportSender = hasOneTransportSender
             && TryGetMailboxDomain(transportIdentities[0].Address, out transportDomain);
         var isStaffForward = hasValidTransportSender
+            && !readResult.IsStaffCopy
             && string.Equals(
                 transportDomain,
                 StaffTransportDomain,

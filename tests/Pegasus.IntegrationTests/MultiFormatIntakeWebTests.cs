@@ -6,6 +6,7 @@ using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.ImageIntake;
 using Pegasus.IntegrationTests.DocumentExtraction;
+using Pegasus.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using MimeKit;
@@ -669,6 +670,125 @@ public sealed partial class MultiFormatIntakeWebTests
         Assert.Contains(limited.Receipt.Evidence, evidence => evidence.Signal == IntakeEvidenceSignals.IncompleteRead);
         Assert.Equal(0, limited.Triages);
         Assert.Null(limited.Receipt.CurrentCaseId);
+    }
+
+    private const string ArrivalMailbox = "instructions@collisionengineers.co.uk";
+    private const string DeskAddress = "desk@collisionengineers.co.uk";
+    private const string OutsideAddress = "randerson@qdosassist.co.uk";
+
+    private const string ReplyOverAQuotedRequest =
+        "Thanks, we will inspect on Thursday.\r\n\r\n"
+        + "From: Robin Anderson <randerson@qdosassist.co.uk>\r\n"
+        + "Sent: 20 August 2026 09:00\r\n"
+        + "To: Desk <desk@collisionengineers.co.uk>\r\n"
+        + "Subject: Inspection request\r\n\r\n"
+        + "Please inspect AB12 CDE.";
+
+    /// <summary>
+    /// A desk@ message as the poll retains it in instructions@ and intake then
+    /// reads it: the retained row holds the arrival mailbox and the recipients.
+    /// </summary>
+    private static async Task<(IntakeReceipt Receipt, RetainedMailDetail Detail)> ReceiveInInstructionsAsync(
+        IntakeWebApplicationFactory factory, string[] to, string[] cc, string body)
+    {
+        var message = new MimeMessage();
+        message.From.Add(new MailboxAddress("Desk", DeskAddress));
+        message.To.AddRange(to.Select(address => (InternetAddress)MailboxAddress.Parse(address)));
+        message.Cc.AddRange(cc.Select(address => (InternetAddress)MailboxAddress.Parse(address)));
+        message.Subject = "RE: Inspection request";
+        message.Body = new TextPart("plain") { Text = body };
+        using var output = new MemoryStream();
+        await message.WriteToAsync(output);
+        var content = output.ToArray();
+        var token = Guid.NewGuid().ToString("N");
+        var received = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow();
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<EfRetainedMailboxMessageStore>().RetainAsync(
+                new(
+                    TestMailboxId.From("instructions"),
+                    ArrivalMailbox,
+                    "immutable-" + token,
+                    token,
+                    received,
+                    content.Length,
+                    Convert.ToHexString(SHA256.HashData(content)),
+                    new(
+                        "inbox",
+                        "conversation-" + token,
+                        $"<{token}@example.invalid>",
+                        [],
+                        DeskAddress,
+                        "Desk",
+                        to,
+                        cc,
+                        [],
+                        "RE: Inspection request",
+                        body,
+                        [],
+                        IsRead: false),
+                    received),
+                CancellationToken.None);
+        }
+
+        var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(
+            factory.Services, "reply.eml", "message/rfc822", content, token);
+        var receipt = await GetReceiptAsync(factory, receiptId);
+        await using var read = factory.Services.CreateAsyncScope();
+        var queries = read.ServiceProvider.GetRequiredService<IRetainedMailQueries>();
+        var messageId = Assert.IsType<Guid>(await queries.FindIdByExternalReceiptTokenAsync(token, CancellationToken.None));
+        return (receipt, Assert.IsType<RetainedMailDetail>(await queries.GetAsync(messageId, CancellationToken.None)));
+    }
+
+    [Fact]
+    public async Task AStaffReplyOnlyCopiedToTheArrivalMailboxIsOurOwnMessageAndNotAForward()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+
+        var (receipt, detail) = await ReceiveInInstructionsAsync(
+            factory, [OutsideAddress], [ArrivalMailbox], ReplyOverAQuotedRequest);
+
+        var route = Assert.IsType<MailRouteEvaluationResult>(receipt.MailRouteDecision);
+        Assert.Equal(MailRouteDisposition.NoMatch, route.Disposition);
+        Assert.Equal(DeskAddress, route.EffectiveSender?.Address);
+        Assert.Empty(route.OriginalIdentities);
+        Assert.False(IntakeSearchProjection.IsStaffForward(route));
+        // The list and the message name our own sender and keep our own words.
+        Assert.Equal(DeskAddress, detail.Summary.EffectiveSenderAddress);
+        Assert.Contains("we will inspect on Thursday", detail.BodyPlainText, StringComparison.Ordinal);
+        Assert.Contains("we will inspect on Thursday", detail.Summary.BodyExcerpt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheSameStaffMessageWithTheArrivalMailboxInItsToIsStillAForward()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+
+        var (receipt, detail) = await ReceiveInInstructionsAsync(
+            factory, [ArrivalMailbox], [], ReplyOverAQuotedRequest);
+
+        Assert.Equal(OutsideAddress, receipt.MailRouteDecision?.EffectiveSender?.Address);
+        Assert.True(IntakeSearchProjection.IsStaffForward(receipt.MailRouteDecision));
+        Assert.Equal(OutsideAddress, detail.Summary.EffectiveSenderAddress);
+    }
+
+    [Fact]
+    public async Task ACopyQuotingTwoOutsideSendersTakesNoOriginalAndRaisesNoAmbiguity()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var body = ReplyOverAQuotedRequest
+            + "\r\n\r\nFrom: Alex Bruce <abruce@qdosassist.co.uk>\r\n"
+            + "Sent: 19 August 2026 09:00\r\n"
+            + "To: Robin Anderson <randerson@qdosassist.co.uk>\r\n"
+            + "Subject: Inspection request\r\n\r\nThe first request.";
+
+        var (receipt, detail) = await ReceiveInInstructionsAsync(factory, [OutsideAddress], [ArrivalMailbox], body);
+
+        var route = Assert.IsType<MailRouteEvaluationResult>(receipt.MailRouteDecision);
+        Assert.Equal(MailRouteDisposition.NoMatch, route.Disposition);
+        Assert.Equal(DeskAddress, route.EffectiveSender?.Address);
+        Assert.Empty(route.OriginalIdentities);
+        Assert.Equal(DeskAddress, detail.Summary.EffectiveSenderAddress);
     }
 
     [Fact]

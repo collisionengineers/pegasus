@@ -200,6 +200,9 @@ public sealed class ProcessIntake(
                 ReaderVersion: "1");
         }
 
+        // Where the message arrived decides whether a staff message forwards anything.
+        readResult = PrincipalMailRoutePolicy.AsReceived(readResult, safeSource.ArrivedInMailbox);
+
         // One capture designation per reading: retention keeps its photographs
         // and the assessment reads from it that a capture PDF is no document.
         var capture = VehicleCaptureImages.Designate(readResult);

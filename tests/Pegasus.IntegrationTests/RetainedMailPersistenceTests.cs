@@ -3352,6 +3352,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
             "message-late-header",
             senderAddress: "desk@collisionengineers.co.uk",
             senderDisplayName: "Desk",
+            toAddresses: [MailboxAddress],
             bodyPlainText: new string('x', 1500) + "\n\n"
                 + "From: Original <original@qdosassist.co.uk>\n"
                 + "Sent: 08 July 2031 09:10\n"
@@ -3386,6 +3387,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
             "message-two-originals",
             senderAddress: "desk@collisionengineers.co.uk",
             senderDisplayName: "Desk",
+            toAddresses: [MailboxAddress],
             bodyPlainText:
                 "From: Robin Anderson <randerson@qdosassist.co.uk>\n"
                 + "Sent: 21 August 2026 11:18 PM\n"
@@ -3671,7 +3673,8 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         string? internetMessageIdentity = null,
         string mailboxId = MailboxId,
         string mailboxAddress = MailboxAddress,
-        string? bodyPlainText = "Please inspect the vehicle.") => new(
+        string? bodyPlainText = "Please inspect the vehicle.",
+        IReadOnlyList<string>? toAddresses = null) => new(
         TestMailboxId.From(mailboxId),
         mailboxAddress,
         immutableMessageId,
@@ -3686,7 +3689,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
             [],
             senderAddress,
             senderDisplayName,
-            ["intake@collisionengineers.co.uk"],
+            toAddresses ?? ["intake@collisionengineers.co.uk"],
             ["copied@collisionengineers.co.uk"],
             ["reply@example.invalid"],
             subject,

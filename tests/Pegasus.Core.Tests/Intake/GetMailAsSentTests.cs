@@ -210,6 +210,9 @@ public sealed class GetMailAsSentTests
         public Task<Guid?> FindIdByExternalReceiptTokenAsync(string externalReceiptToken, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
+        public Task<string?> FindArrivalMailboxByExternalReceiptTokenAsync(string externalReceiptToken, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<IReadOnlyList<RetainedMailMailbox>> ListMailboxesAsync(CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
