@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json.Serialization;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Pegasus.Core;
@@ -35,7 +36,10 @@ internal sealed record CaseSearchToolItem : CaseSummaryToolItem
     public CaseSearchToolItem(CaseSummaryToolItem summary, bool isUrgent)
         : base(summary) => IsUrgent = isUrgent;
 
+    // Written after the summary's own properties, as the classifier's wire
+    // fixture pins the row.
     [Description("Whether the Case is marked urgent.")]
+    [JsonPropertyOrder(1)]
     public bool IsUrgent { get; init; }
 }
 
