@@ -90,7 +90,8 @@ public sealed class EfEditScopeStore(
             scope?.Holder,
             scope?.ExpiresAtUtc,
             now,
-            scope is null ? null : RetainedRequest(scope));
+            scope is null ? null : RetainedRequest(scope),
+            request.ResumeOwn);
         // Only a scope taken from a colleague is history; the holder resuming their own is not.
         if (claim == EditScopeClaim.TakeOver)
         {
@@ -693,17 +694,32 @@ public sealed class EfEditScopeStore(
     /// operation key and whether it asked to take over.
     /// </summary>
     private static string ClaimRequestHash(ClaimEditScopeRequest request) =>
-        Hash(JsonSerializer.Serialize(new
-        {
-            SchemaVersion = 1,
-            ScopeKind = ToCode(request.ScopeKind),
-            request.RecordId,
-            request.ExpectedVersion,
-            ActorKind = request.Actor.Kind.ToString(),
-            ActorSubjectId = request.Actor.SubjectId,
-            OperationKey = request.OperationKey.Trim(),
-            request.TakeOver
-        }));
+        Hash(request.ResumeOwn
+            // A begin that asks to resume its own scope is a different command from an ordinary
+            // claim with the same key; an ordinary claim's hash is unchanged.
+            ? JsonSerializer.Serialize(new
+            {
+                SchemaVersion = 1,
+                ScopeKind = ToCode(request.ScopeKind),
+                request.RecordId,
+                request.ExpectedVersion,
+                ActorKind = request.Actor.Kind.ToString(),
+                ActorSubjectId = request.Actor.SubjectId,
+                OperationKey = request.OperationKey.Trim(),
+                request.TakeOver,
+                request.ResumeOwn
+            })
+            : JsonSerializer.Serialize(new
+            {
+                SchemaVersion = 1,
+                ScopeKind = ToCode(request.ScopeKind),
+                request.RecordId,
+                request.ExpectedVersion,
+                ActorKind = request.Actor.Kind.ToString(),
+                ActorSubjectId = request.Actor.SubjectId,
+                OperationKey = request.OperationKey.Trim(),
+                request.TakeOver
+            }));
 
     private static ActorKind? ParseHolderKind(string? holderKind) =>
         Enum.TryParse<ActorKind>(holderKind, out var parsed) ? parsed : null;

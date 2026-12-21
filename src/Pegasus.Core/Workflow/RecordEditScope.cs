@@ -65,6 +65,15 @@ public sealed record ClaimEditScopeRequest(
     /// it, any live scope refuses the claim (<see cref="EditScopeAuthority.RequireClaim"/>).
     /// </summary>
     public bool TakeOver { get; init; }
+
+    /// <summary>
+    /// A begin from a member of staff acting through an assistant (a connector or Pegasus
+    /// Desktop) hands them the live scope they already hold, with the same token and nothing
+    /// recorded, decided inside the locked claim. It never takes a colleague's scope over and
+    /// does not change what <see cref="TakeOver"/> asks for: a scope held by anyone else still
+    /// refuses the claim unless <see cref="TakeOver"/> is set.
+    /// </summary>
+    public bool ResumeOwn { get; init; }
 }
 
 public sealed record HeartbeatEditScopeRequest(
@@ -188,12 +197,21 @@ public static class EditScopeAuthority
         string? retainedHolder,
         DateTimeOffset? expiresAtUtc,
         DateTimeOffset nowUtc,
-        CaseEditRequestSnapshot? request = null)
+        CaseEditRequestSnapshot? request = null,
+        bool resumeOwn = false)
     {
         ArgumentNullException.ThrowIfNull(actor);
         if (!IsHeld(expiresAtUtc, nowUtc))
         {
             return EditScopeClaim.New;
+        }
+
+        // Only the holder's own live scope resumes without asking to take over; any other
+        // holder still refuses below.
+        if (resumeOwn && !takeOver
+            && CaseEditAuthority.CanResume(retainedHolderKind, retainedHolder, expiresAtUtc, actor, nowUtc))
+        {
+            return EditScopeClaim.Resume;
         }
 
         if (takeOver)

@@ -604,6 +604,76 @@ public sealed class DesktopConnectorIngressTests
     }
 
     /// <summary>
+    /// A Desktop begin never widens what it asked for: on a Triage scope a colleague holds it is
+    /// refused unless it asks to take over, and asking still works; its own held scope is handed
+    /// back with the same token and nothing recorded.
+    /// </summary>
+    [Fact]
+    public async Task ADesktopBeginOnAColleaguesTriageScopeIsRefusedUntilItAsksToTakeOver()
+    {
+        using var factory = new IntakeWebApplicationFactory("Development", true);
+        using var host = WithDesktopSignIn(factory);
+        _ = await MailboxIntakeTestData.SubmitAndProcessAsync(host.Services, IntakeTestEvidence.CreateEmail(
+            "triage-request.eml",
+            "Triage Only Request\r\nClaimant Name: Triage Claimant\r\nClaim Number: TRIAGE-DESKTOP-2\r\nVehicle Registration: AB12 CDE"));
+        using var desktop = CreateConnector(host);
+        var (_, token) = await SignedInStaffAsync(host, desktop, "desktop-asker", StaffRole.User);
+        var (colleagueId, _) = await SignedInStaffAsync(host, desktop, "desktop-holder-2", StaffRole.User);
+
+        Guid triageId;
+        long version;
+        using (var listed = await PostMcpAsync(desktop, token, ToolCallPayload(1, "pegasus_triage_list", new { limit = 10 })))
+        {
+            var item = Assert.Single((await ReadStructuredContentAsync(listed)).GetProperty("items").EnumerateArray());
+            triageId = item.GetProperty("caseId").GetGuid();
+            version = item.GetProperty("version").GetInt64();
+        }
+
+        string colleagueToken;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var held = await scope.ServiceProvider.GetRequiredService<IEditScopeLeases>().ClaimAsync(
+                new(EditScopeKind.Triage, triageId, version, ActionActor.Staff(colleagueId, [StaffRole.User]), "colleague-scope"),
+                CancellationToken.None);
+            colleagueToken = held.Token;
+        }
+
+        async Task<System.Text.Json.JsonElement> BeginAsync(int rpcId, bool takeOver)
+        {
+            using var response = await PostMcpAsync(desktop, token, ToolCallPayload(rpcId, "pegasus_edit_begin", new
+            {
+                recordKind = "Triage",
+                recordId = triageId,
+                expectedVersion = version,
+                takeOver,
+                operationKey = "mcp:desktop-asker-" + rpcId
+            }));
+            return (await ReadStructuredContentAsync(response)).Clone();
+        }
+
+        using (var refused = await PostMcpAsync(desktop, token, ToolCallPayload(2, "pegasus_edit_begin", new
+        {
+            recordKind = "Triage",
+            recordId = triageId,
+            expectedVersion = version,
+            operationKey = "mcp:desktop-asker-refused"
+        })))
+        {
+            Assert.Contains("is currently being edited by another actor.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+
+        var taken = (await BeginAsync(3, takeOver: true)).GetProperty("editLeaseToken").GetString()!;
+        Assert.NotEqual(colleagueToken, taken);
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM TriageHistory WHERE TriageCaseId = '{triageId:D}' AND EventType = N'edit_lease_taken_over'"));
+
+        // Their own scope now: a begin that does not ask to take over is handed it back, nothing recorded.
+        Assert.Equal(taken, (await BeginAsync(4, takeOver: false)).GetProperty("editLeaseToken").GetString());
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM TriageHistory WHERE TriageCaseId = '{triageId:D}' AND EventType = N'edit_lease_taken_over'"));
+    }
+
+    /// <summary>
     /// Stopping the Automation client stops the Automation Actor and not a
     /// Pegasus Desktop session; disabling the account or forcing its sign-out
     /// ends one at the next call, on the tools and on the content routes.

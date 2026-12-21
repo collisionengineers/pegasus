@@ -123,9 +123,11 @@ internal sealed class EditLeaseMcpTools(
                     : await editScopes.ClaimAsync(
                         new(ScopeKind(kind), recordId, expectedVersion, context.Actor, normalizedKey)
                         {
-                            // A connector or Pegasus Desktop resumes the scope its person already holds, as it does a Case lease.
-                            TakeOver = takeOver || (context.Actor.ThroughAssistant
-                                && await HoldsScopeAsync(ScopeKind(kind), recordId, context.Actor, cancellationToken))
+                            // The caller's own choice, never widened: a connector or Pegasus Desktop is
+                            // handed the scope its person already holds, as for a Case lease, inside the
+                            // locked claim, so a colleague's takeover in between is never undone.
+                            TakeOver = takeOver,
+                            ResumeOwn = context.Actor.ThroughAssistant
                         },
                         cancellationToken);
                 return new EditLeaseToolResult(
@@ -241,14 +243,6 @@ internal sealed class EditLeaseMcpTools(
             }),
             cancellationToken);
     }
-
-    private async Task<bool> HoldsScopeAsync(
-        EditScopeKind scopeKind,
-        Guid recordId,
-        ActionActor actor,
-        CancellationToken cancellationToken) =>
-        await editScopes.GetActiveAsync(scopeKind, recordId, actor, cancellationToken) is { } held
-            && EditScopeAuthority.IsHolder(held.HolderKind, held.Holder, actor);
 
     /// <summary>
     /// Asks the member of staff holding the Case lease to hand it over and waits for the answer
