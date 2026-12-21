@@ -65,10 +65,6 @@ internal sealed class ValuationPreviewMcpTools(
                 {
                     throw new McpException(CaseWorkspaceLabels.Valuation.PresetChanged);
                 }
-                catch (KeyNotFoundException)
-                {
-                    throw new McpException(CaseWorkspaceLabels.Valuation.BasisGone);
-                }
                 return new ValuationPreviewToolResult(caseId, result, context.TraceIdentifier);
             }, cancellationToken);
     }
