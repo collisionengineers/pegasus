@@ -407,7 +407,7 @@ public sealed class AutomationPreCaseImageIngressTests
         using (var tagged = await PostMcpAsync(client, token, ToolCallPayload(9, "pegasus_pre_case_image_action", Change(
             imageIntakeId, firstAsset, "tag", "mcp:pre-case-after-register", tagId: Overview, recordKind: "ImageIntake"))))
         {
-            var result = await ReadStructuredContentAsync(response);
+            var result = await ReadStructuredContentAsync(tagged);
             Assert.Equal(Overview, Assert.Single(result.GetProperty("tags").EnumerateArray()).GetProperty("tagId").GetGuid());
         }
 
