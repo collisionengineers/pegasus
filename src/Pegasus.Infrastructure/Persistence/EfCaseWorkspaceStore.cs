@@ -297,6 +297,10 @@ public sealed class EfCaseWorkspaceStore(
         var mileagePick = await MileagePickAsync(context, request, workflow.Version, workId, registrationBefore, cancellationToken);
         var data = CaseDataPolicy.Normalize(
             CaseWorkspacePolicy.Overlay(beforeData, request));
+        // What the caller sent, before a fill the system made since its version
+        // is kept in its place: a change to another registration keeps only
+        // these, never the previous vehicle's fill.
+        var sent = data;
         if (request.ExpectedVersion < workflow.Version && workId == currentWorkId)
         {
             // System work filled the work since the page read it: a box the
@@ -343,9 +347,9 @@ public sealed class EfCaseWorkspaceStore(
             // What the call sent for the new vehicle stays; what the Case held does not.
             data = data with
             {
-                VehicleMake = request.VehicleValuesSent.HasFlag(CaseVehicleValues.Make) ? data.VehicleMake : null,
-                VehicleModel = request.VehicleValuesSent.HasFlag(CaseVehicleValues.Model) ? data.VehicleModel : null,
-                VehicleYear = request.VehicleValuesSent.HasFlag(CaseVehicleValues.Year) ? data.VehicleYear : null
+                VehicleMake = request.VehicleValuesSent.HasFlag(CaseVehicleValues.Make) ? sent.VehicleMake : null,
+                VehicleModel = request.VehicleValuesSent.HasFlag(CaseVehicleValues.Model) ? sent.VehicleModel : null,
+                VehicleYear = request.VehicleValuesSent.HasFlag(CaseVehicleValues.Year) ? sent.VehicleYear : null
             };
         }
         // A pick takes the figure and unit from the picked row, never from the

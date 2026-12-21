@@ -1453,16 +1453,16 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
             bare, StringComparison.Ordinal);
 
         // A form over the retained size, proposing nothing at all: the question names the empty proposal.
-        var big = new string('x', 1900);
-        string[] large = ["claimantAddress", "accidentCircumstances", "storageLocation", "repairerAddress", "inspectionAddress"];
+        // Five retained-only fields at the retained cap are over the 8,000 characters kept.
+        var big = new string('x', 2100);
+        string[] large = ["note", "description", "content", "channel", "recipient"];
         string question;
         using (var refused = await client.PostAsync(
                    $"/Cases/{caseId:D}?handler=Save",
                    Form(
                        AntiforgeryValue(editing),
                        [
-                           .. CurrentCaseSaveValues(editing, caseId, vehicleRegistration: "")
-                               .Where(field => !large.Contains(field.Name)),
+                           .. CurrentCaseSaveValues(editing, caseId, vehicleRegistration: ""),
                            .. large.Select(name => (name, big))
                        ])))
         {

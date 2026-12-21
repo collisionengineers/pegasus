@@ -373,6 +373,43 @@ public sealed partial class VehicleLookupGapFillTests
         Assert.Equal("RENAULT", await ConfirmedValueAsync(database, caseId, CaseDataFieldNames.VehicleMake));
     }
 
+    /// <summary>
+    /// A connector holding an older version sends the new registration with the
+    /// make, model and year emptied. The lookup of the old registration filled
+    /// them since: none of that fill is the new vehicle's.
+    /// </summary>
+    [Fact]
+    public async Task ACorrectionFromAnOlderVersionKeepsNoneOfTheOldVehiclesFill()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var lease = await ClaimPressLeaseAsync(database, caseId, "older-claim");
+        await RecordLookupAsync(database, caseId);
+        Assert.True(await CaseVersionAsync(database, caseId) > lease.Version);
+        await using (var before = await database.CreateContextAsync())
+        {
+            var filled = await before.CaseDataFields.AsNoTracking().Where(item => item.WorkId == caseId).ToListAsync();
+            Assert.Equal("2016", CaseDataFieldValues.Accepted(filled, CaseDataFieldNames.VehicleYear));
+        }
+
+        await using (var scope = database.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+                new SaveCaseWorkspaceRequest(caseId, lease.Version, Staff, "older-correction", null, lease.Token)
+                {
+                    ClearVehicleData = true,
+                    VehicleValuesSent = CaseVehicleValues.Make | CaseVehicleValues.Model | CaseVehicleValues.Year,
+                    Vehicle = new(CorrectedRegistration, string.Empty, string.Empty, null, null, string.Empty)
+                }, CancellationToken.None);
+        }
+
+        await using var context = await database.CreateContextAsync();
+        var fields = await context.CaseDataFields.AsNoTracking().Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Null(CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleYear));
+        Assert.Null(CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMake));
+        Assert.Null(CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleModel));
+    }
+
     private sealed record PressLease(long Version, string Token);
 
     private static async Task<PressLease> ClaimPressLeaseAsync(
