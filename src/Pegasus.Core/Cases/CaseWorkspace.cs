@@ -252,6 +252,17 @@ public sealed record CaseWorkspaceInspection(
     decimal? StoragePerDay,
     decimal? RecoveryCharge);
 
+/// <summary>Vehicle values a save can carry unchanged from the Case itself.</summary>
+[Flags]
+public enum CaseVehicleValues
+{
+    None = 0,
+    Make = 1,
+    Model = 2,
+    Year = 4,
+    Odometer = 8
+}
+
 public sealed record CaseWorkspaceVehicle(
     string? Registration,
     string? Make,
@@ -414,6 +425,13 @@ public sealed record SaveCaseWorkspaceRequest(
     /// check. A save that changes the registration is refused without it.
     /// </summary>
     public bool ClearVehicleData { get; init; }
+
+    /// <summary>
+    /// The vehicle values this request holds only because its caller did not
+    /// send them: the Case's own, which a registration change alters. A repeat
+    /// of the change is not compared on them.
+    /// </summary>
+    public CaseVehicleValues VehicleValuesFromCase { get; init; }
 
     /// <summary>The person explicitly edited the mileage control.</summary>
     public bool MileageTyped { get; init; }
@@ -593,9 +611,16 @@ public static class CaseWorkspaceChangeSummary
     private const string NoFieldChanged = "No field changed";
     private const string RegistrationClearedSuffix = "; vehicle details, valuations and Experian check cleared.";
 
-    /// <summary>The History line of a save that changed the Case's registration.</summary>
-    public static string RegistrationChanged(string before, string? after, string? reason) =>
-        Bound(WithReason($"Registration changed from {before} to {after ?? "—"}{RegistrationClearedSuffix}", reason));
+    /// <summary>
+    /// The History line of a save that changed the Case's registration, and
+    /// below it the ordinary line for whatever else the same save changed.
+    /// </summary>
+    public static string RegistrationChanged(
+        string before, string? after, string? reason, IReadOnlyList<string>? otherParts = null)
+    {
+        var line = WithReason($"Registration changed from {before} to {after ?? "—"}{RegistrationClearedSuffix}", reason);
+        return Bound(otherParts is { Count: > 0 } ? $"{line}\n{string.Join(PartSeparator, otherParts)}" : line);
+    }
 
     /// <summary>
     /// Whether a History line is a registration change's. A later save does not

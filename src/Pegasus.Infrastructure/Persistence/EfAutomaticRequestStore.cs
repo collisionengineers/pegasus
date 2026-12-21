@@ -679,7 +679,7 @@ internal sealed class EfAutomaticRequestStore(
         var sourceName = source.ToString();
         return new(
             IsOpen(workflow),
-            await context.CaseValuations.AnyAsync(
+            await VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations).AnyAsync(
                 item => item.WorkId == workId && item.Source == sourceName,
                 cancellationToken),
             workflow.EditLeaseExpiresAtUtc,

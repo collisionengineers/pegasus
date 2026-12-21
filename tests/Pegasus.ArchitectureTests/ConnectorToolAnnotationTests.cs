@@ -132,6 +132,12 @@ public sealed partial class ConnectorToolAnnotationTests
         Assert.All(writes, tool => Assert.False(tool.Attribute.ReadOnly, tool.Attribute.Name));
     }
 
+    /// <summary>A registration change through this tool clears what described the previous vehicle.</summary>
+    [Fact]
+    public void TheCaseDetailsToolIsMarkedDestructive() =>
+        Assert.True(Tools().Single(tool => tool.Attribute.Name == "pegasus_case_update_details")
+            .Attribute.Destructive);
+
     [Fact]
     public void AToolMarkedReadOnlyClaimsNoLeaseAndDerivesNoOperationKeyInItsBody()
     {

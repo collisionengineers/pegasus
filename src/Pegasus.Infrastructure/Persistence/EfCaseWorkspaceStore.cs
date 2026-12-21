@@ -99,7 +99,9 @@ public sealed class EfCaseWorkspaceStore(
     /// <summary>
     /// Clears the previous vehicle's assessment facts, guide cards and Experian
     /// pre-selection. A card is blanked, not deleted: its row and source remain.
-    /// An Engineer's Value row and an applied calculation stay as history.
+    /// Market research, an Engineer's Value row and an applied calculation stay
+    /// as they were; <see cref="VehicleRegistrationChanges"/> keeps every one
+    /// of them from being read as the new vehicle's.
     /// </summary>
     private static async Task ClearPreviousVehicleAsync(
         PegasusDbContext context,
@@ -114,9 +116,16 @@ public sealed class EfCaseWorkspaceStore(
         assessmentFields.RemoveAll(item => clears.Contains(item.FieldPath));
         snapshot.Work.HistoryCheckPreviousTotalLoss = false;
 
-        var engineersValue = ValuationSource.EngineersValue.ToString();
+        // A market research record always carries its retail value, so it is
+        // not blanked.
+        var kept = new[]
+        {
+            nameof(ValuationSource.EngineersValue),
+            nameof(ValuationSource.AiMarketResearch),
+            nameof(ValuationSource.ManualMarketResearch)
+        };
         var cards = await context.CaseValuations
-            .Where(item => item.WorkId == snapshot.WorkId && item.Source != engineersValue)
+            .Where(item => item.WorkId == snapshot.WorkId && !kept.Contains(item.Source))
             .ToListAsync(cancellationToken);
         foreach (var card in cards)
         {
@@ -128,6 +137,38 @@ public sealed class EfCaseWorkspaceStore(
             card.LastEditedBy = actor.SubjectId;
             card.LastEditedAtUtc = now;
         }
+    }
+
+    /// <summary>
+    /// What a registration change's save changed besides the change itself:
+    /// the registration and what the change cleared have their own line.
+    /// </summary>
+    private static IReadOnlyList<string> OtherThanTheChange(
+        CaseEditableData before,
+        CaseEditableData after,
+        Dictionary<string, object?> beforeFields,
+        Dictionary<string, object?> afterFields,
+        bool estimateChanged,
+        int imagesPrepared,
+        bool wordingChanged)
+    {
+        Dictionary<string, object?> Kept(Dictionary<string, object?> fields) => fields
+            .Where(item => !CaseWorkspacePolicy.RegistrationChangeClears.Contains(item.Key))
+            .ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
+        return CaseWorkspaceChangeSummary.Parts(
+            before with
+            {
+                VehicleRegistration = after.VehicleRegistration,
+                VehicleMake = after.VehicleMake,
+                VehicleModel = after.VehicleModel,
+                VehicleYear = after.VehicleYear
+            },
+            after,
+            Kept(beforeFields),
+            Kept(afterFields),
+            estimateChanged,
+            imagesPrepared,
+            wordingChanged);
     }
 
     public Task<SaveCaseWorkspaceResult> SaveAsync(
@@ -380,6 +421,9 @@ public sealed class EfCaseWorkspaceStore(
         {
             await ClearPreviousVehicleAsync(
                 context, snapshot, assessmentFields, request.Actor, now, cancellationToken);
+            VehicleRegistrationChanges.Record(
+                context, workId, request.Actor, request.OperationKey,
+                beforeData.VehicleRegistration!, data.VehicleRegistration, now);
             requestedFields = requestedFields
                 .Where(item => !CaseWorkspacePolicy.RegistrationChangeClears.Contains(item.Key))
                 .ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
@@ -713,7 +757,11 @@ public sealed class EfCaseWorkspaceStore(
             request.OperationKey,
             registrationChanged
                 ? CaseWorkspaceChangeSummary.RegistrationChanged(
-                    beforeData.VehicleRegistration!, data.VehicleRegistration, request.Reason)
+                    beforeData.VehicleRegistration!,
+                    data.VehicleRegistration,
+                    request.Reason,
+                    OtherThanTheChange(beforeData, data, beforeFields, afterFields, estimate is not null,
+                        preparedImages?.Count ?? 0, wordingChanged))
                 : CaseWorkspaceChangeSummary.Summarise(changed, request.Reason),
             EventType,
             requestHash,
@@ -1143,6 +1191,21 @@ public sealed class EfCaseWorkspaceStore(
 
     private static string RequestHash(SaveCaseWorkspaceRequest request)
     {
+        // A registration change alters the values its caller did not send, so
+        // the repeat of one is compared on what the caller sent.
+        var vehicle = request.Vehicle;
+        var fromCase = request.ClearVehicleData ? request.VehicleValuesFromCase : CaseVehicleValues.None;
+        if (vehicle is not null && fromCase != CaseVehicleValues.None)
+        {
+            vehicle = vehicle with
+            {
+                Make = fromCase.HasFlag(CaseVehicleValues.Make) ? null : vehicle.Make,
+                Model = fromCase.HasFlag(CaseVehicleValues.Model) ? null : vehicle.Model,
+                Year = fromCase.HasFlag(CaseVehicleValues.Year) ? null : vehicle.Year,
+                Odometer = fromCase.HasFlag(CaseVehicleValues.Odometer) ? null : vehicle.Odometer
+            };
+        }
+
         var material = JsonSerializer.Serialize(
             new
             {
@@ -1161,7 +1224,7 @@ public sealed class EfCaseWorkspaceStore(
                 request.Work,
                 request.Overview,
                 request.Inspection,
-                request.Vehicle,
+                Vehicle = vehicle,
                 request.Damage,
                 request.ImagePreparation,
                 request.Valuation,
@@ -1190,6 +1253,11 @@ public sealed class EfCaseWorkspaceStore(
         if (request.ClearVehicleData)
         {
             material += "|clearVehicleData";
+        }
+
+        if (fromCase != CaseVehicleValues.None)
+        {
+            material += $"|vehicleValuesFromCase:{fromCase}";
         }
 
         if (request.MileageSourceId is { } sourceId)

@@ -98,6 +98,18 @@ public sealed class CaseWorkspaceTests
     }
 
     [Fact]
+    public void WhatElseARegistrationChangesSaveChangedIsListedBelowItsLine()
+    {
+        var line = CaseWorkspaceChangeSummary.RegistrationChanged(
+            "AB12CDE", "BB22BBB", null, ["Claimant name", "Vehicle mileage"]);
+
+        Assert.Equal(
+            "Registration changed from AB12CDE to BB22BBB; vehicle details, valuations and Experian check cleared.\nClaimant name, Vehicle mileage",
+            line);
+        Assert.True(CaseWorkspaceChangeSummary.IsRegistrationChange(line));
+    }
+
+    [Fact]
     public void ASaveSessionsLineListsEveryFieldTheSessionChangedOnce()
     {
         // One note per save session: each

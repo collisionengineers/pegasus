@@ -29,7 +29,7 @@ namespace Pegasus.IntegrationTests;
 /// exactly as it was.
 /// </summary>
 [Trait("Category", "SqlServer")]
-public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database)
+public sealed partial class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database)
     : IClassFixture<CaseWorkspaceDatabase>
 {
     [Theory]
@@ -4315,14 +4315,13 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         var april = new DateOnly(2030, 4, 1);
         var initial = await harness.GetRequiredDataAsync();
         var engineer = Engineer(harness);
-        CaseWorkspaceVehicle Car(string registration, string make) => new(
+        CaseWorkspaceVehicle Car(string registration, string make, long miles = 60_000) => new(
             registration,
             make,
             "Focus",
-            new(60_000, CaseOdometerUnit.Miles, null),
+            new(miles, CaseOdometerUnit.Miles, null),
             new Dictionary<string, string?>(StringComparer.Ordinal)
             {
-                [AssessmentVocabulary.VehicleColour] = "BLUE",
                 [AssessmentVocabulary.VehicleCondition] = "good",
                 [AssessmentVocabulary.HistoryCheck] = "History clear"
             },
@@ -4346,13 +4345,28 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             }, CancellationToken.None);
         Assert.Equal("12500.00", (await AssessmentFieldsAsync(harness))[AssessmentVocabulary.ValueEngineer].Value);
 
+        // The colour is a fact only a lookup records.
+        await using (var seed = await harness.Factory.CreateDbContextAsync())
+        {
+            seed.CaseAssessmentFields.Add(new()
+            {
+                WorkId = harness.CaseId,
+                FieldPath = AssessmentVocabulary.VehicleColour,
+                Value = "BLUE",
+                RecordedByKind = nameof(ActorKind.Automation),
+                RecordedBy = VehicleLookupFillPolicy.RecorderId,
+                RecordedAtUtc = harness.TimeProvider.GetUtcNow()
+            });
+            await seed.SaveChangesAsync();
+        }
+
         harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
         var changeLease = await harness.AcquireLeaseAsync(second.Version, engineer, "new-car-lease");
         var changed = await harness.WorkspaceStore.SaveAsync(
             Request(harness, second.Version, changeLease.Token, "new-car", engineer) with
             {
                 ClearVehicleData = true,
-                Vehicle = Car("BB22 BBB", "Vauxhall"),
+                Vehicle = Car("BB22 BBB", "Vauxhall", 61_000),
                 Valuation = new([GuideCard(ValuationSource.Glasses, april, 14_000m)], AssessmentFields: EngineerValue("12500"))
             }, CancellationToken.None);
 
@@ -4360,28 +4374,41 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Null(changed.Data.Vehicle.Make.Current);
         Assert.Null(changed.Data.Vehicle.Model.Current);
         Assert.Null(changed.Data.Vehicle.Year.Current);
-        Assert.Equal(60_000, changed.Data.Vehicle.Mileage.Current?.Value);
+        Assert.Equal(61_000, changed.Data.Vehicle.Mileage.Current?.Value);
         var fields = await AssessmentFieldsAsync(harness);
         Assert.Empty(fields.Keys.Where(CaseWorkspacePolicy.RegistrationChangeClears.Contains));
         Assert.Equal("good", fields[AssessmentVocabulary.VehicleCondition].Value);
+        // The previous vehicle's card and calculation are history: neither is
+        // listed. The Engineer's Value record stands.
         var cards = await valuations.ListForCaseAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None);
-        var blanked = Assert.Single(cards, item => item.Details.Source == ValuationSource.Glasses);
-        Assert.Equal(card.ValuationId, blanked.ValuationId);
-        Assert.Null(blanked.Details.RetailValue);
-        Assert.Null(blanked.Details.TradeValue);
-        Assert.Null(blanked.Details.GuideMonth);
-        Assert.Null(blanked.Details.Mileage);
-        Assert.Equal(12_500m, Assert.Single(cards, item => item.Details.Source == ValuationSource.EngineersValue).Details.RetailValue);
-        Assert.Single(await valuations.ListAppliedAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None));
+        Assert.Equal(ValuationSource.EngineersValue, Assert.Single(cards).Details.Source);
+        Assert.Equal(12_500m, cards[0].Details.RetailValue);
+        Assert.Empty(await valuations.ListAppliedAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None));
         await using var context = await harness.Factory.CreateDbContextAsync();
+        var blanked = await context.CaseValuations.AsNoTracking().SingleAsync(item => item.Id == card.ValuationId);
+        Assert.Null(blanked.RetailValue);
+        Assert.Null(blanked.TradeValue);
+        Assert.Null(blanked.GuideMonth);
+        Assert.Null(blanked.Mileage);
+        Assert.Equal(1, await context.Set<AppliedValuationSnapshotEntity>()
+            .CountAsync(item => item.WorkId == harness.CaseId));
         var line = await context.CaseWorkflowEvents.AsNoTracking()
             .Where(item => item.CaseId == harness.CaseId && item.AfterVersion == changed.Version
                 && item.EventType == "case_workspace_saved")
             .Select(item => item.Reason)
             .SingleAsync();
+        // What else the save changed is listed below the change's own line.
         Assert.Equal(
-            "Registration changed from AB12CDE to BB22BBB; vehicle details, valuations and Experian check cleared. · Recorded the Case workspace",
+            "Registration changed from AB12CDE to BB22BBB; vehicle details, valuations and Experian check cleared. · Recorded the Case workspace\nVehicle mileage",
             line);
+
+        // A write-off Experian reports for the new vehicle pre-selects again:
+        // the previous vehicle's calculation is not a saved valuation.
+        var work = await context.CaseWorks.SingleAsync(item => item.Id == harness.CaseId);
+        work.HistoryCheckPreviousTotalLoss = true;
+        await context.SaveChangesAsync();
+        Assert.NotNull(await valuations.ReadSuggestedPriorTotalLossAsync(
+            harness.CaseId, CaseWorkSelector.Current, CancellationToken.None));
     }
 
     [Theory]

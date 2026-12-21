@@ -646,6 +646,41 @@ public sealed class CreateAuditPersistenceTests
     /// Allow, leaves a changed setting, another type and an absent Claim Source
     /// alone, and a second run changes nothing.
     /// </summary>
+    /// <summary>
+    /// Valuations and calculations made before the Inspection's registration
+    /// changed are the previous vehicle's: the Audit does not take them.
+    /// </summary>
+    [Fact]
+    public async Task CreateAuditLeavesThePreviousVehiclesValuationsOnTheInspection()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await using (var context = await harness.ContextAsync())
+        {
+            VehicleRegistrationChanges.Record(
+                context,
+                harness.CaseId,
+                ActionActor.Staff(harness.EngineerId, [StaffRole.Engineer]),
+                "plate-change",
+                "AB12CDE",
+                "BB22BBB",
+                new DateTimeOffset(2100, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            await context.SaveChangesAsync();
+        }
+
+        var result = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-after-plate-change"), default);
+
+        await using var after = await harness.ContextAsync();
+        var engineersValue = ValuationSource.EngineersValue.ToString();
+        Assert.False(await after.CaseValuations.AnyAsync(
+            item => item.WorkId == result.AuditWorkId && item.Source != engineersValue));
+        Assert.False(await after.Set<AppliedValuationSnapshotEntity>()
+            .AnyAsync(item => item.WorkId == result.AuditWorkId));
+        Assert.True(await after.CaseValuations.AnyAsync(item => item.WorkId == harness.CaseId));
+        Assert.True(await after.Set<AppliedValuationSnapshotEntity>()
+            .AnyAsync(item => item.WorkId == harness.CaseId));
+    }
+
     [Fact]
     public async Task TheMigrationSetsTheTwoClaimSourcesOnceAndOnlyWhereTheyAreOnAllow()
     {

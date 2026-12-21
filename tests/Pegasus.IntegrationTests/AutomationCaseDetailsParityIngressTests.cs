@@ -110,6 +110,17 @@ public sealed class AutomationCaseDetailsParityIngressTests
             new { caseId, expectedVersion = lease.CaseVersion, editLeaseToken = lease.LeaseToken,
                 operationKey = "mcp:plate-confirmed", vehicleRegistration = "BB22 BBB", clearVehicleData = true }));
         _ = await ReadStructuredContentAsync(accepted);
+        // The same call again is the same request, though the change emptied
+        // the values the first one filled in from the Case.
+        using var repeated = await PostMcpAsync(client, token, ToolCallPayload(64, "pegasus_case_update_details",
+            new { caseId, expectedVersion = lease.CaseVersion, editLeaseToken = lease.LeaseToken,
+                operationKey = "mcp:plate-confirmed", vehicleRegistration = "BB22 BBB", clearVehicleData = true }));
+        _ = await ReadStructuredContentAsync(repeated);
+        using var altered = await PostMcpAsync(client, token, ToolCallPayload(65, "pegasus_case_update_details",
+            new { caseId, expectedVersion = lease.CaseVersion, editLeaseToken = lease.LeaseToken,
+                operationKey = "mcp:plate-confirmed", vehicleRegistration = "BB22 BBB", clearVehicleData = true,
+                vehicleMake = "Vauxhall" }));
+        Assert.NotEmpty(await ReadErrorTextAsync(altered));
         using var read = await PostMcpAsync(client, token, ToolCallPayload(63, "pegasus_case_get", new { caseId }));
         var details = (await ReadStructuredContentAsync(read)).GetProperty("details");
         Assert.Equal("BB22BBB", details.GetProperty("vehicleRegistration").GetString());

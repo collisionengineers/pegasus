@@ -81,7 +81,7 @@ public sealed class EfValuationStore(
                 ?? throw new InvalidOperationException("A guide valuation must be selected as the basis."))
                 .ToString();
             guideEntity = writtenBySave.LastOrDefault(item => item.Source == source)
-                ?? (await context.CaseValuations
+                ?? (await VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations)
                     .Where(item => item.WorkId == workId && item.Source == source)
                     .ToArrayAsync(cancellationToken))
                     .OrderByDescending(OrderKey)
@@ -218,7 +218,8 @@ public sealed class EfValuationStore(
         var additions = context.Set<AppliedValuationAdditionEntity>().AsNoTracking();
         var calculations = context.Set<AppliedValuationCalculationEntity>().AsNoTracking();
         var rows = await (
-                from snapshot in context.Set<AppliedValuationSnapshotEntity>().AsNoTracking()
+                from snapshot in VehicleRegistrationChanges
+                    .CurrentSnapshots(context, context.Set<AppliedValuationSnapshotEntity>().AsNoTracking())
                 where selectedWorkIds.Contains(snapshot.WorkId)
                 join calculation in calculations on snapshot.Id equals calculation.SnapshotId into calculationRows
                 from calculation in calculationRows.DefaultIfEmpty()
@@ -356,7 +357,8 @@ public sealed class EfValuationStore(
         // loaded or deserialised.
         var recorded = await (
                 from addition in context.Set<AppliedValuationAdditionEntity>().AsNoTracking()
-                join snapshot in context.Set<AppliedValuationSnapshotEntity>().AsNoTracking()
+                join snapshot in VehicleRegistrationChanges
+                    .CurrentSnapshots(context, context.Set<AppliedValuationSnapshotEntity>().AsNoTracking())
                     on addition.SnapshotId equals snapshot.Id
                 where snapshot.WorkId == workId && addition.PresetId != Guid.Empty
                 select addition)
@@ -408,7 +410,7 @@ public sealed class EfValuationStore(
             source = selection.GuideSource
                 ?? throw new InvalidOperationException("A guide valuation must be selected as the basis.");
             var sourceName = source.ToString();
-            recorded = (await context.CaseValuations
+            recorded = (await VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations)
                     .Where(item => item.WorkId == workId && item.Source == sourceName)
                     .ToArrayAsync(cancellationToken))
                 .OrderByDescending(OrderKey)
@@ -429,7 +431,7 @@ public sealed class EfValuationStore(
         Guid guideValuationId,
         CancellationToken cancellationToken)
     {
-        var entity = await context.CaseValuations.SingleOrDefaultAsync(
+        var entity = await VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations).SingleOrDefaultAsync(
             item => item.Id == guideValuationId && item.WorkId == workId,
             cancellationToken)
             ?? throw new InvalidOperationException(
@@ -624,7 +626,7 @@ public sealed class EfValuationStore(
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var selectedWorkIds = CaseWorkScope.SelectedIds(context, caseId, work);
-        var entities = await context.CaseValuations
+        var entities = await VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations)
             .AsNoTracking()
             .Where(item => selectedWorkIds.Contains(item.WorkId))
             .ToArrayAsync(cancellationToken);
@@ -648,7 +650,9 @@ public sealed class EfValuationStore(
             .Select(item => new
             {
                 item.HistoryCheckPreviousTotalLoss,
-                HasApplied = context.Set<AppliedValuationSnapshotEntity>().Any(applied => applied.WorkId == item.Id),
+                HasApplied = VehicleRegistrationChanges
+                    .CurrentSnapshots(context, context.Set<AppliedValuationSnapshotEntity>())
+                    .Any(applied => applied.WorkId == item.Id),
                 HasEngineer = context.CaseAssessmentFields.Any(field =>
                     field.WorkId == item.Id
                     && field.FieldPath == AssessmentVocabulary.ValueEngineer
@@ -677,7 +681,7 @@ public sealed class EfValuationStore(
         Guid workId,
         CancellationToken cancellationToken)
     {
-        var usesGlasses = await context.CaseValuations.AsNoTracking().AnyAsync(
+        var usesGlasses = await VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations).AnyAsync(
             item => item.WorkId == workId
                 && item.Source == nameof(ValuationSource.Glasses),
             cancellationToken);
@@ -686,7 +690,8 @@ public sealed class EfValuationStore(
                 && item.FieldPath == AssessmentVocabulary.ValueEngineer)
             .Select(item => item.Value)
             .SingleOrDefaultAsync(cancellationToken);
-        var applied = await context.Set<AppliedValuationSnapshotEntity>().AsNoTracking()
+        var applied = await VehicleRegistrationChanges
+            .CurrentSnapshots(context, context.Set<AppliedValuationSnapshotEntity>().AsNoTracking())
             .Where(item => item.WorkId == workId)
             .OrderByDescending(item => item.AcceptedAtUtc)
             .ThenByDescending(item => item.Id)
@@ -744,7 +749,9 @@ public sealed class EfValuationStore(
     {
         var source = details.Source.ToString();
         var guideMonth = details.GuideMonth;
-        return await context.CaseValuations
+        // The previous vehicle's card is never written over: a card recorded
+        // after a registration change is a new one.
+        return await VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations)
             .Where(item => item.WorkId == workId && item.Source == source && item.GuideMonth == guideMonth)
             .OrderByDescending(item => item.RecordedAtUtc)
             .FirstOrDefaultAsync(cancellationToken);

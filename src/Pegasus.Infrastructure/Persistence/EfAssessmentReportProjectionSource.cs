@@ -342,7 +342,7 @@ internal sealed class EfAssessmentReportProjectionSource(
     private static async Task<(ReportGuideSources Guides, IReadOnlyDictionary<Guid, ValuationSource> ByCard)> GuidesOfAsync(
         PegasusDbContext context, Guid workId, CancellationToken cancellationToken)
     {
-        var cards = await context.CaseValuations
+        var cards = await VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations)
             .AsNoTracking()
             .Where(item => item.WorkId == workId)
             .Select(item => new { item.Id, item.Source })

@@ -106,11 +106,11 @@ internal sealed class CaseEditMcpTools(
         Name = "pegasus_case_update_details",
         Title = "Update case details",
         ReadOnly = false,
-        Destructive = false,
+        Destructive = true,
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Edits the Case facts staff edit on the Case page: claimant, claim, accident, VAT status, repairer (typed, or linked to a directory Repairer), claim source (a directory Claim source) and its contact for this Case, Principal and Claim source notes, due by, received date, whether the vehicle is in hire, vehicle identity and mileage (typed, cleared or picked from the figures pegasus_case_get lists), inspection and the Sign-off Engineer. Omit a value to leave it as it is; send an empty string to clear a text or date value, except the received date, which a Case always keeps. Needs the expected case version. Dates are yyyy-MM-dd. Every Case's inspection type is Image Based Assessment; inspectionAddress is Inspect at, a place or the words 'Image Based Assessment'. Assessment fields (outcome, roadworthiness, values, damage and the rest) are written with pegasus_assessment_update.")]
+    [Description("Edits the Case facts staff edit on the Case page: claimant, claim, accident, VAT status, repairer (typed, or linked to a directory Repairer), claim source (a directory Claim source) and its contact for this Case, Principal and Claim source notes, due by, received date, whether the vehicle is in hire, vehicle identity and mileage (typed, cleared or picked from the figures pegasus_case_get lists), inspection and the Sign-off Engineer. Omit a value to leave it as it is; send an empty string to clear a text or date value, except the received date, which a Case always keeps. One exception: changing or emptying a registration the Case already holds clears the vehicle details, valuations and Experian check, omitted values included, and needs clearVehicleData. Needs the expected case version. Dates are yyyy-MM-dd. Every Case's inspection type is Image Based Assessment; inspectionAddress is Inspect at, a place or the words 'Image Based Assessment'. Assessment fields (outcome, roadworthiness, values, damage and the rest) are written with pegasus_assessment_update.")]
     public async Task<CaseUpdateDetailsToolResult> UpdateDetailsAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
@@ -364,6 +364,14 @@ internal sealed class CaseEditMcpTools(
                                     MileageSourceId = mileageSourceId,
                                     Report = report,
                                     ClearVehicleData = clearVehicleData is true,
+                                    VehicleValuesFromCase =
+                                        (vehicleMake is null ? CaseVehicleValues.Make : CaseVehicleValues.None)
+                                        | (vehicleModel is null ? CaseVehicleValues.Model : CaseVehicleValues.None)
+                                        | (vehicleYear is null ? CaseVehicleValues.Year : CaseVehicleValues.None)
+                                        | (vehicleMileage is null && !clearsMileage && vehicleMileageUnit is null
+                                            && mileageSourceId is null
+                                                ? CaseVehicleValues.Odometer
+                                                : CaseVehicleValues.None),
                                 },
                                 cancellationToken);
                         }

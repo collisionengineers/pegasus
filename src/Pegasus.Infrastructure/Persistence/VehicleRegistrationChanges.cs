@@ -1,0 +1,102 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Assessment;
+using Pegasus.Core.Identity;
+
+namespace Pegasus.Infrastructure.Persistence;
+
+/// <summary>
+/// A registration change clears what described the previous vehicle and keeps
+/// what was valued for it as history. Its mark is one action-history row on the
+/// work. A valuation or applied calculation made at or before the work's latest
+/// mark is the previous vehicle's: no reader takes it as current. An Engineer's
+/// Value row is a record, shown only while the box holds its figure, so it is
+/// not filtered.
+/// </summary>
+internal static class VehicleRegistrationChanges
+{
+    private const string AggregateType = "case_work";
+    private const string EventKind = "vehicle_registration_changed";
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// Marks the change. <paramref name="now"/> is the instant the same save
+    /// blanks the guide cards at, so a card it blanked is not current.
+    /// </summary>
+    public static void Record(
+        PegasusDbContext context,
+        Guid workId,
+        ActionActor actor,
+        string operationKey,
+        string previous,
+        string? current,
+        DateTimeOffset now) =>
+        context.ActionHistory.Add(new()
+        {
+            Id = Guid.NewGuid(),
+            AggregateType = AggregateType,
+            AggregateId = workId.ToString("D"),
+            EventKind = EventKind,
+            ActorKind = actor.Kind.ToString(),
+            ActorSubjectId = actor.SubjectId,
+            ActorRolesJson = EfVehicleWorkflowStore.RolesJson(actor),
+            OccurredAtUtc = now,
+            Outcome = "Succeeded",
+            CorrelationId = operationKey,
+            BeforeJson = JsonSerializer.Serialize(new { Registration = previous }, JsonOptions),
+            AfterJson = JsonSerializer.Serialize(new { Registration = current }, JsonOptions),
+            PolicyVersion = $"{Pegasus.Core.Cases.CaseWorkspacePolicy.PolicyKey}/v{Pegasus.Core.Cases.CaseWorkspacePolicy.PolicyVersion}"
+        });
+
+    /// <summary>
+    /// The guide and research cards that are the current vehicle's. A guide or
+    /// typed card counts from when it was last written. AI research counts
+    /// from when it was asked for, since research asked for the previous
+    /// vehicle can land after the change.
+    /// </summary>
+    public static IQueryable<CaseValuationEntity> CurrentValuations(
+        PegasusDbContext context,
+        IQueryable<CaseValuationEntity> valuations)
+    {
+        var changes = Marks(context);
+        var engineersValue = nameof(ValuationSource.EngineersValue);
+        var research = nameof(ValuationSource.AiMarketResearch);
+        return valuations.Where(item =>
+            item.Source == engineersValue
+            || (item.Source != research
+                && !changes.Any(change => change.AggregateId == item.WorkId.ToString()
+                    && change.OccurredAtUtc >= (item.LastEditedAtUtc ?? item.RecordedAtUtc)))
+            || (item.Source == research
+                && (context.AiJobs.Any(job => job.MarketResearchValuationId == item.Id
+                        && !changes.Any(change => change.AggregateId == item.WorkId.ToString()
+                            && change.OccurredAtUtc >= job.CreatedAtUtc))
+                    // A submission from Pegasus Desktop was asked for when the
+                    // job it answered was, and with no job, when it arrived.
+                    || context.MarketResearchSubmissions.Any(submission => submission.ValuationId == item.Id
+                        && !changes.Any(change => change.AggregateId == item.WorkId.ToString()
+                            && change.OccurredAtUtc >= (context.AiJobs
+                                .Where(job => job.JobId == submission.ClosedAiJobId)
+                                .Select(job => (DateTimeOffset?)job.CreatedAtUtc)
+                                .FirstOrDefault() ?? submission.SubmittedAtUtc)))
+                    // A card with no request of its own, such as an Audit's
+                    // copy, counts from when it was written.
+                    || (!context.AiJobs.Any(job => job.MarketResearchValuationId == item.Id)
+                        && !context.MarketResearchSubmissions.Any(submission => submission.ValuationId == item.Id)
+                        && !changes.Any(change => change.AggregateId == item.WorkId.ToString()
+                            && change.OccurredAtUtc >= (item.LastEditedAtUtc ?? item.RecordedAtUtc))))));
+    }
+
+    /// <summary>The applied calculations that are the current vehicle's.</summary>
+    public static IQueryable<AppliedValuationSnapshotEntity> CurrentSnapshots(
+        PegasusDbContext context,
+        IQueryable<AppliedValuationSnapshotEntity> snapshots)
+    {
+        var changes = Marks(context);
+        return snapshots.Where(item => !changes.Any(change =>
+            change.AggregateId == item.WorkId.ToString() && change.OccurredAtUtc >= item.AcceptedAtUtc));
+    }
+
+    private static IQueryable<ActionHistoryEntity> Marks(PegasusDbContext context) =>
+        context.ActionHistory.Where(change =>
+            change.AggregateType == AggregateType && change.EventKind == EventKind);
+}
