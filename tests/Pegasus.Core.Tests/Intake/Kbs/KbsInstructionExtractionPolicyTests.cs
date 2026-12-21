@@ -82,11 +82,15 @@ public sealed class KbsInstructionExtractionPolicyTests
         Assert.Equal(2, Assert.Single(Field(result, "Inspection contact").Candidates).Locator?.Page);
     }
 
-    [Fact]
-    public void TheNameOnACoverPageDoesNotHideTheLetterBehindIt()
+    [Theory]
+    [InlineData("KNIGHTSBRIDGE SOLICITORS")]
+    [InlineData("Our Ref: COVER\nKNIGHTSBRIDGE SOLICITORS")]
+    [InlineData("Dear Sirs,\nPlease find enclosed.\nKNIGHTSBRIDGE SOLICITORS")]
+    [InlineData("Dear Sirs,\nPlease find enclosed.")]
+    public void ACoverPageDoesNotHideOrRenameTheLetterBehindIt(string cover)
     {
         var result = Extract(Pages(
-            ("letter.pdf", 1, "KNIGHTSBRIDGE SOLICITORS"),
+            ("letter.pdf", 1, cover),
             ("letter.pdf", 2,
                 "Our Ref: AA.900003\nDear Sirs,\nOur Client : Mr Test Person\nRegistration : AB12CDE\n"
                 + "Yours faithfully\nKNIGHTSBRIDGE SOLICITORS")));

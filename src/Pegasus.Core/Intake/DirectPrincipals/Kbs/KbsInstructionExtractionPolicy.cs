@@ -55,41 +55,41 @@ public InstructionExtractionResult Extract(IntakeSourceReadResult readResult, In
         return new(InstructionPolicyApplicability.Applicable, evidence, fields, draft, missing, Key, Version);
     }
 
-    // The pages of one PDF are one letter: the sign-off that closes its body
-    // can print on a later page than the salutation (#2935).
+    // A letter whose closing line falls past its own page runs on through the
+    // next pages of the same PDF (#2935); a page that holds a whole letter is
+    // read on its own.
     private static IEnumerable<IntakeContentFragment> InstructionFields(IReadOnlyList<IntakeContentFragment> content) =>
         content.Where(fragment => fragment.Locator is not { Kind: IntakeLocatorKind.Page })
             .Select(fragment => new[] { fragment })
             .Concat(content.Where(fragment => fragment.Locator is { Kind: IntakeLocatorKind.Page })
                 .GroupBy(fragment => InstructionExtractionPolicySelector.DocumentIdentity(fragment.SourceLabel), StringComparer.Ordinal)
                 .Select(pages => pages.ToArray()))
-            .SelectMany(LetterFields);
+            .SelectMany(pages => Enumerable.Range(0, pages.Length).SelectMany(first => LetterFields(pages, first)));
 
-    private static IEnumerable<IntakeContentFragment> LetterFields(IntakeContentFragment[] pages)
+    private static IEnumerable<IntakeContentFragment> LetterFields(IntakeContentFragment[] pages, int first)
     {
-        var texts = pages.Select(page => page.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n')).ToArray();
-        var text = string.Join('\n', texts);
+        var text = Lines(pages[first].Text);
         var dear = DearRegex().Match(text);
         if (!dear.Success) yield break;
-        // The name can also head the letter or a cover page; only its closing
-        // line after the salutation bounds the body.
+        // The name can also head the letter; only its closing line after the
+        // salutation bounds the body.
         var signature = SignatureRegex().Match(text, dear.Index + dear.Length);
+        var starts = new List<(int Index, IntakeContentFragment Page)> { (0, pages[first]) };
+        for (var next = first + 1; !signature.Success && next < pages.Length; next++)
+        {
+            var following = Lines(pages[next].Text);
+            // A page with its own salutation starts another letter.
+            if (DearRegex().IsMatch(following)) break;
+            starts.Add((text.Length + 1, pages[next]));
+            text = $"{text}\n{following}";
+            signature = SignatureRegex().Match(text, dear.Index + dear.Length);
+        }
         if (!signature.Success) yield break;
         var header = text[..dear.Index]; var body = text[dear.Index..signature.Index];
         // A value's source stays the page it is printed on.
-        IntakeContentFragment PageAt(int index)
-        {
-            var page = 0;
-            while (page < texts.Length - 1 && index > texts[page].Length)
-            {
-                index -= texts[page].Length + 1;
-                page++;
-            }
-            return pages[page];
-        }
         IntakeContentFragment InBody(Match match, string label, string value) =>
-            Label(PageAt(dear.Index + match.Groups["value"].Index), label, value);
-        foreach (Match match in ReferenceRegex().Matches(header)) yield return Label(PageAt(match.Groups["value"].Index), "Our Ref", ProtectLeadingHyphen(match.Groups["value"].Value));
+            Label(starts.Last(start => start.Index <= dear.Index + match.Groups["value"].Index).Page, label, value);
+        foreach (Match match in ReferenceRegex().Matches(header)) yield return Label(pages[first], "Our Ref", ProtectLeadingHyphen(match.Groups["value"].Value));
         foreach (var (regex, label) in LineFields) foreach (Match match in regex.Matches(body)) yield return InBody(match, label, match.Groups["value"].Value);
         foreach (Match match in CircumstancesRegex().Matches(body)) yield return InBody(match, "Accident circumstances", match.Groups["value"].Value);
         foreach (Match match in LocationRegex().Matches(body)) yield return InBody(match, "Vehicle location", match.Groups["value"].Value.Trim(' ', '(', ')'));
@@ -98,6 +98,7 @@ public InstructionExtractionResult Extract(IntakeSourceReadResult readResult, In
         foreach (Match match in MobileRegex().Matches(body)) yield return InBody(match, "Inspection contact", match.Groups["value"].Value);
     }
     private static readonly (Regex Regex, string Label)[] LineFields = [(ClaimantRegex(), "Our Client"), (VehicleRegex(), "Our Client's Vehicle"), (RegistrationRegex(), "Registration"), (AccidentRegex(), "Date of Accident"), (MileageRegex(), "Mileage"), (InspectionDateRegex(), "Completed inspection date"), (VatRegex(), "VAT status")];
+    private static string Lines(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
     private static IntakeContentFragment Label(IntakeContentFragment origin, string label, string value) => origin with { Text = $"{label}: {Clean(value)}" };
     private static string Clean(string value) => WhitespaceRegex().Replace(value, " ").Trim();
     private static string ProtectLeadingHyphen(string value) => value.TrimStart() is { Length: > 0 } trimmed && trimmed[0] == '-' ? $"‐{trimmed[1..]}" : value;
