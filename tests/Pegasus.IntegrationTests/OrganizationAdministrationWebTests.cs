@@ -122,6 +122,7 @@ public sealed partial class OrganizationAdministrationWebTests
             ["PrincipalExpectedVersion"] = InputValue(reportSettingsHtml, "PrincipalExpectedVersion"),
             ["ExpectedVersion"] = InputValue(reportSettingsHtml, "ExpectedVersion"),
             ["FeeNoteVatNumber"] = "GB 123 4567 89",
+            ["CourtPartsSelected"] = "16",
             ["AuditWorkflow"] = nameof(AuditWorkflowKind.GarageAuthorisationAndInvoice),
             ["PrincipalInvoice"] = nameof(PrincipalInvoiceKind.UlaInvoice),
             ["InvoiceVatNumber"] = "GB 987 6543 21",
@@ -137,6 +138,10 @@ public sealed partial class OrganizationAdministrationWebTests
             ["SecondAuditReportNameFirst"] = "{REG}_{CASE REF}_SECOND",
             ["SecondAuditReportNameResend"] = "{REG}_{CASE REF}_SECOND."
         };
+        Assert.Matches("name=\"CourtPartsSelected\" value=\"1\" checked", reportSettingsHtml);
+        Assert.Matches("name=\"CourtPartsSelected\" value=\"2\" checked", reportSettingsHtml);
+        Assert.Matches("name=\"CourtPartsSelected\" value=\"4\" checked", reportSettingsHtml);
+        Assert.DoesNotMatch("name=\"CourtPartsSelected\" value=\"16\" checked", reportSettingsHtml);
         // The Audit workflow and the Principal's own invoice are chosen here,
         // with the two values the invoice prints;
         // a new Principal starts on the original engineer report and no invoice.
@@ -229,6 +234,8 @@ public sealed partial class OrganizationAdministrationWebTests
             $"Expected a redirect but got {reportSettingsPost.StatusCode}. " +
                 $"Validation errors: {await DescribeValidationErrorsAsync(reportSettingsPost)}");
         Assert.Equal($"{reportSettingsPath}?tab=report-generation", reportSettingsPost.Headers.Location?.OriginalString);
+        Assert.Equal(16, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT CourtPartsOmissions FROM Principals WHERE Id = '{principalId:D}';"));
         // The vehicle images tick was left clear, so the reports carry none (v55 item F).
         Assert.Equal(
             1,

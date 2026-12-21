@@ -118,6 +118,19 @@ owns the rule.
 - A generation freezes the addressee it was issued with. A Private customer
   Case uses its Claimant instead, with the Private customer Principal's FAO
   ticks.
+- When the Principal's court-parts grid omits FAO The Court for the primary
+  report of a Case with an Audit, the matching typed line is also omitted.
+  PCH and FRZ have only that line, so their printed addressee is blank.
+
+### Court parts on reports
+
+- Report generation has a grid of four outcomes and three parts: FAO The
+  Court, the statement of truth page and the addendum fee paragraph. Each
+  box can be set independently. Every Principal starts with the three
+  Total loss boxes selected. A successor keeps its predecessor's grid.
+- The setting is read when a report is frozen. It applies to the primary
+  report only when the Case has an Audit; the Audit report and a Case with
+  one report keep all three parts.
 
 ### Fee note VAT number
 

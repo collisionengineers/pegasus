@@ -127,6 +127,13 @@ names and sending rules.
   picks one or supplies a settlement. Missing, unknown or conflicting outcome
   data fails before rendering. Labour hours are panel plus paint hours, the
   same number on the headline, the Labour Hours row and the Case page.
+- When the Case has an Audit, the primary report omits the court parts its
+  Principal selected for that report's outcome. FAO The Court is omitted
+  from the report, both fee notes and the image pack's typed addressee; the
+  statement page is omitted in full, including its signature and
+  qualifications; the addendum fee paragraph is omitted from both fee notes.
+  The Audit report and a Case with one report retain the parts. The setting
+  is frozen with the report.
 - Every heading, label and sentence is the template's
   (`reference/rendererref1`) or the old case manager's wording, never a
   placeholder; the one exception is the `TOTAL LOSS` badge without a
@@ -446,8 +453,9 @@ Net sums the rounded components; Gross is Net plus VAT.
 
 ## Inspection and Audit reports
 
-An Audit report uses the Inspection report's template, wording and layout;
-only reference and provenance differ ([cases](cases.md) owns references).
+An Audit report uses the Inspection report's template, wording and layout.
+The primary report of a Case with an Audit follows the Principal's court-parts
+grid; its reference and provenance also differ ([cases](cases.md) owns references).
 
 - Each report belongs to one work and is generated, staled and sent on its
   own, with its own fee note (both embedded and separate, named from its

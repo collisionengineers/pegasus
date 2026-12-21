@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Reports;
 using Pegasus.Infrastructure;
@@ -24,6 +25,41 @@ namespace Pegasus.IntegrationTests.Reports;
 /// </summary>
 public sealed partial class AssessmentReportRendererTests
 {
+    [Fact]
+    public async Task TheChosenCourtPartsAreAbsentFromTheRenderedPrimaryReport()
+    {
+        await using var provider = RendererProvider();
+        var renderer = provider.GetRequiredService<IAssessmentReportRenderer>();
+        var snapshot = ReadySnapshot() with
+        {
+            OmittedCourtParts = ReportCourtParts.FaoTheCourt | ReportCourtParts.StatementPage | ReportCourtParts.AddendumFeeTerms
+        };
+        var artifact = await new GenerateAssessmentReportDraft(renderer)
+            .ExecuteAsync(snapshot, CaseReportArtifactKind.AssessmentReport);
+        var text = string.Join(" ", PageTexts(artifact.Pdf));
+        Assert.DoesNotContain("FAO The Court", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Statement of Truth", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Yours faithfully,", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Civil Procedure Rule 35.6", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(CaseReportArtifactKind.FeeNote)]
+    [InlineData(CaseReportArtifactKind.ImagePack)]
+    public async Task ABlankTypedCourtAddresseeIsOmittedFromEachCompanion(CaseReportArtifactKind kind)
+    {
+        await using var provider = RendererProvider();
+        var renderer = provider.GetRequiredService<IAssessmentReportRenderer>();
+        var snapshot = ReadySnapshot() with
+        {
+            ReportFor = ["FAO The Court"], TypedAddressee = true, ReportFaoTheCourt = false,
+            OmittedCourtParts = ReportCourtParts.FaoTheCourt | ReportCourtParts.AddendumFeeTerms
+        };
+        var artifact = await new GenerateAssessmentReportDraft(renderer).ExecuteAsync(snapshot, kind);
+        var text = string.Join(" ", PageTexts(artifact.Pdf));
+        Assert.DoesNotContain("FAO The Court", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Civil Procedure Rule 35.6", text, StringComparison.Ordinal);
+    }
     /// <summary>
     /// The damage diagram (28 September 2026): each marker prints as the one
     /// yellow comic burst over its disc, as drawn however wide, unclipped and
