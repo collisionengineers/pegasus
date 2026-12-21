@@ -8,6 +8,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// The two Service health facts no other port owns: the Sent-items poll
 /// cursor rows and the queued-intake dispatcher by state. Both are aggregate
 /// reads of rows the Worker already writes; nothing here contacts a service.
+/// Whether a failed file has since reached a Case is the Intake log's rule.
 /// </summary>
 internal sealed class EfServiceHealthQueries(
     IDbContextFactory<PegasusDbContext> contextFactory) : IServiceHealthQueries
@@ -39,8 +40,8 @@ internal sealed class EfServiceHealthQueries(
         // because the store owns the vocabulary and Enum parsing has no SQL.
         var counts = await context.IntakeWorkItems
             .AsNoTracking()
-            .GroupBy(item => item.State)
-            .Select(group => new { State = group.Key, Count = group.Count() })
+            .GroupBy(item => new { item.State, HasReceipt = item.ProcessedReceiptId != null })
+            .Select(group => new { group.Key.State, group.Key.HasReceipt, Count = group.Count() })
             .ToListAsync(cancellationToken);
         var latestCompleted = await context.IntakeWorkItems
             .AsNoTracking()
@@ -49,7 +50,10 @@ internal sealed class EfServiceHealthQueries(
 
         var active = 0;
         var retryScheduled = 0;
-        var failed = 0;
+        // A failed file that has since reached a Case needs nobody. One with no
+        // receipt is on no Case; the rest are judged as the Intake log judges
+        // them, in one statement whatever they number.
+        var failed = await EfIntakeLogQueries.CountFailedReceiptsNotOnACaseAsync(context, cancellationToken);
         foreach (var entry in counts)
         {
             switch (EfIntakeWorkStore.ParseState(entry.State))
@@ -64,7 +68,7 @@ internal sealed class EfServiceHealthQueries(
                     retryScheduled += entry.Count;
                     break;
                 case IntakeWorkState.Failed:
-                    failed += entry.Count;
+                    failed += entry.HasReceipt ? 0 : entry.Count;
                     break;
                 case IntakeWorkState.Completed:
                     break;

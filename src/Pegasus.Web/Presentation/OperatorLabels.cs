@@ -773,6 +773,7 @@ public static partial class OperatorLabels
         ServiceHealthArea.Ai => "AI",
         ServiceHealthArea.Automation => "Automation",
         ServiceHealthArea.WhatsApp => "WhatsApp",
+        ServiceHealthArea.VehicleLookup => "DVLA and DVSA",
         _ => Humanise(area.ToString())
     };
 
@@ -806,9 +807,10 @@ public static partial class OperatorLabels
     /// ("Intake dispatch", "Automation ingress"); they are renamed here and
     /// only here. Everything else — mailbox addresses, "Sent evidence",
     /// "External work", "AI jobs" — is already the
-    /// operator's own word and passes through. Only a Custody row that names
-    /// an external-work kind code goes through <see cref="Humanise"/>; the row's
-    /// Area decides that, not the characters in the name.
+    /// operator's own word and passes through. Only an external-work row (Custody
+    /// or vehicle lookup) that names a kind code goes through
+    /// <see cref="Humanise"/>; the row's Area decides that, not the characters in
+    /// the name.
     /// </remarks>
     public static string ServiceHealthServiceName(ServiceHealthArea area, string? service) => service switch
     {
@@ -817,7 +819,7 @@ public static partial class OperatorLabels
         null or "" => "Unknown",
         ServiceHealthPolicy.ExternalWorkService => ServiceHealthPolicy.ExternalWorkService,
         ExternalWorkKinds.CaseFolderHold => CaseFolderFilingPaused,
-        _ => area == ServiceHealthArea.Custody ? Humanise(service) : service
+        _ => area is ServiceHealthArea.Custody or ServiceHealthArea.VehicleLookup ? Humanise(service) : service
     };
 
     /// <summary>
