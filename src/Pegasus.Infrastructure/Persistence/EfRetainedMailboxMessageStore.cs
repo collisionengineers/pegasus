@@ -1954,7 +1954,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                     ? receipt.EffectiveSenderAddress
                     : PrincipalMailRoutePolicy.ProvisionalEffectiveSender(
                         row.SenderAddress,
-                        fullForwardBodies.GetValueOrDefault(row.Id, row.BodyHead));
+                        fullForwardBodies.TryGetValue(row.Id, out var fullForwardBody) ? fullForwardBody : row.BodyHead);
                 var isStaffForward = effectiveSenderAddress is { } effectiveSender
                     && !string.Equals(effectiveSender, row.SenderAddress, StringComparison.OrdinalIgnoreCase);
                 var cleanedExcerpt = CleanedExcerpt(receipt?.BodyHead, row.BodyExcerpt, isStaffForward);
