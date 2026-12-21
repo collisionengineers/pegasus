@@ -329,8 +329,7 @@ public sealed class UploadStatusModel(
     private static ImageMatchLeaveFile LeaveFile(UploadOutcomeView? outcome, IntakeReceipt? receipt) =>
         new(outcome is { Kind: UploadOutcomeKind.PossibleMatch }, receipt);
 
-    private static bool IsRetrying(QueuedIntakeStatus status) =>
-        status is { Status: QueuedIntakeStatusKind.Received or QueuedIntakeStatusKind.Processing, RetryDueAtUtc: not null };
+    private static bool IsRetrying(QueuedIntakeStatus status) => UploadReviewActs.IsRetrying(status);
 
     private (string? Label, string? Tone) FileStatePresentation(bool unreadable, bool polling = false)
     {

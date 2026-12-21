@@ -236,6 +236,7 @@ public static class DependencyInjection
         services.AddScoped<GetIntakeRecordCorrespondence>();
         services.AddScoped<CorrectImageIntakeRegistration>();
         services.AddScoped<UploadAttachmentDecision>();
+        services.AddScoped<OverrideSkippedUploadPicture>();
         // Photo links. Registered for both hosts: the Web gates its
         // endpoints and pages, the Worker its settle sweep.
         services.AddScoped<IPhotoCaptureStore, EfPhotoCaptureStore>();

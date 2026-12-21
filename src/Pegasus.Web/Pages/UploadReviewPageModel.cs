@@ -24,8 +24,7 @@ public abstract partial class UploadReviewPageModel(
     protected async Task LoadPicturesAsync(Guid id, ActionActor actor, CancellationToken cancellationToken) =>
         Pictures = await images.ListAsync(id, group, actor, cancellationToken);
 
-    protected bool PictureOmitted(Guid stagedReceiptId) =>
-        Pictures.Any(item => item.StagedReceiptId == stagedReceiptId && !item.Overridden);
+    protected bool PictureOmitted(Guid stagedReceiptId) => OverrideSkippedUploadPicture.IsOmitted(Pictures, stagedReceiptId);
 
     /// <summary>
     /// Whether an attached receipt still carries a selected image whose Case
@@ -43,7 +42,7 @@ public abstract partial class UploadReviewPageModel(
 
     public async Task<IActionResult> OnPostOverrideAsync(
         Guid id, Guid filingId, Guid confirmedCaseId, long? caseVersion,
-        [FromServices] OneCommandEdit edit, [FromServices] ILogger<UploadReviewPageModel> logger,
+        [FromServices] OverrideSkippedUploadPicture overridePicture, [FromServices] ILogger<UploadReviewPageModel> logger,
         CancellationToken cancellationToken)
     {
         if (!TryGetActor(out var actor))
@@ -52,22 +51,12 @@ public abstract partial class UploadReviewPageModel(
         }
         try
         {
-            await LoadPicturesAsync(id, actor, cancellationToken);
-            var picture = Pictures.SingleOrDefault(item =>
-                item.FilingId == filingId && item.CaseId == confirmedCaseId);
-            if (picture is { Overridden: true })
-            {
-                return RedirectToSurface(id);
-            }
-            if (picture is null || picture.CaseVersion != caseVersion)
+            var outcome = await overridePicture.ExecuteAsync(
+                new(id, group, filingId, confirmedCaseId, caseVersion, actor), cancellationToken);
+            if (!outcome.Confirmed && outcome.Refusal == SkippedPictureOverrideRefusal.NotOffered)
             {
                 TempData["UploadConfirmationError"] = OperatorLabels.ActionNotApplied;
-                return RedirectToSurface(id);
             }
-            await edit.RunAsync(picture.CaseId, picture.IsTriage, picture.CaseVersion, actor,
-                $"override-claim:{Guid.NewGuid():N}",
-                claim => images.OverrideAsync(new(id, group, filingId, claim.Token),
-                    picture.CaseId, claim.Version, actor, cancellationToken), cancellationToken);
         }
         catch (StaffAuthorizationException)
         {

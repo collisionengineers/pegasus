@@ -111,27 +111,23 @@ public interface IUploadOutcomeQueries
 }
 
 /// <summary>
-/// Builds the confirmation-surface decision for one uploaded file from the
-/// data the intake pipeline already recorded. Reads only — every action it
-/// offers routes to the existing page that performs it (the upload surface's
-/// own attach decision, <c>/Cases/Create</c> for a new Instruction-initiated case,
-/// <c>/VehicleImages/{id}</c> and <c>/Unidentified/{id}</c> for their own
-/// existing surfaces) rather than re-implementing any of those mutations.
+/// What the confirmation surface shows for one uploaded file, from the
+/// outcome <see cref="UploadOutcomeFactsQueries"/> decides: the words, the
+/// addresses and the stage label are the page's, and the decision is Core's.
+/// Every act it offers routes to the existing page that performs it (the
+/// upload surface's own attach decision, <c>/Cases/Create</c> for a new
+/// Instruction-initiated case, <c>/VehicleImages/{id}</c> and
+/// <c>/Unidentified/{id}</c> for their own existing surfaces) rather than
+/// re-implementing any of those mutations.
 /// </summary>
-/// <remarks>
-/// Automatic association may already have run for non-manual channels by the
-/// time this is called. A manual upload keeps even a unique viable match for
-/// an explicit staff confirmation, while <see cref="UploadOutcomeKind.Attached"/>
-/// always reports an association that has already settled. A grouped image
-/// upload can terminal-decide its members independently; this
-/// builder makes no group-wide assumption — it is evaluated once per member.
-/// </remarks>
 public sealed class UploadOutcomeQueries(
     IImageIntakeQueries imageIntakeQueries,
     IUnidentifiedStore unidentifiedStore,
     IIntakeAssociationDestinationQueries destinations,
     IIntakeSubmissionGroupStore submissionGroups) : IUploadOutcomeQueries
 {
+    private readonly UploadOutcomeFactsQueries facts = new(imageIntakeQueries, unidentifiedStore, destinations, submissionGroups);
+
     public async Task<UploadOutcomeView> BuildAsync(
         QueuedIntakeStatus status,
         IntakeReceipt? receipt,
@@ -140,285 +136,139 @@ public sealed class UploadOutcomeQueries(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(status);
-
-        switch (status.Status)
-        {
-            case QueuedIntakeStatusKind.Received:
-                return new(
-                    UploadOutcomeKind.Working,
-                    "Received",
-                    "The file is safely received and waiting for background processing.",
-                    null,
-                    null);
-            case QueuedIntakeStatusKind.Processing:
-                return new(
-                    UploadOutcomeKind.Working,
-                    "Processing",
-                    "The file is being processed.",
-                    null,
-                    null);
-            case QueuedIntakeStatusKind.Failed:
-                return new(
-                    UploadOutcomeKind.Failed,
-                    "Failed",
-                    OperatorLabels.IntakeFailure(status.FailureCode) + ".",
-                    null,
-                    null);
-        }
-
-        if (receipt is null)
-        {
-            // The record has not caught up with the queue status yet; the
-            // caller re-renders "processing", which keeps the grouped page's
-            // outcome-driven automatic refresh active for another read.
-            return new(UploadOutcomeKind.Working, "Processing", "The file is being processed.", null, null);
-        }
-
-        return await BuildForReceiptAsync(receipt, submissionGroupId, actor, cancellationToken);
+        return View(await facts.BuildAsync(status, receipt, submissionGroupId, actor, cancellationToken));
     }
 
-    private async Task<UploadOutcomeView> BuildForReceiptAsync(
-        IntakeReceipt receipt,
-        Guid? submissionGroupId,
-        ActionActor actor,
-        CancellationToken cancellationToken)
+    private static UploadOutcomeView View(UploadOutcomeFacts facts) => facts.Fact switch
     {
-        // The receipt's own CurrentCaseId is Core's reconciliation of the
-        // accepted and staff-linked associations, so it alone decides whether
-        // a case is already settled before any open decision is offered.
-        if (receipt.CurrentCaseId is { } caseId)
+        UploadOutcomeFact.Working => facts.Working switch
         {
-            return new(
-                UploadOutcomeKind.Attached,
-                "Associated with a case",
-                OperatorLabels.AssociatedWithCase(
-                    receipt.CurrentCaseReference,
-                    receipt.AssociationWasStaffDecision),
-                new("Open case", $"/Cases/{caseId:D}"),
-                null);
-        }
-
-        // Not gated on the ImageIntakeRegistered decision alone: a member of
-        // a group registered as one unit can briefly keep its own pre-group
-        // NeedsSorting decision, while the registration (resolved through the
-        // group membership) is already this file's settled truth. The
-        // group-membership fallback only exists for grouped uploads, so a
-        // single-file upload that was not registered skips the lookup; and
-        // the Core-owned image-only-material rule (not a media-type sniff)
-        // keeps an instruction document in a mixed group from being
-        // mislabelled with the images' registration.
-        var isImageOnlyMaterial = ImageIntakeLifecycleRules.IsImageOnlyMaterial(receipt);
-        var groupedImage = submissionGroupId is not null && isImageOnlyMaterial;
-        if (receipt.Decision == IntakeDecision.ImageIntakeRegistered || groupedImage)
-        {
-            var detail = await imageIntakeQueries.GetByOriginReceiptAsync(receipt.Id, cancellationToken);
-            if (detail is { State: ImageInitiatedCaseState.MergedIntoInstructionCase, MergedIntoCaseId: { } mergedCaseId })
-            {
-                // A group member whose own receipt carries no case link still
-                // reflects the group's settled destination once its
-                // registered vehicle-image case has been merged into a Case
-                // — reporting "registered as new" here would be stale.
-                return new(
-                    UploadOutcomeKind.Attached,
-                    "Associated with a case",
-                    OperatorLabels.AssociatedWithCase(detail.MergedIntoCaseReference, byStaffDecision: true),
-                    new("Open case", $"/Cases/{mergedCaseId:D}"),
-                    null);
-            }
-            if (detail is not null)
-            {
-                var message = detail.State == ImageInitiatedCaseState.AwaitingInstruction
-                    ? $"This was registered as a new vehicle-image case, {detail.Record.ImageIntakeReference}. A staff member can explicitly add it to an existing case."
-                    : $"This was registered as a new vehicle-image case, {detail.Record.ImageIntakeReference}.";
-                return new(
-                    UploadOutcomeKind.ImageCaseRegistered,
-                    "Registered as a new vehicle-image case",
-                    message,
-                    new("View", $"/VehicleImages/{detail.Record.Id:D}"),
-                    null,
-                    detail.State == ImageInitiatedCaseState.AwaitingInstruction
-                        ? new UploadOutcomeAttach(
-                            detail.Record.Origin.ReceiptId,
-                            receipt.Version,
-                            await SuggestionsAsync(receipt, actor, cancellationToken))
-                        : null,
-                    Record: new UploadOutcomeRecord(
-                        detail.Record.ImageIntakeReference,
-                        OperatorLabels.Upload.ImageIntakeState(detail.State),
-                        $"/VehicleImages/{detail.Record.Id:D}"));
-            }
-        }
-
-        var unidentified = await unidentifiedStore.GetByOriginAsync(
-            UnidentifiedOrigin.Receipt(receipt.Id), cancellationToken);
-        if (unidentified is null && submissionGroupId is { } groupId)
-        {
-            unidentified = await unidentifiedStore.GetByOriginAsync(
-                UnidentifiedOrigin.SubmissionGroup(groupId), cancellationToken);
-        }
-        if (unidentified is { State: UnidentifiedState.Resolved })
-        {
-            var destination = unidentified.ResolutionTargetReference;
-            return new(
-                UploadOutcomeKind.Resolved,
-                "Resolved",
-                string.IsNullOrWhiteSpace(destination)
-                    ? "This was resolved."
-                    : $"This was resolved to {destination}.",
-                new("View", $"/Unidentified/{unidentified.Id:D}"),
-                null);
-        }
-
-        // A manual upload never treats even a unique recorded match as an
-        // automatic destination. Its ordinary instruction-bearing material
-        // therefore remains here until staff confirm a viable existing Case,
-        // or (only if none is viable) explicitly accept the extracted new-Case
-        // proposal. This intentionally precedes an open automatic
-        // Unidentified item: the upload screen owns this manual decision.
-        // Image-only material remains with Image Intake/Unidentified, whose
-        // pending and review states are not manual case-creation proposals.
-        if (!isImageOnlyMaterial
-            && receipt.SourceIdentity.Channel == IntakeSourceChannel.ManualUpload
-            && (receipt.Decision == IntakeDecision.OcrRequired
-                || receipt.Decision == IntakeDecision.NeedsSorting
-                || IntakeDecisionPolicy.CanBecomeCase(receipt.Decision)))
-        {
-            var suggestions = await SuggestionsAsync(receipt, actor, cancellationToken);
-            if (suggestions.Count > 0)
-            {
-                return new(
-                    UploadOutcomeKind.PossibleMatch,
-                    "Choose a case destination",
-                    "Choose a case destination. Select a viable existing case and confirm it, or search for a different existing case.",
-                    null,
-                    null,
-                    new UploadOutcomeAttach(receipt.Id, receipt.Version, suggestions));
-            }
-
-            return new(
-                UploadOutcomeKind.ReadyToCreate,
-                "Choose a case destination",
-                "Choose a case destination. No viable existing case was found, so you can create a new case from the extracted details.",
-                new("Create a new case", $"/Cases/Create?receiptId={receipt.Id:D}"),
+            UploadWorkingReason.Received => new(
+                UploadOutcomeKind.Working,
+                "Received",
+                "The file is safely received and waiting for background processing.",
                 null,
-                new UploadOutcomeAttach(receipt.Id, receipt.Version, suggestions));
-        }
-
-        if (unidentified is { State: UnidentifiedState.Open })
-        {
-            // A manual image group is still an Unidentified decision until
-            // staff supplies the registration or selects a viable Case. The
-            // grouped confirmation owns that one decision, so it needs the
-            // same bounded receipt/version input as other attachable states.
-            // Keep the U state and never turn image-only material into a
-            // new-Case proposal.
-            var attach = isImageOnlyMaterial
-                && receipt.SourceIdentity.Channel == IntakeSourceChannel.ManualUpload
-                && IntakeAssociationDestinationPolicy.CanOffer(receipt)
-                ? new UploadOutcomeAttach(
-                    receipt.Id,
-                    receipt.Version,
-                    await SuggestionsAsync(receipt, actor, cancellationToken))
-                : null;
-            return new(
-                UploadOutcomeKind.NeedsReview,
-                "Needs review",
-                "This could not be matched automatically and needs a staff decision.",
-                new("Review", $"/Unidentified/{unidentified.Id:D}"),
+                null),
+            UploadWorkingReason.Processing or UploadWorkingReason.RecordBehind => new(
+                UploadOutcomeKind.Working,
+                "Processing",
+                "The file is being processed.",
                 null,
-                attach,
-                UnidentifiedItemId: unidentified.Id);
-        }
-
-        if (isImageOnlyMaterial
-            && receipt.SourceIdentity.Channel == IntakeSourceChannel.ManualUpload
-            && receipt.Decision == IntakeDecision.NeedsSorting
-            && unidentified is null)
-        {
-            // A manual upload whose images matched existing Cases waits
-            // unregistered for one staff destination (operator, 11 October
-            // 2026). Once staff decline the match, it is being processed.
-            var group = submissionGroupId is { } matchGroupId
-                ? await submissionGroups.GetAsync(matchGroupId, cancellationToken)
-                : await submissionGroups.FindForMemberSourceAsync(receipt.SourceIdentity, cancellationToken);
-            if (group?.ImageMatchDeclined is not null)
-            {
-                return new(
-                    UploadOutcomeKind.Working,
-                    "Processing",
-                    "The submission is being processed.",
-                    null,
-                    null);
-            }
-
-            var matches = await SuggestionsAsync(receipt, actor, cancellationToken);
-            if (matches.Count > 0)
-            {
-                return new(
-                    UploadOutcomeKind.PossibleMatch,
-                    "Choose a case destination",
-                    "Choose a case destination. Select a viable existing case and confirm it, or search for a different existing case.",
-                    null,
-                    null,
-                    new UploadOutcomeAttach(receipt.Id, receipt.Version, matches));
-            }
-        }
-
-        if (groupedImage && receipt.Decision == IntakeDecision.NeedsSorting)
-        {
-            // Durable evaluation completes before the bounded grouped-image
-            // reconciliation pass. Until that pass records a Case, Image
-            // Intake, or Unidentified destination, the group has no honest
-            // terminal outcome and must not expose a staff decision.
-            return new(
+                null),
+            _ => new(
                 UploadOutcomeKind.Working,
                 "Processing",
                 "The submission is being processed.",
                 null,
-                null);
-        }
+                null),
+        },
 
-        if (receipt.CaseMatchDecision?.Outcome == CaseMatchOutcome.Ambiguous)
-        {
-            return new(
+        UploadOutcomeFact.Failed => new(
+            UploadOutcomeKind.Failed,
+            "Failed",
+            OperatorLabels.IntakeFailure(facts.FailureCode) + ".",
+            null,
+            null),
+
+        UploadOutcomeFact.Attached => new(
+            UploadOutcomeKind.Attached,
+            "Associated with a case",
+            OperatorLabels.AssociatedWithCase(facts.CaseReference, facts.AssociatedByStaffDecision ?? false),
+            new("Open case", $"/Cases/{facts.CaseId:D}"),
+            null),
+
+        UploadOutcomeFact.ImageCaseRegistered => ImageRecord(facts),
+
+        UploadOutcomeFact.Resolved => Resolved(facts),
+
+        UploadOutcomeFact.NeedsReview => new(
+            UploadOutcomeKind.NeedsReview,
+            "Needs review",
+            "This could not be matched automatically and needs a staff decision.",
+            new("Review", $"/Unidentified/{facts.Unidentified!.Id:D}"),
+            null,
+            Attach(facts),
+            UnidentifiedItemId: facts.Unidentified.Id),
+
+        UploadOutcomeFact.PossibleMatch => facts.PossibleMatch == UploadPossibleMatchReason.Ambiguous
+            ? new(
                 UploadOutcomeKind.PossibleMatch,
                 "Possible matching cases found",
                 "More than one case could match this. Review the candidates and choose where it belongs.",
                 null,
                 null,
-                new UploadOutcomeAttach(receipt.Id, receipt.Version));
-        }
+                Attach(facts))
+            : new(
+                UploadOutcomeKind.PossibleMatch,
+                "Choose a case destination",
+                "Choose a case destination. Select a viable existing case and confirm it, or search for a different existing case.",
+                null,
+                null,
+                Attach(facts)),
 
-        // Mirrors Cases/Create.cshtml.cs's own eligibility check exactly:
-        // OcrRequired is the hand-keyed case (little or no text was
-        // extracted), allowed through alongside CanBecomeCase rather than
-        // folded into it, so the two surfaces can never disagree about what
-        // is still eligible to become a case.
-        if (receipt.Decision == IntakeDecision.OcrRequired
-            || IntakeDecisionPolicy.CanBecomeCase(receipt.Decision))
-        {
-            return new(
+        UploadOutcomeFact.ReadyToCreate => facts.ReadyToCreate == UploadReadyToCreateReason.NoViableCase
+            ? new(
+                UploadOutcomeKind.ReadyToCreate,
+                "Choose a case destination",
+                "Choose a case destination. No viable existing case was found, so you can create a new case from the extracted details.",
+                new("Create a new case", $"/Cases/Create?receiptId={facts.Receipt!.Id:D}"),
+                null,
+                Attach(facts))
+            : new(
                 UploadOutcomeKind.ReadyToCreate,
                 "No matching case found",
                 "No existing case matched this. Create one from what was uploaded.",
-                new("Create a case", $"/Cases/Create?receiptId={receipt.Id:D}"),
+                new("Create a case", $"/Cases/Create?receiptId={facts.Receipt!.Id:D}"),
                 null,
-                new UploadOutcomeAttach(receipt.Id, receipt.Version));
-        }
+                Attach(facts)),
 
-        return new(
+        _ => new(
             UploadOutcomeKind.CannotBecomeCase,
             "Could not become a case",
-            OperatorLabels.IntakeCannotBecomeCaseReason(receipt.Decision),
-            new("Open file", $"/Received/{receipt.Id:D}/Source"),
+            OperatorLabels.IntakeCannotBecomeCaseReason(facts.Receipt!.Decision),
+            new("Open file", $"/Received/{facts.Receipt.Id:D}/Source"),
+            null),
+    };
+
+    private static UploadOutcomeView ImageRecord(UploadOutcomeFacts facts)
+    {
+        var detail = facts.ImageIntake!;
+        var reference = detail.Record.ImageIntakeReference;
+        return new(
+            UploadOutcomeKind.ImageCaseRegistered,
+            "Registered as a new vehicle-image case",
+            detail.State == ImageInitiatedCaseState.AwaitingInstruction
+                ? $"This was registered as a new vehicle-image case, {reference}. A staff member can explicitly add it to an existing case."
+                : $"This was registered as a new vehicle-image case, {reference}.",
+            new("View", $"/VehicleImages/{detail.Record.Id:D}"),
+            null,
+            Attach(facts),
+            Record: new UploadOutcomeRecord(
+                reference,
+                OperatorLabels.Upload.ImageIntakeState(detail.State),
+                $"/VehicleImages/{detail.Record.Id:D}"));
+    }
+
+    private static UploadOutcomeView Resolved(UploadOutcomeFacts facts)
+    {
+        var unidentified = facts.Unidentified!;
+        var destination = unidentified.ResolutionTargetReference;
+        return new(
+            UploadOutcomeKind.Resolved,
+            "Resolved",
+            string.IsNullOrWhiteSpace(destination)
+                ? "This was resolved."
+                : $"This was resolved to {destination}.",
+            new("View", $"/Unidentified/{unidentified.Id:D}"),
             null);
     }
 
-    private async Task<IReadOnlyList<UploadCaseSuggestion>> SuggestionsAsync(
-        IntakeReceipt receipt,
-        ActionActor actor,
-        CancellationToken cancellationToken) =>
-        (await destinations.GetSuggestedAsync(receipt, actor, cancellationToken))
-            .Select(UploadCaseSuggestion.From)
-            .ToArray();
+    /// <summary>The attach decision where it is open, with its suggested destinations as the page shows them.</summary>
+    private static UploadOutcomeAttach? Attach(UploadOutcomeFacts facts) =>
+        facts.OffersAttach
+            ? new UploadOutcomeAttach(
+                facts.AttachReceiptId!.Value,
+                facts.AttachReceiptVersion,
+                facts.Suggestions?.Select(UploadCaseSuggestion.From).ToArray())
+            : null;
 }
