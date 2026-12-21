@@ -350,7 +350,7 @@ public sealed class CaseSectionQueryValidationTests
         var caseId = Guid.NewGuid();
         var oldestOpenQuery = new CaseOpenQueryRoute(Guid.NewGuid(), CaseQuerySource.Mail, Guid.NewGuid());
         var takeover = new CaseOpenTask(Guid.NewGuid(), "Ring the claimant", TakesOverNextAction: true);
-        var alert = new CaseAlert(Guid.NewGuid(), "Speak to the office first", Guid.NewGuid(), DateTimeOffset.UnixEpoch, []);
+        var alert = new CaseAlert(Guid.NewGuid(), "Speak to the office first", CaseActivityActor.Staff(Guid.NewGuid()), DateTimeOffset.UnixEpoch, []);
         var note = new CasePinnedNote(
             Guid.NewGuid(), "Keys are with the garage", Guid.NewGuid().ToString("D"), nameof(ActorKind.Staff), DateTimeOffset.UnixEpoch);
         var store = new RecordingStore

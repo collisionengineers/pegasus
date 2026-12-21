@@ -1452,7 +1452,6 @@ public sealed class SettlePhotoCapturesTests
 
         public Task SetPinnedAsync(
             SetCaseNotePinRequest request,
-            Guid staffId,
             DateTimeOffset occurredAtUtc,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 

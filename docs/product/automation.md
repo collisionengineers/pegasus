@@ -228,13 +228,13 @@ and other Case work.
 ## Casework parity
 
 - Within casework the Automation Actor may do anything a member of staff
-  with the casework right can, through the same Core command, with three
-  exceptions: it never puts an estimate in use (**Use repair spec**), it runs
-  no Glass's session, because it has no Glass's login, and it takes none of the
-  acts that belong to a person, an urgent mark, a Case alert or a note pin
-  (`pegasus_case_activity_action`, and `pin` on `pegasus_case_note_add`). A
-  member of staff
-  through a connector is held to the first exception too. Their connector runs
+  with the casework right can, through the same Core command, with two
+  exceptions: it never puts an estimate in use (**Use repair spec**) and it
+  runs no Glass's session, because it has no Glass's login. It marks urgent,
+  raises, acknowledges and cancels alerts and pins notes
+  (`pegasus_case_activity_action`, and `pin` on `pegasus_case_note_add`) like a
+  member of staff (operator, 21 December 2026: "Allow the Automation Actor").
+  A member of staff through a connector is held to the first exception too. Their connector runs
   Glass's sessions under their own stored login, which the server signs in with
   and no tool exposes; it acts in a member of staff's open Glass's window
   session, never saves or closes it and never reads that member of staff's
@@ -298,13 +298,21 @@ and other Case work.
   WhatsApp message that raised it, with the e-mail's subject to a caller holding
   Mail), active and past alerts and urgent mark as the Case page reads them, 50
   entries a Notes or History page, with the Case version and which acts are
-  offered. `pegasus_case_activity_action` is the acts that belong to a person:
+  offered. `pegasus_case_activity_action` is the acts on that record:
   mark or clear the urgent mark (taking the Case version), raise, acknowledge or
   cancel an alert and pin or unpin a note; `raise_alert` answers its `alertId`.
-  Each is a member of staff's, so the Automation Actor is offered none and
-  refused each, and none takes an edit lease. `pegasus_case_note_add` answers
-  the note's `noteId` and takes `pin` to pin the note as it is added, again for
-  a member of staff only.
+  Each is casework, offered and taken by the Automation Actor as by a member of
+  staff, and none takes an edit lease. Only the Principal and system actors,
+  which hold no casework right, are refused. An acknowledgement is the
+  caller's own, by actor kind and subject: the Automation Actor's counts for
+  itself alone (operator, 21 December 2026: "Itself alone, migration
+  approved"), so its own `acknowledgedByYou` is true across the sessions of
+  that client, it never acknowledges for a person, every member of staff is
+  still shown the alert until they acknowledge it or it is cancelled, and
+  `acknowledgedBy` still counts enabled staff only. A connector or Pegasus
+  Desktop acknowledges for the signed-in person. A raise, cancel or pin names
+  its actor, the Automation Actor as "Automation". `pegasus_case_note_add`
+  answers the note's `noteId` and takes `pin` to pin the note as it is added.
 - Where a page offers an act only in some situations, one Core rule says
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the
@@ -1239,8 +1247,6 @@ Quoted exactly:
   takes no assigneeId; assign is its own act.", "The {act} action takes no
   {inputs}.", "The assign action needs assigneeId." and "The {act} action
   needs expectedTaskVersion, from pegasus_case_task_list."
-- Case activity: "The {act} action is a member of staff's: the Automation Actor
-  takes no urgent mark, alert or pin.", "A pin is a member of staff's: the
-  Automation Actor takes none.", "The raise_alert action needs text.", "The
+- Case activity: "The raise_alert action needs text.", "The
   {act} action needs expectedVersion, from pegasus_case_activity_get
   caseVersion." and "The page must be 1 or more."

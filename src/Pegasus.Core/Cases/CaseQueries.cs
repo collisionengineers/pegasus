@@ -1021,7 +1021,7 @@ public sealed class GetCasePageFrame(
             ? Task.FromResult<IReadOnlyDictionary<Guid, string>>(new Dictionary<Guid, string>())
             : ActorDisplayNames.ResolveStaffNamesAsync(
                 staffAccounts,
-                frame.Alerts.Select(alert => alert.RaisedByStaffId)
+                CaseAlertRequests.StaffIds(frame.Alerts.Select(alert => alert.RaisedBy))
                     .Concat(frame.PinnedNotes
                         .Where(note => note.ActorKind == nameof(ActorKind.Staff) && Guid.TryParse(note.Actor, out _))
                         .Select(note => Guid.Parse(note.Actor))),
@@ -1041,7 +1041,7 @@ public sealed class GetCasePageFrame(
         {
             Alerts = [.. frame.Alerts.Select(alert => alert with
             {
-                RaisedByName = CaseAlertRequests.Name(alert.RaisedByStaffId, names)
+                RaisedByName = CaseAlertRequests.Name(alert.RaisedBy, names)
             })],
             PinnedNotes = [.. frame.PinnedNotes.Select(note => note with
             {

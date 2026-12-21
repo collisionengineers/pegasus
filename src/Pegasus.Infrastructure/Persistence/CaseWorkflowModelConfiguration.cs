@@ -124,9 +124,13 @@ internal static class CaseWorkflowModelConfiguration
         {
             entity.ToTable("CaseAlerts", table => table.HasCheckConstraint(
                 "CK_CaseAlerts_Cancellation",
-                "([CancelledByStaffId] IS NULL AND [CancelledAtUtc] IS NULL) OR ([CancelledByStaffId] IS NOT NULL AND [CancelledAtUtc] IS NOT NULL)"));
+                "([CancelledByActorKind] IS NULL AND [CancelledByActorSubjectId] IS NULL AND [CancelledAtUtc] IS NULL) OR ([CancelledByActorKind] IS NOT NULL AND [CancelledByActorSubjectId] IS NOT NULL AND [CancelledAtUtc] IS NOT NULL)"));
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Text).HasMaxLength(RaiseCaseAlert.MaximumLength).IsRequired();
+            entity.Property(item => item.RaisedByActorKind).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.RaisedByActorSubjectId).HasMaxLength(200).IsRequired();
+            entity.Property(item => item.CancelledByActorKind).HasMaxLength(40);
+            entity.Property(item => item.CancelledByActorSubjectId).HasMaxLength(200);
             entity.HasIndex(item => new { item.CaseId, item.RaisedAtUtc });
             entity.HasOne<CaseWorkflowEntity>().WithMany().HasForeignKey(item => item.CaseId).OnDelete(DeleteBehavior.Restrict);
         });
@@ -134,7 +138,9 @@ internal static class CaseWorkflowModelConfiguration
         builder.Entity<CaseAlertAcknowledgementEntity>(entity =>
         {
             entity.ToTable("CaseAlertAcknowledgements");
-            entity.HasKey(item => new { item.AlertId, item.StaffId });
+            entity.HasKey(item => new { item.AlertId, item.ActorKind, item.ActorSubjectId });
+            entity.Property(item => item.ActorKind).HasMaxLength(40);
+            entity.Property(item => item.ActorSubjectId).HasMaxLength(200);
             entity.HasOne<CaseAlertEntity>().WithMany().HasForeignKey(item => item.AlertId).OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -142,6 +148,8 @@ internal static class CaseWorkflowModelConfiguration
         {
             entity.ToTable("CaseNotePins");
             entity.HasKey(item => item.NoteId);
+            entity.Property(item => item.PinnedByActorKind).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.PinnedByActorSubjectId).HasMaxLength(200).IsRequired();
             entity.HasIndex(item => new { item.CaseId, item.PinnedAtUtc });
             entity.HasOne<CaseWorkflowEventEntity>().WithOne().HasForeignKey<CaseNotePinEntity>(item => item.NoteId).OnDelete(DeleteBehavior.Restrict);
         });

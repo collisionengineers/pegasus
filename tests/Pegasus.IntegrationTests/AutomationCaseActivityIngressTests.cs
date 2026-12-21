@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Actors;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
@@ -272,8 +273,14 @@ public sealed class AutomationCaseActivityIngressTests
         }
     }
 
+    /// <summary>
+    /// The Automation Actor takes the seven acts and pins a note as it is added (operator, 21 December 2026:
+    /// "Allow the Automation Actor"), under its own identity. Its acknowledgement counts for itself alone
+    /// (operator: "Itself alone, migration approved (Recommended)"): its own acknowledgedByYou is true,
+    /// and the staff count does not move.
+    /// </summary>
     [Fact]
-    public async Task TheAutomationActorReadsActivityWithoutOffersAndIsRefusedTheActsThatBelongToAPerson()
+    public async Task TheAutomationActorTakesTheSevenActsAndPinsANoteAsItIsAddedUnderItsOwnIdentity()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var mcpFactory = WithAutomationMcp(factory);
@@ -282,50 +289,124 @@ public sealed class AutomationCaseActivityIngressTests
         var token = await RequestTokenAsync(client, AllScopes);
         var rpc = 0;
 
+        Guid noteId;
         using (var noted = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_note_add", new
         {
             caseId, operationKey = "mcp:activity-actor-note", note = "Noted by the Actor."
         })))
         {
-            var added = await ReadStructuredContentAsync(noted);
-            Assert.NotEqual(Guid.Empty, added.GetProperty("noteId").GetGuid());
+            noteId = (await ReadStructuredContentAsync(noted)).GetProperty("noteId").GetGuid();
+            Assert.NotEqual(Guid.Empty, noteId);
         }
 
-        using (var read = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_activity_get", new { caseId })))
+        async Task<JsonElement> ReadActivityAsync()
         {
-            var activity = await ReadStructuredContentAsync(read);
-            Assert.Contains(
-                activity.GetProperty("notes").GetProperty("items").EnumerateArray(),
-                entry => entry.GetProperty("text").GetString() == "Noted by the Actor."
-                    && entry.GetProperty("viaConnector").GetBoolean() == false
-                    && entry.GetProperty("actorKind").GetString() == nameof(ActorKind.Automation));
-            Assert.False(activity.GetProperty("canManageAlerts").GetBoolean());
-            Assert.False(activity.GetProperty("canAcknowledgeAlerts").GetBoolean());
-            Assert.False(activity.GetProperty("canPinNotes").GetBoolean());
-            Assert.Empty(activity.GetProperty("activeAlerts").EnumerateArray());
+            using var read = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_activity_get", new { caseId }));
+            return (await ReadStructuredContentAsync(read)).Clone();
         }
 
-        foreach (var personAct in PersonActs(caseId))
+        async Task<JsonElement> ActAsync(string key, string action, params (string Key, object? Value)[] inputs)
         {
-            using var refused = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_activity_action", personAct));
-            Assert.Contains("member of staff's", await RefusalAsync(refused), StringComparison.Ordinal);
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_activity_action", Act(caseId, key, action, inputs)));
+            var answered = (await ReadStructuredContentAsync(response)).Clone();
+            Assert.Equal(action, answered.GetProperty("action").GetString());
+            return answered;
         }
 
-        // A pin as a note is added is a person's too.
+        var activity = await ReadActivityAsync();
+        Assert.True(activity.GetProperty("canManageAlerts").GetBoolean());
+        Assert.True(activity.GetProperty("canAcknowledgeAlerts").GetBoolean());
+        Assert.True(activity.GetProperty("canPinNotes").GetBoolean());
+        Assert.Contains(
+            activity.GetProperty("notes").GetProperty("items").EnumerateArray(),
+            entry => entry.GetProperty("text").GetString() == "Noted by the Actor."
+                && entry.GetProperty("viaConnector").GetBoolean() == false
+                && entry.GetProperty("actorKind").GetString() == nameof(ActorKind.Automation)
+                && !entry.GetProperty("pinned").GetBoolean());
+        Assert.Empty(activity.GetProperty("activeAlerts").EnumerateArray());
+
+        // Urgency: marked at the Case's version, cleared at the next.
+        await ActAsync("mcp:activity-actor-mark", "mark_urgent", ("expectedVersion", activity.GetProperty("caseVersion").GetInt64()));
+        activity = await ReadActivityAsync();
+        Assert.True(activity.GetProperty("isUrgent").GetBoolean());
+        await ActAsync("mcp:activity-actor-clear", "clear_urgent", ("expectedVersion", activity.GetProperty("caseVersion").GetInt64()));
+        Assert.False((await ReadActivityAsync()).GetProperty("isUrgent").GetBoolean());
+
+        // An alert raised by the Automation Actor names it, is owed to every person and is its own to acknowledge.
+        var raised = await ActAsync("mcp:activity-actor-raise", "raise_alert", ("text", "Ring the garage first."));
+        var alertId = raised.GetProperty("alertId").GetGuid();
+        activity = await ReadActivityAsync();
+        var alert = Assert.Single(activity.GetProperty("activeAlerts").EnumerateArray());
+        Assert.Equal(alertId, alert.GetProperty("alertId").GetGuid());
+        Assert.Equal(ActorDisplayNames.Automation, alert.GetProperty("raisedBy").GetString());
+        Assert.False(alert.GetProperty("acknowledgedByYou").GetBoolean());
+        await ActAsync("mcp:activity-actor-acknowledge", "acknowledge_alert", ("alertId", alertId));
+        await ActAsync("mcp:activity-actor-acknowledge-again", "acknowledge_alert", ("alertId", alertId));
+        alert = Assert.Single((await ReadActivityAsync()).GetProperty("activeAlerts").EnumerateArray());
+        Assert.True(alert.GetProperty("acknowledgedByYou").GetBoolean());
+        Assert.Equal(0, alert.GetProperty("acknowledgedBy").GetInt32());
+
+        // A later session of the same client reads the same acknowledgement.
+        var anotherSession = await RequestTokenAsync(client, AllScopes);
+        using (var again = await PostMcpAsync(client, anotherSession, ToolCallPayload(++rpc, "pegasus_case_activity_get", new { caseId })))
+        {
+            var other = await ReadStructuredContentAsync(again);
+            Assert.True(Assert.Single(other.GetProperty("activeAlerts").EnumerateArray()).GetProperty("acknowledgedByYou").GetBoolean());
+        }
+
+        await ActAsync("mcp:activity-actor-cancel", "cancel_alert", ("alertId", alertId));
+        activity = await ReadActivityAsync();
+        Assert.Empty(activity.GetProperty("activeAlerts").EnumerateArray());
+        var past = Assert.Single(activity.GetProperty("pastAlerts").EnumerateArray());
+        Assert.Equal(ActorDisplayNames.Automation, past.GetProperty("cancelledBy").GetString());
+
+        // Pin and unpin an existing note, and pin a note as it is added.
+        await ActAsync("mcp:activity-actor-pin", "pin_note", ("noteId", noteId));
+        Assert.True(PinnedOf(await ReadActivityAsync(), "Noted by the Actor."));
+        await ActAsync("mcp:activity-actor-unpin", "unpin_note", ("noteId", noteId));
+        Assert.False(PinnedOf(await ReadActivityAsync(), "Noted by the Actor."));
         using (var pinned = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_case_note_add", new
         {
-            caseId, operationKey = "mcp:activity-actor-pin", note = "Pin me.", pin = true
+            caseId, operationKey = "mcp:activity-actor-pin-on-add", note = "Pin me.", pin = true
         })))
         {
-            Assert.Contains("member of staff's", await RefusalAsync(pinned), StringComparison.Ordinal);
+            _ = await ReadStructuredContentAsync(pinned);
         }
+
+        Assert.True(PinnedOf(await ReadActivityAsync(), "Pin me."));
 
         await using var scope = mcpFactory.Services.CreateAsyncScope();
         await using var db = await scope.ServiceProvider
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var alertRow = await db.CaseAlerts.AsNoTracking().SingleAsync(row => row.CaseId == caseId);
+        Assert.Equal(nameof(ActorKind.Automation), alertRow.RaisedByActorKind);
+        Assert.Equal(nameof(ActorKind.Automation), alertRow.CancelledByActorKind);
+        Assert.Equal(1, await db.CaseAlertAcknowledgements.AsNoTracking()
+            .CountAsync(row => row.AlertId == alertId && row.ActorKind == nameof(ActorKind.Automation)));
+        Assert.Equal(nameof(ActorKind.Automation), (await db.CaseNotePins.AsNoTracking().SingleAsync(row => row.CaseId == caseId)).PinnedByActorKind);
+
+        static bool PinnedOf(JsonElement activity, string text) =>
+            activity.GetProperty("notes").GetProperty("items").EnumerateArray()
+                .Single(entry => entry.GetProperty("text").GetString() == text).GetProperty("pinned").GetBoolean();
+    }
+
+    /// <summary>Casework scope still gates the acts: a token without automation.cases takes none.</summary>
+    [Fact]
+    public async Task ATokenWithoutTheCasesScopeTakesNoCaseActivityAct()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var intakeOnly = await RequestTokenAsync(client, "automation.intake");
+
+        using var refused = await PostMcpAsync(client, intakeOnly, ToolCallPayload(1, "pegasus_case_activity_action",
+            Act(caseId, "mcp:activity-actor-no-scope", "raise_alert", ("text", "x"))));
+        await AssertScopeDeniedAsync(refused, "automation.cases");
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
         Assert.Equal(0, await db.CaseAlerts.AsNoTracking().CountAsync(row => row.CaseId == caseId));
-        Assert.Equal(1, await db.CaseWorkflowEvents.AsNoTracking()
-            .CountAsync(row => row.CaseId == caseId && row.EventType == Pegasus.Core.Cases.AddCaseNote.EventType));
     }
 
     /// <summary>
@@ -456,16 +537,4 @@ public sealed class AutomationCaseActivityIngressTests
 
         return arguments;
     }
-
-    /// <summary>Each act that belongs to a person, with the inputs it asks for.</summary>
-    private static Dictionary<string, object?>[] PersonActs(Guid caseId) =>
-    [
-        Act(caseId, "mcp:activity-actor-mark", "mark_urgent", ("expectedVersion", 0)),
-        Act(caseId, "mcp:activity-actor-clear", "clear_urgent", ("expectedVersion", 0)),
-        Act(caseId, "mcp:activity-actor-raise", "raise_alert", ("text", "x")),
-        Act(caseId, "mcp:activity-actor-acknowledge", "acknowledge_alert", ("alertId", Guid.NewGuid())),
-        Act(caseId, "mcp:activity-actor-cancel", "cancel_alert", ("alertId", Guid.NewGuid())),
-        Act(caseId, "mcp:activity-actor-pin", "pin_note", ("noteId", Guid.NewGuid())),
-        Act(caseId, "mcp:activity-actor-unpin", "unpin_note", ("noteId", Guid.NewGuid()))
-    ];
 }

@@ -52,7 +52,6 @@ public interface ICaseNoteStore
     /// <summary>Pins or unpins the note; a note already as asked records nothing.</summary>
     Task SetPinnedAsync(
         SetCaseNotePinRequest request,
-        Guid staffId,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken);
 
@@ -102,7 +101,7 @@ public sealed class AddCaseNote(ICaseNoteStore store, TimeProvider timeProvider)
         ArgumentException.ThrowIfNullOrWhiteSpace(request.OperationKey);
         if (request.Pin)
         {
-            CaseAlertRequests.RequireStaff(request.Actor, request.CaseId, request.OperationKey);
+            CaseAlertRequests.RequireCasework(request.Actor, request.CaseId, request.OperationKey);
         }
 
         return store.AddAsync(
@@ -138,10 +137,9 @@ public sealed class SetCaseNotePin(ICaseNoteStore store, TimeProvider timeProvid
     public Task ExecuteAsync(SetCaseNotePinRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var staffId = CaseAlertRequests.RequireStaff(request.Actor, request.CaseId, request.OperationKey);
+        CaseAlertRequests.RequireCasework(request.Actor, request.CaseId, request.OperationKey);
         return store.SetPinnedAsync(
             request with { OperationKey = request.OperationKey.Trim() },
-            staffId,
             timeProvider.GetUtcNow(),
             cancellationToken);
     }

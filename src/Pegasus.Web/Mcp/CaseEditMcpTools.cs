@@ -357,7 +357,7 @@ internal sealed class CaseEditMcpTools(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key adds the note once.")] string operationKey,
         [Description("The note text.")] string note,
-        [Description("Pin the note to the Case sidebar as it is added, as Pin to sidebar does. A member of staff only; the Automation Actor cannot pin.")] bool pin = false,
+        [Description("Pin the note to the Case sidebar as it is added, as Pin to sidebar does.")] bool pin = false,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -367,13 +367,6 @@ internal sealed class CaseEditMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
-                // A pin is an act Core asks the staff application's access right for, as an
-                // alert and an urgent mark are; the Automation Actor is refused before the write.
-                if (pin && !StaffAuthorization.IsAuthorized(context.Actor, StaffAccessRight.AccessStaffApplication))
-                {
-                    throw new McpException("A pin is a member of staff's: the Automation Actor takes none.");
-                }
-
                 var noteId = await addCaseNote.ExecuteAsync(new(caseId, context.Actor, key, note) { Pin = pin }, cancellationToken);
                 return new CaseNoteAddToolResult(caseId, noteId, key);
             },
