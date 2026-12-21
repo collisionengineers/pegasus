@@ -64,9 +64,9 @@ internal sealed record ValuationAdditionToolInput(
 
 internal sealed record ValuationAdoptionToolInput(
     [property: Description("The recorded guide card the calculation is based on (pegasus_valuation_list); omit when the basis is a card saved in this same call, and name its guideSource instead.")] Guid? GuideValuationId,
-    [property: Description("The basis card's source when it is saved in this same call: one of the sources a card takes.")] string? GuideSource,
+    [property: Description("The basis card's source when it is saved in this same call: Glasses, Cazana, Brego, SuperCap, Cap or ManualMarketResearch.")] string? GuideSource,
     [property: Description("Whether commercial VAT applies.")] bool CommercialVat,
-    [property: Description("A prior total-loss percentage deduction, if any.")] decimal? PriorTotalLossPercentage,
+    [property: Description("A prior total-loss percentage deduction, if any: 0.10 or 0.20.")] decimal? PriorTotalLossPercentage,
     [property: Description("Additions to the basis value.")] IReadOnlyList<ValuationAdditionToolInput>? Additions,
     [property: Description("Condition deduction in pounds.")] decimal ConditionDeduction);
 
@@ -96,7 +96,7 @@ internal sealed class ValuationMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists the valuation cards recorded on a case: each guide card, the Engineer's Value card, any AI market research card and any market research typed on the case (ManualMarketResearch), with its figures and identifier, plus suggestedPriorTotalLossPercentage (0.20 when Experian found a write-off and no valuation has been saved yet).")]
+    [Description("Lists the valuation cards recorded on a case: each guide card, the Engineer's Value card, any AI market research card and any market research typed on the case (ManualMarketResearch), with its figures and identifier, plus suggestedPriorTotalLossPercentage (0.20 when Experian found a write-off and no valuation has been saved yet). Also returns applied calculations, claimant VAT and value increase presets with their identifiers and versions.")]
     public async Task<ValuationListToolResult> ListValuationsAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationCaseWork.WorkDescription)] string? work = null,

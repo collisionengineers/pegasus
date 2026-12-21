@@ -60,6 +60,7 @@ public sealed partial class ConnectorToolAnnotationTests
         "pegasus_unidentified_source_download",
         "pegasus_upload_group_get",
         "pegasus_valuation_list",
+        "pegasus_valuation_preview",
         "pegasus_vocabulary_get",
         "pegasus_whatsapp_chat_get",
         "pegasus_whatsapp_chat_list",

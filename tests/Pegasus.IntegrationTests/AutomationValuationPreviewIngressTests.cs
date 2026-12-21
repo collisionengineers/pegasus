@@ -15,6 +15,26 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class AutomationValuationPreviewIngressTests
 {
+    [Fact]
+    public async Task MissingBasisIsRefusedWithoutWriting()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcp = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcp);
+        using var client = mcp.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_valuation_preview", new
+        {
+            caseId,
+            selection = new { guideValuationId = Guid.NewGuid(), guideSource = (string?)null, commercialVat = false,
+                priorTotalLossPercentage = (decimal?)null, conditionDeduction = 0m, additions = Array.Empty<object>() }
+        }));
+        using var json = await ReadJsonRpcAsync(response);
+        Assert.Contains("The selected guide valuation was not found on this case.",
+            json.RootElement.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, await GetWorkflowVersionAsync(mcp, caseId));
+    }
+
     [Theory]
     [InlineData("Glasses, Brego")]
     [InlineData("99")]
@@ -53,6 +73,17 @@ public sealed class AutomationValuationPreviewIngressTests
         Assert.Contains("guideRetailValue", schema, StringComparison.Ordinal);
         Assert.Contains("guideValuationId", schema, StringComparison.Ordinal);
         Assert.Contains("guideSource", schema, StringComparison.Ordinal);
+        Assert.Contains("Glasses, Cazana, Brego, SuperCap, Cap or ManualMarketResearch", schema, StringComparison.Ordinal);
+        Assert.Contains("0.10 or 0.20", schema, StringComparison.Ordinal);
+        var save = Assert.Single(json.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray(),
+            item => item.GetProperty("name").GetString() == "pegasus_valuation_save");
+        var saveSchema = save.GetProperty("inputSchema").ToString();
+        Assert.Contains("Glasses, Cazana, Brego, SuperCap, Cap or ManualMarketResearch", saveSchema, StringComparison.Ordinal);
+        Assert.Contains("0.10 or 0.20", saveSchema, StringComparison.Ordinal);
+        var list = Assert.Single(json.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray(),
+            item => item.GetProperty("name").GetString() == "pegasus_valuation_list");
+        Assert.Contains("applied calculations, claimant VAT and value increase presets with their identifiers and versions",
+            list.GetProperty("description").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -265,7 +296,9 @@ public sealed class AutomationValuationPreviewIngressTests
             Assert.Contains("The work must be current", json.RootElement.ToString(), StringComparison.Ordinal);
         var restricted = await RequestTokenAsync(client, "automation.cases");
         using (var response = await PostMcpAsync(client, restricted, ToolsListPayload(3)))
-            Assert.DoesNotContain("pegasus_valuation_preview", await ToolNamesAsync(response));
+        using (var json = await ReadJsonRpcAsync(response))
+            Assert.DoesNotContain(json.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray(),
+                tool => tool.GetProperty("name").GetString() == "pegasus_valuation_preview");
         using (var response = await PostMcpAsync(client, restricted, ToolCallPayload(4, "pegasus_valuation_preview", args)))
         using (var json = await ReadJsonRpcAsync(response))
             Assert.Contains("error", json.RootElement.ToString(), StringComparison.OrdinalIgnoreCase);
