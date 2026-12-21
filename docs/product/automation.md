@@ -490,7 +490,7 @@ content is read. A download returns native MCP content:
 | PDF (single `pegasus_document_download`) | Complete text pages as text and scanned pages as JPEG image blocks beside their page headings, longest edge at most 1568 px; the summary, UTF-8 page text, headings, notices and base64 image data count toward `maxInlineBytes`; a scanned page that would have to be made smaller to follow another page in the same answer is left for the next call |
 | PDF (batch `pegasus_document_download_batch`) | Page text, one block per page, naming a page that needs OCR; the whole file fits or is withheld |
 | PDF (other single download tools) | Page text, one block per page, naming a page that needs OCR |
-| Word (.doc, .docx), single download only | Page text of the PDF rendering staff view; "call again" while it is being made |
+| Word (.doc, .docx), single `pegasus_document_download` only | Page text of the PDF rendering staff view; "call again" while it is being made. A Word file opened with `pegasus_received_file_download` is metadata only |
 | Text that fits | Its text |
 | Anything else, over 10 MiB, no quality fits, or an unreadable PDF | Metadata only |
 
@@ -516,11 +516,13 @@ content is read. A download returns native MCP content:
   identity, size, media type, SHA-256 and an authenticated URL for the
   original bytes:
   `/automation/documents/{occurrence}/versions/{version}` (Documents scope,
-  resolved inside the Case it names) or
+  resolved inside the Case it names),
   `/automation/intake-sources/{receipt}` (Intake scope and the casework
-  right; no Case or receipt membership is rechecked). Both need the bearer
-  token, give the SHA-256 as ETag and support ranges. There are no public or
-  signed links and no fetching of arbitrary URLs.
+  right; no Case or receipt membership is rechecked) or
+  `/automation/intake-assets/{receipt}/{asset}` (Intake scope; the file's
+  recorded identity is read under the receipt named before any byte). All
+  three need the bearer token, give the SHA-256 as ETag and support ranges.
+  There are no public or signed links and no fetching of arbitrary URLs.
 
 **Large documents** are staged in parts.
 
@@ -1309,9 +1311,10 @@ corrected.
 
 `pegasus_pre_case_image_get` reads the photographs of either record that
 carry a retained asset, as its page shows them: the receipt each came from,
-the asset identifier `pegasus_pre_case_image_action` takes, and its recorded
-crop, rotation, tags and preparation version. `canPrepare` says whether crop
-and tag are offered, by Core's rule: while a Vehicle images record awaits its
+the asset identifier `pegasus_pre_case_image_action` and
+`pegasus_received_file_download` take, and its recorded crop, rotation, tags
+and preparation version. `canPrepare` says whether crop and tag are offered,
+by Core's rule: while a Vehicle images record awaits its
 Case, or an Unidentified item is open and still holds its photographs, which
 Register images hands to its Vehicle images record, and while that record
 holds the photographs a reopened item offers none; `tagOptions` then lists
@@ -1330,12 +1333,28 @@ photograph and the same change, is answered with the preparation as it
 stands, not with the answer first given, and nothing is written again: a crop
 retried after a clear reads the cleared preparation, a tag retried after it
 was taken off reads none, and a crop retried with another preparationVersion
-is still that repeat, the version being no part of the change. `crop` records a clockwise rotation and a crop rectangle as
-fractions of the rotated image, either alone; `clear_crop` removes both, each
-under the photograph's preparation version; `tag` and `untag` put a tag on or
-take it off. On a fresh change a stale version is refused, and so is a merged
-or closed record, or an Unidentified item that is resolved or whose
-photographs a Vehicle images record holds, even once reopened.
+is still that repeat, the version being no part of the change.
+
+`crop` records a clockwise rotation and a crop rectangle as fractions of the
+rotated image, either alone; `clear_crop` removes both, each under the
+photograph's preparation version; `tag` and `untag` put a tag on or take it
+off. On a fresh change a stale version is refused, and so is a merged or
+closed record, or an Unidentified item that is resolved or whose photographs
+a Vehicle images record holds, even once reopened.
+
+`pegasus_received_file_download` opens a received file as the other download
+tools deliver one ([Calling conventions](#calling-conventions)): the
+receipt's own source by `receiptId` alone, one retained file or photograph of
+that receipt by `assetId`, or, with the `assetId` of a photograph and
+`preview` true, the photograph's prepared preview, drawn with its crop and
+rotation as its record shows it. The ten-megabyte bound is decided on the
+file's recorded identity before any byte is read, a preview included. A
+photograph that did not render is served whole. The result says a preview
+came only when its block did, and names `tileVersion`, the version that names
+the preview drawn: the recorded preparation version while a crop or rotation
+is on the photograph, and 0 when it draws the whole frame, whether never
+prepared or cleared. A single file's `contentUrl` is the third
+original-bytes route, `/automation/intake-assets/{receipt}/{asset}`.
 
 Correspondence follows the scopes. `mail` is the retained e-mail the material
 came in (its `retainedMessageId` opens it with `pegasus_mail_get`), carried

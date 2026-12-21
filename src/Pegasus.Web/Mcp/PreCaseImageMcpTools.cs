@@ -70,7 +70,7 @@ internal sealed class PreCaseImageMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Reads the photographs on one Vehicle images record (recordKind ImageIntake) or Unidentified item (recordKind Unidentified) that carry a retained asset, as its page shows them: for each, the receipt it came from, the intakeAssetId pegasus_pre_case_image_action takes, its recorded crop, rotation, tags and preparation version. canPrepare says whether crop and tag are offered: while a Vehicle images record awaits its Case, or an Unidentified item is open and still holds its photographs, which Register images hands to its Vehicle images record. tagOptions lists the tags tag and untag take, while the record can be prepared.")]
+    [Description("Reads the photographs on one Vehicle images record (recordKind ImageIntake) or Unidentified item (recordKind Unidentified) that carry a retained asset, as its page shows them: for each, the receipt it came from, the intakeAssetId pegasus_pre_case_image_action and pegasus_received_file_download take, its recorded crop, rotation, tags and preparation version. canPrepare says whether crop and tag are offered: while a Vehicle images record awaits its Case, or an Unidentified item is open and still holds its photographs, which Register images hands to its Vehicle images record. tagOptions lists the tags tag and untag take, while the record can be prepared.")]
     public async Task<PreCaseImageToolDetail> GetAsync(
         [Description(AutomationIntakeRecords.RecordKindDescription)] string recordKind,
         [Description(AutomationIntakeRecords.RecordIdDescription)] Guid recordId,

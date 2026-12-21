@@ -234,8 +234,8 @@ internal sealed class AutomationActorResolver(
     }
 
     /// <summary>
-    /// The gate itself. The two content routes, which are not tools, call it
-    /// with their endpoint's scope.
+    /// The gate itself. The content routes, which are not tools, call it with
+    /// their endpoint's scope.
     /// </summary>
     public async Task<AutomationActorContext> RequireScopeAsync(
         string requiredScope,
