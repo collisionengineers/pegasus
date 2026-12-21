@@ -1750,6 +1750,10 @@ public sealed partial class CaseValuationSectionWebTests
         Assert.Equal("AB12CDE", asked.Registration);
         Assert.Equal(42_000L, asked.Mileage);
         Assert.Equal(new DateOnly(2026, 8, 1), asked.GuideMonth);
+        var checkedVehicle = Assert.Single(valuation.VinChecks);
+        Assert.Equal(store.CaseId, checkedVehicle.CaseId);
+        Assert.Equal(asked.Registration, checkedVehicle.Registration);
+        Assert.Null(checkedVehicle.Vin);
         Assert.Empty(store.Saves);
 
         var html = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
@@ -2605,6 +2609,7 @@ public sealed partial class CaseValuationSectionWebTests
         IListCaseValuations,
         IListAppliedValuations,
         IAutomaticRequestStore,
+        IFillGlassVin,
         IListValuationPresets,
         IAiJobQueries,
         IStartMarketResearch
@@ -2615,6 +2620,8 @@ public sealed partial class CaseValuationSectionWebTests
         private AiJobRecord? pending;
 
         public List<StartMarketResearchRequest> Started { get; } = [];
+
+        public List<(Guid CaseId, string Registration, string? Vin)> VinChecks { get; } = [];
 
         public List<ValuationPreset> Presets => presets;
 
@@ -2634,6 +2641,15 @@ public sealed partial class CaseValuationSectionWebTests
             Substitute<IAiJobQueries>(services, this);
             Substitute<IStartMarketResearch>(services, this);
             Substitute<IGuideValuationFetchLedger>(services, Ledger);
+            Substitute<IFillGlassVin>(services, this);
+        }
+
+        Task<bool> IFillGlassVin.FillAsync(
+            ActionActor actor, Guid forCase, CaseWorkSelector work, string? vin, string registration,
+            CancellationToken cancellationToken)
+        {
+            VinChecks.Add((forCase, registration, vin));
+            return Task.FromResult(forCase == caseId && registration == "AB12CDE");
         }
 
         /// <summary>The Case is a recording fake, so its asks are kept in memory.</summary>
