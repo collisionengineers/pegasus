@@ -151,8 +151,8 @@ internal sealed class IntakeRecordMcpTools(
         [Description(AutomationIntakeRecords.RecordIdDescription)] Guid recordId,
         [Description("The Notes page to read, 1-based; omit for the first.")] int? notesPage = null,
         [Description("The History page to read, 1-based; omit for the first.")] int? historyPage = null,
-        [Description("With beforeId: only messages sent before this time (the previous answer's chat.next.beforeUtc).")] DateTimeOffset? beforeUtc = null,
-        [Description("With beforeUtc: the previous answer's chat.next.beforeId.")] Guid? beforeId = null,
+        [Description("With beforeId: the previous answer's chat.next.beforeUtc; together they say where the page of earlier messages starts.")] DateTimeOffset? beforeUtc = null,
+        [Description("With beforeUtc: the previous answer's chat.next.beforeId; messages sent at the same time are told apart by it.")] Guid? beforeId = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
