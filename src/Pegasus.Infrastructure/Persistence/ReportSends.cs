@@ -28,9 +28,20 @@ internal static class ReportSends
             CAST([s].[ActorKind] AS nvarchar(40)) AS [ActorKind],
             CAST([s].[ActorSubjectId] AS nvarchar(200)) AS [ActorSubjectId]
         FROM [StaffMailSendOperations] AS [s]
-        CROSS JOIN [CaseReportGenerations] AS [c]
-        WHERE ([c].[Id] = [s].[ContextId] OR [c].[Id] = [s].[SecondContextId])
-            AND [c].[IsInitial] = CAST(0 AS bit)
+        INNER JOIN [CaseReportGenerations] AS [c] ON [c].[Id] = [s].[ContextId]
+        WHERE [c].[IsInitial] = CAST(0 AS bit)
+            AND [s].[Purpose] = N'CaseReport'
+            AND [s].[State] = N'Sent'
+            AND [s].[ObservedSentAtUtc] IS NOT NULL
+        UNION ALL
+        SELECT [s].[Id] AS [SendId], [c].[CaseId], [c].[WorkId], [c].[Id] AS [GenerationId],
+            COALESCE([s].[ProviderSentAtUtc], [s].[ObservedSentAtUtc]) AS [SentAtUtc],
+            [s].[ObservedSentAtUtc] AS [RecordedAtUtc],
+            CAST([s].[ActorKind] AS nvarchar(40)) AS [ActorKind],
+            CAST([s].[ActorSubjectId] AS nvarchar(200)) AS [ActorSubjectId]
+        FROM [StaffMailSendOperations] AS [s]
+        INNER JOIN [CaseReportGenerations] AS [c] ON [c].[Id] = [s].[SecondContextId]
+        WHERE [c].[IsInitial] = CAST(0 AS bit)
             AND [s].[Purpose] = N'CaseReport'
             AND [s].[State] = N'Sent'
             AND [s].[ObservedSentAtUtc] IS NOT NULL

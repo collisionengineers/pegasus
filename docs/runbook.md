@@ -1616,8 +1616,10 @@ current it only connects, and a failing probe remembers nothing.
   every function run, its duration and its failure are there, and a failed run
   is still an Error line.
 - The worker process drops `Microsoft.EntityFrameworkCore.Database.Command`
+  and `Microsoft.EntityFrameworkCore.Update`
   (`src/Pegasus.Worker/WorkerLogFilters.cs`); the exception is recorded
-  anyway. Neither filter reaches the `health_check` metrics or the performance
+  anyway, by the invocation that fails with it. A store that retries a lost
+  race therefore leaves no exception for a race it handled. Neither filter reaches the `health_check` metrics or the performance
   counters.
 - The alerts read `AppExceptions`, `AppRequests` and the worker process's own
   lines in `AppTraces`, none of which is filtered.

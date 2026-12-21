@@ -95,6 +95,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             NoWhatsAppBursts(),
             NoWhatsAppPartyFill(),
             new PrepareDocumentThumbnails(thumbnailCandidates, new UnreachableDocumentThumbnails()),
+            new PrepareReportPrintPictures(new NoReportPrintPictureCandidates(), new Pegasus.Infrastructure.Reports.ReportPrintPictureKeeper(new UnreachableDocumentReads())),
             new PrepareWordPreviews(thumbnailCandidates, new UnreachableDocumentPdfRenderer()),
             new RecogniseFiledEstimates(estimateCandidates, new UnreachableDocumentReads(), []),
             NoDeferredOriginalReports(),
@@ -545,6 +546,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             new PrepareDocumentThumbnails(
                 thumbnailCandidates ?? new NoDocumentThumbnailCandidates(),
                 thumbnails ?? new UnreachableDocumentThumbnails()),
+            new PrepareReportPrintPictures(new NoReportPrintPictureCandidates(), new Pegasus.Infrastructure.Reports.ReportPrintPictureKeeper(new UnreachableDocumentReads())),
             new PrepareWordPreviews(
                 thumbnailCandidates ?? new NoDocumentThumbnailCandidates(),
                 wordRenderer ?? new UnreachableDocumentPdfRenderer()),
