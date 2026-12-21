@@ -1383,7 +1383,7 @@ public sealed class GenerateCaseReport(
     {
         var pinned = generation.Snapshot;
         var document = await repairSpecificationDocuments
-            .ExecuteAsync(request.CaseId, pinned.CurrentEstimateId, request.Actor, cancellationToken)
+            .ExecuteAsync(request.CaseId, pinned.CurrentEstimateId, request.Actor, request.Work, cancellationToken)
             .ConfigureAwait(false);
         if (document.Outcome != RenderCaseEstimateDocumentOutcome.Rendered || document.Artifact is null)
         {

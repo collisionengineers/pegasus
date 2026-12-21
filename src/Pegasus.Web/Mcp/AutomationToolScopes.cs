@@ -154,6 +154,10 @@ internal static class AutomationToolScopes
         [
             "pegasus_report_artifact_download"
         ]),
+        (AutomationMcp.AssessmentScope,
+        [
+            "pegasus_estimate_preview"
+        ]),
         (AutomationMcp.WhatsAppScope,
         [
             "pegasus_whatsapp_status",

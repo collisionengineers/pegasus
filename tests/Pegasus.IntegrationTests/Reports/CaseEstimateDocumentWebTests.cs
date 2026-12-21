@@ -215,10 +215,47 @@ public sealed class CaseEstimateDocumentWebTests
             TimeProvider.System);
 
         var result = await useCase.ExecuteAsync(
-            caseId, estimateId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]));
+            caseId, estimateId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), CaseWorkSelector.Current);
 
         Assert.Equal(RenderCaseEstimateDocumentOutcome.Rendered, result.Outcome);
         Assert.Equal(printed, renderer.Snapshot?.VehicleDescription);
+    }
+
+    [Fact]
+    public async Task PrimaryEstimateUsesThePrimaryWorkspaceAfterTheAuditExists()
+    {
+        var caseId = Guid.NewGuid();
+        var estimateId = Guid.NewGuid();
+        var initial = AssessmentWorkspaceTestData.Create(AssessmentReportDraftWebTests.FullAssessmentProjection(caseId));
+        CaseField<string> Field(string value) => new(new CaseDataValue<string>(value, CaseDataValueKind.Fact,
+            new CaseDataSource(CaseDataSourceKind.IntakeEvidence, "fixture", "page 1", "fixture", 1)), null, null);
+        AssessmentWorkspace Workspace(string registration, string claimant, string make, string model) => initial with
+        {
+            Header = initial.Header with { Registration = registration },
+            Data = initial.Data with
+            {
+                Claimant = initial.Data.Claimant with { Name = Field(claimant) },
+                Vehicle = initial.Data.Vehicle with { Make = Field(make), Model = Field(model) }
+            }
+        };
+        var audit = Workspace("ZZ99ZZZ", "Audit claimant", "Audit make", "Audit model");
+        var primary = Workspace("AB12CDE", "Inspection claimant", "Inspection make", "Inspection model");
+        var workspace = new ControlledEstimateWorkspace(audit, primary);
+        var renderer = new CapturingEstimateDocumentRenderer();
+        var store = new ControlledEstimateStore(AssessmentReportDraftWebTests.CurrentEstimate() with
+        {
+            SpecificationId = estimateId, CaseId = caseId,
+        }, CaseWorkSelector.Primary);
+        var useCase = new RenderCaseEstimateDocument(workspace, workspace, store, renderer, TimeProvider.System);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+        var result = await useCase.ExecuteAsync(caseId, estimateId, actor, CaseWorkSelector.Primary);
+        Assert.Equal(RenderCaseEstimateDocumentOutcome.Rendered, result.Outcome);
+        Assert.Equal("AB12CDE", renderer.Snapshot!.Registration);
+        Assert.Equal("Inspection claimant", renderer.Snapshot.ClaimantName);
+        Assert.Equal("Inspection make Inspection model", renderer.Snapshot.VehicleDescription);
+        var wrongWork = await useCase.ExecuteAsync(caseId, estimateId, actor, CaseWorkSelector.Current);
+        Assert.Equal(RenderCaseEstimateDocumentOutcome.NotFound, wrongWork.Outcome);
     }
 
     private sealed class StubEstimateDocumentUseCase(RenderCaseEstimateDocumentResult result)
@@ -230,6 +267,7 @@ public sealed class CaseEstimateDocumentWebTests
             Guid caseId,
             Guid estimateId,
             ActionActor actor,
+            CaseWorkSelector work,
             CancellationToken cancellationToken = default)
         {
             Calls++;
@@ -250,7 +288,7 @@ public sealed class CaseEstimateDocumentWebTests
         }
     }
 
-    private sealed class ControlledEstimateWorkspace(AssessmentWorkspace workspace)
+    private sealed class ControlledEstimateWorkspace(AssessmentWorkspace workspace, AssessmentWorkspace? primary = null)
         : IGetAssessmentWorkspace, IGetAssessmentWorkspaceVersion
     {
         public int Calls { get; private set; }
@@ -261,7 +299,9 @@ public sealed class CaseEstimateDocumentWebTests
         {
             Calls++;
             return Task.FromResult<AssessmentWorkspace?>(
-                query.CaseId == workspace.Header.CaseId ? workspace : null);
+                query.CaseId == workspace.Header.CaseId
+                    ? query.Work == CaseWorkSelector.Primary ? primary ?? workspace : workspace
+                    : null);
         }
 
         public Task<long?> ExecuteAsync(
@@ -270,7 +310,7 @@ public sealed class CaseEstimateDocumentWebTests
             Task.FromResult<long?>(query.CaseId == workspace.Header.CaseId ? workspace.Header.Version : null);
     }
 
-    private sealed class ControlledEstimateStore(RepairSpecificationVersion version)
+    private sealed class ControlledEstimateStore(RepairSpecificationVersion version, CaseWorkSelector? onlyWork = null)
         : IRepairSpecificationStore
     {
         public int Calls { get; private set; }
@@ -284,6 +324,12 @@ public sealed class CaseEstimateDocumentWebTests
             return Task.FromResult<RepairSpecificationVersion?>(
                 specificationId == version.SpecificationId ? version : null);
         }
+
+        public Task<RepairSpecificationVersion?> GetEstimateAsync(
+            Guid caseId, CaseWorkSelector work, Guid estimateId, CancellationToken cancellationToken) =>
+            onlyWork is null || onlyWork == work
+                ? GetVersionAsync(caseId, estimateId, cancellationToken)
+                : Task.FromResult<RepairSpecificationVersion?>(null);
 
         public Task RequireImportAuthorityAsync(
             ImportRawEstimateRequest request, CancellationToken cancellationToken) =>
