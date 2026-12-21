@@ -50,7 +50,7 @@ internal sealed record CaseActivityAlertToolItem(
     string RaisedBy,
     DateTimeOffset RaisedAtUtc,
     [property: Description("How many enabled staff have acknowledged it.")] int AcknowledgedBy,
-    [property: Description("The member of staff this connection acts as has acknowledged it; false for the Automation Actor.")] bool AcknowledgedByYou,
+    [property: Description("This connection has acknowledged it: the member of staff it acts as, or the Automation Actor's own acknowledgement, which holds across the sessions of its client.")] bool AcknowledgedByYou,
     string? CancelledBy,
     DateTimeOffset? CancelledAtUtc);
 
@@ -60,9 +60,9 @@ internal sealed record CaseActivityToolResult(
     [property: Description("The Case version: urgency acts take it as expectedVersion.")] long CaseVersion,
     string CaseState,
     bool IsUrgent,
-    [property: Description("Raise and cancel an alert, and mark or clear urgency, are offered to the member of staff this connection acts as: false for the Automation Actor, a closed or archived Case and while a colleague is editing it.")] bool CanManageAlerts,
-    [property: Description("Acknowledge an alert is offered to the member of staff this connection acts as: false for the Automation Actor and a closed or archived Case.")] bool CanAcknowledgeAlerts,
-    [property: Description("Pin and unpin a note are offered to the member of staff this connection acts as: false for the Automation Actor and a closed or archived Case.")] bool CanPinNotes,
+    [property: Description("Raise and cancel an alert, and mark or clear urgency, are offered: false for a closed or archived Case and while a colleague is editing it.")] bool CanManageAlerts,
+    [property: Description("Acknowledge an alert is offered: false for a closed or archived Case.")] bool CanAcknowledgeAlerts,
+    [property: Description("Pin and unpin a note are offered: false for a closed or archived Case.")] bool CanPinNotes,
     [property: Description("The Case's own notes and merged records' notes, newest first, 50 a page.")] CaseActivityPageToolItem Notes,
     [property: Description("Every other history entry, newest first, 50 a page.")] CaseActivityPageToolItem History,
     [property: Description("Open queries first, then Done ones; withdrawn queries are not listed.")] IReadOnlyList<CaseActivityQueryToolItem> Queries,
@@ -78,10 +78,10 @@ internal sealed record CaseActivityActionToolResult(
     string OperationKey);
 
 /// <summary>
-/// A Case's notes, history, queries and alerts as the Case page reads them, and the staff acts
-/// that belong to a person (an urgent mark, an alert, a pin), through the same Core commands.
-/// Core's own rule for those acts is the staff application's access right, so the Automation
-/// Actor is offered none and refused each.
+/// A Case's notes, history, queries and alerts as the Case page reads them, and the acts on them
+/// (an urgent mark, an alert, a pin), through the same Core commands. Core's rule for those acts
+/// is the casework right, which a member of staff and the Automation Actor hold, so each tool
+/// follows it and holds no rule of its own.
 /// </summary>
 [McpServerToolType]
 internal sealed class CaseActivityMcpTools(
@@ -100,13 +100,6 @@ internal sealed class CaseActivityMcpTools(
     private static readonly string[] Actions =
         ["mark_urgent", "clear_urgent", "raise_alert", "acknowledge_alert", "cancel_alert", "pin_note", "unpin_note"];
 
-    /// <summary>
-    /// Whether Core lets <paramref name="actor"/> take an act that belongs to a person: the
-    /// access right every alert, pin and urgency command asks of its actor.
-    /// </summary>
-    private static bool MayTakePersonActs(ActionActor actor) =>
-        StaffAuthorization.IsAuthorized(actor, StaffAccessRight.AccessStaffApplication);
-
     [McpServerTool(
         Name = "pegasus_case_activity_get",
         Title = "Get Case activity",
@@ -115,7 +108,7 @@ internal sealed class CaseActivityMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Reads what has been said and done on a Case, as the Case page reads it: Notes (the Case's own notes and those of merged records, each with whether it is pinned) and History (every other entry) each newest first, 50 an entry page; the Case's queries, open first; its active and past alerts, with whether the member of staff this connection acts as has acknowledged each; whether the Case is marked urgent; and the Case version urgency acts take. canManageAlerts, canAcknowledgeAlerts and canPinNotes say which acts are offered to the member of staff this connection acts as; the Automation Actor is offered none.")]
+    [Description("Reads what has been said and done on a Case, as the Case page reads it: Notes (the Case's own notes and those of merged records, each with whether it is pinned) and History (every other entry) each newest first, 50 an entry page; the Case's queries, open first; its active and past alerts, with whether this connection has acknowledged each; whether the Case is marked urgent; and the Case version urgency acts take. canManageAlerts, canAcknowledgeAlerts and canPinNotes say which acts are offered.")]
     public async Task<CaseActivityToolResult> GetAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("The Notes page, from 1.")] int notesPage = 1,
@@ -146,10 +139,7 @@ internal sealed class CaseActivityMcpTools(
                 var queries = await getQueries.ExecuteAsync(query, cancellationToken) ?? throw new McpException("The case was not found.");
                 var alerts = await getAlerts.ExecuteAsync(query, cancellationToken) ?? throw new McpException("The case was not found.");
                 var urgent = await urgency.FindUrgentAsync([caseId], cancellationToken);
-                var person = MayTakePersonActs(actor);
-                Guid? viewer = actor.Kind == ActorKind.Staff && Guid.TryParse(actor.SubjectId, out var staffId)
-                    ? staffId
-                    : null;
+                var viewer = CaseActivityActor.Of(actor);
                 var mayReadMail = context.Scopes.Contains(AutomationMcp.MailScope, StringComparer.Ordinal);
                 return new CaseActivityToolResult(
                     caseId,
@@ -157,9 +147,9 @@ internal sealed class CaseActivityMcpTools(
                     frame.Workflow.Version,
                     frame.Workflow.State.ToString(),
                     urgent.Contains(caseId),
-                    person && CaseAlertActions.MayManage(frame.Workflow, colleagueIsEditing),
-                    person && CaseAlertActions.MayAcknowledge(frame.Workflow),
-                    person && CaseAlertActions.MayPin(frame.Workflow),
+                    CaseAlertActions.MayManage(frame.Workflow, colleagueIsEditing),
+                    CaseAlertActions.MayAcknowledge(frame.Workflow),
+                    CaseAlertActions.MayPin(frame.Workflow),
                     Page(notes.Notes, notes.PinnedNoteIds),
                     Page(notes.History, []),
                     [.. queries.Queries.Select(item => Map(item, mayReadMail))],
@@ -179,7 +169,7 @@ internal sealed class CaseActivityMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("As a member of staff, one Case act that belongs to a person: mark_urgent or clear_urgent (the Case version as expectedVersion), raise_alert (text, at most 500 characters), acknowledge_alert or cancel_alert (alertId from pegasus_case_activity_get), pin_note or unpin_note (noteId, a Notes entry's entryId; only the Case's own notes can be pinned). None takes an edit lease. The Automation Actor takes none of them: it is refused, and what it can do on a Case is in pegasus_case_note_add and pegasus_case_query. A closed or archived Case takes none, and a Case a colleague is editing takes no raise, cancel or urgency act.")]
+    [Description("One Case act: mark_urgent or clear_urgent (the Case version as expectedVersion), raise_alert (text, at most 500 characters), acknowledge_alert or cancel_alert (alertId from pegasus_case_activity_get), pin_note or unpin_note (noteId, a Notes entry's entryId; only the Case's own notes can be pinned). None takes an edit lease. An acknowledgement is the caller's own: the Automation Actor's counts for itself alone and never for a member of staff, and every member of staff still sees an alert until they acknowledge it or it is cancelled. A closed or archived Case takes none, and a Case a colleague is editing takes no raise, cancel or urgency act.")]
     public async Task<CaseActivityActionToolResult> ActAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.OperationKey)] string operationKey,
@@ -204,12 +194,6 @@ internal sealed class CaseActivityMcpTools(
                 }
 
                 var actor = context.Actor;
-                if (!MayTakePersonActs(actor))
-                {
-                    throw new McpException(
-                        $"The {verb} action is a member of staff's: the Automation Actor takes no urgent mark, alert or pin.");
-                }
-
                 Guid? raised = null;
                 try
                 {
@@ -292,14 +276,14 @@ internal sealed class CaseActivityMcpTools(
             mayReadMail ? item.Message?.Subject : null,
             item.WhatsAppMessage?.MessageId);
 
-    private static CaseActivityAlertToolItem Map(CaseAlertListing item, Guid? viewer) =>
+    private static CaseActivityAlertToolItem Map(CaseAlertListing item, CaseActivityActor viewer) =>
         new(
             item.Alert.AlertId,
             item.Alert.Text,
             item.Alert.RaisedByName,
             item.Alert.RaisedAtUtc,
             item.AcknowledgedByEnabledStaff,
-            viewer is { } staff && item.Alert.AcknowledgedBy.Contains(staff),
+            item.Alert.AcknowledgedBy.Contains(viewer),
             item.Cancellation?.CancelledByName,
             item.Cancellation?.CancelledAtUtc);
 }

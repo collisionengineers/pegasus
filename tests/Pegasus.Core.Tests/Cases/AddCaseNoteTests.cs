@@ -86,17 +86,69 @@ public sealed class AddCaseNoteTests
         Assert.Equal("photo-capture-settle", store.Last?.Actor.SubjectId);
     }
 
+    /// <summary>
+    /// A pin is casework (operator, 21 December 2026: "Allow the Automation Actor"): staff and
+    /// the Automation Actor pin a note as they add it, and the Principal and system actors,
+    /// which hold no casework right, keep their notes without a pin.
+    /// </summary>
+    [Fact]
+    public async Task AStaffMemberAndTheAutomationActorPinANoteAsTheyAddItAndOtherActorsDoNot()
+    {
+        var store = new RecordingStore();
+
+        foreach (var actor in new[] { ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), ActionActor.Automation("automation-client") })
+        {
+            await Command(store).ExecuteAsync(
+                new(Guid.NewGuid(), actor, "pin-" + actor.Kind, "Pin me.") { Pin = true }, CancellationToken.None);
+            Assert.True(store.Last?.Pin);
+            Assert.Equal(actor.Kind, store.Last?.Actor.Kind);
+        }
+
+        store.Last = null;
+        foreach (var actor in new[] { ActionActor.Principal(Guid.NewGuid()), ActionActor.SystemWorker("photo-capture-settle") })
+        {
+            await Assert.ThrowsAsync<StaffAuthorizationException>(() => Command(store).ExecuteAsync(
+                new(Guid.NewGuid(), actor, "no-pin-" + actor.Kind, "Pin me.") { Pin = true }, CancellationToken.None));
+        }
+
+        Assert.Null(store.Last);
+    }
+
+    /// <summary>Unpinning and pinning an existing note are casework too.</summary>
+    [Fact]
+    public async Task APinOrUnpinOfAnExistingNoteTakesCaseworkAndTheCaseAndKey()
+    {
+        var store = new RecordingStore();
+        var pin = new SetCaseNotePin(store, TimeProvider.System);
+        var caseId = Guid.NewGuid();
+
+        await pin.ExecuteAsync(new(caseId, Guid.NewGuid(), ActionActor.Automation("automation-client"), "pin", true), CancellationToken.None);
+        await Assert.ThrowsAsync<StaffAuthorizationException>(() => pin.ExecuteAsync(
+            new(caseId, Guid.NewGuid(), ActionActor.Principal(Guid.NewGuid()), "pin", true), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => pin.ExecuteAsync(
+            new(Guid.Empty, Guid.NewGuid(), ActionActor.Automation("automation-client"), "pin", true), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => pin.ExecuteAsync(
+            new(caseId, Guid.NewGuid(), ActionActor.Automation("automation-client"), "", true), CancellationToken.None));
+
+        Assert.Equal(1, store.Pins);
+    }
+
     private static AddCaseNote Command(ICaseNoteStore store) => new(store, TimeProvider.System);
 
     private sealed class RecordingStore : ICaseNoteStore
     {
-        internal AddCaseNoteRequest? Last { get; private set; }
+        internal AddCaseNoteRequest? Last { get; set; }
+
+        internal int Pins { get; private set; }
 
         public Task SetPinnedAsync(
             SetCaseNotePinRequest request,
-            Guid staffId,
             DateTimeOffset occurredAtUtc,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken)
+        {
+            Pins++;
+            return Task.CompletedTask;
+        }
 
         public Task<Guid> AddAsync(
             AddCaseNoteRequest request,

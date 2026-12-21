@@ -581,7 +581,9 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
   session. The pin is filled while the note is pinned; its word, **Pin** or
   **Unpin**, names it and shows when it is pointed at or focused. A pinned row
   carries a navy bar and the word **Pinned**. A closed or archived Case takes
-  no pin or unpin. History records each, with the note's text.
+  no pin or unpin. History records each, with the note's text. The Automation
+  Actor pins and unpins through its tool and adds a note pinned (operator,
+  21 December 2026: "Allow the Automation Actor").
 - While a note is pinned, **Pinned notes** is the first card in the right
   sidebar, standing out by a navy edge and a pale navy heading (no amber and
   no warning triangle, which are the alerts'), newest pinned first. Each note
@@ -609,7 +611,9 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
 ### Urgent mark
 
 Case Actions offers **Mark as urgent** or **Clear urgent mark** to staff under
-the same conditions as Case alerts, without taking an edit lease. A marked
+the same conditions as Case alerts, without taking an edit lease. The
+Automation Actor marks and clears the mark through its tool under the same
+conditions. A marked
 Case has a persistent **Urgent** banner. History says **Case marked as urgent**
 or **Urgent mark cleared**. When the report is sent the mark clears with the
 existing sent entry, with no extra line. The Cases list shows the marker and
@@ -617,10 +621,17 @@ has an **Urgent** filter.
 
 ### Case alerts
 
-- Any member of staff raises, acknowledges or cancels an alert (up to 500
-  characters); none takes a lease. An active alert is owed to each person,
-  the raiser included, until that person acknowledges it. Cancel removes it
-  for everyone, on one press.
+- Any member of staff, and the Automation Actor through its tool, raises,
+  acknowledges or cancels an alert (up to 500 characters); none takes a lease.
+  An active alert is owed to each person, the raiser included, until that
+  person acknowledges it. Cancel removes it for everyone, on one press.
+- The Automation Actor's acknowledgement counts for itself alone (operator,
+  21 December 2026: "Itself alone, migration approved (Recommended)"): it is
+  kept by actor kind and subject, so its own `acknowledgedByYou` is true across
+  the sessions of that client, and it never acknowledges for a person. Every
+  member of staff is still shown the alert until they acknowledge it or it is
+  cancelled, and "{n} of {m} staff" counts enabled staff only. A connector or
+  Pegasus Desktop acknowledges for the signed-in person.
 - Opening a Case with an active alert the signed-in person has not
   acknowledged opens the **Case alert** pop-up on page load (oldest first,
   initial focus on the heading, amber banner, **Cancel alert** and
