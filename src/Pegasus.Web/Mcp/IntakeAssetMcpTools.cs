@@ -17,8 +17,8 @@ namespace Pegasus.Web.Mcp;
 internal sealed record ReceivedFileToolResult(
     Guid ReceiptId,
     Guid? AssetId,
-    [property: Description("True when the image block is the photograph's prepared preview, drawn with its crop and rotation; false for the original file.")] bool Preview,
-    [property: Description("The preparation version the preview drew; 0 for an original.")] long PreparationVersion,
+    [property: Description("True only when an image block that is the photograph's prepared preview, drawn with its crop and rotation, was delivered; false for an original, and when nothing came inline.")] bool Preview,
+    [property: Description("The version that names the preview drawn: the recorded preparation version while a crop or rotation is on the photograph, 0 when it draws the whole frame, whether never prepared or cleared; 0 for an original and when nothing came inline.")] long TileVersion,
     string FileName,
     string MediaType,
     long ContentLength,
@@ -49,6 +49,10 @@ internal sealed class IntakeAssetMcpTools(
 {
     private const string NotFoundRefusal = "The retained file was not found.";
 
+    private const string PreviewNeedsAssetRefusal = "preview takes assetId.";
+
+    private const string PreviewNeedsPhotographRefusal = "preview is for a photograph; the retained file is not an image.";
+
     [McpServerTool(
         Name = "pegasus_received_file_download",
         Title = "Open a received file, photograph or its prepared preview",
@@ -56,11 +60,11 @@ internal sealed class IntakeAssetMcpTools(
         Destructive = false,
         Idempotent = true,
         OpenWorld = false)]
-    [Description("Opens a received file as native content, by its receipt and file identifiers: the receipt's own source by receiptId alone; one retained file or photograph of that receipt by assetId; or, with assetId and preview true, the photograph's prepared preview, drawn with its crop and rotation as its record shows it. An image comes as a JPEG image block, a PDF as its page text and a small text file as its text, within maxInlineBytes; anything else, or over 10 MiB, as metadata only. Every result carries the file name, media type, size, SHA-256 and an authenticated contentUrl for the original bytes, which takes the same bearer token and the Intake scope. Identifiers: receiptId and files[].assetId from pegasus_intake_get; receiptId and intakeAssetId from pegasus_pre_case_image_get images or pegasus_image_intake_get images.")]
+    [Description("Opens a received file as native content, by its receipt and file identifiers: the receipt's own source by receiptId alone; one retained file or photograph of that receipt by assetId; or, with the assetId of a photograph and preview true, the photograph's prepared preview, drawn with its crop and rotation as its record shows it. An image comes as a JPEG image block, a PDF as its page text and a small text file as its text, within maxInlineBytes; anything else, or over 10 MiB, as metadata only. Every result carries the file name, media type, size, SHA-256 and an authenticated contentUrl for the original bytes, which takes the same bearer token and the Intake scope. assetId is files[].assetId from pegasus_intake_get, images[].intakeAssetId from pegasus_pre_case_image_get, or images[].assetId from pegasus_image_intake_get, which an image with no retained asset lacks.")]
     public async Task<CallToolResult> DownloadAsync(
         [Description("The receipt's identifier.")] Guid receiptId,
         [Description("One retained file or photograph of that receipt; omit for the receipt's own source.")] Guid? assetId = null,
-        [Description("With assetId: true opens the photograph's prepared preview instead of the original.")] bool preview = false,
+        [Description("With the assetId of a photograph: true opens its prepared preview instead of the original.")] bool preview = false,
         [Description("Byte budget for inline content; 0 selects 100 KiB, at most 10 MiB.")] int maxInlineBytes = 0,
         CancellationToken cancellationToken = default)
     {
@@ -72,6 +76,13 @@ internal sealed class IntakeAssetMcpTools(
                 var id = AutomationMcpErrors.RequireId(receiptId, "receipt identifier");
                 if (assetId is not { } file)
                 {
+                    // A preview is of one photograph: it never falls back to
+                    // the receipt's source.
+                    if (preview)
+                    {
+                        throw new McpException(PreviewNeedsAssetRefusal);
+                    }
+
                     // The receipt's own source, by the path the Unidentified and
                     // Triage source downloads take.
                     return await IntakeSourceMcpContent.DownloadAsync(
@@ -91,24 +102,15 @@ internal sealed class IntakeAssetMcpTools(
                 // and found to be its, before any byte is.
                 var asset = await receipts.GetAssetAsync(id, file, cancellationToken)
                     ?? throw new McpException(NotFoundRefusal);
-                var contentUrl = AssetContentUrl(id, file);
-
-                if (preview && AutomationFileContent.IsImage(asset.MediaType))
+                if (preview && !AutomationFileContent.IsImage(asset.MediaType))
                 {
-                    await using var read = await readPreCaseThumbnail.OpenAsync(
-                        new PreCaseImageThumbnailQuery(id, file, context.Actor), cancellationToken);
-                    // The preview is a rendering of the photograph, so the summary
-                    // and the content URL stay the photograph's own. An image that
-                    // did not render is served whole, as the record's tile is.
-                    if (read.Tile is { } tile)
-                    {
-                        var buffer = new byte[checked((int)tile.Rendering.ContentLength)];
-                        await tile.Rendering.Content.ReadExactlyAsync(buffer, cancellationToken);
-                        return await DeliverAsync(
-                            id, buffer, asset, true, tile.PreparationVersion, inlineLimit, contentUrl, context.TraceIdentifier, cancellationToken);
-                    }
+                    throw new McpException(PreviewNeedsPhotographRefusal);
                 }
 
+                var contentUrl = AssetContentUrl(id, file);
+                // The ten-megabyte custody bound and the caller's budget are
+                // decided on the recorded identity, so no byte is read for a
+                // file that can only be metadata, preview or original.
                 if (!AutomationFileContent.CanDeliverInline(asset.MediaType, asset.ContentLength, inlineLimit))
                 {
                     var notice = AutomationFileContent.InlineLimitNotice(asset.ContentLength, asset.MediaType, inlineLimit);
@@ -117,12 +119,32 @@ internal sealed class IntakeAssetMcpTools(
                         ResultOf(id, asset, false, 0, false, notice, contentUrl, context.TraceIdentifier));
                 }
 
+                if (preview)
+                {
+                    await using var read = await readPreCaseThumbnail.OpenAsync(
+                        new PreCaseImageThumbnailQuery(id, file, context.Actor), cancellationToken);
+                    // The preview is a rendering of the photograph, so the summary
+                    // and the content URL stay the photograph's own. A photograph
+                    // that did not render is served whole, as the record's tile is,
+                    // from the original that read already verified.
+                    if (read.Tile is { } tile)
+                    {
+                        var buffer = new byte[checked((int)tile.Rendering.ContentLength)];
+                        await tile.Rendering.Content.ReadExactlyAsync(buffer, cancellationToken);
+                        return await DeliverAsync(id, buffer, asset, tile.PreparationVersion, inlineLimit, contentUrl, context.TraceIdentifier, cancellationToken);
+                    }
+
+                    if (read.Original is { } verified)
+                    {
+                        return await DeliverAsync(id, verified.Content, asset, null, inlineLimit, contentUrl, context.TraceIdentifier, cancellationToken);
+                    }
+                }
+
                 var download = await downloadAsset.ExecuteAsync(
                     new DownloadIntakeAssetQuery(id, file, context.Actor, AutomationMcpErrors.MaximumDocumentBytes),
                     cancellationToken)
                     ?? throw new McpException(NotFoundRefusal);
-                return await DeliverAsync(
-                    id, download.Content, asset, false, 0, inlineLimit, contentUrl, context.TraceIdentifier, cancellationToken);
+                return await DeliverAsync(id, download.Content, asset, null, inlineLimit, contentUrl, context.TraceIdentifier, cancellationToken);
             },
             cancellationToken);
     }
@@ -131,12 +153,16 @@ internal sealed class IntakeAssetMcpTools(
     internal static string AssetContentUrl(Guid receiptId, Guid assetId) =>
         $"{AutomationMcp.IntakeAssetContentPath}/{receiptId:D}/{assetId:D}";
 
+    /// <summary>
+    /// The file's content as the other download tools deliver it. A preview is
+    /// said to have come only when its block did: withheld content leaves
+    /// <c>preview</c> false and <c>tileVersion</c> 0, whatever was asked.
+    /// </summary>
     private async Task<CallToolResult> DeliverAsync(
         Guid receiptId,
         ReadOnlyMemory<byte> content,
         IntakeAssetRecord asset,
-        bool preview,
-        long preparationVersion,
+        long? tileVersion,
         int inlineLimit,
         string contentUrl,
         string correlationId,
@@ -153,16 +179,25 @@ internal sealed class IntakeAssetMcpTools(
             inlineLimit,
             contentUrl,
             cancellationToken);
+        var previewDelivered = tileVersion is not null && delivery.ContentIncluded;
         return AutomationFileContent.ToResult(
             delivery,
-            ResultOf(receiptId, asset, preview, preparationVersion, delivery.ContentIncluded, delivery.Notice, contentUrl, correlationId));
+            ResultOf(
+                receiptId,
+                asset,
+                previewDelivered,
+                previewDelivered ? tileVersion!.Value : 0,
+                delivery.ContentIncluded,
+                delivery.Notice,
+                contentUrl,
+                correlationId));
     }
 
     private static ReceivedFileToolResult ResultOf(
         Guid receiptId,
         IntakeAssetRecord asset,
         bool preview,
-        long preparationVersion,
+        long tileVersion,
         bool contentIncluded,
         string? notice,
         string contentUrl,
@@ -170,7 +205,7 @@ internal sealed class IntakeAssetMcpTools(
         receiptId,
         asset.Id,
         preview,
-        preparationVersion,
+        tileVersion,
         asset.FileName,
         asset.MediaType,
         asset.ContentLength,
