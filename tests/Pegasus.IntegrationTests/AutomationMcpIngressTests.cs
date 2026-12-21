@@ -768,6 +768,22 @@ public sealed class AutomationMcpIngressTests
         var stage = firstRow.GetProperty("state").GetString()!;
         var origin = firstRow.GetProperty("origin").GetString()!;
 
+        // The tool names what the page offers, so a caller reading tools/list can find it.
+        using (var toolsResponse = await PostMcpAsync(client, token, ToolsListPayload(rpcId++)))
+        {
+            using var tools = await ReadJsonRpcAsync(toolsResponse);
+            var search = tools.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
+                .Single(tool => tool.GetProperty("name").GetString() == "pegasus_case_search");
+            var description = search.GetProperty("description").GetString()!;
+            foreach (var word in new[] { "urgent only", "With Engineer", "Unassigned", "Query", "Received from and to", "Origin" })
+            {
+                Assert.Contains(word, description, StringComparison.Ordinal);
+            }
+            var properties = search.GetProperty("inputSchema").GetProperty("properties");
+            Assert.Contains("Audit reference", properties.GetProperty("query").GetProperty("description").GetString(), StringComparison.Ordinal);
+            Assert.Contains("items[].origin", properties.GetProperty("origin").GetProperty("description").GetString(), StringComparison.Ordinal);
+        }
+
         // Stage is the Cases page's filter: the Case's own stage finds it, Query and Closed do not.
         Assert.Contains(first, Ids(await SearchAsync(new { stage })));
         Assert.DoesNotContain(first, Ids(await SearchAsync(new { stage = "Query" })));

@@ -90,6 +90,73 @@ public sealed class AutomationCaseDetailsParityIngressTests
         Assert.Contains("The value is invalid.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// work-centre.md: "A Case without a value for the sorted column comes last
+    /// either way." Draining Case search one Case at a time through the real
+    /// protector and SQL, in each registration and claimant order, reads every
+    /// Case once, in the order the unpaged answer gives, the Cases without the
+    /// value last (two of them, and two with equal values, so the tie-break and
+    /// the missing group's own continuation are both walked).
+    /// </summary>
+    [Theory]
+    [InlineData("RegistrationAsc")]
+    [InlineData("RegistrationDesc")]
+    [InlineData("ClaimantAsc")]
+    [InlineData("ClaimantDesc")]
+    public async Task CaseSearchDrainedOneAtATimeReadsEveryCaseOnceWithTheOnesLackingTheValueLast(string sort)
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var rpc = 100;
+
+        async Task<Guid> SeedWithAsync(string registration, string claimant)
+        {
+            var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+            var lease = await BeginEditAsync(client, token, caseId, await GetWorkflowVersionAsync(mcpFactory, caseId), rpc++);
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpc++, "pegasus_case_update_details",
+                new { caseId, expectedVersion = lease.CaseVersion, editLeaseToken = lease.LeaseToken,
+                    operationKey = "mcp:drain-" + caseId, vehicleRegistration = registration, claimantName = claimant }));
+            _ = await ReadStructuredContentAsync(response);
+            return caseId;
+        }
+
+        var equalOne = await SeedWithAsync("AA11 AAA", "Alpha");
+        var equalTwo = await SeedWithAsync("AA11 AAA", "Alpha");
+        var other = await SeedWithAsync("ZZ99 ZZZ", "Zulu");
+        var noneOne = await SeedWithAsync("", "");
+        var noneTwo = await SeedWithAsync("", "");
+        var seeded = new[] { equalOne, equalTwo, other, noneOne, noneTwo };
+
+        async Task<JsonElement> SearchAsync(object arguments)
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpc++, "pegasus_case_search", arguments));
+            return (await ReadStructuredContentAsync(response)).Clone();
+        }
+
+        var unpaged = (await SearchAsync(new { sort, limit = 100 })).GetProperty("items").EnumerateArray()
+            .Select(item => item.GetProperty("caseId").GetGuid()).Where(seeded.Contains).ToArray();
+        Assert.Equal(seeded.Length, unpaged.Length);
+
+        var drained = new List<Guid>();
+        string? cursor = null;
+        do
+        {
+            var page = await SearchAsync(cursor is null ? new { sort, limit = 1 } : (object)new { sort, limit = 1, cursor });
+            drained.AddRange(page.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("caseId").GetGuid()));
+            cursor = page.GetProperty("nextCursor").ValueKind == JsonValueKind.Null ? null : page.GetProperty("nextCursor").GetString();
+        }
+        while (cursor is not null && drained.Count < 50);
+
+        Assert.Equal(drained.Distinct().Count(), drained.Count);
+        Assert.Equal(unpaged, drained.Where(seeded.Contains).ToArray());
+        var seededInOrder = drained.Where(seeded.Contains).ToArray();
+        Assert.Equal(new[] { noneOne, noneTwo }.Order(), seededInOrder[^2..].Order());
+        // The two equal Cases come together, and the other value is after them going up and before them going down.
+        Assert.Equal(other, sort.EndsWith("Asc", StringComparison.Ordinal) ? seededInOrder[2] : seededInOrder[0]);
+    }
+
     [Fact]
     public async Task ReceivedDateInHireAndAClearedMileageRoundTripThroughTheCaseTools()
     {

@@ -306,8 +306,10 @@ and other Case work.
   `engineerId` and `unassigned`, `receivedDate`, `fromDate` and `toDate`
   (yyyy-MM-dd), `origin`, and `sort` (Received, Reference, Registration,
   Claimant or Principal, each ascending or descending). The stage choices
-  are one list in Core that the pages and the connector both read, and a
-  cursor continues only the filters and order it was returned for.
+  are one list in Core that the pages and the connector both read, a
+  cursor continues only the filters and order it was returned for, and a
+  Case without a registration or claimant comes last in either direction
+  ([work-centre](work-centre.md)).
   `pegasus_unidentified_list` with state `Closed` lists the newest items closed
   with a reason, newest closed first, as the Closed filter does: at most 100,
   with no continuation, each with its `closedReason`.
