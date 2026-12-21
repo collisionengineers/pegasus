@@ -90,6 +90,107 @@ public sealed class AutomationValuationPreviewIngressTests
         Assert.Equal(version, await GetWorkflowVersionAsync(mcp, caseId));
     }
 
+    /// <summary>
+    /// The chosen card is the one the save posts, even when it changes nothing
+    /// and a later month is recorded: without a retail value it is refused,
+    /// never calculated from the later card.
+    /// </summary>
+    [Fact]
+    public async Task AnUnchangedCardWithoutRetailIsNotCalculatedFromALaterCard()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcp = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcp);
+        using var client = mcp.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var (version, lease) = await BeginEditAsync(client, token, caseId, 0, 1);
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_valuation_save", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:april-month",
+            guideCards = new[] { new { source = "Glasses", guideMonth = "2026-04" } }
+        })))
+            version = (await ReadStructuredContentAsync(response)).GetProperty("caseVersion").GetInt64();
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_valuation_save", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:may-retail",
+            guideCards = new[] { new { source = "Glasses", retailValue = 12_000m, guideMonth = "2026-05" } }
+        })))
+            version = (await ReadStructuredContentAsync(response)).GetProperty("caseVersion").GetInt64();
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_valuation_save", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:april-adopt",
+            guideCards = new[] { new { source = "Glasses", guideMonth = "2026-04" } },
+            adoption = new
+            {
+                guideValuationId = (Guid?)null, guideSource = "Glasses", commercialVat = false,
+                priorTotalLossPercentage = (decimal?)null, conditionDeduction = 0m, additions = Array.Empty<object>()
+            }
+        })))
+        using (var json = await ReadJsonRpcAsync(response))
+            Assert.Contains("Enter the retail value on the card you chose to use.",
+                json.RootElement.ToString(), StringComparison.Ordinal);
+        Assert.Equal(version, await GetWorkflowVersionAsync(mcp, caseId));
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_valuation_list", new { caseId })))
+            Assert.Empty((await ReadStructuredContentAsync(response)).GetProperty("appliedValuations").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task AnUnchangedCardPostedAsTheBasisGivesTheReportAndTheCalculationItsFigures()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcp = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcp);
+        using var client = mcp.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var (version, lease) = await BeginEditAsync(client, token, caseId, 0, 1);
+        var april = new { source = "Glasses", retailValue = 10_000m, tradeValue = 8_000m, guideMonth = "2026-04" };
+        Guid aprilId;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_valuation_save", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:april",
+            guideCards = new[] { april }
+        })))
+        {
+            var saved = await ReadStructuredContentAsync(response);
+            version = saved.GetProperty("caseVersion").GetInt64();
+            aprilId = Assert.Single(saved.GetProperty("valuations").EnumerateArray())
+                .GetProperty("valuationId").GetGuid();
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_valuation_save", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:may",
+            guideCards = new[] { new { source = "Glasses", retailValue = 12_000m, tradeValue = 9_000m, guideMonth = "2026-05" } }
+        })))
+            version = (await ReadStructuredContentAsync(response)).GetProperty("caseVersion").GetInt64();
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_valuation_save", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:april-again",
+            guideCards = new[] { april },
+            adoption = new
+            {
+                guideValuationId = (Guid?)null, guideSource = "Glasses", commercialVat = false,
+                priorTotalLossPercentage = (decimal?)null, conditionDeduction = 0m, additions = Array.Empty<object>()
+            }
+        })))
+        {
+            var applied = Assert.Single((await ReadStructuredContentAsync(response)).GetProperty("appliedValuations").EnumerateArray());
+            Assert.Equal(aprilId, applied.GetProperty("guideValuationId").GetGuid());
+            Assert.Equal(10_000m, applied.GetProperty("calculation").GetProperty("proposal").GetDecimal());
+        }
+        await using var scope = mcp.Services.CreateAsyncScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var values = await context.CaseAssessmentFields.AsNoTracking()
+            .Where(item => item.WorkId == caseId
+                && (item.FieldPath == AssessmentVocabulary.ValueRetail || item.FieldPath == AssessmentVocabulary.ValueTrade))
+            .ToDictionaryAsync(item => item.FieldPath, item => item.Value);
+        Assert.Equal(10_000m, decimal.Parse(values[AssessmentVocabulary.ValueRetail]!, CultureInfo.InvariantCulture));
+        Assert.Equal(8_000m, decimal.Parse(values[AssessmentVocabulary.ValueTrade]!, CultureInfo.InvariantCulture));
+    }
+
     [Theory]
     [InlineData("Glasses, Brego")]
     [InlineData("99")]
