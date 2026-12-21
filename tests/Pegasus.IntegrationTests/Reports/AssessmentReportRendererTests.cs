@@ -38,8 +38,16 @@ public sealed partial class AssessmentReportRendererTests
         var artifact = await draft.ExecuteAsync(snapshot, CaseReportArtifactKind.AssessmentReport);
         var original = await draft.ExecuteAsync(snapshot with { OmittedCourtParts = ReportCourtParts.None },
             CaseReportArtifactKind.AssessmentReport);
+        var statementOnly = await draft.ExecuteAsync(snapshot with { OmittedCourtParts = ReportCourtParts.StatementPage },
+            CaseReportArtifactKind.AssessmentReport);
         var text = string.Join(" ", PageTexts(artifact.Pdf));
         var originalText = string.Join(" ", PageTexts(original.Pdf));
+        var lastPage = PageTexts(artifact.Pdf)[^1];
+        Assert.Equal(7, original.PageCount);
+        Assert.Equal(6, artifact.PageCount);
+        Assert.Contains(Squeeze(AssessmentReportWording.FeeNoteTitle), Squeeze(lastPage), StringComparison.Ordinal);
+        Assert.Contains(Squeeze(AssessmentReportContract.FeeTerms), Squeeze(lastPage), StringComparison.Ordinal);
+        Assert.Contains("Civil Procedure Rule 35.6", string.Join(" ", PageTexts(statementOnly.Pdf)), StringComparison.Ordinal);
         Assert.Contains("FAO The Court", originalText, StringComparison.Ordinal);
         Assert.Contains("Statement of Truth", originalText, StringComparison.Ordinal);
         Assert.Contains("Yours faithfully,", originalText, StringComparison.Ordinal);

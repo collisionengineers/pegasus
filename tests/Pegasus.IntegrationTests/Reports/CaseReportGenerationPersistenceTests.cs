@@ -2311,6 +2311,14 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     public async Task RealSourceFreezesCourtPartsOnlyOnThePrimaryWithAnAudit()
     {
         await using var harness = await Harness.CreateAsync(database);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var principalId = await context.Cases.Where(item => item.Id == harness.CaseId)
+                .Select(item => item.PrincipalId).SingleAsync();
+            var principal = await context.Principals.SingleAsync(item => item.Id == principalId);
+            principal.CourtPartsOmissions = 63;
+            await context.SaveChangesAsync();
+        }
         var assessment = AssessmentReportDraftWebTests.FullAssessmentProjection(harness.CaseId) with { CaseVersion = 1 };
         var fields = assessment.Fields.Select(field => field.Path == AssessmentVocabulary.Outcome
             ? field with { Value = "total_loss" } : field).ToList();
@@ -2340,6 +2348,21 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.Equal((ReportCourtParts)7, primary.Generation!.Snapshot.Report.OmittedCourtParts);
         Assert.Equal(ReportCourtParts.None, audit.Generation!.Snapshot.Report.OmittedCourtParts);
         Assert.Equal(ReportCourtParts.None, single.Generation.Snapshot.Report.OmittedCourtParts);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var principalId = await context.Cases.Where(item => item.Id == harness.CaseId)
+                .Select(item => item.PrincipalId).SingleAsync();
+            var principal = await context.Principals.SingleAsync(item => item.Id == principalId);
+            principal.CourtPartsOmissions = 0;
+            var json = await context.Set<CaseReportGenerationEntity>().Where(item => item.Id == single.Generation.Id)
+                .Select(item => item.SnapshotJson).SingleAsync();
+            Assert.False(JsonNode.Parse(json)!["report"]!.AsObject().ContainsKey("omittedCourtParts"));
+            await context.SaveChangesAsync();
+        }
+        var reloadedPrimary = await real.Store.GetAsync(harness.StaffActor, harness.CaseId, primary.Generation.Id, default);
+        var reloadedSingle = await real.Store.GetAsync(harness.StaffActor, harness.CaseId, single.Generation.Id, default);
+        Assert.Equal((ReportCourtParts)7, reloadedPrimary!.Snapshot.Report.OmittedCourtParts);
+        Assert.Equal(ReportCourtParts.None, reloadedSingle!.Snapshot.Report.OmittedCourtParts);
     }
 
     /// <summary>

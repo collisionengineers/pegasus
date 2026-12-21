@@ -226,15 +226,17 @@ public sealed partial class OrganizationAdministrationWebTests
             reportSettingsHtml.IndexOf("id=\"report-name-audit-second-first-resend\"", StringComparison.Ordinal)
                 < reportSettingsHtml.IndexOf("id=\"report-name-second-audit-first\"", StringComparison.Ordinal),
             "The Second Audit group follows the Audit with second Audit group.");
+        var selectedSettings = reportSettingsForm.ToList();
+        selectedSettings.Add(new("CourtPartsSelected", "1024"));
         using var reportSettingsPost = await client.PostAsync(
             $"{reportSettingsPath}?handler=UpdateReportSettings",
-            new FormUrlEncodedContent(reportSettingsForm));
+            new FormUrlEncodedContent(selectedSettings));
         Assert.True(
             reportSettingsPost.StatusCode == HttpStatusCode.Redirect,
             $"Expected a redirect but got {reportSettingsPost.StatusCode}. " +
                 $"Validation errors: {await DescribeValidationErrorsAsync(reportSettingsPost)}");
         Assert.Equal($"{reportSettingsPath}?tab=report-generation", reportSettingsPost.Headers.Location?.OriginalString);
-        Assert.Equal(16, await (await factory.DatabaseAsync).ScalarAsync<int>(
+        Assert.Equal(1040, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT CourtPartsOmissions FROM Principals WHERE Id = '{principalId:D}';"));
         // The vehicle images tick was left clear, so the reports carry none (v55 item F).
         Assert.Equal(
@@ -289,6 +291,8 @@ public sealed partial class OrganizationAdministrationWebTests
             await (await factory.DatabaseAsync).ScalarAsync<string>(
                 $"SELECT AuditWorkflow + '|' + PrincipalInvoice + '|' + InvoiceVatNumber + '|' + InvoicePaymentTerms FROM Principals WHERE Id = '{principalId:D}';"));
         var savedSettingsHtml = await EditContactAsync(client, reportSettingsPath, "report-generation");
+        Assert.Matches("name=\"CourtPartsSelected\" value=\"16\" checked", savedSettingsHtml);
+        Assert.Matches("name=\"CourtPartsSelected\" value=\"1024\" checked", savedSettingsHtml);
         Assert.Contains(
             "<option value=\"GarageAuthorisationAndInvoice\" selected=\"selected\">",
             savedSettingsHtml,
@@ -296,6 +300,22 @@ public sealed partial class OrganizationAdministrationWebTests
         Assert.Contains("<option value=\"UlaInvoice\" selected=\"selected\">", savedSettingsHtml, StringComparison.Ordinal);
         Assert.Contains("name=\"InvoiceVatNumber\" value=\"GB 987 6543 21\"", savedSettingsHtml, StringComparison.Ordinal);
         Assert.Contains("name=\"InvoicePaymentTerms\" value=\"30 days\"", savedSettingsHtml, StringComparison.Ordinal);
+
+        var clearSettings = new Dictionary<string, string>(reportSettingsForm)
+        {
+            ["__RequestVerificationToken"] = InputValue(savedSettingsHtml, "__RequestVerificationToken"),
+            ["ReportSettingsOperationKey"] = InputValue(savedSettingsHtml, "ReportSettingsOperationKey"),
+            ["PrincipalExpectedVersion"] = InputValue(savedSettingsHtml, "PrincipalExpectedVersion"),
+            ["ExpectedVersion"] = InputValue(savedSettingsHtml, "ExpectedVersion")
+        };
+        clearSettings.Remove("CourtPartsSelected");
+        using var clearPost = await client.PostAsync($"{reportSettingsPath}?handler=UpdateReportSettings",
+            new FormUrlEncodedContent(clearSettings));
+        Assert.Equal(HttpStatusCode.Redirect, clearPost.StatusCode);
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT CourtPartsOmissions FROM Principals WHERE Id = '{principalId:D}';"));
+        var clearedSettingsHtml = await EditContactAsync(client, reportSettingsPath, "report-generation");
+        Assert.DoesNotMatch("name=\"CourtPartsSelected\"[^>]*checked", clearedSettingsHtml);
 
         // A name with a token the report cannot fill is refused, naming the report, and kept as typed.
         var refusedHtml = await EditContactAsync(client, reportSettingsPath, "report-generation");

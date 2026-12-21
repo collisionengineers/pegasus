@@ -36,7 +36,7 @@ public sealed record CourtPartsOmissions(
         var values = (int)TotalLoss | ((int)Repairable << 3) | ((int)CashInLieu << 6) | ((int)ContractRepair << 9);
         if (((int)TotalLoss & ~7) != 0 || ((int)Repairable & ~7) != 0
             || ((int)CashInLieu & ~7) != 0 || ((int)ContractRepair & ~7) != 0)
-            throw new ArgumentOutOfRangeException(nameof(TotalLoss));
+            throw new InvalidOperationException("Court parts contain an invalid flag.");
         return values;
     }
 

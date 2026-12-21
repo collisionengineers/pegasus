@@ -23,8 +23,7 @@ public sealed class AssessmentReportProjectionTests
         var totalLoss = TotalLossInput() with { CourtPartsOmissions = grid, IsPrimaryOfAuditedCase = true };
         Assert.Equal((ReportCourtParts)7, AssessmentReportProjection.Project(totalLoss).Snapshot!.OmittedCourtParts);
         var unflagged = AssessmentReportProjection.Project(repairable with { IsPrimaryOfAuditedCase = false }).Snapshot!;
-        var json = System.Text.Json.JsonSerializer.Serialize(unflagged,
-            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var json = System.Text.Json.JsonSerializer.Serialize(unflagged, System.Text.Json.JsonSerializerOptions.Web);
         Assert.DoesNotContain("omittedCourtParts", json, StringComparison.Ordinal);
     }
 
