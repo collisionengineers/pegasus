@@ -398,8 +398,8 @@ filed by the Worker's minute step as one submission per burst, channel
   with the open set. An open set without an accepted registration takes a
   later album. A later picture or album whose accepted read matches the earlier
   set rejoins that set across the separated unsure album, before any other
-  accepted vehicle; the unsure album stays separate. An unplated loose picture
-  follows the nearest accepted read, with a tie going to the earlier one. The
+  accepted vehicle; the unsure album stays separate. A loose picture without an
+  accepted read follows the nearest accepted read, with a tie going to the earlier one. The
   75-second gap is measured at the
   initial grouping from the last picture of the sender's open burst, including
   the unsure album's last picture. The existing cut for accepted registrations

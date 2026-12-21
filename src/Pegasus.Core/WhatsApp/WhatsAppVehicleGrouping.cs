@@ -180,8 +180,8 @@ public static class WhatsAppVehicleGrouping
     /// <summary>
     /// Cuts a run of pictures with no typed registration and no staff or
     /// Automation link, oldest first, by the plates they read: consecutive
-    /// pictures of one vehicle are one set, a picture with no plate goes with
-    /// the nearest plated picture in time (an exact tie with the earlier one),
+    /// pictures of one vehicle are one set, a picture without an accepted plate
+    /// goes with the nearest accepted plate (an exact tie with the earlier one),
     /// and a later album whose reads are all unaccepted and do not match the
     /// open set's one accepted registration starts a set of its own. A read
     /// that failed or was unavailable on any picture keeps the run whole, so
