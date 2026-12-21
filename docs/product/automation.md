@@ -1408,3 +1408,13 @@ Quoted exactly:
   Automation Actor takes none.", "The raise_alert action needs text.", "The
   {act} action needs expectedVersion, from pegasus_case_activity_get
   caseVersion." and "The page must be 1 or more."
+
+## Valuation preview
+
+`pegasus_valuation_list` returns recorded guide cards, applied calculations,
+valuation presets and the claimant's recorded VAT position. `pegasus_valuation_save`
+returns the same applied calculations, presets and VAT position after its save.
+`pegasus_valuation_preview` uses the valuation calculation with the supplied
+selection and optional unsaved retail or claimant VAT values; it records no
+valuation. The preview and Save use the same calculation
+([findings-and-settlement](findings-and-settlement.md#the-calculation)).
