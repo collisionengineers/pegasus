@@ -875,8 +875,8 @@ asking again asks again, and a paid source (Cazana, CAP) charges again.
 - **Vehicle history.** Run Experian check shows the wording a Case would
   record. Under it, whether or not Experian is connected, is the Case
   calculator's previous total loss: a tick box, then −10 % or −20 %, with the
-  amount taken off the chosen retail. A check that finds a write-off ticks
-  −20 % unless staff have already set it.
+  amount taken off the chosen retail. Until staff set it, a check that finds a
+  write-off ticks −20 % and one that finds none leaves it unticked.
 - **Valuation.** Glass's, Brego, Cazana and CAP each have their own Get
   valuation. It asks at the Mileage box's figure (whole miles, filled from the
   MOT estimate when there is one) for the row's guide month, the current

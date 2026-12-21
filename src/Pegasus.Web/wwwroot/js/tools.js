@@ -63,9 +63,7 @@
                 unavailable.hidden = answer.status !== 'unavailable';
                 if (answer.status === 'ok') {
                     say(section.querySelector('[data-tools-history-text]'), answer.text, false);
-                    if (answer.previousTotalLoss) {
-                        preselectPreviousTotalLoss();
-                    }
+                    preselectPreviousTotalLoss(answer.previousTotalLoss === true);
                 }
             }).catch(function () {
                 unavailable.hidden = false;
@@ -108,10 +106,11 @@
         });
     }
 
-    // A write-off the check finds ticks the box, unless staff have set it.
-    function preselectPreviousTotalLoss() {
+    // As the Case opens the choice from the check: ticked on a write-off and
+    // unticked with none, until staff set it.
+    function preselectPreviousTotalLoss(writeOffFound) {
         if (!ptlTouched) {
-            ptlToggle.checked = true;
+            ptlToggle.checked = writeOffFound;
             paintPreviousTotalLoss();
             calculate();
         }
