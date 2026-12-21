@@ -9,10 +9,13 @@ namespace Pegasus.Web.Mcp;
 /// <summary>
 /// One Vehicle images record or Unidentified item, as its record tools name
 /// it. <see cref="IsOpen"/> is Core's own rule for the state a record may
-/// change in, the state in which its page offers Add note and photograph
-/// preparation. <see cref="OriginReceiptId"/> is the receipt a Vehicle images
-/// record was registered from; <see cref="Unidentified"/>, for an Unidentified
-/// item, is the context its page reads, so a tool adds no second read of it.
+/// change in, the state in which its page offers Add note.
+/// <see cref="OffersPreparation"/> is Core's rule for crop and tag: a Vehicle
+/// images record while it awaits its Case; an Unidentified item while it is
+/// open and no Vehicle images record has taken its photographs.
+/// <see cref="OriginReceiptId"/> is the receipt a Vehicle images record was
+/// registered from; <see cref="Unidentified"/>, for an Unidentified item, is
+/// the context its page reads, so a tool adds no second read of it.
 /// </summary>
 internal sealed record ResolvedIntakeRecord(
     IntakeRecordKind Kind,
@@ -22,7 +25,8 @@ internal sealed record ResolvedIntakeRecord(
     string State,
     bool IsOpen,
     Guid? OriginReceiptId,
-    UnidentifiedItemContext? Unidentified);
+    UnidentifiedItemContext? Unidentified,
+    bool OffersPreparation);
 
 /// <summary>
 /// The one lookup of a Vehicle images record or an Unidentified item for the
@@ -70,7 +74,8 @@ internal static class AutomationIntakeRecords
                 detail.State.ToString(),
                 ImageIntakeLifecycleRules.IsAwaitingInstruction(detail.State),
                 detail.Record.Origin.ReceiptId,
-                Unidentified: null);
+                Unidentified: null,
+                OffersPreparation: ImageIntakeLifecycleRules.IsAwaitingInstruction(detail.State));
         }
 
         // The item is read once, with what its page reads beside it.
@@ -85,6 +90,7 @@ internal static class AutomationIntakeRecords
             item.State.ToString(),
             UnidentifiedValidation.IsOpen(item.State),
             OriginReceiptId: null,
-            context);
+            context,
+            OffersPreparation: context.OffersPreparation);
     }
 }

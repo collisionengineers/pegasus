@@ -310,7 +310,8 @@ and other Case work.
   page would not offer is refused. A repeat of an act already recorded (the
   same operation key, or Leave on an upload already left) gets the first
   answer again, except Triage note, finding, response-evidence and state
-  replays return the current Triage detail. Read tools say what is offered (`canDismiss` on an
+  replays return the current Triage detail, and a repeated pre-Case image act
+  returns the photograph as it stands now. Read tools say what is offered (`canDismiss` on an
   Unidentified reading, `canLeave` on an upload, a photo link's acts).
 - `pegasus_unidentified_action` `link_case` is **Link to Case** on an
   Unidentified item: it links the item's received file to a Case or Triage
@@ -1305,6 +1306,36 @@ take. The Image reference keeps its name, the correction is a named history
 event that states the old and the new registration, and pairing runs again on
 the corrected registration. A merged or Staff-closed record cannot be
 corrected.
+
+`pegasus_pre_case_image_get` reads the photographs of either record that
+carry a retained asset, as its page shows them: the receipt each came from,
+the asset identifier `pegasus_pre_case_image_action` takes, and its recorded
+crop, rotation, tags and preparation version. `canPrepare` says whether crop
+and tag are offered, by Core's rule: while a Vehicle images record awaits its
+Case, or an Unidentified item is open and still holds its photographs, which
+Register images hands to its Vehicle images record, and while that record
+holds the photographs a reopened item offers none; `tagOptions` then lists
+the tags. `pegasus_pre_case_image_action` is the
+viewer's Crop and Tag on one of those photographs
+([pre-Case images](image-intake.md#pre-case-images)): the caller names the
+record and the photograph, a photograph the record does not show is refused,
+and a fresh change is refused in the name of a record that no longer holds
+the photograph, because once Register images has resolved an Unidentified
+item its Vehicle images record owns the preparation, whether the item is
+resolved or reopened since. A retry of a key that was answered before that
+move is still answered.
+
+A repeat of a key already recorded, by the same caller for the same
+photograph and the same change, is answered with the preparation as it
+stands, not with the answer first given, and nothing is written again: a crop
+retried after a clear reads the cleared preparation, a tag retried after it
+was taken off reads none, and a crop retried with another preparationVersion
+is still that repeat, the version being no part of the change. `crop` records a clockwise rotation and a crop rectangle as
+fractions of the rotated image, either alone; `clear_crop` removes both, each
+under the photograph's preparation version; `tag` and `untag` put a tag on or
+take it off. On a fresh change a stale version is refused, and so is a merged
+or closed record, or an Unidentified item that is resolved or whose
+photographs a Vehicle images record holds, even once reopened.
 
 Correspondence follows the scopes. `mail` is the retained e-mail the material
 came in (its `retainedMessageId` opens it with `pegasus_mail_get`), carried
