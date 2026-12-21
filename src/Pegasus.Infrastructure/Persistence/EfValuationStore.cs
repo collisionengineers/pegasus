@@ -87,7 +87,7 @@ public sealed class EfValuationStore(
                     .OrderByDescending(OrderKey)
                     .FirstOrDefault()
                 ?? throw new InvalidOperationException(
-                    "Enter the retail value on the card you chose to use.");
+                    ValuationCalculationPolicy.ChosenCardNeedsRetail);
         }
         var basis = await ReadBasisAsync(
             context,
@@ -421,7 +421,7 @@ public sealed class EfValuationStore(
             return (ValuationPolicy.ReportValues(source, entry.RetailValue, entry.TradeValue), postedGuide);
         }
         return recorded is null
-            ? throw new InvalidOperationException("Enter the retail value on the card you chose to use.")
+            ? throw new InvalidOperationException(ValuationCalculationPolicy.ChosenCardNeedsRetail)
             : (ValuationPolicy.ReportValues(source, recorded.RetailValue, recorded.TradeValue), postedGuide);
     }
 
@@ -676,12 +676,37 @@ public sealed class EfValuationStore(
     private static (DateOnly Date, TimeOnly Time, DateTimeOffset RecordedAtUtc, Guid Id) OrderKey(
         CaseValuationEntity item) => (item.Date, item.Time, item.RecordedAtUtc, item.Id);
 
-    /// <summary>The work's current Glass's cards holding a figure (<see cref="ValuationPolicy.CarriesFigure"/>).</summary>
-    private static IQueryable<CaseValuationEntity> CardsUsingGlasses(PegasusDbContext context, Guid workId) =>
-        VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations).Where(
+    /// <summary>
+    /// The card the work's latest applied calculation was made from; nothing
+    /// when none is applied. The values it gave stay on the Case even when the
+    /// card is cleared afterwards, so its guide is still in use.
+    /// </summary>
+    internal static IQueryable<Guid> LatestBasisCardIds(PegasusDbContext context, Guid workId) =>
+        VehicleRegistrationChanges
+            .CurrentSnapshots(context, context.Set<AppliedValuationSnapshotEntity>())
+            .Where(item => item.WorkId == workId)
+            .OrderByDescending(item => item.AcceptedAtUtc)
+            .ThenByDescending(item => item.Id)
+            .Take(1)
+            .Join(
+                context.Set<AppliedValuationCalculationEntity>(),
+                snapshot => snapshot.Id,
+                calculation => calculation.SnapshotId,
+                (snapshot, calculation) => calculation.GuideValuationId);
+
+    /// <summary>
+    /// The work's current Glass's cards in use: holding a figure
+    /// (<see cref="ValuationPolicy.CarriesFigure"/>), or the latest applied
+    /// calculation's basis.
+    /// </summary>
+    private static IQueryable<CaseValuationEntity> CardsUsingGlasses(PegasusDbContext context, Guid workId)
+    {
+        var basisCards = LatestBasisCardIds(context, workId);
+        return VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations).Where(
             item => item.WorkId == workId
                 && item.Source == nameof(ValuationSource.Glasses)
-                && (item.RetailValue != null || item.TradeValue != null));
+                && (item.RetailValue != null || item.TradeValue != null || basisCards.Contains(item.Id)));
+    }
 
     internal static async Task<CaseReportValuationDependencies> ReadReportDependenciesAsync(
         PegasusDbContext context,
@@ -895,12 +920,23 @@ public sealed class EfValuationStore(
             written.Add(entity);
         }
 
-        // The written rows are not saved yet, so they answer for themselves.
-        var writtenIds = written.Select(entity => entity.Id).ToArray();
-        var usesGlasses = written.Any(entity => entity.Source == nameof(ValuationSource.Glasses)
-                && ValuationPolicy.CarriesFigure(entity.RetailValue, entity.TradeValue))
-            || await CardsUsingGlasses(context, workId)
-                .AnyAsync(item => !writtenIds.Contains(item.Id), cancellationToken);
+        // A save that wrote no Glass's card leaves the use as it was. The
+        // written rows are not saved yet, so their figures answer for them.
+        var glassesWritten = written.Where(entity => entity.Source == nameof(ValuationSource.Glasses)).ToArray();
+        var usesGlasses = beforeDependencies.UsesGlassesValuationGuide;
+        if (glassesWritten.Any(entity => ValuationPolicy.CarriesFigure(entity.RetailValue, entity.TradeValue)))
+        {
+            usesGlasses = true;
+        }
+        else if (glassesWritten.Length > 0)
+        {
+            var writtenIds = glassesWritten.Select(entity => entity.Id).ToArray();
+            usesGlasses = await LatestBasisCardIds(context, workId)
+                    .AnyAsync(id => writtenIds.Contains(id), cancellationToken)
+                || await CardsUsingGlasses(context, workId)
+                    .AnyAsync(item => !writtenIds.Contains(item.Id), cancellationToken);
+        }
+
         return new(
             recorded,
             written,

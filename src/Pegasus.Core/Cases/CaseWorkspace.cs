@@ -1023,9 +1023,19 @@ public static class CaseWorkspacePolicy
 
         if (validated.Valuation is { GuideEntries: { } guideEntries } valuation)
         {
+            var cards = ValidateGuideEntries(guideEntries, validated.Actor);
+            // An empty card named as the basis holds no retail: the Save is
+            // refused, never calculated from an earlier card of its source.
+            if (valuation.Adoption is { GuideSource: { } basis } chosen
+                && chosen.GuideValuationId == Guid.Empty
+                && guideEntries.Any(entry => entry.Source == basis)
+                && !cards.Any(entry => entry.Source == basis))
+            {
+                throw new InvalidOperationException(ValuationCalculationPolicy.ChosenCardNeedsRetail);
+            }
             validated = validated with
             {
-                Valuation = valuation with { GuideEntries = ValidateGuideEntries(guideEntries, validated.Actor) }
+                Valuation = valuation with { GuideEntries = cards }
             };
         }
 

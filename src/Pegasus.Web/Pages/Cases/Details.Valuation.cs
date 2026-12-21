@@ -606,7 +606,7 @@ public sealed partial class DetailsModel
         {
             if (selection.Use)
             {
-                throw new InvalidOperationException("Enter the retail value on the card you chose to use.");
+                throw new InvalidOperationException(ValuationCalculationPolicy.ChosenCardNeedsRetail);
             }
             return null;
         }

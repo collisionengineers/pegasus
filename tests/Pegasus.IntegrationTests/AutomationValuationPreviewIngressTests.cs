@@ -58,6 +58,38 @@ public sealed class AutomationValuationPreviewIngressTests
             Assert.Empty((await ReadStructuredContentAsync(response)).GetProperty("valuations").EnumerateArray());
     }
 
+    [Fact]
+    public async Task AnEmptyCardNamedAsTheBasisIsNotCalculatedFromAnEarlierCard()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcp = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcp);
+        using var client = mcp.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var (version, lease) = await BeginEditAsync(client, token, caseId, 0, 1);
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_valuation_save", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:basis-card",
+            guideCards = new[] { new { source = "Glasses", retailValue = 12_500m, tradeValue = 10_250m, guideMonth = "2026-04" } }
+        })))
+            version = (await ReadStructuredContentAsync(response)).GetProperty("caseVersion").GetInt64();
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_valuation_save", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:basis-empty",
+            guideCards = new[] { new { source = "Glasses" } },
+            adoption = new
+            {
+                guideValuationId = (Guid?)null, guideSource = "Glasses", commercialVat = false,
+                priorTotalLossPercentage = (decimal?)null, conditionDeduction = 0m, additions = Array.Empty<object>()
+            }
+        })))
+        using (var json = await ReadJsonRpcAsync(response))
+            Assert.Contains("Enter the retail value on the card you chose to use.",
+                json.RootElement.ToString(), StringComparison.Ordinal);
+        Assert.Equal(version, await GetWorkflowVersionAsync(mcp, caseId));
+    }
+
     [Theory]
     [InlineData("Glasses, Brego")]
     [InlineData("99")]

@@ -401,6 +401,66 @@ public sealed partial class CaseWorkspacePersistenceTests
         Assert.False(cleared.After.UsesGlassesValuationGuide);
     }
 
+    /// <summary>
+    /// The values a calculation took from a Glass's card stay on the Case when
+    /// the card is cleared, so Glass's is still named until another guide's
+    /// card is applied.
+    /// </summary>
+    [Fact]
+    public async Task AClearedBasisCardIsStillGlassesUseUntilAnotherCardIsApplied()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var april = new DateOnly(2030, 4, 1);
+        var initial = await harness.GetRequiredDataAsync();
+        var engineer = Engineer(harness);
+        var lease = await harness.AcquireLeaseAsync(initial.Version, engineer, "basis-glass-lease");
+        var applied = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "basis-glass", engineer) with
+            {
+                Valuation = new(
+                    [GuideCard(ValuationSource.Glasses, april, 12_500m)],
+                    new ValuationCalculationSelection(Guid.Empty, false, null, [], 0m)
+                    {
+                        GuideSource = ValuationSource.Glasses,
+                    },
+                    EngineerValue("12500"))
+            }, CancellationToken.None);
+        Assert.Single(await new EfValuationStore(harness.Factory).ListAppliedAsync(
+            harness.CaseId, CaseWorkSelector.Current, CancellationToken.None));
+
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
+        var clearLease = await harness.AcquireLeaseAsync(applied.Version, engineer, "basis-clear-lease");
+        var cleared = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, applied.Version, clearLease.Token, "basis-clear", engineer) with
+            {
+                Valuation = new([GuideCard(ValuationSource.Glasses, april, 12_500m) with
+                {
+                    RetailValue = null,
+                    TradeValue = null
+                }])
+            }, CancellationToken.None);
+
+        Assert.True(await UsesGlassesAsync(harness));
+        Assert.True(await ReportUsesGlassesAsync(harness));
+
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
+        var bregoLease = await harness.AcquireLeaseAsync(cleared.Version, engineer, "basis-brego-lease");
+        await harness.WorkspaceStore.SaveAsync(
+            Request(harness, cleared.Version, bregoLease.Token, "basis-brego", engineer) with
+            {
+                Valuation = new(
+                    [GuideCard(ValuationSource.Brego, april, 11_000m)],
+                    new ValuationCalculationSelection(Guid.Empty, false, null, [], 0m)
+                    {
+                        GuideSource = ValuationSource.Brego,
+                    },
+                    EngineerValue("11000"))
+            }, CancellationToken.None);
+
+        Assert.False(await UsesGlassesAsync(harness));
+        Assert.False(await ReportUsesGlassesAsync(harness));
+    }
+
     private static async Task<bool> ReportUsesGlassesAsync(Harness harness)
     {
         await using var context = await harness.Factory.CreateDbContextAsync();
