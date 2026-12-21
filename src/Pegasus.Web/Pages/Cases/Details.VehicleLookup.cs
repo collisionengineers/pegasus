@@ -70,7 +70,10 @@ public sealed partial class DetailsModel
         var observation = evidence?.Observations.FirstOrDefault(item => item.Id == observationId);
         var registration = (data.Vehicle.Registration.Confirmed ?? data.Vehicle.Registration.Fact)?.Value;
         if (observation is null
-            || !string.Equals(observation.Registration, registration, StringComparison.OrdinalIgnoreCase))
+            || !string.Equals(
+                CompactRegistration(observation.Registration),
+                CompactRegistration(registration),
+                StringComparison.Ordinal))
         {
             return;
         }
@@ -90,6 +93,9 @@ public sealed partial class DetailsModel
     }
 
     /// <summary>The Case's own value on each row, as it is stored.</summary>
+    private static string CompactRegistration(string? value) =>
+        (value ?? string.Empty).Replace(" ", string.Empty, StringComparison.Ordinal).ToUpperInvariant();
+
     private Dictionary<VehicleLookupPick, string?> HeldVehicleValues(CaseDataProjection data) => new()
     {
         [VehicleLookupPick.Make] = (data.Vehicle.Make.Confirmed ?? data.Vehicle.Make.Fact)?.Value,

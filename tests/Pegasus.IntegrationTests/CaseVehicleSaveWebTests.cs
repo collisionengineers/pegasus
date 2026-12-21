@@ -1491,6 +1491,34 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         Assert.DoesNotContain(CaseWorkspaceLabels.Vehicle.LookupUseSelected, matched, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A registration the instruction gave with a space ("AB12 CDE") is the
+    /// same registration the person typed without one: the dialog is drawn.
+    /// </summary>
+    [Fact]
+    public async Task TheLookupDialogIsDrawnForARegistrationHeldWithASpace()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(
+            useIntegrationTestAuthentication: true);
+        using var factory = WithLookup(baseFactory, new DialogLookup());
+        var caseId = await AcceptCaseAsync(
+            factory, "accept-case-vehicle-lookup-spaced", withMileage: true);
+        await using (var db = await factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync())
+        {
+            var registration = await db.CaseDataFields.SingleAsync(item =>
+                item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleRegistration);
+            registration.Value = "AB12 CDE";
+            await db.SaveChangesAsync();
+        }
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+
+        var (_, dialog) = await PressLookupAsync(client, caseId, "spaced-press");
+
+        Assert.Contains("name=\"picks\" value=\"Make\"", dialog, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task TheLookupDialogForAVehicleNotFoundOffersOnlyCancel()
     {

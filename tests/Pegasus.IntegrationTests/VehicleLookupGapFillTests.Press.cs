@@ -132,6 +132,10 @@ public sealed partial class VehicleLookupGapFillTests
             VehicleLookupPicks.Matches(
                 row.Key, row.Value, held[row.Key], Data(CaseDataFieldNames.VehicleMileageUnit)),
             row.Key.ToString()));
+        // So the dialog of a Case filled by an ordinary lookup and left alone
+        // says every value is an exact match and offers nothing.
+        Assert.True(VehicleLookupPicks.AllMatch(
+            offered, held, Data(CaseDataFieldNames.VehicleMileageUnit)));
     }
 
     /// <summary>
