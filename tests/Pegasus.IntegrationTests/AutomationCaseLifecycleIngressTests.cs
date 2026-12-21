@@ -960,7 +960,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.Equal(CaseLifecycleState.ReportSent, await StateAsync(factory, caseId));
     }
 
-    private static async Task<Guid> CreatePairedCaseAsync(
+    internal static async Task<Guid> CreatePairedCaseAsync(
         WebApplicationFactory<Program> mcpFactory, HttpClient client, string token, CaseType caseType)
     {
         var caseId = await SeedAcceptedCaseAsync(
@@ -2260,10 +2260,11 @@ public sealed class AutomationCaseLifecycleIngressTests
         return id;
     }
 
-    private static async Task<Guid> SeedConfirmedAssessmentReportAsync(
+    internal static async Task<Guid> SeedConfirmedAssessmentReportAsync(
         WebApplicationFactory<Program> factory,
         Guid caseId,
-        int documentOrdinal = 1)
+        int documentOrdinal = 1,
+        Guid? workId = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         await using var db = await scope.ServiceProvider
@@ -2302,7 +2303,7 @@ public sealed class AutomationCaseLifecycleIngressTests
             {
                 Id = generationId,
                 CaseId = caseId,
-                WorkId = caseId,
+                WorkId = workId ?? caseId,
                 CaseVersion = 1,
                 SnapshotHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(snapshotIdentity))),
                 SnapshotJson = ReportGenerationSnapshotFixture.Json(caseId, snapshotIdentity),

@@ -102,7 +102,8 @@ public sealed partial class AutomationToolScopeTableTests
         ];
         Assert.Equal(mailTools, Listed(AutomationMcp.MailScope));
         var casesAndDocuments = Listed(AutomationMcp.CasesScope, AutomationMcp.DocumentsScope);
-        Assert.Equal(29, casesAndDocuments.Length);
+        Assert.Equal(30, casesAndDocuments.Length);
+        Assert.Contains("pegasus_report_artifact_download", casesAndDocuments);
         Assert.Contains("pegasus_work_centre_list", casesAndDocuments);
         Assert.Contains("pegasus_session_get", casesAndDocuments);
         Assert.Contains("pegasus_edit_begin", casesAndDocuments);

@@ -1184,3 +1184,12 @@ Quoted exactly:
   and "A garage audit cannot have an audit created from it." On a standalone
   Audit Case, saving an original report field on the second Audit is refused
   with "Original report fields can be saved only on the first audit."
+
+## Generated report documents
+
+`pegasus_report_list` includes each generation's own version and the selected
+work's report readiness and reasons where the Report section is available.
+`pegasus_report_artifact_download` reads the named generation's document on
+the selected work. A stored document with a live Case occurrence uses the
+Documents content URL; a document still being stored returns its filing state
+without original bytes through this tool.
