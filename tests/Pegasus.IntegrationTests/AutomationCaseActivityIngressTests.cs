@@ -16,8 +16,8 @@ namespace Pegasus.IntegrationTests;
 
 /// <summary>
 /// Case activity through the Automation MCP (G2 of #2875): notes, history, queries and alerts
-/// read back, and the acts that belong to a person taken by a member of staff and refused to the
-/// Automation Actor.
+/// read back, and the alert, pin and urgency acts taken by a member of staff and by the Automation
+/// Actor, each under its own identity.
 /// </summary>
 [Trait("Category", "SqlServer")]
 public sealed class AutomationCaseActivityIngressTests

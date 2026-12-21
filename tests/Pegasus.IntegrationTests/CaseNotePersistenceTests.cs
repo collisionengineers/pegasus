@@ -656,7 +656,7 @@ public sealed class CaseNotePersistenceTests
     }
 
     [Fact]
-    public async Task UrgencyRequiresStaffAndAnOpenUnarchivedCase()
+    public async Task UrgencyRequiresCaseworkAndAnOpenUnarchivedCase()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var caseId = await SeedCaseAsync(database);
