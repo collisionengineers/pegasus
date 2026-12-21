@@ -266,6 +266,24 @@ and other Case work.
   answer again, except Triage note, finding, response-evidence and state
   replays return the current Triage detail. Read tools say what is offered (`canDismiss` on an
   Unidentified reading, `canLeave` on an upload, a photo link's acts).
+- `pegasus_unidentified_action` `link_case` is **Link to Case** on an
+  Unidentified item: it links the item's received file to a Case or Triage
+  Case through the staff command, which resolves the item; filing continues
+  in the Worker ([intake](intake.md#associations)). `pegasus_unidentified_get`
+  says whether it is offered (`canLinkCase`) and carries the received file's
+  version (`receiptVersion`) and the destinations with the version each is
+  checked against (`linkDestinations`: the matched Cases, or those a
+  `caseQuery` of two characters or more finds). The call takes the Case's edit
+  lease token or holds the lease for that one command; the same key repeating a
+  recorded link answers it again without a lease, and its filing steps stay with
+  the Worker. `pegasus_unidentified_resolve` is **Close with reason** and
+  nothing else (`targetKind` `Closed`): the destinations that only recorded an
+  outcome, an existing Case, a Triage Case, a Vehicle images record or an
+  external reference, are not offered, as the Unidentified page offers none.
+  A caller that names one is refused.
+- `pegasus_case_search` and `pegasus_case_get` say where Triage Cases, Unidentified items
+  and Vehicle images waiting for an instruction are found: their lists and getters,
+  all under the Received files grant, and each list says which getter opens its items.
 - Logic a page and a tool share lives once in Core; the tools carry no
   duplicate output and no second route to the same act.
 - A value the Automation Actor records is the Case's value, shown with its
@@ -340,8 +358,8 @@ there is none of is written as `null`, never left out.
 
 **Writes and leases.**
 
-- Every change takes an operation key. Document add, Mark report sent, and
-  Triage note, finding, response-evidence and state changes check an identical
+- Every change takes an operation key. Document add, Mark report sent, Link
+  to Case on an Unidentified item, and Triage note, finding, response-evidence and state changes check an identical
   repeat before claiming a one-command lease; a changed request with the same
   key is refused. A Triage replay returns the current detail, not the first answer. Other one-command writes still need their lease before their
   own replay check. A new write with a stale version is refused and nothing

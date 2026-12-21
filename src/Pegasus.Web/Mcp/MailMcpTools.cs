@@ -781,9 +781,7 @@ internal sealed class MailMcpTools(
             await command(token);
             return true;
         };
-        return destination.IsTriageCase
-            ? leases.RunTriageAsync(destination.CaseId, expectedVersion, heldToken, actor, key, run, cancellationToken)
-            : leases.RunCaseAsync(destination.CaseId, expectedVersion, heldToken, actor, key, run, cancellationToken);
+        return leases.RunDestinationAsync(destination, expectedVersion, heldToken, actor, key, run, cancellationToken);
     }
 
     [McpServerTool(
