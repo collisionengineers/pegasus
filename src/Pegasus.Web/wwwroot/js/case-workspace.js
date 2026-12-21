@@ -633,6 +633,7 @@
     function endSaveSession(phase, lostLease) {
         saveState = { phase: phase };
         clearedUnread = false;
+        unresolvedHeld = null;
         clearCommitTimer();
         commitPending = false;
         catchUpWanted = false;
@@ -733,6 +734,25 @@
     // later is ignored: the Get valuation script, another function scope,
     // reads the generation from the document element.
     var clearedUnread = false;
+    // The registration a confirmed change was sent against, until the Case read
+    // back says whether it landed. A lost answer is neither a refusal nor a
+    // landing: the form holds the previous vehicle's values and the new
+    // registration, and the next read decides which of the two it is.
+    var unresolvedHeld = null;
+    // A section holding what the change cleared takes no typing from the moment
+    // the person has the page back until it is drawn afresh: what is typed there
+    // beside the previous vehicle's values would be discarded.
+    function holdStaleSections(on) {
+        Array.prototype.forEach.call(main.querySelectorAll('.record-section[id]'), function (section) {
+            if (on && staleSection(section)) {
+                section.setAttribute('inert', '');
+                section.setAttribute('data-registration-held', '');
+            } else if (!on && section.hasAttribute('data-registration-held')) {
+                section.removeAttribute('inert');
+                section.removeAttribute('data-registration-held');
+            }
+        });
+    }
     function compactRegistration(value) { return (value || '').replace(/ /g, '').toUpperCase(); }
     function registrationBox() {
         var form = caseForm();
@@ -975,7 +995,7 @@
         if (saveState.phase === 'stopped' || saveState.phase === 'read' || !needsLeavingSave()) { return; }
         // Until the Case is read back the form still holds the previous
         // vehicle's values, under the new registration's version: nothing is sent.
-        if (clearedUnread) { return; }
+        if (clearedUnread || unresolvedHeld !== null) { return; }
         var form = caseForm();
         if (form && typeof navigator.sendBeacon === 'function') {
             var body = new FormData(form);
@@ -2491,11 +2511,20 @@
         if (editing && pending.preparation) { recoverPreparations(pending, parsed); }
         catchUpWanted = false;
         redrawWanted = false;
+        // A change whose answer was lost landed when the Case now holds another
+        // registration than the one it was sent against.
+        var incomingRegistration = parsed.querySelector('[name="vehicleRegistration"]');
+        if (unresolvedHeld !== null && incomingRegistration
+            && compactRegistration(incomingRegistration.getAttribute('value')) !== unresolvedHeld) {
+            clearedUnread = true;
+        }
         if (!swap(html, null, null, {
             catchUp: true, preserveSections: !pending.ack || commitPending || commitTimer !== null,
             forceSections: clearedUnread
         })) { throw new Error('catch up'); }
         clearedUnread = false;
+        unresolvedHeld = null;
+        holdStaleSections(false);
         refocus(focused);
         if (!editing) { return; } // swap entered read mode and abandoned the queue.
         saveState = { phase: 'idle' };
@@ -2573,6 +2602,8 @@
     function drawRefusal(pending) {
         saveState = { phase: 'idle' };
         clearedUnread = false;
+        unresolvedHeld = null;
+        holdStaleSections(false);
         if (!swap(pending.refusalHtml, pending.command, pending.preferred)) {
             abandonWaiters();
             setCommitStatus('refused', 'The server could not confirm the action.');
@@ -2639,6 +2670,7 @@
         if (isCommit && changedRegistration()
             && compactRegistration(registrationBox().value) === registrationAccepted) {
             body.set('confirmRegistrationChange', 'true');
+            unresolvedHeld = compactRegistration(registrationBox().defaultValue);
             registrationAccepted = null;
             document.documentElement.setAttribute('data-valuation-epoch', String(
                 Number(document.documentElement.getAttribute('data-valuation-epoch') || 0) + 1));
@@ -2766,6 +2798,8 @@
                 throw new Error('The server did not return the Case.');
             }
             if (isCommit && saveState.phase === 'saving') { saveState = { phase: 'idle' }; }
+            // The Case was drawn whole: the answer is known, whichever it was.
+            unresolvedHeld = null;
             done = true;
             if (pin) { pinLanded(pin); }
             if (editKey && editFocus) { focusControl(editKey, editFocus); }
@@ -2775,6 +2809,7 @@
             if (isCommit) {
                 if (error.unavailable) { endSaveSession('stopped'); return; }
                 if (!saveConflict && saveState.phase === 'saving') { return recoverSave(saveState, false); }
+                unresolvedHeld = null;
                 saveState = { phase: 'idle' };
                 abandonWaiters();
                 setCommitStatus('refused', error.message);
@@ -2787,6 +2822,7 @@
             showActionError(failure);
         }).finally(function () {
             if (clearing) { clearing.removeAttribute('inert'); }
+            if (clearedUnread || unresolvedHeld !== null) { holdStaleSections(true); }
             form.removeAttribute('aria-busy');
             holder(form, submitter).removeAttribute('data-inplace-submitting');
             // Every pin form shares one action, so a done tick would be drawn on

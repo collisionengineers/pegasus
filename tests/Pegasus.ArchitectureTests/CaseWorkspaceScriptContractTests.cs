@@ -492,7 +492,15 @@ public sealed class CaseWorkspaceScriptContractTests
         // The Engineer's Value stands in Settlement under data-decision, and a field's
         // mark may hold several paths: each is matched as a token in either attribute.
         Assert.Contains("[data-field~=\"' + path + '\"], [data-decision~=\"' + path + '\"]", script, StringComparison.Ordinal);
-        Assert.Contains("if (clearedUnread) { return; }", script, StringComparison.Ordinal);
+        Assert.Contains("if (clearedUnread || unresolvedHeld !== null) { return; }", script, StringComparison.Ordinal);
+        // A change whose answer and receipts were all lost is neither refused nor
+        // acknowledged: the registration the Case now holds, against the one it was
+        // sent against, says whether it landed, and until then the sections
+        // holding the previous vehicle's values take no typing.
+        Assert.Contains("unresolvedHeld = compactRegistration(registrationBox().defaultValue);", script, StringComparison.Ordinal);
+        Assert.Contains("!== unresolvedHeld) {\n            clearedUnread = true;", script, StringComparison.Ordinal);
+        Assert.Contains("if (clearedUnread || unresolvedHeld !== null) { holdStaleSections(true); }", script, StringComparison.Ordinal);
+        Assert.Contains("holdStaleSections(false);", script, StringComparison.Ordinal);
         Assert.Contains("forceSections: clearedUnread", script, StringComparison.Ordinal);
         Assert.Contains("clearedUnread = false;", script, StringComparison.Ordinal);
         Assert.Contains(
