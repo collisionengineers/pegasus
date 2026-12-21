@@ -1,5 +1,6 @@
 using Pegasus.Core.Cases;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Tests.Intake.ThirdPartyReports;
 
 namespace Pegasus.Core.Tests.Intake.Pch;
 
@@ -147,6 +148,48 @@ public sealed class PchMailClassificationTests
 
         Assert.Equal(CaseType.Audit, result.CaseType);
         Assert.Null(result.StandaloneAuditReport);
+    }
+
+    [Fact]
+    public void AVmgPackWithACollectionScanWaitingNamesNoReport()
+    {
+        var waiting = Read(("engineer.pdf", VmgPack.EngineerReport), ("estimate.pdf", VmgPack.Estimate),
+            ("authority.pdf", VmgPack.Authority), ("invoice.pdf", VmgPack.Invoice), ("fee-invoice.pdf", VmgPack.FeeInvoice),
+            ("photos.pdf", VmgPack.PhotoReport)) with
+        {
+            RequiresOcr = true,
+            OcrCandidates = [new("pch.eml, attachment Collection.pdf", 1)]
+        };
+        var result = Classify(waiting, Read(AuditRequest).Content);
+        Assert.Equal(CaseType.Audit, result.CaseType);
+        Assert.Null(result.StandaloneAuditReport);
+    }
+
+    [Fact]
+    public void AVmgPackNamesNeitherTheAuthorityNoteNorItsTotalLossWords()
+    {
+        var result = Classify(("engineer.pdf", VmgPack.EngineerReport), ("estimate.pdf", VmgPack.Estimate),
+            ("authority.pdf", VmgPack.Authority), ("invoice.pdf", VmgPack.Invoice), ("fee-invoice.pdf", VmgPack.FeeInvoice),
+            ("photos.pdf", VmgPack.PhotoReport));
+        Assert.Equal(CaseType.Audit, result.CaseType);
+        Assert.Null(result.StandaloneAuditReport);
+    }
+
+    [Fact]
+    public void AnAuthorityNoteAloneDoesNotStateAnAuditOutcome()
+    {
+        var result = Classify(("authority.pdf", VmgPack.Authority));
+        Assert.Equal(CaseType.Audit, result.CaseType);
+        Assert.Null(result.StandaloneAuditReport);
+        Assert.Null(PrincipalMailClassificationPolicy.FileStatedOutcome(
+            [new(IntakeEvidenceSource.PdfContent, "authority.pdf, page 1", VmgPack.Authority)]));
+        Assert.Null(PrincipalMailClassificationPolicy.FileStatedOutcome(
+        [
+            new(IntakeEvidenceSource.PdfContent, "authority.pdf, page 1", "Authority Note"),
+            new(IntakeEvidenceSource.PdfContent, "authority.pdf, page 2", "A total loss is avoided.")
+        ]));
+        Assert.Equal(AuditAssessment.TotalLoss, PrincipalMailClassificationPolicy.FileStatedOutcome(
+            [new(IntakeEvidenceSource.PdfContent, "report.pdf, page 1", "Total Loss Report\nSee the Authority Note for terms.")]));
     }
 
     /// <summary>
