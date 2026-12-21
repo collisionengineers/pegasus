@@ -163,8 +163,9 @@ names and sending rules.
   (required) and qualifications (optional) from that account, never typed
   identity. Who may be chosen is in [cases](cases.md); the account's data in
   [contacts-and-access](contacts-and-access.md).
-- The report date is the Case's Report date, else the generation day, never
-  written back. Instructions received is the Received date. Dates are London.
+- The report date is the Case's Report date (for MP, filled at intake from
+  the instruction), else the generation day, never written back. Instructions
+  received is the Received date. Dates are London.
 
 ## Report wording
 
@@ -297,7 +298,10 @@ report's success; the Automation call fails.
   image's order, rotation and crop.
 - **Staleness.** A generation goes stale only when an accepted report fact,
   its source evidence or its signatory changes; notes, no-op saves and
-  recipient edits do not. A stale generation cannot be sent or given a
+  recipient edits do not. A signatory change that lands while the press or
+  the Worker is confirming the report waits for that confirmation to
+  commit and then stales the generation; a confirmation never writes over a
+  stale generation. A stale generation cannot be sent or given a
   separate fee note. Generation refuses a Case version the browser no
   longer holds.
 - **Storage.** A generated report with a recorded copy opens once in the
