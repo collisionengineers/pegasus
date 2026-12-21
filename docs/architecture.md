@@ -235,6 +235,17 @@ Where a change belongs:
   override; the execution strategy retries transient faults only outside a
   transaction. **Why.** Serializable gap locks deadlock concurrent acts,
   and a retry inside a store's transaction would replay half its work.
+- **Decision.** A system writer that loses a race for a Case's version (a
+  stale concurrency token, or a duplicate `(CaseId, AfterVersion)` in
+  `CaseWorkflowEvents`) retries its whole transaction on a fresh context
+  through `StoreConcurrencyRetry`, three attempts, so the loser reads the Case
+  again and takes the next version. A handled race leaves no exception in
+  Application Insights: the Worker drops Entity Framework's save-failure line,
+  and the last attempt's failure still ends the invocation and is recorded
+  there. A vehicle lookup outcome recorded as image intake links the new Case
+  is the case in point. **Why.** Two system writers
+  reach a new Case within the same second, and the loser has lost nothing a
+  second read does not recover.
 - **Decision.** A writer locking both WhatsApp messages and a Case takes
   the retained messages first, the workflow or Triage second and the
   standing links last. Batches pass distinct message IDs in sorted order.
@@ -268,6 +279,8 @@ Where a change belongs:
   directory is permanent; a message nobody linked to a Case is deleted after
   the retention setting's days, and a linked one never is. Provider message
   ids and JIDs are compared byte for byte, so a replayed batch stores once.
+  Readers' batches are applied one at a time, so two readers that both send a
+  message store it once.
   **Why.** Staff see WhatsApp without Pegasus holding a session in it, and
   unlinked chatter does not accumulate.
 - **Decision.** A state change and its outbound work row commit together;
@@ -407,7 +420,9 @@ Where a change belongs:
   output settings; a render that finds it reads
   no source and writes what it made after it has printed (one writer at a time;
   a render that finds it busy keeps nothing), and an unused picture goes
-  14 days after its last use, as the cached original does. **Why.** The cache
+  14 days after its last use, as the cached original does. The Worker's minute
+  sweep also prepares print pictures for in-report images filed in the last
+  30 days; a report prepares any picture it misses. **Why.** The cache
   never fails or stalls a filing, a slice cannot be checked against the whole
   file's hash, a repeat render need not decode the same photograph again, and a
   release that leaves the preparation alone keeps the pictures.
@@ -618,7 +633,8 @@ built.
 - **Decision.** Upload status pages poll a JSON handler that reads only the
   moving states; the Work Centre refreshes on focus after a two-minute gap.
   **Why.** No full-page reloads or repeated reads.
-- **Decision.** Worker runs are bounded: 12 thumbnails, one Word document's
+- **Decision.** Worker runs are bounded: 12 thumbnails followed by 12 report
+  print pictures in the same budget, one Word document's
   PDF rendering beside them (a rendering Box is still making is tried once
   more the next run) and 60 estimate recognitions per run in 20-second
   budgets; three due chasers claimed at

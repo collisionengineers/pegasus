@@ -611,6 +611,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
     SettleWhatsAppMediaBursts settleWhatsAppMediaBursts,
     FillCasePartiesFromWhatsApp fillCasePartiesFromWhatsApp,
     PrepareDocumentThumbnails prepareDocumentThumbnails,
+    PrepareReportPrintPictures prepareReportPrintPictures,
     PrepareWordPreviews prepareWordPreviews,
     RecogniseFiledEstimates recogniseFiledEstimates,
     RetryDeferredOriginalReportRecognition retryDeferredOriginalReportRecognition,
@@ -652,6 +653,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
     /// run that Box holds up.
     /// </summary>
     private const int ThumbnailsPerRun = 12;
+    private const int PrintPicturesPerRun = 12;
 
     /// <summary>
     /// The longest the thumbnail sweep may take in one run. The intake work
@@ -1101,6 +1103,13 @@ public sealed partial class StagedArtifactReconciliationFunction(
                         thumbnails.Failures,
                         thumbnails.FirstFailure);
                 }
+                var pictures = await prepareReportPrintPictures.ExecuteAsync(PrintPicturesPerRun, budget);
+                if (pictures.Candidates > 0)
+                {
+                    var pictureLevel = FailureLevel(pictures.Failures);
+                    LogReportPrintPicturePreparation(logger, pictureLevel, pictures.Candidates,
+                        pictures.Prepared, pictures.AlreadyKept, pictures.Unprintable, pictures.Failures, pictures.FirstFailure);
+                }
             }
             catch (OperationCanceledException) when (budget.IsCancellationRequested
                 && !cancellationToken.IsCancellationRequested)
@@ -1307,6 +1316,11 @@ public sealed partial class StagedArtifactReconciliationFunction(
         Level = LogLevel.Warning,
         Message = "Preparing document thumbnails failed; the next sweep tries again.")]
     private static partial void LogDocumentThumbnailPreparationFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(
+        Message = "Prepared report print pictures: {Candidates} candidates, {Prepared} prepared, {AlreadyKept} already kept, {Unprintable} not printable, {Failures} failures. First failure: {FirstFailure}")]
+    private static partial void LogReportPrintPicturePreparation(
+        ILogger logger, LogLevel level, int candidates, int prepared, int alreadyKept, int unprintable, int failures, string? firstFailure);
 
     [LoggerMessage(
         Level = LogLevel.Debug,

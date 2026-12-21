@@ -107,6 +107,7 @@ public static class DependencyInjection
         services.TryAddSingleton<IDocumentContentCacheCleanup, NoDocumentContentCacheCleanup>();
         services.TryAddSingleton<IDocumentContentCachePublisher, NoDocumentContentCachePublisher>();
         services.TryAddSingleton<IListDocumentThumbnailCandidates, NoDocumentThumbnailCandidates>();
+        services.TryAddSingleton<IListReportPrintPictureCandidates, NoReportPrintPictureCandidates>();
         services.TryAddSingleton(VehicleLookupAvailability.Unavailable);
         services.AddScoped<EfIntakeReceiptStore>();
         services.AddScoped<EfIntakeSubmissionGroupStore>();
@@ -913,6 +914,8 @@ public static class DependencyInjection
             // The Worker's sweep makes plain thumbnails through that same
             // reader before the first view.
             services.AddScoped<PrepareDocumentThumbnails>();
+            services.AddScoped<IKeepReportPrintPicture, ReportPrintPictureKeeper>();
+            services.AddScoped<PrepareReportPrintPictures>();
             // ...and the Word documents' PDF renderings, through the viewer's
             // own renderer, one per run.
             services.AddScoped<PrepareWordPreviews>();
@@ -1149,6 +1152,10 @@ public static class DependencyInjection
         // first view. One per process, because it remembers what it offered.
         services.AddSingleton<IListDocumentThumbnailCandidates>(provider =>
             new EfDocumentThumbnailCandidates(
+                provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                provider.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<IListReportPrintPictureCandidates>(provider =>
+            new EfReportPrintPictureCandidates(
                 provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
                 provider.GetRequiredService<TimeProvider>()));
         return services.AddProductionBoxCustody(boxOptions);
