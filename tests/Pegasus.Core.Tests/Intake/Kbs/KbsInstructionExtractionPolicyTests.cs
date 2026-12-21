@@ -50,8 +50,9 @@ public sealed class KbsInstructionExtractionPolicyTests
     }
 
     /// <summary>
-    /// A print with no letterhead, whose closing line falls alone on a second
-    /// page (#2935): "knightsbridge" is only the e-mail address until then.
+    /// A print with no letterhead that runs onto a second page before its
+    /// closing line (#2935): "knightsbridge" is only the e-mail address until
+    /// then. Each value keeps the page it is printed on.
     /// </summary>
     [Fact]
     public void ALetterWithoutItsLetterheadIsReadWhenTheSignOffFallsOnTheNextPage()
@@ -60,9 +61,9 @@ public sealed class KbsInstructionExtractionPolicyTests
             ("letter.pdf", 1,
                 "E-Mail:\nprelit.team@knightsbridgesolicitors.co.uk\nOur Ref: -.900001\n21 December 2026\nDear Sirs,\n"
                 + "Our Client : Mr Test Person\nOur Client\u2019s Vehicle : TOYOTA\nRegistration : AB12CDE\n"
-                + "Date of Accident : 02/05/2026\nThe vehicle is currently located at: 1 Example Road, Testtown, ZZ1 1ZZ\n"
-                + "Please contact the following number to arrange inspection: 07000 000 000\nYours faithfully"),
-            ("letter.pdf", 2, "KNIGHTSBRIDGE SOLICITORS"));
+                + "Date of Accident : 02/05/2026\nThe vehicle is currently located at: 1 Example Road, Testtown, ZZ1 1ZZ"),
+            ("letter.pdf", 2,
+                "Please contact the following number to arrange inspection: 07000 000 000\nYours faithfully\nKNIGHTSBRIDGE SOLICITORS"));
 
         var selected = new InstructionExtractionPolicySelector([new KbsInstructionExtractionPolicy()])
             .Select(read, InstructionDocumentSignature.InstructionRole);
@@ -77,6 +78,8 @@ public sealed class KbsInstructionExtractionPolicyTests
         Assert.Equal("2026-05-02", Date(draft.DateOfIncident));
         Assert.Equal("1 Example Road, Testtown, ZZ1 1ZZ", draft.InspectionAddress);
         Assert.Equal("07000 000 000", Field(result, "Inspection contact").SuggestedValue);
+        Assert.Equal(1, Assert.Single(Field(result, "Vehicle registration").Candidates).Locator?.Page);
+        Assert.Equal(2, Assert.Single(Field(result, "Inspection contact").Candidates).Locator?.Page);
     }
 
     [Fact]
