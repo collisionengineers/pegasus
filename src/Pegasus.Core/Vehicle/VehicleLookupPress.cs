@@ -152,11 +152,15 @@ public static class VehicleLookupPicks
 /// <summary>
 /// The Case page's lookup button: asks DVLA and DVSA now, for the registration
 /// the Case holds, and records the answer for the person to pick from.
+/// A recorded press stops the automatic lookup for that Case and registration
+/// from filling what the person left. While a press is still in flight the
+/// automatic lookup runs as it would and fills under its own rules.
 /// </summary>
 public sealed class PressVehicleLookup(
     VehicleTools tools,
     IVehicleLookupPressStore store,
-    VehicleLookupAvailability availability)
+    VehicleLookupAvailability availability,
+    TimeProvider timeProvider)
 {
     public async Task<VehicleLookupObservation> ExecuteAsync(
         PressVehicleLookupCommand command,
@@ -189,7 +193,20 @@ public sealed class PressVehicleLookup(
         }
 
         // A registration always has an answer: only one that is not gives none.
-        var outcome = (await tools.LookUpAsync(command.Actor, registration, cancellationToken))!;
+        // A provider that fails to answer is recorded as a failed lookup, as the
+        // Worker records one; nothing retries it.
+        VehicleLookupProcessedOutcome outcome;
+        try
+        {
+            outcome = (await tools.LookUpAsync(command.Actor, registration, cancellationToken))!;
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+            && ProcessQueuedVehicleLookup.IsDependencyFailure(exception))
+        {
+            outcome = VehicleLookupProcessedOutcome.Derive(
+                ProcessQueuedVehicleLookup.DependencyFailure(registration, timeProvider.GetUtcNow()));
+        }
+
         return await store.RecordPressAsync(
             press,
             outcome,

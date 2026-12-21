@@ -60,7 +60,10 @@ suggestion).
 - When staff press **Look up DVLA & MOT** while editing the Case. This needs
   casework rights and the Case's edit lease. The press asks DVLA and DVSA at
   once, for the registration typed in the box, records the answer and opens
-  [the lookup dialog](#the-lookup-dialog). It changes nothing on the Case.
+  [the lookup dialog](#the-lookup-dialog). It changes nothing on the Case. A
+  provider that does not answer is recorded as a failed lookup and is not
+  retried. Once the press is recorded the sweep skips that Case and
+  registration; while it is still in flight the sweep runs as it would.
 - When the Automation Actor asks for a lookup, which is queued and answered as
   an automatic one.
 - A retryable failure or throttling is retried up to five attempts in all,

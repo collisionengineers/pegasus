@@ -174,6 +174,35 @@ public sealed partial class VehicleLookupGapFillTests
     }
 
     /// <summary>
+    /// A provider that does not answer is a failed lookup that is recorded, as
+    /// the Worker records one, so the dialog says so and the automatic lookup
+    /// does not fill what the person left.
+    /// </summary>
+    [Fact]
+    public async Task AProviderThatDoesNotAnswerIsRecordedAsAFailedPress()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var lease = await ClaimPressLeaseAsync(database, caseId, "down-claim");
+        await using var scope = database.CreateAsyncScope();
+        var press = Press(
+            scope.ServiceProvider.GetRequiredService<IVehicleLookupPressStore>(),
+            scope.ServiceProvider.GetRequiredService<TimeProvider>(),
+            new TimedOutAdapter());
+
+        var observation = await press.ExecuteAsync(
+            new(caseId, lease.Version, FixtureRegistration, Staff, "down-press", lease.Token),
+            CancellationToken.None);
+
+        Assert.Equal(VehicleLookupOutcome.Failed, observation.Outcome);
+        Assert.Equal("lookup_dependency_failure", observation.Failure?.Code);
+        Assert.Equal("failed", await database.ScalarAsync<string>(
+            $"SELECT State FROM ExternalWorkItems WHERE CaseId = '{caseId:D}'"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM VehicleLookupRequests WHERE CaseId = '{caseId:D}'"));
+    }
+
+    /// <summary>
     /// A value the Case already holds is not written again: the same words
     /// around spaces change neither the Case nor its source.
     /// </summary>
@@ -364,7 +393,8 @@ public sealed partial class VehicleLookupGapFillTests
         IVehicleLookupPressStore store, TimeProvider clock, IVehicleLookupAdapter? adapter = null) => new(
         new VehicleTools(adapter ?? new AnsweringAdapter(), [], [], clock),
         store,
-        VehicleLookupAvailability.DevelopmentOfflineReplay);
+        VehicleLookupAvailability.DevelopmentOfflineReplay,
+        clock);
 
     private static async Task<VehicleLookupObservation> PressAsync(
         LocalDbTestDatabase database, Guid caseId, PressLease lease, string operationKey, string registration)
@@ -392,6 +422,13 @@ public sealed partial class VehicleLookupGapFillTests
     }
 
     /// <summary>DVLA and DVSA's answer, the same one the queued lookup fixtures record.</summary>
+    private sealed class TimedOutAdapter : IVehicleLookupAdapter
+    {
+        public Task<VehicleLookupResult> LookupAsync(
+            VehicleLookupRequest request, CancellationToken cancellationToken) =>
+            throw new TimeoutException("DVLA did not answer.");
+    }
+
     private sealed class AnsweringAdapter : IVehicleLookupAdapter
     {
         public int Calls { get; private set; }

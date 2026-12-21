@@ -2610,6 +2610,11 @@
             registrationAccepted = null;
             clearing = main;
             clearing.setAttribute('inert', '');
+            // The change clears every card: no card keeps the ask that priced
+            // it, or the next save would post an answer of the previous car.
+            Array.prototype.forEach.call(document.querySelectorAll('[data-valuation-priced-at]'), function (box) {
+                box.value = '';
+            });
         }
         if (isCommit) {
             body.set('mileageScriptRan', 'true');

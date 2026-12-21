@@ -138,17 +138,9 @@ public sealed class ProcessQueuedVehicleLookup(
         {
             throw;
         }
-        catch (Exception exception) when (exception is IOException
-                                          or InvalidDataException
-                                          or OperationCanceledException
-                                          or TimeoutException
-                                          or UnauthorizedAccessException)
+        catch (Exception exception) when (IsDependencyFailure(exception))
         {
-            result = CreateFailure(
-                request.Registration,
-                nowUtc,
-                "lookup_dependency_failure",
-                retryable: true);
+            result = DependencyFailure(request.Registration, nowUtc);
         }
 
         var processedOutcome = VehicleLookupProcessedOutcome.Derive(result);
@@ -215,6 +207,17 @@ public sealed class ProcessQueuedVehicleLookup(
             dueAtUtc: null,
             recordedAtUtc: nowUtc,
             cancellationToken);
+
+    /// <summary>A provider that cannot be reached or reads wrongly: an answer, not a crash.</summary>
+    internal static bool IsDependencyFailure(Exception exception) =>
+        exception is IOException
+            or InvalidDataException
+            or OperationCanceledException
+            or TimeoutException
+            or UnauthorizedAccessException;
+
+    internal static VehicleLookupResult DependencyFailure(string registration, DateTimeOffset nowUtc) =>
+        CreateFailure(registration, nowUtc, "lookup_dependency_failure", retryable: true);
 
     private static VehicleLookupResult CreateFailure(
         string registration,
