@@ -13,8 +13,8 @@ internal sealed record ValuationPreviewToolResult(
     string CorrelationId);
 
 internal sealed record ValuationPreviewSelection(
-    [property: Description("The recorded guide card the calculation is based on (pegasus_valuation_list); omit for an unsaved card.")] Guid? GuideValuationId,
-    [property: Description("The basis card's source.")] string? GuideSource,
+    [property: Description("The recorded guide card's valuationId (pegasus_valuation_list); omit for an unsaved card and supply guideSource and guideRetailValue.")] Guid? GuideValuationId,
+    [property: Description("The basis card's source, for an unsaved card.")] string? GuideSource,
     [property: Description("Whether commercial VAT applies.")] bool CommercialVat,
     [property: Description("A prior total-loss percentage deduction, if any.")] decimal? PriorTotalLossPercentage,
     [property: Description("Additions to the basis value.")] IReadOnlyList<ValuationAdditionToolInput>? Additions,
@@ -34,7 +34,7 @@ internal sealed class ValuationPreviewMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("The preview is what the Save will use.")]
+    [Description("Preview the valuation calculation using a basis from pegasus_valuation_list or an unsaved card. The preview is what the Save will use.")]
     public async Task<ValuationPreviewToolResult> PreviewAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         ValuationPreviewSelection selection,

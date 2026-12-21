@@ -15,6 +15,46 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class AutomationValuationPreviewIngressTests
 {
+    [Theory]
+    [InlineData("Glasses, Brego")]
+    [InlineData("99")]
+    [InlineData("EngineersValue")]
+    public async Task PreviewRejectsSourcesThatAreNotOneTypedCard(string source)
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcp = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcp);
+        using var client = mcp.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_valuation_preview", new
+        {
+            caseId, guideRetailValue = 10_000m,
+            selection = new { guideValuationId = (Guid?)null, guideSource = source, commercialVat = false,
+                priorTotalLossPercentage = (decimal?)null, conditionDeduction = 0m, additions = Array.Empty<object>() }
+        }));
+        using var json = await ReadJsonRpcAsync(response);
+        Assert.Contains("The valuation source must be one of:", json.RootElement.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, await GetWorkflowVersionAsync(mcp, caseId));
+    }
+
+    [Fact]
+    public async Task PreviewSchemaDescribesRecordedAndUnsavedBases()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcp = WithAutomationMcp(factory);
+        using var client = mcp.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        using var response = await PostMcpAsync(client, token, ToolsListPayload(1));
+        using var json = await ReadJsonRpcAsync(response);
+        var tool = Assert.Single(json.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray(),
+            item => item.GetProperty("name").GetString() == "pegasus_valuation_preview");
+        Assert.Contains("pegasus_valuation_list", tool.GetProperty("description").GetString(), StringComparison.Ordinal);
+        var schema = tool.GetProperty("inputSchema").ToString();
+        Assert.Contains("guideRetailValue", schema, StringComparison.Ordinal);
+        Assert.Contains("guideValuationId", schema, StringComparison.Ordinal);
+        Assert.Contains("guideSource", schema, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ACardFetchedFromAGuideCanBePreviewedAndAdoptedByItsRecordedId()
     {

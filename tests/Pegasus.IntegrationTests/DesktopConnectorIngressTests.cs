@@ -192,6 +192,7 @@ public sealed class DesktopConnectorIngressTests
         Assert.DoesNotContain("A note and a query act", begin, StringComparison.Ordinal);
         Assert.Contains("needs no version or edit lease", texts.Single(item => item.Where == "pegasus_case_note_add").Text, StringComparison.Ordinal);
         Assert.Contains("with no edit lease", texts.Single(item => item.Where == "pegasus_case_query").Text, StringComparison.Ordinal);
+        Assert.Contains("a read list, not an input list", texts.Single(item => item.Where == "pegasus_vocabulary_get").Text, StringComparison.Ordinal);
     }
 
     /// <summary>

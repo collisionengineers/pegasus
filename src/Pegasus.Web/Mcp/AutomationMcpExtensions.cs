@@ -189,7 +189,9 @@ public static class AutomationMcpExtensions
                 server.ServerInstructions = AutomationMcp.Instructions;
             })
             .WithHttpTransport(transport => transport.Stateless = true)
-            .WithRequestFilters(filters => filters.AddListToolsFilter(toolListing.Filter))
+            .WithRequestFilters(filters => filters
+                .AddListToolsFilter(toolListing.Filter)
+                .AddCallToolFilter(AutomationRefusalFilter.Filter))
             .WithTools<CaseMcpTools>(ToolJson)
             .WithTools<CaseEditMcpTools>(ToolJson)
             .WithTools<ValuationMcpTools>(ToolJson)

@@ -51,7 +51,7 @@ internal sealed record ValuationGetToolResult(
     [property: Description("Suggested prior total loss deduction (0.20) when the latest Experian check found a write-off and no valuation has been saved yet, else null.")] decimal? SuggestedPriorTotalLossPercentage = null);
 
 internal sealed record GuideCardToolInput(
-    [property: Description("The guide the figures come from: Glasses, Cazana, EngineersValue, Brego, SuperCap or Cap; or ManualMarketResearch, market research typed on the case, which carries its retail value only.")] string Source,
+    [property: Description("The guide the figures come from: Glasses, Cazana, Brego, SuperCap or Cap; or ManualMarketResearch, market research typed on the case, which carries its retail value only. The Engineer's Value is not a card: write assessment.values.engineer with pegasus_assessment_update.")] string Source,
     [property: Description("Retail value in pounds.")] decimal? RetailValue = null,
     [property: Description("Trade value in pounds.")] decimal? TradeValue = null,
     [property: Description("The guide month the figures are for, yyyy-MM. A Cap card is always recorded for the current month, whatever is sent.")] string? GuideMonth = null);
@@ -64,7 +64,7 @@ internal sealed record ValuationAdditionToolInput(
 
 internal sealed record ValuationAdoptionToolInput(
     [property: Description("The recorded guide card the calculation is based on (pegasus_valuation_list); omit when the basis is a card saved in this same call, and name its guideSource instead.")] Guid? GuideValuationId,
-    [property: Description("The basis card's source when it is saved in this same call.")] string? GuideSource,
+    [property: Description("The basis card's source when it is saved in this same call: one of the sources a card takes.")] string? GuideSource,
     [property: Description("Whether commercial VAT applies.")] bool CommercialVat,
     [property: Description("A prior total-loss percentage deduction, if any.")] decimal? PriorTotalLossPercentage,
     [property: Description("Additions to the basis value.")] IReadOnlyList<ValuationAdditionToolInput>? Additions,
@@ -156,7 +156,7 @@ internal sealed class ValuationMcpTools(
                 var cards = (guideCards ?? [])
                     .Select(card =>
                     {
-                        var cardSource = ParseSource(card.Source);
+                        var cardSource = ParseCardSource(card.Source);
                         return new ValuationDetails(
                             cardSource,
                             DateOnly.FromDateTime(recordedAt),
@@ -232,7 +232,7 @@ internal sealed class ValuationMcpTools(
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
                 var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
                     getCaseHeader, caseId, context.Actor, work, cancellationToken);
-                var valuationSource = ParseSource(source);
+                var valuationSource = ParseGuideSource(source);
                 // An omitted month is the fetch's own default: the accident month, else the current one.
                 var month = ParseGuideMonth(guideMonth);
                 var fetched = await leases.RunCaseAsync(
@@ -319,16 +319,31 @@ internal sealed class ValuationMcpTools(
                 .Select(addition => new ValuationAdditionSelection(addition.PresetId, addition.PresetVersion, addition.Label, addition.Amount))
                 .Where(addition => addition.Counts)], adoption.ConditionDeduction)
         {
-            GuideSource = adoption.GuideSource is { } source ? ParseSource(source) : null,
+            GuideSource = adoption.GuideSource is { } source ? ParseCardSource(source) : null,
         };
 
     private static bool? VatRegistered(CaseValuationSection? section) =>
         section is null ? null : (section.Data.Instruction.VatStatus.Confirmed ?? section.Data.Instruction.VatStatus.Fact)?.Value == true;
 
-    private static ValuationSource ParseSource(string value) =>
-        AutomationMcpErrors.ParseName<ValuationSource>(
-            value,
-            "The valuation source must be one of: " + string.Join(", ", Enum.GetNames<ValuationSource>()) + ".");
+    /// <summary>The sources a saved card takes: the guides and typed market research.</summary>
+    internal static readonly string[] CardSourceNames =
+        [.. Enum.GetValues<ValuationSource>().Where(ValuationSources.IsTypedCard).Select(source => source.ToString())];
+
+    /// <summary>The guides pegasus_valuation_get can fetch.</summary>
+    internal static readonly string[] GuideSourceNames =
+        [.. Enum.GetValues<ValuationSource>().Where(ValuationSources.IsGuide).Select(source => source.ToString())];
+
+    private static ValuationSource ParseCardSource(string value) =>
+        ParseSource(value, ValuationSources.IsTypedCard, CardSourceNames);
+
+    private static ValuationSource ParseGuideSource(string value) =>
+        ParseSource(value, ValuationSources.IsGuide, GuideSourceNames);
+
+    private static ValuationSource ParseSource(string value, Func<ValuationSource, bool> accepted, string[] names) =>
+        AutomationMcpErrors.TryParseName<ValuationSource>(value, out var parsed) && accepted(parsed)
+            ? parsed
+            : throw new McpException("The valuation source must be one of: " + string.Join(", ", names) + ".");
+
 
     private static DateOnly? ParseGuideMonth(string? value) =>
         AutomationMcpErrors.OptionalMonth(value, "The guide month must be yyyy-MM.");
