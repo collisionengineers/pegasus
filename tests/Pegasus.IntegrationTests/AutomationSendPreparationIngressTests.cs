@@ -433,12 +433,12 @@ public sealed class AutomationSendPreparationIngressTests
         await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
         {
             var record = await db.Triage.SingleAsync(item => item.CaseId == triage.TriageCaseId);
-            record.State = nameof(TriageState.Completed);
+            record.State = "completed";
             registration = record.NormalizedVehicleRegistration;
             db.TriageFindings.Add(new TriageFindingEntity
             {
-                Id = findingId, TriageCaseId = triage.TriageCaseId, Roadworthiness = nameof(RoadworthinessFinding.Unroadworthy),
-                Assessment = nameof(AssessmentFinding.TotalLoss), Actor = "test", OperationKey = "test:triage-finding",
+                Id = findingId, TriageCaseId = triage.TriageCaseId, Roadworthiness = "unroadworthy",
+                Assessment = "total_loss", Actor = "test", OperationKey = "test:triage-finding",
                 Reason = "Reviewed assessment", RecordedAtUtc = SeedUtcNow
             });
             await db.SaveChangesAsync();
