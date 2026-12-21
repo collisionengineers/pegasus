@@ -71,8 +71,8 @@ internal sealed record SendReportPreparationToolResult(
 internal sealed record SendTriageReplyToolResult(
     [property: Description("The reply the Triage's state offers: TriageChaser until its outcome is recorded, TriageOutcomeReply once Completed, and none once Cancelled.")] string? Purpose,
     [property: Description("Whether the outcome reply for the Triage's completion has been sent, so Reply with finding is no longer offered.")] bool OutcomeReplySent,
-    [property: Description("Whether the reply's composer is offered now: the state has a reply, a mailbox can send, no send is in flight and the outcome reply is not sent.")] bool Offered,
-    [property: Description("The latest send made for the Triage's origin message, if any.")] Guid? OperationId,
+    [property: Description("Whether the reply's composer is offered now: the state has a reply, a mailbox can send, no send by this sender is in flight and the outcome reply is not sent.")] bool Offered,
+    [property: Description("The sender's active correspondence send for the Triage's origin message, else its latest finished one, if any.")] Guid? OperationId,
     [property: Description("That send's state, as the staff send log shows it.")] string? OperationState);
 
 internal sealed record SendPrepareToolResult(
@@ -80,8 +80,8 @@ internal sealed record SendPrepareToolResult(
     Guid CaseId,
     [property: Description("The Case's version, as the send's expectedVersion takes it; the Triage version for triage_reply.")] long CaseVersion,
     [property: Description("From is a default, not a rule: every send but Forward may leave any send-ready Outgoing mailbox. The default first. Forward's is the mailbox that holds the message, alone, and only while it can send.")] IReadOnlyList<SendMailboxToolItem> FromMailboxes,
-    [property: Description("The addresses the dialogue starts on: a report's plan or a chaser's Case addresses. A retained message's recipients require the Mail scope. Null when withheld; an empty list has no recipients.")] IReadOnlyList<SendRecipientToolItem>? To,
-    [property: Description("The Cc the dialogue starts on. A retained message's recipients require the Mail scope. Null when withheld; an empty list has no recipients.")] IReadOnlyList<SendRecipientToolItem>? Cc,
+    [property: Description("The addresses the dialogue starts on: a report's plan or a chaser's Case addresses. A retained message's recipients require the Mail scope. Null when not offered or withheld; an empty list has no recipients.")] IReadOnlyList<SendRecipientToolItem>? To,
+    [property: Description("The Cc the dialogue starts on. A retained message's recipients require the Mail scope. Null when not offered or withheld; an empty list has no recipients.")] IReadOnlyList<SendRecipientToolItem>? Cc,
     [property: Description("The subject the dialogue starts on. A retained message's subject requires the Mail scope. Null when withheld or unavailable.")] string? Subject,
     [property: Description("The message the dialogue starts on, where the composer supplies one: the chaser's template. Null where the message is the caller's own words.")] string? Message,
     IReadOnlyList<SendAttachmentToolItem> Attachments,

@@ -224,7 +224,7 @@ public sealed class AutomationSendPreparationIngressTests
                 BoxVersionId = $"version-{versionId:N}", CustodyStatus = DocumentCustodyStatus.Confirmed,
                 CreatedAtUtc = DateTimeOffset.UtcNow, CreatedBy = ClientId, IsCurrent = true
             });
-            db.GeneratedCaseArtifacts.Add(new GeneratedCaseArtifactEntity
+            db.Set<GeneratedCaseArtifactEntity>().Add(new GeneratedCaseArtifactEntity
             {
                 Id = Guid.NewGuid(),
                 GenerationId = generationId,
@@ -427,6 +427,10 @@ public sealed class AutomationSendPreparationIngressTests
         }
 
         var triage = await QdosTriageIntegrationTests.SeedMailboxTriageAsync(mcpFactory, mailboxAddress: address);
+        mail.Seed(ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]), new StaffMailOperation(
+            Guid.NewGuid(), StaffMailState.Sending, StaffMailAttemptStage.Send, 1, SeedUtcNow, SeedUtcNow, null, null,
+            TestMailboxId.From(graphId), 3, new string('A', 64), null, null,
+            StaffMailPurpose.TriageChaser, triage.TriageCaseId, 1, triage.RetainedMessageId));
         using var client = mcpFactory.CreateClient();
         var sending = await RequestTokenAsync(client, Sending);
         var sendingAndMail = await RequestTokenAsync(client, SendingAndMail);
@@ -682,9 +686,13 @@ public sealed class AutomationSendPreparationIngressTests
 
         public Task<StaffMailOperation?> GetLatestForOriginalAsync(ActionActor actor, Guid retainedMessageId, CancellationToken cancellationToken) =>
             Task.FromResult(operations
-                .Where(pair => pair.Key.Sender == actor.SubjectId && pair.Value.OriginalRetainedMessageId == retainedMessageId)
+                .Where(pair => pair.Key.Sender == actor.SubjectId && pair.Value.OriginalRetainedMessageId == retainedMessageId
+                    && pair.Value.Purpose != StaffMailPurpose.CaseReport)
                 .Select(pair => pair.Value)
-                .MaxBy(operation => operation.PreparedAtUtc));
+                .OrderBy(operation => !StaffMailOperations.IsActive(operation))
+                .ThenByDescending(operation => operation.PreparedAtUtc)
+                .ThenByDescending(operation => operation.Id)
+                .FirstOrDefault());
 
         public Task<StaffMailOperation> CancelAsync(ActionActor actor, Guid operationId, long expectedVersion, CancellationToken cancellationToken) =>
             throw new NotSupportedException();

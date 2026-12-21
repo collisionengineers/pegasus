@@ -540,7 +540,7 @@ Pegasus can schedule mail for the Worker to dispatch in their name. EVA submissi
   holding the Mail scope. When a report's plan uses an instruction message,
   its To, Cc, removed and excluded addresses are withheld without that scope;
   the instruction's subject is withheld for a report or chaser. A Triage reply also says which reply the Triage
-  offers and whether its composer is offered now, not while a send is in
+  offers and whether its composer is offered now, not while a send by the same sender is in
   flight or once the outcome reply has been sent.
 - `pegasus_send_status` reads a send operation by its identifier: its state
   as the staff send log shows it and what it means
