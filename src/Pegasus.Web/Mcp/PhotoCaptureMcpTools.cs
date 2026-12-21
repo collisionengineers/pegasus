@@ -739,14 +739,7 @@ internal sealed class PhotoCaptureMcpTools(
         CancellationToken cancellationToken)
     {
         var settings = await workflowConfiguration.GetCurrentAsync(cancellationToken);
-        var lifetime = days ?? settings.PhotoLinkDefaultLifetimeDays;
-        if (!settings.PhotoLinkLifetimesOffered.Contains(lifetime))
-        {
-            throw new McpException(
-                "days must be one of: "
-                + string.Join(", ", settings.PhotoLinkLifetimesOffered.Select(offered => offered.ToString(CultureInfo.InvariantCulture)))
-                + ".");
-        }
+        var lifetime = Lifetime(settings, days);
 
         var linkMode = mode is null ? settings.PhotoLinkStartMode : ParseEnum<PhotoCaptureMode>(mode, "mode");
         PhotoCaptureQuickLinkFor? linkFor = quickLinkFor is null
@@ -954,6 +947,25 @@ internal sealed class PhotoCaptureMcpTools(
 
     internal static string Resource(Guid? id, string fallback) =>
         id is { } value && value != Guid.Empty ? value.ToString("D") : fallback;
+
+    /// <summary>
+    /// The lifetime in days a new link is given: the one asked for, else the
+    /// default, and one Administration offers. The send and its preview share it.
+    /// </summary>
+    internal static int Lifetime(CaseWorkflowConfiguration settings, int? days)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var lifetime = days ?? settings.PhotoLinkDefaultLifetimeDays;
+        if (!settings.PhotoLinkLifetimesOffered.Contains(lifetime))
+        {
+            throw new McpException(
+                "days must be one of: "
+                + string.Join(", ", settings.PhotoLinkLifetimesOffered.Select(offered => offered.ToString(CultureInfo.InvariantCulture)))
+                + ".");
+        }
+
+        return lifetime;
+    }
 
     /// <summary>A new link's details, as Send a photo link's form posts them.</summary>
     private sealed record NewLink(

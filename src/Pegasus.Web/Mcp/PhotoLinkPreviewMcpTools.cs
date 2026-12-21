@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Globalization;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
@@ -15,17 +14,17 @@ using Labels = Pegasus.Web.Presentation.OperatorLabels.PhotoCapture;
 namespace Pegasus.Web.Mcp;
 
 internal sealed record StandingPhotoLinkToolItem(
-    [property: Description("The standing photo link. pegasus_photo_link_list with tab standing takes it as standingLinkId.")] Guid StandingLinkId,
+    [property: Description("The standing photo link. pegasus_photo_link_list with tab standing takes it as standingLinkId, and this tool's standingLinkId draws its QR code.")] Guid StandingLinkId,
     [property: Description("Contact for a Principal, Claim Source or Repairer contact's link; Website for the one website link.")] string Kind,
     [property: Description("The contact the link belongs to; null for the website link.")] string? Contact,
     [property: Description("The link's slug: its address ends /s/{slug}.")] string Slug,
     [property: Description("The link's address, to copy.")] string Address,
-    [property: Description("The link's QR code as SVG markup, drawn from its address.")] string QrSvg,
+    [property: Description("The link's QR code as SVG markup, drawn from its address; given for the one link asked for by standingLinkId, null in the directory.")] string? QrSvg,
     [property: Description("Whether the link starts photo links now: it is neither paused nor retired, and its contact is active.")] bool StartsCaptures,
     [property: Description("Whether an Administrator paused the link.")] bool Paused,
     [property: Description("Whether the contact it belongs to is active.")] bool ContactActive,
-    [property: Description("Guided or Quick: the mode a photo link it starts opens in.")] string ForwardedMode,
-    [property: Description("Whether a photo link it starts takes photos with the live camera only.")] bool LiveCameraOnly,
+    [property: Description("Guided or Quick: the mode of the capture a contact's staff start with Send customer a link, carried by their customer's own phone.")] string ForwardedMode,
+    [property: Description("Whether the vehicle photos of a capture it starts are taken with the live camera only.")] bool LiveCameraOnly,
     [property: Description("How many days a photo link it starts lasts.")] int LinkLifetimeDays,
     [property: Description("Whether a photo link it starts sends full-size originals in the background.")] bool OriginalsInBackground,
     [property: Description("How many photo links it has started.")] int Submissions,
@@ -33,7 +32,7 @@ internal sealed record StandingPhotoLinkToolItem(
 
 internal sealed record StandingPhotoLinkListToolResult(
     IReadOnlyList<StandingPhotoLinkToolItem> Items,
-    [property: Description("How many standing links are listed, the website link last.")] int TotalCount,
+    [property: Description("How many standing links are listed, the website link last; one when standingLinkId names a link, none when it names none.")] int TotalCount,
     string CorrelationId);
 
 internal sealed record PhotoLinkSenderToolItem(
@@ -46,21 +45,23 @@ internal sealed record PhotoLinkPreviewToolResult(
     Guid? CaseId,
     Guid? CaptureId,
     [property: Description("email, text or both, as asked.")] string Channel,
-    [property: Description("Whether this deployment offers Send by e-mail for the Case: a staff send is composed and a mailbox can send.")] bool CanEmail,
+    [property: Description("send: whether this deployment offers Send by e-mail for the Case, a staff send being composed and a mailbox able to send. resend: also needs the link to hold an e-mail address.")] bool CanEmail,
     [property: Description("Whether this deployment offers Send by text.")] bool CanText,
     [property: Description("email: the standard subject. Null when text alone is asked or no e-mail can be sent.")] string? Subject,
     [property: Description("email: the Photo link template with the customer's name, the registration, the Principal and the expiry filled, and {photo link} kept until the link exists. Null when text alone is asked or no e-mail can be sent.")] string? EmailBody,
     [property: Description("text: the Photo link (text) template with the same values filled, and {photo link} kept until the link exists. Null when e-mail alone is asked or no text can be sent.")] string? TextBody,
     [property: Description("What stands in for the link until it exists.")] string LinkPlaceholder,
     [property: Description("The expiry the message shows: a new link's from the lifetime asked or the default; a sent link's own.")] DateTimeOffset ExpiresAtUtc,
+    [property: Description("send: the lifetimes in days Administration offers a new link, so one is chosen from them. Null for resend.")] IReadOnlyList<int>? OfferedDays,
+    [property: Description("send: the lifetime a new link is given when none is asked for. Null for resend.")] int? DefaultDays,
     [property: Description("email: the Outgoing approved mailboxes staff may send from for the Case, its default sender first. Empty when none can send or text alone is asked.")] IReadOnlyList<PhotoLinkSenderToolItem> Senders,
     string CorrelationId);
 
 /// <summary>
 /// The photo link reads a caller needs before it acts: the directory of standing photo links,
-/// with the address and QR code any member of staff may copy, and the standard Photo link e-mail
-/// and text as Send a photo link and Resend show them before anything is sent. Neither issues or
-/// sends anything.
+/// with the address any member of staff may copy and the QR code of one link asked for, and the
+/// standard Photo link e-mail and text as Send a photo link and Resend show them before anything
+/// is sent. Neither issues or sends anything.
 /// </summary>
 [McpServerToolType]
 internal sealed class PhotoLinkPreviewMcpTools(
@@ -77,8 +78,7 @@ internal sealed class PhotoLinkPreviewMcpTools(
     AutomationMcpAuditor auditor,
     IOptions<PhotoCaptureOptions>? options = null)
 {
-    private const string CustomerNameDescription = "send: the customer's name the greeting uses; omit for the Case's claimant.";
-    private const string DaysDescription = "send: the link's lifetime in days, one Administration offers; omit for the default.";
+    private const string NotOffered = "resend is not offered on this link; pegasus_photo_link_get lists the acts it offers.";
 
     [McpServerTool(
         Name = "pegasus_standing_photo_link_list",
@@ -88,23 +88,26 @@ internal sealed class PhotoLinkPreviewMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists the standing photo links: the lasting link of a Principal, Claim Source or Repairer contact, or the one website link for private customers, each with the address to copy and its QR code. A standing photo link only starts photo links and never takes a photo itself. Anyone may copy a link or show and download its QR code. How many photo links each has started is listed with it, and one that has started none is listed too. pegasus_photo_link_list with tab standing lists the photo links one started.")]
+    [Description("Lists the standing photo links: the lasting link of a Principal, Claim Source or Repairer contact, or the one website link for private customers, each with the address to copy. A standing photo link only starts photo links and never takes a photo itself. Anyone may copy a link or show and download its QR code: ask for one link by standingLinkId to draw it. How many photo links each has started is listed with it, and one that has started none is listed too. pegasus_photo_link_list with tab standing lists the photo links one started.")]
     public async Task<StandingPhotoLinkListToolResult> ListAsync(
+        [Description("One standing photo link, to include its QR code; omit for the directory.")] Guid? standingLinkId = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
             "pegasus_standing_photo_link_list",
-            "standing_photo_links",
+            PhotoCaptureMcpTools.Resource(standingLinkId, "standing_photo_links"),
             async context =>
             {
                 // Past the gate the origin is set: the surface is composed only with one.
                 _ = PhotoCaptureMcpTools.Composed(options, configuration, staffMailSend, getCaseHeader, senders, renderTemplate);
                 var settings = options!.Value;
+                var wanted = standingLinkId is { } id && id != Guid.Empty ? id : (Guid?)null;
                 var listed = await queries.ListStandingLinksAsync(cancellationToken);
-                return new StandingPhotoLinkListToolResult(
-                    [.. listed.Select(listing => Map(listing, settings))],
-                    listed.Count,
-                    context.TraceIdentifier);
+                var items = listed
+                    .Where(listing => wanted is null || listing.Link.Id == wanted)
+                    .Select(listing => Map(listing, settings, withQr: wanted is not null))
+                    .ToArray();
+                return new StandingPhotoLinkListToolResult(items, items.Length, context.TraceIdentifier);
             },
             cancellationToken);
     }
@@ -122,8 +125,8 @@ internal sealed class PhotoLinkPreviewMcpTools(
         [Description("send: the Case a new link would be sent for.")] Guid? caseId = null,
         [Description("resend: the photo link sent from a Case, from pegasus_photo_link_list.")] Guid? captureId = null,
         [Description("email, text or both (the default).")] string? channel = null,
-        [Description(CustomerNameDescription)] string? customerName = null,
-        [Description(DaysDescription)] int? days = null,
+        [Description("send: the customer's name the greeting uses; omit for the Case's claimant.")] string? customerName = null,
+        [Description("send: the link's lifetime in days, one of offeredDays; omit for defaultDays.")] int? days = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -132,23 +135,31 @@ internal sealed class PhotoLinkPreviewMcpTools(
             async context =>
             {
                 var mail = PhotoCaptureMcpTools.Composed(options, configuration, staffMailSend, getCaseHeader, senders, renderTemplate);
-                var verb = (caseId is null) == (captureId is null)
-                    ? throw new McpException("Give caseId for a new link, or captureId for a link sent from a Case.")
-                    : caseId is not null ? "send" : "resend";
-                var asked = string.IsNullOrWhiteSpace(channel) ? null : channel.Trim().ToLowerInvariant();
-                if (asked is not (null or "email" or "text"))
+                if ((caseId is null) == (captureId is null))
                 {
-                    throw new McpException("channel must be email or text.");
+                    throw new McpException("Give caseId for a new link, or captureId for a link sent from a Case.");
                 }
+
+                var asked = string.IsNullOrWhiteSpace(channel) ? null : channel.Trim().ToLowerInvariant();
+                if (asked is not (null or "email" or "text" or "both"))
+                {
+                    throw new McpException("channel must be email, text or both.");
+                }
+
+                var email = asked is null or "email" or "both";
+                var text = asked is null or "text" or "both";
+                var actor = context.Actor;
 
                 string? registration;
                 string? customer;
                 string? principal;
                 DateTimeOffset expires;
                 Guid sendFor;
-                if (verb == "send")
+                string? addressOnLink = null;
+                CaseWorkflowConfiguration? newLinkSettings = null;
+                if (caseId is { } askedCase)
                 {
-                    var id = AutomationMcpErrors.RequireId(caseId!.Value, "case identifier");
+                    var id = AutomationMcpErrors.RequireId(askedCase, "case identifier");
                     var facts = await caseReader.GetAsync(id, cancellationToken)
                         ?? throw new McpException("The case was not found.");
                     if (facts.IsArchived || facts.IsClosed)
@@ -156,20 +167,12 @@ internal sealed class PhotoLinkPreviewMcpTools(
                         throw new McpException(IssuePhotoLink.CaseCannotTakeALink);
                     }
 
-                    // The lifetime a new link would be given, as Send a photo link's form offers it.
-                    var settings = await workflowConfiguration.GetCurrentAsync(cancellationToken);
-                    var lifetime = days ?? settings.PhotoLinkDefaultLifetimeDays;
-                    if (!settings.PhotoLinkLifetimesOffered.Contains(lifetime))
-                    {
-                        throw new McpException(
-                            "days must be one of: "
-                            + string.Join(", ", settings.PhotoLinkLifetimesOffered.Select(offered => offered.ToString(CultureInfo.InvariantCulture)))
-                            + ".");
-                    }
-
+                    // The name and the lifetime a new link would be given, as Send a photo link's form holds them.
+                    newLinkSettings = await workflowConfiguration.GetCurrentAsync(cancellationToken);
+                    var lifetime = PhotoCaptureMcpTools.Lifetime(newLinkSettings, days);
                     sendFor = id;
                     registration = facts.NormalizedRegistration;
-                    customer = customerName;
+                    customer = PhotoCaptureText.Name(customerName) ?? facts.ClaimantName;
                     principal = facts.PrincipalName;
                     expires = timeProvider.GetUtcNow().AddDays(lifetime);
                 }
@@ -181,53 +184,59 @@ internal sealed class PhotoLinkPreviewMcpTools(
                     }
 
                     var id = AutomationMcpErrors.RequireId(captureId!.Value, "capture identifier");
-                    var capture = (await queries.GetRowAsync(id, cancellationToken)
-                        ?? throw new McpException("The photo link was not found.")).Capture;
-                    if (capture.CaseId is not { } linkCase)
+                    var row = await queries.GetRowAsync(id, cancellationToken)
+                        ?? throw new McpException("The photo link was not found.");
+                    // Only a link Resend is offered on has a composer: one sent from a Case and still live.
+                    var capture = row.Capture;
+                    if (capture.CaseId is not { } linkCase || !PhotoLinkOffers.For(row, timeProvider.GetUtcNow()).Resend)
                     {
-                        throw new McpException("resend takes a link sent from a Case.");
+                        throw new McpException(NotOffered);
                     }
 
-                    var facts = await caseReader.GetAsync(linkCase, cancellationToken);
                     sendFor = linkCase;
+                    addressOnLink = capture.Email;
                     registration = capture.NormalizedRegistration;
                     customer = capture.CustomerName;
-                    principal = facts?.PrincipalName;
+                    principal = (await caseReader.GetAsync(linkCase, cancellationToken))?.PrincipalName;
                     expires = capture.ExpiresAtUtc;
                 }
 
                 // As the pages decide which channels they offer.
                 var senderChoices = mail.Available ? await mail.SendersAsync(sendFor, cancellationToken) : CaseMailSenderOptions.None;
-                var canEmail = senderChoices.Mailboxes.Count > 0;
+                // Send offers e-mail with a sending mailbox; Resend also needs the link to hold an address.
+                var canEmail = senderChoices.Mailboxes.Count > 0
+                    && (caseId is not null || !string.IsNullOrWhiteSpace(addressOnLink));
                 var canText = sendText.Available;
-                var email = asked is null or "email";
-                var text = asked is null or "text";
 
                 // The standard wording, drawn with the link kept in place until it exists.
                 var values = PhotoLinkMail.Values(registration, customer, principal, Labels.PhotoLinkPlaceholder, expires);
                 return new PhotoLinkPreviewToolResult(
-                    verb,
-                    verb == "send" ? caseId : null,
-                    verb == "resend" ? captureId : null,
+                    caseId is not null ? "send" : "resend",
+                    caseId,
+                    captureId,
                     asked ?? "both",
                     canEmail,
                     canText,
                     email && canEmail ? PhotoLinkMail.Subject(registration) : null,
-                    email && canEmail ? await mail.RenderAsync(context.Actor, values, cancellationToken) : null,
-                    text && canText ? await mail.RenderTextAsync(context.Actor, values, cancellationToken) : null,
+                    email && canEmail ? await mail.RenderAsync(actor, values, cancellationToken) : null,
+                    text && canText ? await mail.RenderTextAsync(actor, values, cancellationToken) : null,
                     Labels.PhotoLinkPlaceholder,
                     expires,
-                    email && canEmail
-                        ? [.. senderChoices.Mailboxes.Select(mailbox => new PhotoLinkSenderToolItem(
-                            mailbox.Id, mailbox.Address, senderChoices.Default?.Mailbox.Id == mailbox.Id))]
-                        : [],
+                    newLinkSettings?.PhotoLinkLifetimesOffered,
+                    newLinkSettings?.PhotoLinkDefaultLifetimeDays,
+                    email && canEmail ? DefaultFirst(senderChoices) : [],
                     context.TraceIdentifier);
             },
             cancellationToken);
     }
 
-    /// <summary>One standing link as the directory shows it, with the address and QR code its page draws.</summary>
-    private static StandingPhotoLinkToolItem Map(StandingPhotoLinkListing listing, PhotoCaptureOptions settings)
+    private static IReadOnlyList<PhotoLinkSenderToolItem> DefaultFirst(CaseMailSenderOptions choices) =>
+        [.. choices.Mailboxes
+            .OrderByDescending(mailbox => choices.Default?.Mailbox.Id == mailbox.Id)
+            .Select(mailbox => new PhotoLinkSenderToolItem(mailbox.Id, mailbox.Address, choices.Default?.Mailbox.Id == mailbox.Id))];
+
+    /// <summary>One standing link as the directory shows it, with its address and, asked for, the QR code its page draws.</summary>
+    private static StandingPhotoLinkToolItem Map(StandingPhotoLinkListing listing, PhotoCaptureOptions settings, bool withQr)
     {
         var link = listing.Link;
         var address = PhotoLinkMail.StandingUrl(settings, link.Slug);
@@ -237,7 +246,7 @@ internal sealed class PhotoLinkPreviewMcpTools(
             link.OrganizationName,
             link.Slug,
             address,
-            PhotoLinkQr.Svg(address),
+            withQr ? PhotoLinkQr.Svg(address) : null,
             link.StartsCaptures,
             link.PausedAtUtc is not null,
             link.ContactActive,
