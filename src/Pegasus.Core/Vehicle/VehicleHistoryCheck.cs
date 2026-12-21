@@ -297,6 +297,7 @@ public sealed class RunVehicleHistoryCheck(
                 })
             {
                 HistoryCheckPreviousTotalLoss = result.WriteOffs.Count > 0,
+                HistoryCheckRegistration = registration,
             },
             cancellationToken);
         return VehicleHistoryCheckOutcome.Recorded;

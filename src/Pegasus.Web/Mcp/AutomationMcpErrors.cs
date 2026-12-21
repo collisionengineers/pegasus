@@ -8,7 +8,9 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.PhotoCapture;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
+using Pegasus.Web.Presentation;
 
 namespace Pegasus.Web.Mcp;
 
@@ -88,6 +90,10 @@ internal static class AutomationMcpErrors
                 + "that editLeaseToken; if a member of staff is editing the Case, ask them to hand it "
                 + "over with pegasus_edit_begin and takeOver true, which waits up to 45 seconds for "
                 + "their answer; otherwise reload and reacquire rather than retrying.");
+        }
+        catch (StaleVehicleAnswerException)
+        {
+            throw new McpException(CaseWorkspaceLabels.GlassSession.CaseChanged);
         }
         catch (CaseVersionConflictException exception)
         {

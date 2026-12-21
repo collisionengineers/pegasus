@@ -4,6 +4,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Vehicle;
 
 namespace Pegasus.Core.Assessment;
 
@@ -500,11 +501,11 @@ public sealed class FetchGuideValuation(
                 cancellationToken);
         }
 
-        // The valued vehicle's VIN fills the work's empty VIN (operator,
-        // 7 October 2026); the figures are answered either way.
-        if (quote.Vin is { } vin)
+        // Check the registration even when the guide returned no VIN; the
+        // paid answer and its report already stand either way.
+        if (!await _vins.FillAsync(request.Actor, request.CaseId, request.Work, quote.Vin, registration, cancellationToken))
         {
-            await _vins.FillAsync(request.Actor, request.CaseId, request.Work, vin, cancellationToken);
+            throw new StaleVehicleAnswerException(request.CaseId);
         }
 
         return quote;

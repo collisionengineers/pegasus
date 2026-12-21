@@ -2272,6 +2272,10 @@ public sealed partial class DetailsModel(
     /// </summary>
     private static string SaveRefusalMessage(Exception exception)
     {
+        if (exception is StaleVehicleAnswerException)
+        {
+            return GlassLabels.CaseChanged;
+        }
         if (exception is not ArgumentException argument || exception is ArgumentNullException)
         {
             return MutationRefusalMessage(exception, string.Empty);
