@@ -639,6 +639,38 @@ public sealed partial class MultiFormatIntakeWebTests
         Assert.Equal("BUDGET-001", receipt.InstructionDraft!.ClaimNumber);
     }
 
+    /// <summary>
+    /// A source that broke a reader bound allocates nothing, a Triage Case
+    /// included: the same Engineer Triage request opens its Triage Case when it
+    /// reads whole, and none when an image budget stopped its PDF.
+    /// </summary>
+    [Fact]
+    public async Task AnEngineerTriageRequestWhoseImageBudgetStoppedOpensNoTriageAndStaysForSorting()
+    {
+        static async Task<(IntakeReceipt Receipt, int Triages)> SubmitAsync(
+            IReadOnlyList<(string FileName, string MediaType, byte[] Content)>? attachments)
+        {
+            using var factory = new IntakeWebApplicationFactory();
+            var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(
+                factory.Services,
+                IntakeTestEvidence.CreateEngineerTriageRequest("engineer-triage.eml", attachments));
+            var receipt = await GetReceiptAsync(factory, receiptId);
+            return (receipt, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM Triage"));
+        }
+
+        var whole = await SubmitAsync(null);
+        Assert.Equal(1, whole.Triages);
+
+        var oversized = CreateImagePdf(new PdfImagePlacement(
+            20, 20, 100, 100, 0xff, 0xff, 0xff, SampleWidth: 10_001, SampleHeight: 10_000));
+        var limited = await SubmitAsync([("photographs.pdf", "application/pdf", oversized)]);
+
+        Assert.Equal(IntakeDecision.NeedsSorting, limited.Receipt.Decision);
+        Assert.Contains(limited.Receipt.Evidence, evidence => evidence.Signal == IntakeEvidenceSignals.IncompleteRead);
+        Assert.Equal(0, limited.Triages);
+        Assert.Null(limited.Receipt.CurrentCaseId);
+    }
+
     [Fact]
     public async Task PdfExtractedTextOverFiveMillionCharactersStopsIntake()
     {

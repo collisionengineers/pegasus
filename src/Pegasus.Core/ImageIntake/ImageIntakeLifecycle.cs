@@ -307,6 +307,7 @@ public static class ImageIntakeLifecycleRules
         if (!IsImageOnlyMaterial(receipt)
             || receipt.CurrentCaseId is not null
             || ProcessIntake.IsTriageRequest(receipt)
+            || ProcessIntake.CarriesIncompleteRead(receipt)
             || receipt.Evidence.Any(item =>
                 item is
                 {
@@ -314,7 +315,6 @@ public static class ImageIntakeLifecycleRules
                     Finding: IntakeEvidenceFinding.Information,
                     Signal: IntakeEvidenceSignals.AmbiguousInstructionSelection
                         or IntakeEvidenceSignals.ConflictingInstructionSelection
-                        or IntakeEvidenceSignals.IncompleteRead
                 })
             || !IsSupportedImageEvidenceSource(receipt.MediaType))
         {

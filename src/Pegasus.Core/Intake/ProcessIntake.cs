@@ -948,6 +948,23 @@ public sealed class ProcessIntake(
         };
     }
 
+    /// <summary>
+    /// Whether the receipt's read was cut short by a reader bound: a source that
+    /// broke one allocates nothing, so it stays out of image automation and
+    /// opens no Triage ([intake](docs/product/intake.md)).
+    /// </summary>
+    public static bool CarriesIncompleteRead(IntakeReceipt receipt)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        return receipt.Evidence.Any(item =>
+            item is
+            {
+                Source: IntakeEvidenceSource.SystemDefault,
+                Finding: IntakeEvidenceFinding.Information,
+                Signal: IntakeEvidenceSignals.IncompleteRead
+            });
+    }
+
     private const string IncompleteReadReason =
         "The source was retained, but processing could not be completed safely and requires manual sorting.";
 

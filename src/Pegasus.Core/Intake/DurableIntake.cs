@@ -1810,6 +1810,13 @@ public sealed class ProcessQueuedIntake(
         IntakeEvaluationRevision evaluation,
         CancellationToken cancellationToken)
     {
+        // A source that broke a reader bound allocates nothing, a Triage Case
+        // included (intake.md): staff sort it.
+        if (ProcessIntake.CarriesIncompleteRead(receipt))
+        {
+            return TriageCreationOutcome.NotQualifying;
+        }
+
         var registration = receipt.InstructionDraft?.VehicleRegistration;
         var acceptedMatches = receipt.Evidence
             .Where(evidence => evidence.Finding == IntakeEvidenceFinding.AcceptedTriageMatch)
