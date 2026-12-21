@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.Text.Json;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -53,6 +54,8 @@ internal sealed class EstimatePreviewMcpTools(
     TimeProvider timeProvider,
     AutomationMcpAuditor auditor)
 {
+    private static readonly JsonSerializerOptions PreviewJson = new(JsonSerializerDefaults.Web);
+
     [McpServerTool(
         Name = "pegasus_estimate_preview",
         Title = "Preview repair spec",
@@ -121,14 +124,14 @@ internal sealed class EstimatePreviewMcpTools(
                 var mapped = new EstimateScalingToolItem(AssessmentMcpTools.MapDetails(result.Details), result.Lines,
                     result.Factor, result.PriceFactor, result.GrossBefore, AssessmentMcpTools.MapTotals(result.Totals),
                     result.LabourAtFloor, result.GrossAfter);
-                return AutomationFileContent.ToResult([], new EstimatePreviewToolResult(caseId, workName, action, mapped, null, context.TraceIdentifier));
+                return PreviewResult(new EstimatePreviewToolResult(caseId, workName, action, mapped, null, context.TraceIdentifier));
             }
             if (action == "compare")
             {
                 if (toVersion is null) throw new McpException("Comparing needs toVersion.");
                 var second = await ResolveAsync(caseId, selector, toVersion, cancellationToken);
                 var difference = fromVersion == toVersion ? null : RepairSpecificationComparison.Compare(first, second);
-                return AutomationFileContent.ToResult([], new EstimatePreviewToolResult(caseId, workName, action, null,
+                return PreviewResult(new EstimatePreviewToolResult(caseId, workName, action, null,
                     difference is null ? null : MapComparison(difference), context.TraceIdentifier));
             }
             if (action == "document")
@@ -178,5 +181,15 @@ internal sealed class EstimatePreviewMcpTools(
         return new(diff.Added.Select(AssessmentMcpTools.MapLine).ToArray(), diff.Changed.Select(MapChange).ToArray(),
             diff.Removed.Select(AssessmentMcpTools.MapLine).ToArray(), diff.GrossFrom, diff.GrossTo,
             diff.Unchanged.Select(MapChange).ToArray(), diff.RateFrom, diff.RateTo, diff.GrossDelta);
+    }
+
+    private static CallToolResult PreviewResult(EstimatePreviewToolResult value)
+    {
+        var structured = JsonSerializer.SerializeToElement(value, PreviewJson);
+        return new()
+        {
+            Content = [new TextContentBlock { Text = structured.GetRawText() }],
+            StructuredContent = structured,
+        };
     }
 }

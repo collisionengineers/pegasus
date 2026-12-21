@@ -202,7 +202,9 @@ public sealed class AutomationEstimatePreviewIngressTests
             caseId, action = "scale", fromVersion = new { estimateId }, targetPercentOfValue = 70m
         })))
         {
-            var scaling = (await ReadStructuredContentAsync(response)).GetProperty("scaling");
+            var (content, structured) = await ReadToolResultAsync(response);
+            AssertTextMatchesStructured(content, structured);
+            var scaling = structured.GetProperty("scaling");
             previewGross = scaling.GetProperty("grossAfter").GetDecimal();
             var details = scaling.GetProperty("details");
             Assert.Equal("Registered", details.GetProperty("repairerVatStatus").GetString());
@@ -247,7 +249,9 @@ public sealed class AutomationEstimatePreviewIngressTests
             caseId, action = "compare", fromVersion = new { estimateId, snapshotId = beforeScaling }, toVersion = new { estimateId }
         })))
         {
-            var comparison = (await ReadStructuredContentAsync(response)).GetProperty("comparison");
+            var (content, structured) = await ReadToolResultAsync(response);
+            AssertTextMatchesStructured(content, structured);
+            var comparison = structured.GetProperty("comparison");
             Assert.Equal(JsonValueKind.Object, comparison.ValueKind);
             Assert.NotEqual(0, comparison.GetProperty("changed").GetArrayLength());
             Assert.Equal("Automation", comparison.GetProperty("changed")[0].GetProperty("from").GetProperty("recordedByKind").GetString());
@@ -347,6 +351,14 @@ public sealed class AutomationEstimatePreviewIngressTests
             Assert.Equal(90m, estimate.GetProperty("effectiveLabourRate").GetDecimal());
             Assert.False(estimate.GetProperty("regionalUplift").GetBoolean());
         }
+    }
+
+    private static void AssertTextMatchesStructured(JsonElement content, JsonElement structured)
+    {
+        var block = Assert.Single(content.EnumerateArray());
+        Assert.Equal("text", block.GetProperty("type").GetString());
+        using var text = JsonDocument.Parse(block.GetProperty("text").GetString()!);
+        Assert.True(JsonElement.DeepEquals(text.RootElement, structured));
     }
 
     private sealed class StubRenderer(byte[] pdf) : IRenderCaseEstimateDocument
