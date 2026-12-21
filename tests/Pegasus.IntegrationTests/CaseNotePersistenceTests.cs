@@ -357,6 +357,7 @@ public sealed class CaseNotePersistenceTests
         await SeedStaffAsync(database, "alert.disabled", enabled: false);
         var automation = ActionActor.Automation("automation-client");
         var lookalike = ActionActor.Automation(first.ToString("D"));
+        var otherCasing = ActionActor.Automation("AUTOMATION-CLIENT");
         var firstStaff = ActionActor.Staff(first, [StaffRole.User]);
         var secondStaff = ActionActor.Staff(second, [StaffRole.User]);
         await using var scope = database.CreateAsyncScope();
@@ -379,9 +380,11 @@ public sealed class CaseNotePersistenceTests
         await acknowledge.ExecuteAsync(new(caseId, alertId, automation, "automation-ack"), CancellationToken.None);
         await acknowledge.ExecuteAsync(new(caseId, alertId, automation, "automation-ack-again"), CancellationToken.None);
         await acknowledge.ExecuteAsync(new(caseId, alertId, lookalike, "lookalike-ack"), CancellationToken.None);
+        await acknowledge.ExecuteAsync(new(caseId, alertId, otherCasing, "other-casing-ack"), CancellationToken.None);
         listed = Assert.Single((await store.ListAsync(caseId, CancellationToken.None)).Alerts);
-        Assert.Equal(2, listed.Alert.AcknowledgedBy.Count);
+        Assert.Equal(3, listed.Alert.AcknowledgedBy.Count);
         Assert.Contains(CaseActivityActor.Of(automation), listed.Alert.AcknowledgedBy);
+        Assert.Contains(CaseActivityActor.Of(otherCasing), listed.Alert.AcknowledgedBy);
         Assert.Contains(CaseActivityActor.Of(lookalike), listed.Alert.AcknowledgedBy);
         Assert.Equal(0, listed.AcknowledgedByEnabledStaff);
 
@@ -393,7 +396,7 @@ public sealed class CaseNotePersistenceTests
         await acknowledge.ExecuteAsync(new(caseId, alertId, secondStaff, "second-ack"), CancellationToken.None);
         listed = Assert.Single((await store.ListAsync(caseId, CancellationToken.None)).Alerts);
         Assert.Equal(2, listed.AcknowledgedByEnabledStaff);
-        Assert.Equal(4, listed.Alert.AcknowledgedBy.Count);
+        Assert.Equal(5, listed.Alert.AcknowledgedBy.Count);
 
         // The Automation Actor cancels too, naming itself, and a cancelled alert takes no acknowledgement.
         var cancel = services.GetRequiredService<CancelCaseAlert>();
@@ -411,7 +414,7 @@ public sealed class CaseNotePersistenceTests
         var events = await context.CaseWorkflowEvents.AsNoTracking().Where(item => item.CaseId == caseId).ToArrayAsync();
         Assert.Single(events, item => item.EventType == RaiseCaseAlert.EventType
             && item.ActorKind == nameof(ActorKind.Automation));
-        Assert.Equal(4, events.Count(item => item.EventType == AcknowledgeCaseAlert.EventType));
+        Assert.Equal(5, events.Count(item => item.EventType == AcknowledgeCaseAlert.EventType));
         Assert.Single(events, item => item.EventType == CancelCaseAlert.EventType);
     }
 

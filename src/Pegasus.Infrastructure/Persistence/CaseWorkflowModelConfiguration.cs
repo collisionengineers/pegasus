@@ -140,7 +140,8 @@ internal static class CaseWorkflowModelConfiguration
             entity.ToTable("CaseAlertAcknowledgements");
             entity.HasKey(item => new { item.AlertId, item.ActorKind, item.ActorSubjectId });
             entity.Property(item => item.ActorKind).HasMaxLength(40);
-            entity.Property(item => item.ActorSubjectId).HasMaxLength(200);
+            // An actor is its exact subject, so two that differ only in case each acknowledge for themselves.
+            entity.Property(item => item.ActorSubjectId).HasMaxLength(200).UseCollation(PegasusDbContext.BinaryCollation);
             entity.HasOne<CaseAlertEntity>().WithMany().HasForeignKey(item => item.AlertId).OnDelete(DeleteBehavior.Restrict);
         });
 
