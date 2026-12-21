@@ -418,6 +418,8 @@ has no row.
   name).
 - A failed vehicle lookup leaves the page once a later vehicle lookup on the
   same Case has completed. Other failed items stay until they are resolved.
+- A failed item sits under the service it uses: a failed vehicle lookup's row
+  reads DVLA and DVSA, and Box work reads Box.
 - Receiving dispatch needs attention while a file whose processing failed has
   not since reached a Case, judged as the Intake log judges Case created and
   Added to Case, and while a retry is scheduled.

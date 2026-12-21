@@ -20,7 +20,8 @@ public enum ServiceHealthArea
     Custody,
     Ai,
     Automation,
-    WhatsApp
+    WhatsApp,
+    VehicleLookup
 }
 
 public enum ServiceHealthState
@@ -219,7 +220,16 @@ public static class ServiceHealthPolicy
         };
 
     /// <summary>
-    /// The Custody/external-work rows from the Operations projection: one row
+    /// The service a failed external-work item uses (operator, 21 December
+    /// 2026): a vehicle lookup is not Box work.
+    /// </summary>
+    public static ServiceHealthArea ExternalWorkArea(string? externalKind) =>
+        externalKind == ExternalWorkKinds.VehicleLookup
+            ? ServiceHealthArea.VehicleLookup
+            : ServiceHealthArea.Custody;
+
+    /// <summary>
+    /// The external-work rows from the Operations projection: one row
     /// per retryable failure naming its Case, or a single row for the queue
     /// when nothing has failed.
     /// </summary>
@@ -237,7 +247,7 @@ public static class ServiceHealthPolicy
         var failed = operations
             .Where(item => item.State == RequestOperationState.Failed && item.CanRetry)
             .OrderBy(item => item.LastActivityAtUtc)
-            .Select(item => new ServiceHealthRow(ServiceHealthArea.Custody,
+            .Select(item => new ServiceHealthRow(ExternalWorkArea(item.ExternalKind),
                 item.ExternalKind ?? ExternalWorkService, ServiceHealthState.Failed,
                 item.LastActivityAtUtc, ExternalWorkDependency(item.ExternalKind))
             {

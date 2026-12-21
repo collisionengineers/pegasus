@@ -93,6 +93,20 @@ public sealed class ServiceHealthTests
     }
 
     [Theory]
+    [InlineData(ExternalWorkKinds.VehicleLookup, ServiceHealthArea.VehicleLookup)]
+    [InlineData(ExternalWorkKinds.CreateCaseCustody, ServiceHealthArea.Custody)]
+    [InlineData(ExternalWorkKinds.MergeImageCaseCustody, ServiceHealthArea.Custody)]
+    public void AFailedItemSitsUnderTheServiceItsKindUses(string kind, ServiceHealthArea area)
+    {
+        var row = Assert.Single(ServiceHealthPolicy.ExternalWorkRows(
+        [
+            ExternalWork(Guid.NewGuid(), kind, RequestOperationState.Failed, 1, true, FixedUtcNow)
+        ]));
+
+        Assert.Equal(area, row.Area);
+    }
+
+    [Theory]
     [InlineData(IntakeLogOutcome.CaseCreated, true)]
     [InlineData(IntakeLogOutcome.AddedToCase, true)]
     [InlineData(IntakeLogOutcome.ProcessingFailed, false)]
