@@ -59,6 +59,16 @@ public sealed record UnidentifiedItemContext(
     public string? SuggestedRegistration => PendingPlateRegistrations is [var single] ? single : null;
 
     /// <summary>
+    /// The registration readings the item's History lists with its events: a
+    /// submission-group item's every member's, in member order, keeping that
+    /// order for simultaneous readings; any other item's own.
+    /// </summary>
+    public IReadOnlyList<ImageVrmSuggestion> HistoryReadings =>
+        Item.Origin.Kind == UnidentifiedOriginKind.SubmissionGroup && SubmissionGroup is not null
+            ? MemberReceipts.SelectMany(receipt => MemberReadings[receipt.Id]).ToArray()
+            : RegistrationReadings;
+
+    /// <summary>
     /// The registration prefilled in Register images (operator, 7 December
     /// 2026: offer, plate first): the one agreeing pending plate reading when
     /// the photographs produced one; null when the photographs produced two or
