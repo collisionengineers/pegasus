@@ -300,8 +300,8 @@ public sealed class AutomationEstimatePreviewIngressTests
         })))
         {
             var estimate = (await ReadStructuredContentAsync(response)).GetProperty("estimate");
-            Assert.Equal(80m, estimate.GetProperty("baseLabourRate").GetDecimal());
-            Assert.Equal(92m, estimate.GetProperty("effectiveLabourRate").GetDecimal());
+            Assert.Equal(cardRate, estimate.GetProperty("baseLabourRate").GetDecimal());
+            Assert.Equal(cardRate * 1.15m, estimate.GetProperty("effectiveLabourRate").GetDecimal());
             var supplementary = estimate.GetProperty("supplementary");
             Assert.Equal(beforeScaling, supplementary.GetProperty("ofSnapshotId").GetGuid());
             Assert.Equal("dismantle", supplementary.GetProperty("reason").GetString());
