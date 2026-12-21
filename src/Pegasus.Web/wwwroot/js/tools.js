@@ -155,6 +155,7 @@
             show(row, { status: 'unavailable' });
         }).then(function () {
             busy.end(button, { done: done });
+            offer();
         });
     });
 
@@ -170,10 +171,12 @@
         }
     });
 
-    // Get valuation asks at the box's figure, so there is none to ask without it.
+    // Get valuation asks at the box's figure, so without one it is not offered.
+    // A button still waiting for its answer stays where it is.
     function offer() {
+        var none = mileage.value === '' || !mileage.validity.valid;
         form.querySelectorAll('[data-tools-value]').forEach(function (button) {
-            button.disabled = mileage.value === '' || !mileage.validity.valid;
+            button.hidden = none && !button.hasAttribute('data-busy');
         });
     }
     mileage.addEventListener('input', offer);
