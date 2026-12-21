@@ -104,8 +104,8 @@ internal sealed record CaseGetDetailsToolItem(
     DateOnly? InspectionDate,
     DateOnly? InspectionDeadline,
     Guid? SignOffEngineerId,
-    [property: Description("The day the Case was received, Europe/London; pegasus_case_update_details receivedDate changes it.")] DateOnly ReceivedDate,
-    [property: Description("Whether the claimant's vehicle is in hire: Yes, No or NotTold when it was never set; pegasus_case_update_details inHire sets it.")] string InHire);
+    [property: Description("The day the Case was received, Europe/London; pegasus_case_update_details receivedDate changes it, but not on the earlier report's work once the Case has its Audit.")] DateOnly ReceivedDate,
+    [property: Description("Whether the claimant's vehicle is in hire: Yes, No or NotTold when it was never set or was cleared; pegasus_case_update_details inHire sets it.")] string InHire);
 
 internal sealed record CaseMileageSourceToolItem(
     [property: Description("The identifier pegasus_case_update_details mileageSourceId takes.")] Guid SourceId,
@@ -335,7 +335,7 @@ internal sealed class CaseMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Returns one case as a bounded projection: its summary and version, its Claim source and Repairer, the third party's insurer, what still holds it from being ready, and independently paged document inventory and history. Document content is retrieved with pegasus_document_download, or with pegasus_document_download_batch for 1 to 25 documents in one call. " + AutomationToolText.ReceivedFilesDiscovery)]
+    [Description("Returns one case as a bounded projection: its summary and version, its Claim source and Repairer, the third party's insurer, what still holds it from being ready, its current details (Received date and In hire among them), mileageSources (to the holder of the Case's edit lease only: the figures pegasus_case_update_details mileageSourceId can pick), and independently paged document inventory and history. Document content is retrieved with pegasus_document_download, or with pegasus_document_download_batch for 1 to 25 documents in one call. " + AutomationToolText.ReceivedFilesDiscovery)]
     public async Task<CaseGetToolResult> GetAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("Opaque document cursor returned by the previous response.")] string? documentCursor = null,
@@ -368,8 +368,8 @@ internal sealed class CaseMcpTools(
                 var repairerAddress = Accepted(data.Inspection.RepairerAddress);
                 var repairerLink = data.Workspace?.Repairer?.DirectoryOrganizationId;
                 var effectiveLimit = CursorPaging.NormalizeLimit(limit);
-                // The page lists these figures only in the edit session of the
-                // member of staff holding the Case's lease, so no one else reads them.
+                // The page lists these figures only in the edit session of
+                // the lease holder, so no one else reads them.
                 var mileageSources = header.Frame.ActiveEditLease is { } holding
                     && CaseEditAuthority.IsHolder(holding.HolderKind, holding.Holder, context.Actor)
                         ? (await caseDataQueries.GetMileageSourcesAsync(caseId, selector, cancellationToken))

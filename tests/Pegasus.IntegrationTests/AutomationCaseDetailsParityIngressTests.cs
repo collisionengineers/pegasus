@@ -246,6 +246,39 @@ public sealed class AutomationCaseDetailsParityIngressTests
         var caseId = await SeedAcceptedCaseAsync(mcpFactory);
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AllScopes);
+        // While someone else holds the Case, the caller is given no figures.
+        var holderId = Guid.NewGuid();
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await using (var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync())
+            {
+                context.Users.Add(new PegasusIdentityUser
+                {
+                    Id = holderId,
+                    UserName = $"mileage-holder-{holderId:N}",
+                    NormalizedUserName = $"MILEAGE-HOLDER-{holderId:N}".ToUpperInvariant(),
+                    IsEnabled = true,
+                    MustChangePassword = false,
+                    SecurityStamp = Guid.NewGuid().ToString("N"),
+                    ConcurrencyStamp = Guid.NewGuid().ToString("N"),
+                });
+                await context.SaveChangesAsync();
+            }
+            var holder = ActionActor.Staff(holderId, [StaffRole.Engineer]);
+            var leases = scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>();
+            var held = await leases.ClaimAsync(
+                new(caseId, await GetWorkflowVersionAsync(mcpFactory, caseId), holder, "test:hold-mileage"),
+                CancellationToken.None);
+            using (var response = await PostMcpAsync(client, token, ToolCallPayload(58, "pegasus_case_get", new { caseId })))
+            {
+                var read = await ReadStructuredContentAsync(response);
+                Assert.False(read.TryGetProperty("mileageSources", out var lines) && lines.ValueKind != JsonValueKind.Null);
+            }
+            await leases.ReleaseAsync(new(caseId, holder, "test:release-mileage", held.Token), CancellationToken.None);
+        }
+
         var lease = await BeginEditAsync(client, token, caseId, await GetWorkflowVersionAsync(mcpFactory, caseId), rpcId: 60);
         var rpc = 61;
 
