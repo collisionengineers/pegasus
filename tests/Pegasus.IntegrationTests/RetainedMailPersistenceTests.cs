@@ -3337,6 +3337,39 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         Assert.Equal("Desk", summary.SenderDisplayName);
     }
 
+    /// <summary>
+    /// #2920: a staff forward with no stored route decision reads one sender
+    /// whichever way it is asked for. The forwarded header block starts well
+    /// after the first 600 characters the list carries of each body, and the
+    /// single message read it from the whole body, so the two disagreed.
+    /// </summary>
+    [Fact]
+    public async Task AForwardWithNoRouteDecisionReadsTheSameOriginalSenderInTheListAndTheMessage()
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var message = Message(
+            "message-late-header",
+            senderAddress: "desk@collisionengineers.co.uk",
+            senderDisplayName: "Desk",
+            bodyPlainText: new string('x', 1500) + "\n\n"
+                + "From: Original <original@qdosassist.co.uk>\n"
+                + "Sent: 08 July 2031 09:10\n"
+                + "To: intake@collisionengineers.co.uk\n"
+                + "Subject: Instruction\n\n"
+                + "Please inspect AB12CDE on Thursday.");
+        await RetainAsync(database, message);
+
+        await using var scope = database.CreateAsyncScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IRetainedMailQueries>();
+        var listed = Assert.Single((await queries.ListAsync(
+            new(null, MailFolderScope.Inbox), 1, 25, CancellationToken.None)).Items);
+        var detail = Assert.IsType<RetainedMailDetail>(await queries.GetAsync(listed.Id, CancellationToken.None));
+
+        Assert.Equal("original@qdosassist.co.uk", detail.Summary.EffectiveSenderAddress);
+        Assert.Equal(detail.Summary.EffectiveSenderAddress, listed.EffectiveSenderAddress);
+    }
+
     [Fact]
     public async Task TheMailboxListIsKeptUntilAMailSettingsSaveEvictsIt()
     {
