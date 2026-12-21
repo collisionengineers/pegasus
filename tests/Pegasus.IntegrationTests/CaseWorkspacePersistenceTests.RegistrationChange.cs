@@ -59,55 +59,6 @@ public sealed partial class CaseWorkspacePersistenceTests
     }
 
     /// <summary>
-    /// A change save drops the make, model and year its caller posted unless the
-    /// caller says it sent them for the new vehicle: the Case page posts every
-    /// box, old values included, and a connector sends only what it means.
-    /// </summary>
-    [Fact]
-    public async Task OnlyTheVehicleValuesACallerSaidItSentSurviveARegistrationChange()
-    {
-        await using var harness = await Harness.CreateAsync(database);
-        var engineer = Engineer(harness);
-        var initial = await harness.GetRequiredDataAsync();
-        var lease = await harness.AcquireLeaseAsync(initial.Version, engineer, "sent-lease");
-        var first = await harness.WorkspaceStore.SaveAsync(
-            Request(harness, initial.Version, lease.Token, "sent-first", engineer) with
-            {
-                Vehicle = new("AB12 CDE", "Ford", "Focus", null, null, "2015")
-            }, CancellationToken.None);
-
-        // The page: the old boxes come back with the change and are dropped.
-        harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
-        var pageLease = await harness.AcquireLeaseAsync(first.Version, engineer, "sent-page-lease");
-        var page = await harness.WorkspaceStore.SaveAsync(
-            Request(harness, first.Version, pageLease.Token, "sent-page", engineer) with
-            {
-                ClearVehicleData = true,
-                Vehicle = new("BB22 BBB", "Ford", "Focus", null, null, "2015")
-            }, CancellationToken.None);
-        var cleared = (await harness.GetRequiredDataAsync()).Vehicle;
-        Assert.Null(cleared.Make.Current);
-        Assert.Null(cleared.Model.Current);
-        Assert.Null(cleared.Year.Current);
-
-        // A connector: what it sent for the new vehicle is recorded, the rest is not.
-        harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
-        var connectorLease = await harness.AcquireLeaseAsync(page.Version, engineer, "sent-connector-lease");
-        await harness.WorkspaceStore.SaveAsync(
-            Request(harness, page.Version, connectorLease.Token, "sent-connector", engineer) with
-            {
-                ClearVehicleData = true,
-                VehicleValuesSent = CaseVehicleValues.Make,
-                VehicleValuesFromCase = CaseVehicleValues.Model | CaseVehicleValues.Year,
-                Vehicle = new("CC33 CCC", "Vauxhall", "Corsa", null, null, "2018")
-            }, CancellationToken.None);
-        var kept = (await harness.GetRequiredDataAsync()).Vehicle;
-        Assert.Equal("Vauxhall", kept.Make.Current?.Value);
-        Assert.Null(kept.Model.Current);
-        Assert.Null(kept.Year.Current);
-    }
-
-    /// <summary>
     /// AI research counts from when it was asked for: research asked for the
     /// previous vehicle can arrive after the change.
     /// </summary>

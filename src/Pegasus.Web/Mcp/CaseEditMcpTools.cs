@@ -367,12 +367,6 @@ internal sealed class CaseEditMcpTools(
                                     MileageUnitSent = sentUnit,
                                     Report = report,
                                     ClearVehicleData = clearVehicleData is true,
-                                    // What the caller sent with a registration change is the
-                                    // new vehicle's and survives the clearing.
-                                    VehicleValuesSent =
-                                        (vehicleMake is null ? CaseVehicleValues.None : CaseVehicleValues.Make)
-                                        | (vehicleModel is null ? CaseVehicleValues.None : CaseVehicleValues.Model)
-                                        | (vehicleYear is null ? CaseVehicleValues.None : CaseVehicleValues.Year),
                                     VehicleValuesFromCase =
                                         (vehicleMake is null ? CaseVehicleValues.Make : CaseVehicleValues.None)
                                         | (vehicleModel is null ? CaseVehicleValues.Model : CaseVehicleValues.None)
