@@ -264,7 +264,8 @@ and other Case work.
   page would not offer is refused. A repeat of an act already recorded (the
   same operation key, or Leave on an upload already left) gets the first
   answer again, except Triage note, finding, response-evidence and state
-  replays return the current Triage detail. Read tools say what is offered (`canDismiss` on an
+  replays return the current Triage detail, and a repeated pre-Case image act
+  returns the photograph as it stands now. Read tools say what is offered (`canDismiss` on an
   Unidentified reading, `canLeave` on an upload, a photo link's acts).
 - Logic a page and a tool share lives once in Core; the tools carry no
   duplicate output and no second route to the same act.
