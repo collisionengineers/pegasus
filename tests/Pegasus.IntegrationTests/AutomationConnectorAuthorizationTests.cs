@@ -521,7 +521,7 @@ public sealed class AutomationConnectorAuthorizationTests
         var (verifier, challenge) = Pkce();
 
         // Consent page: the Administrator sees the connector and the scopes.
-        using var consent = await browser.GetAsync(ConnectorAuthorizeUrl(challenge, "automation.cases automation.documents"));
+        using var consent = await browser.GetAsync(ConnectorAuthorizeUrl(challenge, "automation.assessment automation.cases automation.documents"));
         var html = await consent.Content.ReadAsStringAsync();
         Assert.True(consent.StatusCode == HttpStatusCode.OK, $"{(int)consent.StatusCode}: {html}");
         Assert.Contains("connector.example", html, StringComparison.Ordinal);
@@ -534,6 +534,7 @@ public sealed class AutomationConnectorAuthorizationTests
         // Each requested scope reads as its description alone (v41 S5), ticked.
         Assert.Contains($"<span>{AuthorizeModel.ScopeDescriptions[AutomationMcp.CasesScope]}</span>", html, StringComparison.Ordinal);
         Assert.Contains($"<span>{AuthorizeModel.ScopeDescriptions[AutomationMcp.DocumentsScope]}</span>", html, StringComparison.Ordinal);
+        Assert.Contains($"<span>{AuthorizeModel.ScopeDescriptions[AutomationMcp.AssessmentScope]}</span>", html, StringComparison.Ordinal);
         Assert.DoesNotContain(AuthorizeModel.ScopeDescriptions[AutomationMcp.IntakeScope], html, StringComparison.Ordinal);
 
         // Approve: OpenIddict redirects back to the exact registered URI with the code.
@@ -564,10 +565,11 @@ public sealed class AutomationConnectorAuthorizationTests
         var refreshToken = tokenJson.RootElement.GetProperty("refresh_token").GetString();
         Assert.False(string.IsNullOrEmpty(refreshToken));
 
-        // The token lists the tools of its two consented scopes and no other:
-        // the cases tools with the edit-lease tools, and the documents tools.
+        // The token lists the tools of its three consented scopes and no other.
         string[] expected =
         [
+            "pegasus_assessment_get",
+            "pegasus_assessment_update",
             "pegasus_case_action",
             "pegasus_case_get",
             "pegasus_case_note_add",
@@ -582,8 +584,15 @@ public sealed class AutomationConnectorAuthorizationTests
             "pegasus_edit_begin",
             "pegasus_edit_end",
             "pegasus_edit_renew",
+            "pegasus_estimate_act",
+            "pegasus_estimate_get",
+            "pegasus_estimate_import",
+            "pegasus_estimate_list",
+            "pegasus_estimate_preview",
+            "pegasus_estimate_save",
             "pegasus_image_preparation_get",
             "pegasus_image_prepare",
+            "pegasus_market_research_submit",
             "pegasus_photo_link_action",
             "pegasus_photo_link_get",
             "pegasus_photo_link_list",
@@ -594,6 +603,9 @@ public sealed class AutomationConnectorAuthorizationTests
             "pegasus_session_get",
             "pegasus_upload_begin",
             "pegasus_upload_part",
+            "pegasus_valuation_get",
+            "pegasus_valuation_list",
+            "pegasus_valuation_save",
             "pegasus_vocabulary_get",
             "pegasus_work_centre_dismiss",
             "pegasus_work_centre_list"
@@ -639,6 +651,7 @@ public sealed class AutomationConnectorAuthorizationTests
               AND AggregateId LIKE N'grant:%'
               AND Outcome = N'Succeeded'
               AND Reason LIKE N'Connector https://connector.example%automation.cases automation.documents%'
+              AND Reason LIKE N'%automation.assessment%'
             """));
     }
 
