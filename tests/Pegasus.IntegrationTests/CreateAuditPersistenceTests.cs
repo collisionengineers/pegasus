@@ -478,8 +478,8 @@ public sealed class CreateAuditPersistenceTests
                 version.FileName, version.MediaType);
         }
         var request = await harness.RequestAsync("court-booked-audit");
-        var command = new StaffMailSendCommand(harness.Actor, mailboxId, 1, StaffMailPurpose.GeneralCorrespondence,
-            harness.CaseId, request.ExpectedVersion, StaffMailComposeMode.New, null,
+        var command = new StaffMailSendCommand(harness.Actor, mailboxId, 1, StaffMailPurpose.CaseReport,
+            generationId, 1, StaffMailComposeMode.New, null,
             [new("recipient@example.test", null)], [], "Subject", "Body", [attachment], "court-booked-send");
         var readiness = new ReportSendReadinessRequest(harness.Actor, harness.CaseId, generationId, 1, [attachment]);
         var item = new ScheduledMail(Guid.NewGuid(), harness.CaseId, request.ExpectedVersion,
