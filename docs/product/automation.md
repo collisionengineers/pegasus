@@ -1167,7 +1167,9 @@ images record (`recordKind` `ImageIntake`, its id from
 `pegasus_intake_record_note_add` is offered (`canAddNote`: while Vehicle
 images awaits instruction or the Unidentified item is open), Notes newest
 first with who wrote them and when (the name the record resolves: a member
-of staff's username, Automation or System), and History as one list of the
+of staff's username, Former staff when their account is gone, Unknown user
+when the writer cannot be recognised, Automation, System or Principal API),
+and History as one list of the
 record's events and registration readings in time order; a reading of an
 open Unidentified item says whether Dismiss is offered (`canDismiss`), as
 `pegasus_unidentified_get` does. Notes and History page separately in groups
