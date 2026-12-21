@@ -451,7 +451,8 @@ filed by the Worker's minute step as one submission per burst, channel
   for a photo link, the current work's confirmed value takes precedence
   over the instruction fact. A suggestion alone cannot confirm a plate.
   A Triage Case supplies its own registration. A staff or Automation link
-  on an earlier request for pictures counts; a link made by a merge does not.
+  on an earlier request for pictures counts; a link Pegasus made itself (by a
+  merge, by filing a picture, or by automatic association) does not.
   The [usual match rules](vehicle-checks-and-valuations.md#number-plate-reading-vrm-recognition)
   apply. A Case can supply a missing character. It cannot replace a different
   one. If the matching Cases all have the same registration, that registration
