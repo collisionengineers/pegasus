@@ -103,11 +103,17 @@ public sealed class AutomationIntakeRecordIngressTests
             Assert.True(detail.GetProperty("canAddNote").GetBoolean());
             Assert.Equal(0, detail.GetProperty("notes").GetProperty("total").GetInt32());
             Assert.Equal(1, detail.GetProperty("notes").GetProperty("page").GetInt32());
-            // The History is the record's lifecycle events, as its page reads them:
-            // a registration is kept in the intake mutation history, not here.
-            Assert.Empty(detail.GetProperty("history").GetProperty("items").EnumerateArray());
-            Assert.Equal(0, detail.GetProperty("history").GetProperty("total").GetInt32());
+            // The History is the record's lifecycle events with its registration
+            // readings, as its page reads them: a registration is kept in the
+            // intake mutation history, not here, and the no-plate engine leaves
+            // the one reading, which a Vehicle images record offers no Dismiss on.
+            Assert.Equal(1, detail.GetProperty("history").GetProperty("total").GetInt32());
             Assert.Equal(1, detail.GetProperty("history").GetProperty("page").GetInt32());
+            var reading = Assert.Single(detail.GetProperty("history").GetProperty("items").EnumerateArray());
+            Assert.Equal(JsonValueKind.Null, reading.GetProperty("image").ValueKind);
+            Assert.Equal(JsonValueKind.Null, reading.GetProperty("unidentified").ValueKind);
+            Assert.Equal("NoReadableResult", reading.GetProperty("reading").GetProperty("outcome").GetString());
+            Assert.False(reading.GetProperty("reading").GetProperty("canDismiss").GetBoolean());
             Assert.Equal(JsonValueKind.Null, detail.GetProperty("mail").ValueKind);
             Assert.Equal(JsonValueKind.Null, detail.GetProperty("chat").ValueKind);
         }
@@ -267,7 +273,8 @@ public sealed class AutomationIntakeRecordIngressTests
 
         using var connector = CreateConnector(mcpFactory);
         var connectorToken = await ConnectorTokenAsync(mcpFactory, connector, AutomationMcp.IntakeScope);
-        using (var response = await PostMcpAsync(client, connectorToken, ToolCallPayload(1, "pegasus_intake_record_note_add", new
+        // A connector's token is presented as the connector presents it.
+        using (var response = await PostMcpAsync(connector, connectorToken, ToolCallPayload(1, "pegasus_intake_record_note_add", new
         {
             recordKind = "ImageIntake",
             recordId = imageIntakeId,
