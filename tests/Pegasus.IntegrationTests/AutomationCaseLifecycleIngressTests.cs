@@ -1060,12 +1060,14 @@ public sealed class AutomationCaseLifecycleIngressTests
         var details = await CallAsync("pegasus_case_update_details", new
         {
             caseId, work, expectedVersion = assessment.GetProperty("caseVersion").GetInt64(),
-            operationKey = "mcp:first-details", storageLocation = "First garage"
+            operationKey = "mcp:first-details", storageLocation = "First garage", receivedDate = "2026-11-03"
         });
         Assert.Equal("120.00", Recovery(await CallAsync("pegasus_assessment_get", new { caseId, work })));
         Assert.Null(Recovery(await CallAsync("pegasus_assessment_get", new { caseId })));
         var firstCase = await CallAsync("pegasus_case_get", new { caseId, work });
         var auditCase = await CallAsync("pegasus_case_get", new { caseId });
+        // Once the Audit exists the earlier report's work only reads the Received date.
+        Assert.NotEqual("2026-11-03", auditCase.GetProperty("details").GetProperty("receivedDate").GetString());
         Assert.Equal("First garage", firstCase.GetProperty("details").GetProperty("storageLocation").GetString());
         Assert.False(auditCase.GetProperty("details").TryGetProperty("storageLocation", out var location)
             && location.GetString() == "First garage");
