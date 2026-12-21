@@ -523,11 +523,19 @@ Pegasus can schedule mail for the Worker to dispatch in their name. EVA submissi
   Cc, the removed and excluded addresses, the required and missing companions,
   the filed estimates, the offered Case files and which are ticked, the
   warnings, holds, Stop and after-send tasks), the generation's documents and
-  whether they can be sent, the senders and the derived subject; for a
-  chaser, reply, reply all, forward or Triage reply, the mailboxes the send
-  may leave from with the default first, the recipients the composer starts
-  on, the subject, and for a reply whether the message holds an open query.
-  Forward's mailbox is the one holding the message, alone.
+  whether they can be sent, the senders and the derived subject; the covering
+  message is the caller's own. For a chaser, reply, reply all, forward or
+  Triage reply it reads the mailboxes the send may leave from with the
+  default first, the recipients the composer starts on, the subject and the
+  Case's files that may be attached, and for a reply whether the message holds
+  an open query on the Case named. A chaser starts as Send chaser prefills it
+  ([cases](cases.md)): the Case's recorded addresses, the instruction
+  e-mail's subject or else the registration and claimant, and the chaser's
+  template; a forward's subject is the message's with Fwd:; Forward's mailbox
+  is the one holding the message, alone. The mail is filed against the
+  instruction Case the caller names, at that Case's version, as the mail send
+  files it. It says whether the send takes To and Cc from the caller: a
+  chaser and a forward need To, a reply and a reply all take neither.
 - `pegasus_send_status` reads a send operation by its identifier: its state
   as the staff send log shows it and what it means
   ([reports-and-sending](reports-and-sending.md), Send operations), the stage

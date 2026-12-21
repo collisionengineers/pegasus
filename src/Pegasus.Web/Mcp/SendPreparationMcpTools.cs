@@ -7,6 +7,7 @@ using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Tasks;
 using Pegasus.Core.Triage;
 using Pegasus.Core.Workflow;
 using Pegasus.Web.Presentation;
@@ -21,6 +22,12 @@ internal sealed record SendMailboxToolItem(
 internal sealed record SendRecipientToolItem(
     string Address,
     [property: Description("Where the address comes from, as the Send report dialogue names it; null for a reply's own recipients.")] string? Source);
+
+internal sealed record SendAttachmentToolItem(
+    [property: Description("What pegasus_mail_send's attachments takes: a Case document's versionId, or for triage_reply the intake asset id. Null for a report, whose files are in report.offeredFiles.")] Guid? SourceId,
+    string FileName,
+    string MediaType,
+    long ContentLength);
 
 internal sealed record SendDocumentToolItem(
     [property: Description("AssessmentReport, FeeNote, PrincipalInvoice, RepairSpecification or ImagePack: the kind pegasus_report_send's attach takes.")] string Kind,
@@ -67,7 +74,11 @@ internal sealed record SendPrepareToolResult(
     [property: Description("From is a default, not a rule: every send but Forward may leave any send-ready Outgoing mailbox. The default first. Forward's is the mailbox that holds the message, alone, and only while it can send.")] IReadOnlyList<SendMailboxToolItem> FromMailboxes,
     IReadOnlyList<SendRecipientToolItem> To,
     IReadOnlyList<SendRecipientToolItem> Cc,
-    [property: Description("The subject the dialogue starts on; null for forward, and for a chaser with no instruction e-mail to answer.")] string? Subject,
+    [property: Description("The subject the dialogue starts on: the instruction e-mail's with Re: for a chaser that has one, else the registration and claimant; Re: or Fwd: of the message for a reply or a forward. Null for a report without an instruction e-mail.")] string? Subject,
+    [property: Description("The message the dialogue starts on, where the composer supplies one: the chaser's template. Null where the message is the caller's own words.")] string? Message,
+    IReadOnlyList<SendAttachmentToolItem> Attachments,
+    [property: Description("Whether the send takes To from the caller: required for chaser and forward, optional for triage_reply and report (what is listed is used when omitted), never for reply or reply_all.")] bool AcceptsTo,
+    [property: Description("Whether the send takes Cc from the caller: chaser, forward, triage_reply and report; never reply or reply_all.")] bool AcceptsCc,
     Guid? MessageId,
     [property: Description("reply and reply_all: whether the message holds an open query on the Case, so pegasus_mail_send's markQueryDone applies. Null otherwise.")] bool? HoldsOpenQuery,
     [property: Description("report only: the send's plan and files. Null for the other modes.")] SendReportPreparationToolResult? Report);
@@ -103,6 +114,9 @@ internal sealed class SendPreparationMcpTools(
     IReportRecipientSuggestionQueries dispatchFacts,
     ICaseReportSendHistoryQueries sendHistory,
     IStaffMailSend staffMailSend,
+    IStaffMailAttachmentResolver attachmentResolver,
+    ICaseChaserRecipientQueries chaserRecipients,
+    RenderEmailTemplate renderTemplate,
     IApprovedMailboxStore approvedMailboxes,
     ResolveCaseMailSender senders,
     ICaseInstructionEmailQueries caseSendFrom,
@@ -120,6 +134,10 @@ internal sealed class SendPreparationMcpTools(
         IReadOnlyList<SendRecipientToolItem> To,
         IReadOnlyList<SendRecipientToolItem> Cc,
         string? Subject,
+        string? Message,
+        IReadOnlyList<SendAttachmentToolItem> Attachments,
+        bool AcceptsTo,
+        bool AcceptsCc,
         Guid? MessageId,
         bool? HoldsOpenQuery,
         SendReportPreparationToolResult? Report,
@@ -133,7 +151,7 @@ internal sealed class SendPreparationMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Reads what a send's dialogue starts with, before anything is sent: mode report for pegasus_report_send; chaser, reply, reply_all, forward and triage_reply for pegasus_mail_send. All sends share one dialogue (From, To and Cc as editable boxes, Subject, Message, attachments), each with its own rules. From is a default, not a rule: every send but Forward may leave any send-ready Outgoing mailbox. Forward leaves the holding mailbox and shows only while it can send. Reply starts on the Reply-To addresses, else From; Reply all adds the original's To and Cc less the sending mailbox. A report's send holds From, To, Cc, Subject, the covering message and Files; required companions are ticked and fixed, and the send is refused while one is not generated. Nothing is sent.")]
+    [Description("Reads what a send's dialogue starts with, before anything is sent: mode report for pegasus_report_send; chaser, reply, reply_all, forward and triage_reply for pegasus_mail_send. All sends share one dialogue (From, To and Cc as editable boxes, Subject, Message, attachments), each with its own rules. From is a default, not a rule: every send but Forward may leave any send-ready Outgoing mailbox. Forward leaves the holding mailbox and shows only while it can send. Reply starts on the Reply-To addresses, else From; Reply all adds the original's To and Cc less the sending mailbox. A report's send gives the senders, the plan's To and Cc, the subject and the files; the covering message is the caller's own words, and required companions are ticked and fixed, the send refused while one is not generated. A chaser takes To from the caller, required; reply and reply_all take neither To nor Cc. Nothing is sent.")]
     public async Task<SendPrepareToolResult> PrepareAsync(
         [Description("report, chaser, reply, reply_all, forward or triage_reply.")] string mode,
         [Description(AutomationToolText.CaseId + " The Triage Case for triage_reply.")] Guid caseId,
@@ -195,7 +213,7 @@ internal sealed class SendPreparationMcpTools(
                 }
 
                 return verb == "chaser"
-                    ? ToResult(verb, caseId, await ChaserAsync(header, cancellationToken))
+                    ? ToResult(verb, caseId, await ChaserAsync(actor, header, cancellationToken))
                     : ToResult(verb, caseId, await RetainedReplyAsync(actor, verb, header, messageId, cancellationToken));
             },
             cancellationToken);
@@ -263,6 +281,10 @@ internal sealed class SendPreparationMcpTools(
             prepared.To,
             prepared.Cc,
             prepared.Subject,
+            prepared.Message,
+            prepared.Attachments,
+            prepared.AcceptsTo,
+            prepared.AcceptsCc,
             prepared.MessageId,
             prepared.HoldsOpenQuery,
             prepared.Report);
@@ -313,6 +335,10 @@ internal sealed class SendPreparationMcpTools(
             [.. plan.Cc.Select(recipient => new SendRecipientToolItem(recipient.Address, recipient.Source))],
             CaseReportDeliveryPolicy.DerivedSubject(options.ReplyTo, facts),
             null,
+            [],
+            true,
+            true,
+            null,
             null,
             new SendReportPreparationToolResult(
                 workName,
@@ -337,12 +363,42 @@ internal sealed class SendPreparationMcpTools(
             header.Workflow.Version);
     }
 
-    /// <summary>Send chaser's dialogue: the Case's senders and the subject an answer to its instruction e-mail carries.</summary>
-    private async Task<Prepared> ChaserAsync(CaseHeader header, CancellationToken cancellationToken)
+    /// <summary>
+    /// Send chaser's dialogue, as its page prefills it: the Case's recorded
+    /// addresses, the instruction e-mail's subject or else the registration and
+    /// claimant, the chaser's template, and the Case's files that may be attached.
+    /// </summary>
+    private async Task<Prepared> ChaserAsync(ActionActor actor, CaseHeader header, CancellationToken cancellationToken)
     {
-        var options = await senders.OptionsAsync(header.Summary.CaseId, cancellationToken);
-        return new(DefaultFirst(options.Default?.Mailbox, options.Mailboxes), [], [], options.ReplySubject, null, null, null, header.Workflow.Version);
+        var caseId = header.Summary.CaseId;
+        var options = await senders.OptionsAsync(caseId, cancellationToken);
+        var facts = new CaseChaserFacts(
+            header.Summary.Registration,
+            header.Workflow.DueWork?.MissingMaterialReason,
+            header.Summary.Principal,
+            header.Summary.Claimant);
+        var recipients = await chaserRecipients.GetAsync(caseId, cancellationToken) ?? CaseChaserRecipients.None;
+        return new(
+            DefaultFirst(options.Default?.Mailbox, options.Mailboxes),
+            [.. CaseChaserAddressing.To(recipients).Select(address => new SendRecipientToolItem(address, null))],
+            [],
+            options.ReplySubject ?? facts.Subject(),
+            await renderTemplate.ExecuteAsync(actor, EmailTemplatePurpose.CaseChaser, facts.Values(), cancellationToken),
+            await AttachmentsAsync(actor, caseId, cancellationToken),
+            true,
+            true,
+            null,
+            null,
+            null,
+            header.Workflow.Version);
     }
+
+    /// <summary>The Case's files a mail send may attach, as the composer lists them.</summary>
+    private async Task<IReadOnlyList<SendAttachmentToolItem>> AttachmentsAsync(ActionActor actor, Guid caseId, CancellationToken cancellationToken) =>
+        Attachments(await attachmentResolver.ListCaseAsync(actor, caseId, cancellationToken));
+
+    private static IReadOnlyList<SendAttachmentToolItem> Attachments(IReadOnlyList<StaffMailAttachmentOption> options) =>
+        [.. options.Select(option => new SendAttachmentToolItem(option.SourceId, option.FileName, option.MediaType, option.ContentLength))];
 
     /// <summary>The Triage Case's reply: answered from the e-mail the Triage was opened from, as its page starts it.</summary>
     private async Task<Prepared> TriageReplyAsync(ActionActor actor, Guid caseId, CancellationToken cancellationToken)
@@ -367,6 +423,10 @@ internal sealed class SendPreparationMcpTools(
             [.. StaffMailReplyRecipients.TriageReply(detail).Select(recipient => new SendRecipientToolItem(recipient.Address, null))],
             [],
             StaffMailReplySubject.For(detail.Summary.Subject, detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress),
+            null,
+            Attachments(await attachmentResolver.ListIntakeAsync(actor, origin.ReceiptId, cancellationToken)),
+            true,
+            true,
             detail.Summary.Id,
             null,
             null,
@@ -398,14 +458,20 @@ internal sealed class SendPreparationMcpTools(
         // The Case the mail is filed against, and its version as the send's expectedVersion takes it.
         var filedVersion = header.Workflow.Version;
 
-        // Forward leaves the holding mailbox and shows only while it can send.
+        var attachments = await AttachmentsAsync(actor, header.Summary.CaseId, cancellationToken);
+
+        // Forward leaves the holding mailbox and shows only while it can send, and takes its own To.
         if (verb == "forward")
         {
             return new(
                 holding is { CanSend: true } ? [new SendMailboxToolItem(holding.Id, holding.Address, true)] : [],
                 [],
                 [],
+                StaffMailReplySubject.Forward(detail.Summary.Subject),
                 null,
+                attachments,
+                true,
+                true,
                 detail.Summary.Id,
                 null,
                 null,
@@ -423,6 +489,10 @@ internal sealed class SendPreparationMcpTools(
             [.. to.Select(recipient => new SendRecipientToolItem(recipient.Address, null))],
             [.. cc.Select(recipient => new SendRecipientToolItem(recipient.Address, null))],
             subject,
+            null,
+            attachments,
+            false,
+            false,
             detail.Summary.Id,
             holdsOpenQuery,
             null,

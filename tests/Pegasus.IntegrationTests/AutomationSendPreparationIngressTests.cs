@@ -35,6 +35,7 @@ public sealed class AutomationSendPreparationIngressTests
         var caseId = await SeedAcceptedCaseAsync(mcpFactory);
         var generationId = await AutomationCaseLifecycleIngressTests.SeedConfirmedAssessmentReportAsync(mcpFactory, caseId);
         await SetDefaultSenderAsync(mcpFactory, Claims);
+        var caseVersion = await GetWorkflowVersionAsync(mcpFactory, caseId);
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, CasesAndSend);
         var casesOnly = await RequestTokenAsync(client, CasesOnly);
@@ -50,7 +51,11 @@ public sealed class AutomationSendPreparationIngressTests
             var result = await ReadStructuredContentAsync(prepared);
             Assert.Equal("report", result.GetProperty("mode").GetString());
             Assert.Equal(caseId, result.GetProperty("caseId").GetGuid());
-            Assert.True(result.GetProperty("caseVersion").GetInt64() > 0);
+            Assert.Equal(caseVersion, result.GetProperty("caseVersion").GetInt64());
+            Assert.Empty(result.GetProperty("attachments").EnumerateArray());
+            Assert.True(result.GetProperty("acceptsTo").GetBoolean());
+            Assert.True(result.GetProperty("acceptsCc").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("message").ValueKind);
 
             // From is a default, not a rule: the default sender is listed first, the other mailbox after it.
             var from = result.GetProperty("fromMailboxes").EnumerateArray().ToArray();
@@ -128,7 +133,8 @@ public sealed class AutomationSendPreparationIngressTests
         var token = await RequestTokenAsync(client, CasesAndSend);
         var rpc = 0;
 
-        // A chaser: the Case's senders and version, and no subject without an instruction e-mail to answer.
+        // A chaser: the Case's senders and version; with no instruction e-mail to answer, the registration and claimant name the subject
+        // and the chaser's template is the message, as Send chaser prefills them. The caller names To.
         using (var prepared = await PostMcpAsync(client, token, ToolCallPayload(++rpc, "pegasus_send_prepare", new { mode = "chaser", caseId = caseA })))
         {
             var result = await ReadStructuredContentAsync(prepared);
@@ -136,8 +142,12 @@ public sealed class AutomationSendPreparationIngressTests
             Assert.Equal(caseA, result.GetProperty("caseId").GetGuid());
             Assert.Equal(versionA, result.GetProperty("caseVersion").GetInt64());
             Assert.Equal(Claims, result.GetProperty("fromMailboxes").EnumerateArray().First().GetProperty("address").GetString());
-            Assert.Empty(result.GetProperty("to").EnumerateArray());
-            Assert.Equal(JsonValueKind.Null, result.GetProperty("subject").ValueKind);
+            _ = result.GetProperty("to").GetArrayLength();
+            _ = result.GetProperty("attachments").GetArrayLength();
+            Assert.False(string.IsNullOrWhiteSpace(result.GetProperty("subject").GetString()));
+            Assert.False(string.IsNullOrWhiteSpace(result.GetProperty("message").GetString()));
+            Assert.True(result.GetProperty("acceptsTo").GetBoolean());
+            Assert.True(result.GetProperty("acceptsCc").GetBoolean());
             Assert.Equal(JsonValueKind.Null, result.GetProperty("report").ValueKind);
         }
 
@@ -153,6 +163,8 @@ public sealed class AutomationSendPreparationIngressTests
             Assert.Empty(result.GetProperty("cc").EnumerateArray());
             Assert.Equal("Re: The labour rate", result.GetProperty("subject").GetString());
             Assert.False(result.GetProperty("holdsOpenQuery").GetBoolean());
+            Assert.False(result.GetProperty("acceptsTo").GetBoolean());
+            Assert.False(result.GetProperty("acceptsCc").GetBoolean());
 
             // No mailbox holds the message and it has no Case, so no default is named.
             Assert.Equal(2, result.GetProperty("fromMailboxes").GetArrayLength());
@@ -194,7 +206,9 @@ public sealed class AutomationSendPreparationIngressTests
             var result = await ReadStructuredContentAsync(prepared);
             Assert.Equal(versionA, result.GetProperty("caseVersion").GetInt64());
             Assert.Empty(result.GetProperty("fromMailboxes").EnumerateArray());
-            Assert.Equal(JsonValueKind.Null, result.GetProperty("subject").ValueKind);
+            Assert.Equal("Fwd: The labour rate", result.GetProperty("subject").GetString());
+            Assert.True(result.GetProperty("acceptsTo").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("message").ValueKind);
             Assert.Equal(caseBMessage, result.GetProperty("messageId").GetGuid());
             Assert.Equal(JsonValueKind.Null, result.GetProperty("holdsOpenQuery").ValueKind);
         }
