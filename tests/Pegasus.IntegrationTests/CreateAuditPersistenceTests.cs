@@ -1517,13 +1517,13 @@ public sealed class CreateAuditPersistenceTests
     }
 
     /// <summary>
-    /// Unpaired PCH standalone Audit Cases on the Original engineer report
-    /// workflow project primary outcome cells onto <see cref="CaseSectionFrame"/>
-    /// for <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>; PCH
-    /// Inspection + Audit Cases and paired standalone Audits read none.
+    /// Eligible unpaired Cases read the primary outcome when their grid can
+    /// change a report. The earlier PCH Audit step also needs its original
+    /// report outcome; paired, ineligible and empty-grid Cases do not add the
+    /// early-offer read.
     /// </summary>
     [Fact]
-    public async Task SectionAndPageFramesProjectPrimaryOutcomesForUnpairedPchStandaloneAuditsOnly()
+    public async Task FramesReadOutcomesForEligibleCourtGridOrThePchAuditStep()
     {
         await using var harness = await Harness.CreateAsync();
         await harness.AddAssessmentFieldsAsync(
@@ -1545,8 +1545,53 @@ public sealed class CreateAuditPersistenceTests
         var inspectionAndAuditFrame = await queries.GetSectionFrameAsync(harness.CaseId, default);
         Assert.NotNull(inspectionAndAuditFrame);
         Assert.Null(inspectionAndAuditFrame.PrimaryOriginalReportOutcome);
-        Assert.Null(inspectionAndAuditFrame.PrimaryAssessmentOutcome);
+        Assert.Equal("repairable", inspectionAndAuditFrame.PrimaryAssessmentOutcome);
+        Assert.False(inspectionAndAuditFrame.PrimaryCourtPartsChange);
         Assert.False(AuditPolicy.TakesAuditStep(inspectionAndAuditFrame));
+
+        await harness.ConvertToStandaloneAuditAsync("QDOS", "a.QDOS31010");
+        await using (var context = await harness.ContextAsync())
+        {
+            var qdos = await context.Principals.SingleAsync(item => item.Code == "QDOS");
+            qdos.CourtPartsOmissions = 56; // Repairable: all three parts.
+            await context.SaveChangesAsync();
+        }
+        var nonPch = await queries.GetSectionFrameAsync(harness.CaseId, default);
+        var nonPchPage = await queries.GetPageFrameAsync(harness.CaseId, CaseWorkSelector.Current, default);
+        Assert.NotNull(nonPch);
+        Assert.NotNull(nonPchPage);
+        Assert.Null(nonPch.PrimaryOriginalReportOutcome);
+        Assert.Equal("repairable", nonPch.PrimaryAssessmentOutcome);
+        Assert.True(nonPch.PrimaryCourtPartsChange);
+        Assert.True(nonPchPage.Frame.PrimaryCourtPartsChange);
+        await using (var context = await harness.ContextAsync())
+        {
+            var qdos = await context.Principals.SingleAsync(item => item.Code == "QDOS");
+            qdos.CourtPartsOmissions = 0;
+            await context.SaveChangesAsync();
+        }
+        var emptyGrid = await queries.GetSectionFrameAsync(harness.CaseId, default);
+        Assert.NotNull(emptyGrid);
+        Assert.Null(emptyGrid.PrimaryAssessmentOutcome);
+        Assert.False(emptyGrid.PrimaryCourtPartsChange);
+        await using (var context = await harness.ContextAsync())
+        {
+            var qdos = await context.Principals.SingleAsync(item => item.Code == "QDOS");
+            qdos.CourtPartsOmissions = 56;
+            var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.State = nameof(CaseLifecycleState.Held);
+            await context.SaveChangesAsync();
+        }
+        var held = await queries.GetSectionFrameAsync(harness.CaseId, default);
+        Assert.NotNull(held);
+        Assert.Null(held.PrimaryAssessmentOutcome);
+        Assert.False(held.PrimaryCourtPartsChange);
+        await using (var context = await harness.ContextAsync())
+        {
+            var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.State = nameof(CaseLifecycleState.ReportSent);
+            await context.SaveChangesAsync();
+        }
 
         await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31010-p");
 

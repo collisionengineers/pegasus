@@ -221,7 +221,7 @@ report's own, a Held Case included; otherwise the first that applies:
 | Record chase | While editing, with a chase scheduled ([cases](cases.md)); recording it ends the edit session | Recipient, channel, content, outcome |
 | Place on Hold / Release Hold | Not closed | Reason; optional Review on date |
 | Correct principal | Not closed, where the Case's origin allows | |
-| Create audit | Inspection + Audit or Audit Case; lands on the Audit view. The dialog states the Case/PO, the [Audit reference](cases.md#create-audit) and the Engineer | Nothing |
+| Create audit | Inspection + Audit or Audit Case; lands on the Audit view. The dialog states the Case/PO, the [Audit reference](cases.md#create-audit) and the Engineer. When it will replace the unsent first report, it says "This replaces the unsent first report." | Nothing |
 | Close case | Outcomes Core permits | Outcome, reason; "E-mail the Principal" for Collision Engineers rejected |
 
 ## Editing and saving

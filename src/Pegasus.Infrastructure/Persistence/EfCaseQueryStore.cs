@@ -652,13 +652,12 @@ public sealed class EfCaseQueryStore(
             };
         }
 
-        var needsAuditStep = frame.Summary.CaseType == CaseType.Audit
+        var auditAllowed = AuditPolicy.Refusal(frame.Summary.CaseType, frame.Workflow, frame.Works, frame.AuditLimit) is null;
+        var needsAuditStep = auditAllowed && frame.Summary.CaseType == CaseType.Audit
             && frame.Workflow.AuditWorkflow == AuditWorkflowKind.OriginalEngineerReport
             && string.Equals(frame.Summary.Principal, "PCH", StringComparison.OrdinalIgnoreCase);
-        var canOfferEarly = frame.Summary.CaseType == CaseType.InspectionAndAudit
-            || (frame.Summary.CaseType == CaseType.Audit
-                && frame.Workflow.AuditWorkflow == AuditWorkflowKind.OriginalEngineerReport);
-        if (!needsAuditStep && (!canOfferEarly || principal.CourtPartsOmissions == 0))
+        var canOfferEarly = auditAllowed && principal.CourtPartsOmissions != 0;
+        if (!needsAuditStep && !canOfferEarly)
             return frame with { PrimaryCourtPartsOmissions = CourtPartsOmissions.FromStorage(principal.CourtPartsOmissions) };
 
         var outcomes = await context.CaseAssessmentFields.AsNoTracking()
@@ -682,8 +681,9 @@ public sealed class EfCaseQueryStore(
         }
         frame = frame with
         {
-            PrimaryOriginalReportOutcome = outcomes
-                .SingleOrDefault(item => item.FieldPath == AssessmentVocabulary.OriginalReportOutcome)?.Value,
+            PrimaryOriginalReportOutcome = needsAuditStep
+                ? outcomes.SingleOrDefault(item => item.FieldPath == AssessmentVocabulary.OriginalReportOutcome)?.Value
+                : null,
             PrimaryAssessmentOutcome = outcome,
             PrimaryCourtPartsChange = changesReport,
             PrimaryCourtPartsOmissions = CourtPartsOmissions.FromStorage(principal.CourtPartsOmissions)
