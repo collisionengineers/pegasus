@@ -55,6 +55,7 @@ public sealed partial class ConnectorToolAnnotationTests
         "pegasus_photo_link_preview",
         "pegasus_pre_case_image_get",
         "pegasus_received_file_download",
+        "pegasus_report_artifact_download",
         "pegasus_report_list",
         "pegasus_report_wording_get",
         "pegasus_send_prepare",

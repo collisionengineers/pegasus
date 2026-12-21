@@ -520,23 +520,25 @@ content is read. A download returns native MCP content:
 | File | Returned as |
 | --- | --- |
 | Image (not SVG) | One JPEG block, EXIF orientation applied, longest edge at most 1568 px, at the best quality that fits |
-| PDF (single `pegasus_document_download`) | Complete text pages as text and scanned pages as JPEG image blocks beside their page headings, longest edge at most 1568 px; the summary, UTF-8 page text, headings, notices and base64 image data count toward `maxInlineBytes`; a scanned page that would have to be made smaller to follow another page in the same answer is left for the next call |
+| PDF (single `pegasus_document_download` or `pegasus_report_artifact_download`) | Complete text pages as text and scanned pages as JPEG image blocks beside their page headings, longest edge at most 1568 px; the summary, UTF-8 page text, headings, notices and base64 image data count toward `maxInlineBytes`; a scanned page that would have to be made smaller to follow another page in the same answer is left for the next call |
 | PDF (batch `pegasus_document_download_batch`) | Page text, one block per page, naming a page that needs OCR; the whole file fits or is withheld |
-| PDF (other single download tools) | Page text, one block per page, naming a page that needs OCR |
+| PDF (other single download tools, excluding report artifact download) | Page text, one block per page, naming a page that needs OCR |
 | Word (.doc, .docx), single `pegasus_document_download` only | Page text of the PDF rendering staff view; "call again" while it is being made. A Word file opened with `pegasus_received_file_download` is metadata only |
 | Text that fits | Its text |
 | Anything else, over 10 MiB, no quality fits, or an unreadable PDF | Metadata only |
 
 - The budget, `maxInlineBytes`, is 100 KiB by default and 10 MiB at most,
   charged at the encoded size of what is sent.
-- `pegasus_document_download` takes optional `fromPage`, a 1-based page
-  number. Omit it to start at page 1. A page that cannot be returned complete within the budget is left out;
+- `pegasus_document_download` and `pegasus_report_artifact_download` take
+  optional `fromPage`, a 1-based page number. Omit it to start at page 1. A page that cannot be returned complete within the budget is left out;
   when earlier pages fit, the notice names the first omitted page to pass and
   the `contentUrl` fallback. If no page from the requested range can be
   included, the result is withheld with the `contentUrl` fallback.
   `fromPage` on a non-PDF, below 1, or beyond the PDF's page count is refused;
   the last refusal names that count. Batch downloads take no `fromPage` and
-  keep their whole-file rule.
+  keep their whole-file rule. A report recovery copy without a content URL
+  returns metadata and "Open it on the Case page." when the requested range
+  cannot be returned in full.
 - A batch takes 1 to 25 exact document versions and fails closed before
   reading bytes if any item is invalid, duplicated, unconfirmed or removed.
   Items are charged in request order; a whole file fits or is withheld with
@@ -545,7 +547,8 @@ content is read. A download returns native MCP content:
   Only inline file content is charged. Up to three blob reads run ahead.
 - A `document_downloaded` row is written only for content handed back
   inline.
-- Every result but a WhatsApp download's ([WhatsApp](#whatsapp)) carries
+- Every result but a WhatsApp download's ([WhatsApp](#whatsapp)) or a report
+  artifact without a live confirmed Case occurrence carries
   identity, size, media type, SHA-256 and an authenticated URL for the
   original bytes:
   `/automation/documents/{occurrence}/versions/{version}` (Documents scope,
@@ -1516,3 +1519,15 @@ returns the same applied calculations, presets and VAT position after its save.
 selection and optional unsaved retail or claimant VAT values; it records no
 valuation. The preview and Save use the same calculation
 ([findings-and-settlement](findings-and-settlement.md#the-calculation)).
+
+## Generated report documents
+
+`pegasus_report_list` includes each generation's own version and the selected
+work's report readiness and reasons where the Report section is available.
+`pegasus_report_artifact_download` reads the named generation's document on
+the selected work. A stored document with a live Case occurrence uses the
+Documents content URL; a document still being stored can be opened from its
+recovery copy as inline content without a content URL. A report PDF is returned
+as complete text pages, with scanned pages as image blocks, like the single
+document download. A recovery copy that cannot be returned inline has no URL;
+the tool returns its metadata and says "Open it on the Case page."

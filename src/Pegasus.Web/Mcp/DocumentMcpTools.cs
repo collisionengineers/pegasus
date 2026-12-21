@@ -408,7 +408,7 @@ internal sealed class DocumentMcpTools(
             cancellationToken);
     }
 
-    private static string ContentUrl(Guid caseId, Guid occurrenceId, Guid versionId) =>
+    internal static string ContentUrl(Guid caseId, Guid occurrenceId, Guid versionId) =>
         $"/automation/documents/{occurrenceId:D}/versions/{versionId:D}?caseId={caseId:D}";
 
     private async Task<AutomationFileDelivery> DeliverMetadataAsync(

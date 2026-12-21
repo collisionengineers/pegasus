@@ -592,6 +592,7 @@ public sealed class AutomationConnectorAuthorizationTests
             "pegasus_photo_link_get",
             "pegasus_photo_link_list",
             "pegasus_report_action",
+            "pegasus_report_artifact_download",
             "pegasus_report_list",
             "pegasus_report_wording_get",
             "pegasus_report_wording_save",

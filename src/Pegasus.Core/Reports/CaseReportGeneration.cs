@@ -551,6 +551,13 @@ public interface IGeneratedCaseArtifactStore
     Task<LogicalDocumentContent> OpenAsync(
         ActionActor actor, Guid caseId, Guid generationId, Guid artifactId,
         CancellationToken cancellationToken);
+
+    /// <summary>Opens content without recording a download; the caller records only content it returns.</summary>
+    Task<LogicalDocumentContent> OpenForDeliveryAsync(
+        ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken);
+
+    Task RecordDeliveredAsync(
+        ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken);
 }
 
 /// <summary>
