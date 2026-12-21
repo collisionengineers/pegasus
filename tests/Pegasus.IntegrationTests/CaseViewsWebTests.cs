@@ -563,15 +563,33 @@ public sealed class CaseViewsWebTests
         Assert.Contains(Frame.Editing, await workspace.GetWorkspaceAsync(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AChangedReplacementConfirmationUsesTheExistingReloadMessage(bool namedReport)
+    {
+        var store = SentCase(Guid.NewGuid());
+        var audit = new RecordingCreateAudit { Conflict = true };
+        using var workspace = await EnterEditModeAsync(store, services => Substitute<ICreateAudit>(services, audit));
+        using var response = await workspace.Client.PostAsync($"/Cases/{store.CaseId:D}?handler=CreateAudit",
+            Form(workspace.AntiforgeryToken, ("id", store.CaseId.ToString("D")),
+                ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
+                ("operationKey", Guid.NewGuid().ToString("N")), ("editLeaseToken", store.LeaseToken),
+                ("confirmedReplacement", namedReport ? Guid.NewGuid().ToString("D") : string.Empty)));
+        AssertPrg(response, store.CaseId, expectedQuery: string.Empty);
+        Assert.Contains(CaseWorkspaceLabels.GlassSession.CaseChanged,
+            WebUtility.HtmlDecode(await workspace.GetWorkspaceAsync()), StringComparison.Ordinal);
+    }
+
     [Fact]
-    public async Task AReplayedCreateAuditResumesTheCallersRetainedSession()
+    public async Task AReplayedCreateAuditKeepsTheCallersRetainedSessionWithoutResuming()
     {
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation, SummaryCaseType = CaseType.InspectionAndAudit,
             AssignedEngineerId = Guid.NewGuid()
         };
-        var audit = new RecordingCreateAudit { Replay = true };
+        var audit = new RecordingCreateAudit { Replay = true, RetainedToken = store.LeaseToken };
         using var workspace = await EnterEditModeAsync(store, services => Substitute<ICreateAudit>(services, audit));
         var resumes = store.Resumes.Count;
         using var response = await workspace.Client.PostAsync($"/Cases/{store.CaseId:D}?handler=CreateAudit",
@@ -579,7 +597,7 @@ public sealed class CaseViewsWebTests
                 ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
                 ("operationKey", Guid.NewGuid().ToString("N")), ("editLeaseToken", store.LeaseToken)));
         AssertPrg(response, store.CaseId, expectedQuery: string.Empty);
-        Assert.Equal(resumes + 1, store.Resumes.Count);
+        Assert.Equal(resumes, store.Resumes.Count);
         Assert.Contains(Frame.Editing, await workspace.GetWorkspaceAsync(), StringComparison.Ordinal);
     }
 
@@ -2276,10 +2294,13 @@ public sealed class CaseViewsWebTests
 
         public AuditRefusal? Refusal { get; set; }
         public string? IssuedToken { get; init; }
+        public string? RetainedToken { get; init; }
         public bool Replay { get; init; }
+        public bool Conflict { get; init; }
 
         public Task<CreateAuditResult> ExecuteAsync(CreateAuditRequest request, CancellationToken cancellationToken)
         {
+            if (Conflict) throw new CaseVersionConflictException(request.CaseId, request.ExpectedVersion, request.ExpectedVersion);
             if (Refusal is { } refusal)
             {
                 throw new AuditCreationException(request.CaseId, refusal);
@@ -2289,7 +2310,7 @@ public sealed class CaseViewsWebTests
                 new CaseIdentity(request.CaseId, "QDOS", 2031, 42, Reference),
                 Guid.NewGuid(),
                 AuditReference,
-                Replay) { IssuedSessionToken = IssuedToken });
+                Replay) { IssuedSessionToken = IssuedToken, RetainedSessionToken = RetainedToken });
         }
     }
 

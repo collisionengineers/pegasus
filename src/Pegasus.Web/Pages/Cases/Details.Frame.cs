@@ -493,37 +493,39 @@ public sealed partial class DetailsModel
                         ConfirmsReplacement: true, ConfirmedReplacement: confirmedReplacement),
                     cancellationToken);
                 if (result.IssuedSessionToken is { } issued) ContinueSession(issued);
-                else if (result.IsReplay && !string.IsNullOrWhiteSpace(editLeaseToken)
-                    && await leases.ResumeAsync(new(id, actor), cancellationToken) is { } retained)
-                    ContinueSession(retained.Token);
+                else if (result.IsReplay)
+                {
+                    SkipLeaseReclaim();
+                    if (result.RetainedSessionToken is { } retained) ContinueSession(retained);
+                }
+                if (result.PressFailure is { } failure)
+                {
+                    LogCaseCommandFailed(logger, id, "create_audit", failure);
+                    if (result.Observed != AuditPrimaryReportObservation.Made)
+                        TempData["CaseError"] = ReportGenerationFailureMessage(CaseReportArtifactKind.AssessmentReport, failure);
+                }
                 foreach (var document in result.ReplacementDocuments.Reverse())
-                    PresentAuditReplacement(document);
+                    PresentAuditReplacement(id, document);
                 return null;
             },
             exception => exception is AuditCreationException refusal
                 ? refusal.Message
-                : CaseCommandRefused);
+                : exception is CaseVersionConflictException
+                    ? CaseWorkspaceLabels.GlassSession.CaseChanged
+                    : MutationRefusalMessage(exception, CaseCommandRefused));
 
-    private void PresentAuditReplacement(AuditReplacementDocument document)
+    private void PresentAuditReplacement(Guid caseId, AuditReplacementDocument document)
     {
+        if (document.Failure is { } exception)
+        {
+            LogCaseCommandFailed(logger, caseId, "create_audit", exception);
+            TempData["CaseError"] = ReportGenerationFailureMessage(document.Kind, exception);
+            return;
+        }
         if (document.IsRecorded) return;
-        if (document.Outcome == CaseReportGenerationOutcome.NotReady)
-        {
-            TempData["CaseError"] = string.Join(" ", CaseWorkspaceLabels.ReportDelivery.GenerationNotReady + ":",
-                string.Join("; ", document.Reasons.Select(reason => $"{reason.Requirement}: {reason.WhyOutstanding}")));
-        }
-        else if (!document.PressFailed && (document.Outcome == CaseReportGenerationOutcome.Pending
-            || document.Filing is CaseReportArtifactFiling.NotProduced or CaseReportArtifactFiling.BeingStored or CaseReportArtifactFiling.Unconfirmed))
+        if (PresentReportGenerationFailure(document.Kind, document.Outcome, document.Reasons, document.IsRecorded)) return;
+        if (document.Filing is CaseReportArtifactFiling.BeingStored or CaseReportArtifactFiling.Unconfirmed)
             TempData["CaseWarning"] = CaseWorkspaceLabels.ReportDelivery.GenerationPending;
-        else if (document.FailureCode is { } failure)
-        {
-            TempData["CaseError"] = document.FailureMessage ?? (failure switch
-            {
-                nameof(TimeoutException) or nameof(OperationCanceledException) => CaseWorkspaceLabels.ReportDelivery.TookTooLong(document.Kind),
-                nameof(HttpRequestException) or nameof(IOException) => CaseWorkspaceLabels.ReportDelivery.NotStoredInBox(document.Kind),
-                _ => NotGenerated(document.Kind)
-            });
-        }
         else
             TempData["CaseError"] = NotGenerated(document.Kind);
     }

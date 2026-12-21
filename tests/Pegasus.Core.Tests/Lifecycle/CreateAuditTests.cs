@@ -221,6 +221,7 @@ public sealed class CreateAuditTests
         Assert.Equal(AuditReplacementKeys.For(result.AuditWorkId, CaseReportArtifactKind.AssessmentReport), report.OperationKey);
         Assert.True(Guid.TryParseExact(report.OperationKey, "N", out _));
         Assert.NotEqual(report.OperationKey, AuditReplacementKeys.For(result.AuditWorkId, CaseReportArtifactKind.FeeNote));
+        Assert.NotEqual(report.OperationKey, AuditReplacementKeys.For(Guid.NewGuid(), CaseReportArtifactKind.AssessmentReport));
         Assert.Equal(AuditPrimaryReportObservation.NotMade, result.Observed);
         Assert.Equal(CaseReportGenerationOutcome.NotReady, Assert.Single(result.ReplacementDocuments).Outcome);
     }
@@ -237,6 +238,16 @@ public sealed class CreateAuditTests
     }
 
     [Fact]
+    public async Task AReplacementPressUsesTheCommittedVersionAfterSystemWorkAdvancedTheCase()
+    {
+        var store = new RecordingStore { Intent = AuditPrimaryReportIntent.Replace, CommittedVersion = 7 };
+        var generator = new RecordingReportGenerator();
+        var acts = new CaseReportActs(new NoAssessmentAccess(), new NoDispatchFacts(), TimeProvider.System, generator);
+        await new CreateAudit(store, new RecordingPublisher(), acts).ExecuteAsync(Request(), default);
+        Assert.Equal(7, Assert.Single(generator.Requests).ExpectedCaseVersion);
+    }
+
+    [Fact]
     public async Task AFailedReportPressStillReturnsTheCreatedAudit()
     {
         var store = new RecordingStore { Intent = AuditPrimaryReportIntent.Replace };
@@ -246,7 +257,7 @@ public sealed class CreateAuditTests
         var result = await new CreateAudit(store, publisher, acts).ExecuteAsync(Request(), default);
         Assert.Equal(AuditPrimaryReportIntent.Replace, result.Intent);
         Assert.Equal(AuditPrimaryReportObservation.Failed, result.Observed);
-        Assert.Equal(nameof(IOException), Assert.Single(result.ReplacementDocuments).FailureCode);
+        Assert.IsType<IOException>(Assert.Single(result.ReplacementDocuments).Failure);
         Assert.Single(publisher.Published);
     }
 
@@ -604,6 +615,7 @@ public sealed class CreateAuditTests
         public bool Replay { get; init; }
         public AuditPrimaryReportIntent Intent { get; init; }
         public string? IssuedToken { get; init; }
+        public long? CommittedVersion { get; init; }
 
         public Task<CreateAuditOutcome> CreateAsync(CreateAuditRequest request, CancellationToken cancellationToken)
         {
@@ -613,7 +625,7 @@ public sealed class CreateAuditTests
                     new CaseIdentity(CaseId, "QDOS", 2026, 214, "QDOS26214") with { AuditReference = "a.QDOS26214" },
                     Guid.NewGuid(),
                     "a.QDOS26214",
-                    Replay) { Intent = Intent, IssuedSessionToken = IssuedToken },
+                    Replay) { Intent = Intent, IssuedSessionToken = IssuedToken, CommittedVersion = CommittedVersion ?? request.ExpectedVersion + 1 },
                 CustodyWorkId));
         }
     }

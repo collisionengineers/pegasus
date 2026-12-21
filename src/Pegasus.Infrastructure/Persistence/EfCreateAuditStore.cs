@@ -80,6 +80,8 @@ public sealed class EfCreateAuditStore(
                 committed.AuditWorkId
                     ?? throw new InvalidDataException($"Case '{request.CaseId}' has no Audit work."),
                 replay.ResultJson,
+                request,
+                timeProvider.GetUtcNow(),
                 cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return replayed;
@@ -272,7 +274,7 @@ public sealed class EfCreateAuditStore(
         await transaction.CommitAsync(cancellationToken);
         return new(
             new CreateAuditResult(identity with { AuditReference = auditReference }, auditWork.Id, auditReference, IsReplay: false)
-                { Intent = intent, IssuedSessionToken = issuedToken },
+                { Intent = intent, IssuedSessionToken = issuedToken, CommittedVersion = workflow.Version },
             custodyWork.Id);
     }
 
@@ -282,6 +284,8 @@ public sealed class EfCreateAuditStore(
         CaseIdentity identity,
         Guid auditWorkId,
         string? resultJson,
+        CreateAuditRequest request,
+        DateTimeOffset now,
         CancellationToken cancellationToken)
     {
         var auditReference = identity.AuditReference
@@ -319,12 +323,22 @@ public sealed class EfCreateAuditStore(
         {
             CaseReportArtifactFiling.Stored => AuditPrimaryReportObservation.Made,
             CaseReportArtifactFiling.StorageFailed => AuditPrimaryReportObservation.Failed,
-            null => AuditPrimaryReportObservation.NotMade,
+            CaseReportArtifactFiling.NotProduced or null => AuditPrimaryReportObservation.NotMade,
             _ => AuditPrimaryReportObservation.Pending
         };
+        string? retainedToken = null;
+        if (request.ContinuesSession)
+        {
+            var workflow = await context.CaseWorkflows.AsNoTracking()
+                .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
+            if (workflow is not null && CaseEditAuthority.CanResume(
+                CaseMutationGuard.RetainedHolderKind(workflow.EditLeaseHolderKind), workflow.EditLeaseHolder,
+                workflow.EditLeaseExpiresAtUtc, request.Actor, now))
+                retainedToken = CaseMutationGuard.RetainedLeaseToken(workflow);
+        }
         return new(
             new CreateAuditResult(identity with { AuditReference = auditReference }, auditWorkId, auditReference, IsReplay: true)
-                { Intent = intent, Observed = observation, ReplacementDocuments = documents },
+                { Intent = intent, Observed = observation, ReplacementDocuments = documents, RetainedSessionToken = retainedToken },
             custodyWorkId);
     }
 

@@ -433,8 +433,11 @@ and other Case work.
   `auditReference` is the new report's reference and the Case/PO is
   unchanged. With Cases alone it stales an unsent primary report that the
   Audit changes. With Documents too it also renders a replacement when the
-  old report was deliverable. The result carries the intent and the observed
-  report outcome. An explicit-lease retry reads the committed result; a
+  old report was deliverable. `primaryReport` gives the intent (`none`,
+  `stale` or `replace`); `primaryReportResult` gives the recorded report's
+  filing, or null when no report was recorded under the replacement key.
+  `primaryReportDocuments` lists each recorded or attempted document and
+  its readiness or filing. An explicit-lease retry reads the committed result; a
   tokenless retry follows the one-command lease's released-claim rule.
 - The estimate, assessment, valuation and report tools (including report
   wording), `pegasus_case_get`, `pegasus_case_update_details` and

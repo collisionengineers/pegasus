@@ -652,6 +652,15 @@ public sealed class EfCaseQueryStore(
             };
         }
 
+        var needsAuditStep = frame.Summary.CaseType == CaseType.Audit
+            && frame.Workflow.AuditWorkflow == AuditWorkflowKind.OriginalEngineerReport
+            && string.Equals(frame.Summary.Principal, "PCH", StringComparison.OrdinalIgnoreCase);
+        var canOfferEarly = frame.Summary.CaseType == CaseType.InspectionAndAudit
+            || (frame.Summary.CaseType == CaseType.Audit
+                && frame.Workflow.AuditWorkflow == AuditWorkflowKind.OriginalEngineerReport);
+        if (!needsAuditStep && (!canOfferEarly || principal.CourtPartsOmissions == 0))
+            return frame with { PrimaryCourtPartsOmissions = CourtPartsOmissions.FromStorage(principal.CourtPartsOmissions) };
+
         var outcomes = await context.CaseAssessmentFields.AsNoTracking()
                 .Where(field => field.WorkId == works.Primary.Id
                     && (field.FieldPath == AssessmentVocabulary.OriginalReportOutcome

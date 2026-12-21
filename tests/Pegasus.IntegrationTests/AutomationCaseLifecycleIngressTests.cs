@@ -56,16 +56,26 @@ public sealed class AutomationCaseLifecycleIngressTests
             await db.SaveChangesAsync();
         }
         var generator = (RefusingAuditReportGenerator)host.Services.GetRequiredService<IGenerateCaseReport>();
+        var expectedVersion = await GetWorkflowVersionAsync(host, caseId);
         using var response = await PostMcpAsync(client, token, ToolCallPayload(710, "pegasus_case_action", new
         {
-            caseId, expectedVersion = await GetWorkflowVersionAsync(host, caseId),
+            caseId, expectedVersion,
             operationKey = "mcp:court-grant", action = "create_audit"
         }));
         var result = await ReadStructuredContentAsync(response);
         Assert.Equal(documents ? "replace" : "stale", result.GetProperty("primaryReport").GetString());
         Assert.Equal(documents ? 1 : 0, generator.Calls);
-        Assert.Equal("not made", result.GetProperty("primaryReportResult").GetString());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("primaryReportResult").ValueKind);
         Assert.False(result.TryGetProperty("issuedSessionToken", out _));
+        using var retry = await PostMcpAsync(client, token, ToolCallPayload(711, "pegasus_case_action", new
+        {
+            caseId, expectedVersion, operationKey = "mcp:court-grant", action = "create_audit"
+        }));
+        Assert.NotEmpty(await ReadErrorTextAsync(retry));
+        Assert.Equal(documents ? 1 : 0, generator.Calls);
+        await using var readScope = host.Services.CreateAsyncScope();
+        await using var read = await readScope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        Assert.Null((await read.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId)).EditLeaseHolder);
     }
 
     private sealed class RefusingAuditReportGenerator : IGenerateCaseReport

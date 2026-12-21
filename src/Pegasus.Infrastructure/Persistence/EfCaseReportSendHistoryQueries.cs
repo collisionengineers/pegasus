@@ -30,34 +30,30 @@ internal sealed class EfCaseReportSendHistoryQueries(
         IReadOnlyList<StaffMailRecipient> Cc);
 
     /// <summary>Whether any version of the work's report has been sent or may have left.</summary>
-    internal static async Task<bool> AnySendAsync(
-        PegasusDbContext context, Guid caseId, Guid workId, CancellationToken cancellationToken)
+    internal static Task<bool> AnySendAsync(
+        PegasusDbContext context, Guid caseId, Guid workId, CancellationToken cancellationToken) =>
+        AnySendQuery(context, caseId, workId).SingleAsync(cancellationToken);
+
+    private static IQueryable<bool> AnySendQuery(PegasusDbContext context, Guid caseId, Guid workId)
     {
-        if (await context.CaseDeclaredReportSends.AsNoTracking()
-            .AnyAsync(item => item.WorkId == workId && item.UndoneAtUtc == null, cancellationToken))
-            return true;
-        if (await context.CaseWorks.AsNoTracking().AnyAsync(item => item.Id == workId
-            && item.ReportSentEvidenceId != null, cancellationToken)
-            || await context.CaseWorkflows.AsNoTracking().AnyAsync(item => item.CaseId == caseId
-                && item.ReportSentEvidenceId != null
-                && (context.CaseWorks.Any(work => work.Id == workId && work.Kind == CaseWorkKinds.Audit)
-                    || !context.CaseWorks.Any(work => work.CaseId == caseId && work.Kind == CaseWorkKinds.Audit)),
-                cancellationToken))
-            return true;
-        return await (from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
-            join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
-                on send.ContextId equals generation.Id
-            where generation.WorkId == workId && send.Purpose == StaffMailPurpose.CaseReport
-                && (send.State == StaffMailState.Sending || send.State == StaffMailState.Submitted
-                    || send.State == StaffMailState.Sent || send.State == StaffMailState.Unknown)
-            select send.Id).Concat(
-            from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
-            join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
-                on send.SecondContextId equals (Guid?)generation.Id
-            where generation.WorkId == workId && send.Purpose == StaffMailPurpose.CaseReport
-                && (send.State == StaffMailState.Sending || send.State == StaffMailState.Submitted
-                    || send.State == StaffMailState.Sent || send.State == StaffMailState.Unknown)
-            select send.Id).AnyAsync(cancellationToken);
+        var aggregateId = caseId.ToString("D");
+        return context.CaseWorks.AsNoTracking().Where(work => work.Id == workId && work.CaseId == caseId)
+            .Select(work => work.ReportSentEvidenceId != null
+                || context.CaseDeclaredReportSends.Any(item => item.WorkId == workId && item.UndoneAtUtc == null)
+                || context.CaseWorkflows.Any(item => item.CaseId == caseId && item.ReportSentEvidenceId != null
+                    && (work.Kind == CaseWorkKinds.Audit || !context.CaseWorks.Any(audit =>
+                        audit.CaseId == caseId && audit.Kind == CaseWorkKinds.Audit)))
+                || (workId == caseId && context.ActionHistory.Any(item => item.AggregateType == "case"
+                    && item.AggregateId == aggregateId && item.EventKind == EfCaseWorkflowStore.ReturnedToEngineerEvent
+                    && !context.CaseWorks.Any(audit => audit.CaseId == caseId && audit.Kind == CaseWorkKinds.Audit
+                        && audit.CreatedAtUtc <= item.OccurredAtUtc)
+                    && item.BeforeJson != null && SqlJson.Value(item.BeforeJson, "$.ReportSentEvidenceId") != null))
+                || context.Set<StaffMailSendOperationEntity>().Any(send => send.Purpose == StaffMailPurpose.CaseReport
+                    && (send.State == StaffMailState.Sending || send.State == StaffMailState.Submitted
+                        || send.State == StaffMailState.Sent || send.State == StaffMailState.Unknown)
+                    && context.Set<CaseReportGenerationEntity>().Any(generation => generation.WorkId == workId
+                        && (generation.Id == send.ContextId || generation.Id == send.SecondContextId))));
+
     }
 
     public async Task<CaseReportSendHistory> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken)
@@ -68,17 +64,21 @@ internal sealed class EfCaseReportSendHistoryQueries(
         // way round (decision X).
         var workId = await CaseWorkScope.ResolveIdAsync(context, caseId, work, cancellationToken)
             .ConfigureAwait(false);
-        var anySend = await AnySendAsync(context, caseId, workId, cancellationToken).ConfigureAwait(false);
-        var declaration = await (
-                from item in context.CaseDeclaredReportSends.AsNoTracking()
-                join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
-                    on new { item.GenerationId, item.WorkId }
-                    equals new { GenerationId = generation.Id, generation.WorkId }
-                where item.WorkId == workId && item.UndoneAtUtc == null && !generation.IsInitial
-                orderby item.MarkedAtUtc descending, item.Id
-                select new { item.MarkedAtUtc, generation.SnapshotJson })
-            .FirstOrDefaultAsync(cancellationToken)
-            .ConfigureAwait(false);
+        var sentCheck = AnySendQuery(context, caseId, workId);
+        var facts = await context.CaseWorks.AsNoTracking().Where(item => item.Id == workId)
+            .Select(item => new
+            {
+                AnySend = sentCheck.Single(),
+                Declaration = (from declaration in context.CaseDeclaredReportSends.AsNoTracking()
+                    join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                        on new { declaration.GenerationId, declaration.WorkId }
+                        equals new { GenerationId = generation.Id, generation.WorkId }
+                    where declaration.WorkId == workId && declaration.UndoneAtUtc == null && !generation.IsInitial
+                    orderby declaration.MarkedAtUtc descending, declaration.Id
+                    select new { declaration.MarkedAtUtc, generation.SnapshotJson }).FirstOrDefault()
+            }).SingleAsync(cancellationToken).ConfigureAwait(false);
+        var anySend = facts.AnySend;
+        var declaration = facts.Declaration;
         var accepted =
             from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
             from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
