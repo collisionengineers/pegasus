@@ -65,6 +65,16 @@ public interface IVehicleLookupPressStore
 public static class VehicleLookupPicks
 {
     /// <summary>
+    /// Whether the Case already holds an offered value: the same text, letter
+    /// case included, surrounding spaces aside. The same figure in kilometres
+    /// is not the offered mileage.
+    /// </summary>
+    public static bool Matches(VehicleLookupPick pick, string offered, string? held, string? heldMileageUnit) =>
+        string.Equals(held?.Trim(), offered.Trim(), StringComparison.Ordinal)
+        && (pick != VehicleLookupPick.Mileage
+            || !(CaseOdometer.TryParseUnit(heldMileageUnit, out var unit) && unit == CaseOdometerUnit.Kilometres));
+
+    /// <summary>
     /// The values one answer offers, as the Case would hold them. A value the
     /// answer does not carry offers no row. The mileage is the MOT figure in
     /// miles: the exact reading, or the estimate where the package fills one.

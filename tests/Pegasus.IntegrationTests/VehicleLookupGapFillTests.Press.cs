@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
@@ -94,6 +95,43 @@ public sealed partial class VehicleLookupGapFillTests
             $"SELECT COUNT(*) FROM WorkMileageCandidates picked JOIN WorkMileageCandidates staff ON staff.PickedCandidateId = picked.Id WHERE picked.WorkId = '{caseId:D}' AND picked.SourceKind = 'MotEstimate' AND staff.SourceKind = 'Staff'"));
         Assert.Equal(1, await database.ScalarAsync<int>(
             $"SELECT COUNT(*) FROM CaseHistory WHERE CaseId = '{caseId:D}' AND EventType = 'case_workspace_saved'"));
+    }
+
+    [Fact]
+    public async Task ACaseTheOrdinaryLookupFilledMatchesOnEveryRow()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await RecordLookupAsync(database, caseId);
+        var offered = VehicleLookupPicks.Offered(await LatestObservationAsync(database, caseId));
+
+        await using var context = await database.CreateContextAsync();
+        var data = await context.CaseDataFields.AsNoTracking()
+            .Where(item => item.WorkId == caseId)
+            .ToListAsync();
+        var assessment = await context.CaseAssessmentFields.AsNoTracking()
+            .Where(item => item.WorkId == caseId)
+            .ToDictionaryAsync(item => item.FieldPath, item => item.Value);
+        string? Data(string name) => CaseDataFieldValues.Accepted(data, name);
+        var held = new Dictionary<VehicleLookupPick, string?>
+        {
+            [VehicleLookupPick.Make] = Data(CaseDataFieldNames.VehicleMake),
+            [VehicleLookupPick.Model] = Data(CaseDataFieldNames.VehicleModel),
+            [VehicleLookupPick.Year] = Data(CaseDataFieldNames.VehicleYear),
+            [VehicleLookupPick.VehicleType] = assessment.GetValueOrDefault(AssessmentVocabulary.VehicleType),
+            [VehicleLookupPick.EngineCc] = assessment.GetValueOrDefault(AssessmentVocabulary.VehicleEngineCc),
+            [VehicleLookupPick.Fuel] = assessment.GetValueOrDefault(AssessmentVocabulary.VehicleFuel),
+            [VehicleLookupPick.Colour] = assessment.GetValueOrDefault(AssessmentVocabulary.VehicleColour),
+            [VehicleLookupPick.TaxExpiry] = assessment.GetValueOrDefault(AssessmentVocabulary.VehicleTaxExpiry),
+            [VehicleLookupPick.MotExpiry] = assessment.GetValueOrDefault(AssessmentVocabulary.VehicleMotExpiry),
+            [VehicleLookupPick.Mileage] = Data(CaseDataFieldNames.VehicleMileage)
+        };
+
+        Assert.Equal(held.Count, offered.Count);
+        Assert.All(offered, row => Assert.True(
+            VehicleLookupPicks.Matches(
+                row.Key, row.Value, held[row.Key], Data(CaseDataFieldNames.VehicleMileageUnit)),
+            row.Key.ToString()));
     }
 
     [Fact]

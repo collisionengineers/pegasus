@@ -269,11 +269,11 @@ internal sealed class EfVehicleLookupPressStore(
             && observation.Estimate is { } estimate)
         {
             var miles = long.Parse(milesText, NumberStyles.None, CultureInfo.InvariantCulture);
-            var unit = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
-            var inKilometres = CaseOdometer.TryParseUnit(unit, out var parsed)
-                && parsed == CaseOdometerUnit.Kilometres;
-            if (CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage) != milesText
-                || inKilometres)
+            if (!VehicleLookupPicks.Matches(
+                VehicleLookupPick.Mileage,
+                milesText,
+                CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage),
+                CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit)))
             {
                 var candidate = await LookupCandidateAsync(
                     context, workId, observation, estimate, miles, now, cancellationToken);
