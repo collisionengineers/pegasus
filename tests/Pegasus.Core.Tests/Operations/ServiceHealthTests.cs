@@ -89,7 +89,32 @@ public sealed class ServiceHealthTests
         Assert.Equal(ServiceHealthState.Failed, row.State);
         Assert.Equal(FixedUtcNow.AddMinutes(-10), row.LatestEvidenceAtUtc);
         Assert.Equal(ServiceHealthDependency.Box, row.Dependency);
+        Assert.Equal("QDOS31003", row.CaseReference);
     }
+
+    [Fact]
+    public void AFailedVehicleLookupLeavesOnceALaterLookupOnItsCaseHasCompleted()
+    {
+        var superseded = ExternalWork(Guid.NewGuid(), ExternalWorkKinds.VehicleLookup, RequestOperationState.Failed, 1, true, FixedUtcNow.AddHours(-2))
+            with { SupersededByLaterLookup = true };
+        var unanswered = ExternalWork(Guid.NewGuid(), ExternalWorkKinds.VehicleLookup, RequestOperationState.Failed, 1, true, FixedUtcNow.AddHours(-1));
+
+        var row = Assert.Single(ServiceHealthPolicy.ExternalWorkRows([superseded, unanswered]));
+        Assert.Equal(FixedUtcNow.AddHours(-1), row.LatestEvidenceAtUtc);
+
+        var queue = Assert.Single(ServiceHealthPolicy.ExternalWorkRows([superseded]));
+        Assert.Equal(ServiceHealthPolicy.ExternalWorkService, queue.Service);
+        Assert.Equal(ServiceHealthState.Configured, queue.State);
+    }
+
+    [Theory]
+    [InlineData(IntakeLogOutcome.CaseCreated, true)]
+    [InlineData(IntakeLogOutcome.AddedToCase, true)]
+    [InlineData(IntakeLogOutcome.ProcessingFailed, false)]
+    [InlineData(IntakeLogOutcome.Unidentified, false)]
+    [InlineData(IntakeLogOutcome.Closed, false)]
+    public void AFailedFileHasReachedACaseOnlyWhenItStandsOnOne(IntakeLogOutcome outcome, bool reached) =>
+        Assert.Equal(reached, IntakeLogPolicy.ReachedACase(outcome));
 
     [Fact]
     public void ACaseFolderHoldAppearsAsWaitingAlongsideFailedWork()

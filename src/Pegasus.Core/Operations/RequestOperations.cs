@@ -23,7 +23,9 @@ public sealed record RequestOperationProjection(
     int? AttemptCount,
     string? FailureCode,
     string? FailureReason,
-    bool CanRetry);
+    bool CanRetry,
+    // A failed vehicle lookup whose Case has had a later lookup complete.
+    bool SupersededByLaterLookup = false);
 
 public sealed record RequestOperationsProjection(
     ImmutableArray<RequestOperationProjection> Items,

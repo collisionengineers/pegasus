@@ -84,6 +84,10 @@ public sealed record SentEvidencePollStatus(
 /// dispatching, dispatched or processing; the other two are the states that
 /// carry a recorded failure.
 /// </summary>
+/// <remarks>
+/// <paramref name="Failed"/> counts only failed files that have not since
+/// reached a Case (<see cref="IntakeLogPolicy.ReachedACase"/>).
+/// </remarks>
 public sealed record IntakeDispatchHealth(
     int Active,
     int RetryScheduled,
@@ -216,13 +220,16 @@ public static class ServiceHealthPolicy
 
     /// <summary>
     /// The Custody/external-work rows from the Operations projection: one row
-    /// per retryable failure carrying its retry identity, or a single row for
-    /// the queue when nothing has failed.
+    /// per retryable failure naming its Case, or a single row for the queue
+    /// when nothing has failed. A failed vehicle lookup that a later lookup on
+    /// its Case has completed is no longer a failure here (operator,
+    /// 21 December 2026).
     /// </summary>
     public static IReadOnlyList<ServiceHealthRow> ExternalWorkRows(
         IReadOnlyList<RequestOperationProjection> operations)
     {
         ArgumentNullException.ThrowIfNull(operations);
+        operations = operations.Where(item => !item.SupersededByLaterLookup).ToList();
         var holds = operations.Where(item => item.ExternalKind == ExternalWorkKinds.CaseFolderHold
                 && item.State == RequestOperationState.Pending)
             .Select(item => new ServiceHealthRow(ServiceHealthArea.Custody, ExternalWorkKinds.CaseFolderHold,
@@ -235,7 +242,10 @@ public static class ServiceHealthPolicy
             .OrderBy(item => item.LastActivityAtUtc)
             .Select(item => new ServiceHealthRow(ServiceHealthArea.Custody,
                 item.ExternalKind ?? ExternalWorkService, ServiceHealthState.Failed,
-                item.LastActivityAtUtc, ExternalWorkDependency(item.ExternalKind)))
+                item.LastActivityAtUtc, ExternalWorkDependency(item.ExternalKind))
+            {
+                CaseReference = item.CaseReference
+            })
             .ToList();
         if (failed.Count > 0 || holds.Count > 0)
         {
