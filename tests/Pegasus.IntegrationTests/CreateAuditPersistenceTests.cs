@@ -762,7 +762,11 @@ public sealed class CreateAuditPersistenceTests
                 CreatedBy = harness.EngineerId.ToString(),
                 CreatedAtUtc = requestedAt,
                 ExpiresAtUtc = requestedAt.AddDays(1),
-                MarketResearchValuationId = card
+                ResultKind = nameof(AiJobResultKind.MarketResearch),
+                MarketResearchDocumentOccurrenceId = Guid.NewGuid(),
+                MarketResearchDocumentVersionId = Guid.NewGuid(),
+                MarketResearchValuationId = card,
+                MarketResearchCompletionHash = new string('C', 64)
             });
             return card;
         }

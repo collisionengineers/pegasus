@@ -218,7 +218,10 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
             pageCommands <= CasePageCommands,
             $"The Case page in an edit session sent {pageCommands} SQL commands; at most {CasePageCommands} are allowed."
             + Environment.NewLine + pageDescription);
-        Assert.Equal(1, aiJobReads);
+        // One read of the research jobs, and the two valuation reads that carry the
+        // current-vehicle test inside their own statement: no statement was added
+        // (the count above holds), three mention the table.
+        Assert.Equal(3, aiJobReads);
         Assert.Equal(1, vehicleObservationReads);
         Assert.True(
             saveCommands <= CaseSaveCommands,
@@ -1505,13 +1508,17 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         Assert.Contains(CaseWorkspaceLabels.Vehicle.LookupUseSelected, dialog, StringComparison.Ordinal);
         Assert.DoesNotContain(CaseWorkspaceLabels.Vehicle.LookupAllMatch, dialog, StringComparison.Ordinal);
         Assert.Equal(string.Empty, InputValue(page, "vehicleMake"));
+        // The Case already holds its own model, which DVLA's differs from and which
+        // is offered but not ticked.
+        var modelBefore = InputValue(page, "vehicleModel");
+        Assert.NotEqual("CAPTUR", modelBefore);
 
         await UseLookupAsync(client, caseId, dialog, "dialog-use", VehicleLookupPick.Make);
 
         var after = await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=vehicle");
         Assert.Contains("data-case-editing=\"true\"", after, StringComparison.Ordinal);
         Assert.Equal("RENAULT", InputValue(after, "vehicleMake"));
-        Assert.Equal(string.Empty, InputValue(after, "vehicleModel"));
+        Assert.Equal(modelBefore, InputValue(after, "vehicleModel"));
     }
 
     /// <summary>

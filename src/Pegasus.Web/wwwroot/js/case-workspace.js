@@ -1000,9 +1000,6 @@
         var form = caseForm();
         if (form && typeof navigator.sendBeacon === 'function') {
             var body = new FormData(form);
-            var beaconKey = freshSaveKey();
-            if (!beaconKey) { return; }
-            body.set('operationKey', beaconKey);
             // A registration change nobody accepted would refuse the whole
             // save: the saved registration goes instead.
             var changed = changedRegistration();
@@ -1011,6 +1008,9 @@
             } else if (changed) {
                 body.set('vehicleRegistration', changed.defaultValue);
             }
+            var beaconKey = freshSaveKey();
+            if (!beaconKey) { return; }
+            body.set('operationKey', beaconKey);
             omitBlockedEstimate(form, body);
             withoutUnchangedWording(form, body);
             navigator.sendBeacon(form.getAttribute('action') || window.location.href, body);

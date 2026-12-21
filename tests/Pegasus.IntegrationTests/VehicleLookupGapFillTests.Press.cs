@@ -274,7 +274,10 @@ public sealed partial class VehicleLookupGapFillTests
 
         Assert.Equal(lease.Version + 1, applied.Version);
         Assert.Equal(miles, await ConfirmedValueAsync(database, caseId, CaseDataFieldNames.VehicleMileage));
-        Assert.Equal("miles", await ConfirmedValueAsync(database, caseId, CaseDataFieldNames.VehicleMileageUnit));
+        // Miles is the unit a mileage has when no other is stated: the kilometres row
+        // goes, and none stands in its place.
+        Assert.Equal(0L, await database.ScalarAsync<long>(
+            $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = '{CaseDataFieldNames.VehicleMileageUnit}' AND ValueKind = 'confirmed'"));
     }
 
     /// <summary>
