@@ -782,6 +782,14 @@ public sealed class AutomationMcpIngressTests
             var properties = search.GetProperty("inputSchema").GetProperty("properties");
             Assert.Contains("Audit reference", properties.GetProperty("query").GetProperty("description").GetString(), StringComparison.Ordinal);
             Assert.Contains("items[].origin", properties.GetProperty("origin").GetProperty("description").GetString(), StringComparison.Ordinal);
+
+            // The urgency mark is offered on search rows, not on case_get's summary.
+            Assert.True(search.GetProperty("outputSchema").GetProperty("properties").GetProperty("items")
+                .GetProperty("items").GetProperty("properties").TryGetProperty("isUrgent", out _));
+            var get = tools.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
+                .Single(tool => tool.GetProperty("name").GetString() == "pegasus_case_get");
+            Assert.False(get.GetProperty("outputSchema").GetProperty("properties").GetProperty("summary")
+                .GetProperty("properties").TryGetProperty("isUrgent", out _));
         }
 
         // Stage is the Cases page's filter: the Case's own stage finds it, Query and Closed do not.

@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Text.Json.Serialization;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Pegasus.Core;
@@ -8,7 +7,7 @@ using Pegasus.Core.Workflow;
 
 namespace Pegasus.Web.Mcp;
 
-internal sealed record CaseSearchToolItem(
+internal record CaseSummaryToolItem(
     Guid CaseId,
     string Reference,
     string? AuditReference,
@@ -24,8 +23,20 @@ internal sealed record CaseSearchToolItem(
     [property: Description("Whether the Case holds an open query (operator, 11 October 2026); such a Case reads as the Query stage.")] bool HasOpenQuery = false,
     [property: Description("Whether the Case is archived: it takes no WhatsApp link and no new work.")] bool Archived = false,
     [property: Description("Whether the row is a Triage Case: it has a Triage state (triageState) and no Case stage, and caseId is the id pegasus_triage_get takes as caseId.")] bool IsTriage = false,
-    [property: Description("A Triage Case's Triage state (Open, AwaitingInformation, FindingRecorded, Completed or Cancelled); null for every other Case.")] string? TriageState = null,
-    [property: Description("Whether the Case is marked urgent. Search rows carry it; pegasus_case_get's summary does not."), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? IsUrgent = null);
+    [property: Description("A Triage Case's Triage state (Open, AwaitingInformation, FindingRecorded, Completed or Cancelled); null for every other Case.")] string? TriageState = null);
+
+/// <summary>
+/// A search row: the Case's summary and its urgency mark, which
+/// <c>pegasus_case_get</c>'s summary does not carry.
+/// </summary>
+internal sealed record CaseSearchToolItem : CaseSummaryToolItem
+{
+    public CaseSearchToolItem(CaseSummaryToolItem summary, bool isUrgent)
+        : base(summary) => IsUrgent = isUrgent;
+
+    [Description("Whether the Case is marked urgent.")]
+    public bool IsUrgent { get; init; }
+}
 
 internal sealed record CaseSearchToolResult(
     IReadOnlyList<CaseSearchToolItem> Items,
@@ -107,7 +118,7 @@ internal sealed record CaseGetDetailsToolItem(
     Guid? SignOffEngineerId);
 
 internal sealed record CaseGetToolResult(
-    CaseSearchToolItem Summary,
+    CaseSummaryToolItem Summary,
     long CaseVersion,
     [property: Description("The Case's Claim source, which the report sending rules read; null when the Case records none.")] CaseClaimSourceToolItem? ClaimSource,
     [property: Description("The Case's Repairer, linked or typed; null when the Case records none.")] CaseRepairerToolItem? Repairer,
@@ -386,9 +397,7 @@ internal sealed class CaseMcpTools(
                         entry.AfterVersion))
                     .ToArray();
                 return new CaseGetToolResult(
-                    // The header read does not vouch for the urgency mark, and an
-                    // unread mark must not read as an unmarked Case.
-                    Map(header.Summary) with { IsUrgent = null },
+                    MapSummary(header.Summary),
                     header.Workflow.Version,
                     claimSource is null
                         ? null
@@ -458,7 +467,9 @@ internal sealed class CaseMcpTools(
     private static T? Accepted<T>(CaseField<T>? field) where T : struct =>
         (field?.Confirmed ?? field?.Fact)?.Value;
 
-    internal static CaseSearchToolItem Map(CaseSearchItem item) => new(
+    internal static CaseSearchToolItem Map(CaseSearchItem item) => new(MapSummary(item), item.IsUrgent);
+
+    private static CaseSummaryToolItem MapSummary(CaseSearchItem item) => new(
         item.CaseId,
         item.Reference,
         item.AuditReference,
@@ -474,6 +485,5 @@ internal sealed class CaseMcpTools(
         item.HasOpenQuery,
         item.Archived,
         item.CaseType == CaseType.Triage,
-        item.TriageState?.ToString(),
-        item.IsUrgent);
+        item.TriageState?.ToString());
 }
