@@ -592,6 +592,7 @@ public sealed class AutomationConnectorAuthorizationTests
             "pegasus_report_wording_get",
             "pegasus_report_wording_save",
             "pegasus_session_get",
+            "pegasus_standing_photo_link_list",
             "pegasus_upload_begin",
             "pegasus_upload_part",
             "pegasus_vocabulary_get",
@@ -706,9 +707,10 @@ public sealed class AutomationConnectorAuthorizationTests
             var names = document.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
                 .Select(tool => tool.GetProperty("name").GetString())
                 .ToArray();
-            Assert.Equal(17, names.Length);
+            Assert.Equal(18, names.Length);
             Assert.Contains("pegasus_case_search", names);
             Assert.Contains("pegasus_work_centre_list", names);
+            Assert.Contains("pegasus_standing_photo_link_list", names);
             Assert.DoesNotContain("pegasus_mail_send", names);
             Assert.DoesNotContain("pegasus_report_send", names);
         }

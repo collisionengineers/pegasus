@@ -314,7 +314,7 @@ public sealed class AutomationPhotoLinkIngressTests
         !element.TryGetProperty(property, out var value) || value.ValueKind == JsonValueKind.Null;
 
     /// <summary>An Outgoing mailbox that can send.</summary>
-    private static ApprovedMailbox OutgoingMailbox() => new(
+    internal static ApprovedMailbox OutgoingMailbox() => new(
         Guid.NewGuid(),
         "claims@collisionengineers.example",
         Outgoing,
@@ -326,7 +326,7 @@ public sealed class AutomationPhotoLinkIngressTests
         Version: 1,
         Generation: 3);
 
-    private sealed class FixedMailboxes(params ApprovedMailbox[] mailboxes) : IApprovedMailboxStore
+    internal sealed class FixedMailboxes(params ApprovedMailbox[] mailboxes) : IApprovedMailboxStore
     {
         public Task<IReadOnlyList<ApprovedMailbox>> ListAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ApprovedMailbox>>(mailboxes);
@@ -346,7 +346,7 @@ public sealed class AutomationPhotoLinkIngressTests
     /// <see cref="ProviderFault"/>, it records it Unknown and throws as the
     /// engine does when the provider's answer is ambiguous.
     /// </summary>
-    private sealed class RecordingMailSend : IStaffMailSend
+    internal sealed class RecordingMailSend : IStaffMailSend
     {
         private readonly List<StaffMailSendCommand> commands = [];
 

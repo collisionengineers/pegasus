@@ -519,6 +519,26 @@ Pegasus can schedule mail for the Worker to dispatch in their name. EVA submissi
   changed while the reply was being sent". The staff composer shows the
   same line.
 
+### Photo links
+
+- `pegasus_photo_link_preview` (`automation.send`) shows the standard Photo
+  link e-mail and text before anything is sent, as Send a photo link and
+  Resend show them ([photo-capture](photo-capture.md), The e-mail and The
+  text): `send` for a new link for a Case (`caseId`, with the `customerName`
+  and `days` the send would take), `resend` for a link sent from a Case
+  (`captureId`). The customer's name, the registration, the Principal and
+  the expiry are filled and `{photo link}` stays until the link exists;
+  nothing is issued or sent. It says whether this deployment offers Send by
+  e-mail and Send by text and, for e-mail, the Outgoing approved mailboxes
+  staff may send from, the Case's default sender first.
+- `pegasus_standing_photo_link_list` (`automation.cases`) lists the standing
+  photo links as the Photo capture page's Standing links tab does
+  ([photo-capture](photo-capture.md), Standing links): each contact's link
+  and the one website link, with the address to copy, its QR code as SVG
+  markup, whether it starts photo links now, the defaults a photo link it
+  starts takes and how many it has started. A link that has started none is
+  listed.
+
 ## WhatsApp
 
 In the chat, message list, window and search results, each standing Case
@@ -1173,6 +1193,9 @@ Quoted exactly:
 - "dismiss_reading is not offered on this reading; pegasus_unidentified_get
   lists the readings that offer it.", "leave is not offered on this upload;
   pegasus_upload_group_get says whether it is."
+- "Give caseId for a new link, or captureId for a link sent from a Case.",
+  "channel must be email or text.", "customerName and days apply to send;
+  resend shows the link's own." and "resend takes a link sent from a Case."
 - "An original report can be recorded only for an Audit of an original
   engineer report.", "Authorise garage is not offered on this Case.",
   "Undo garage authorisation is not offered on this Case."; history reasons
