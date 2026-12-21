@@ -376,6 +376,20 @@ public sealed class WhatsAppPlateSplitTests
         }
     }
 
+    [Theory]
+    [InlineData("AK24", "AK24UYD")]
+    [InlineData("AK24UYD", "AK24")]
+    public void AReturnUsingTheExistingAcceptedTruncationRuleRejoins(string first, string later)
+    {
+        var run = Run(Seen(0, first, 0.95), Seen(1, "LX671WW", 0.72), Seen(2, later, 0.95));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "unsure" };
+
+        Assert.Collection(Cut(run),
+            group => Assert.Collection(group, item => Assert.Equal(0, item), item => Assert.Equal(2, item)),
+            group => Assert.Equal(1, Assert.Single(group)));
+    }
+
     [Fact]
     public void ASeparatedUnsureAlbumDoesNotJoinTwoDistinctAcceptedVehicles()
     {

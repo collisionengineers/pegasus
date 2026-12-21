@@ -279,7 +279,6 @@ public static class WhatsAppVehicleGrouping
         List<int>? current = null;
         string? previousVehicle = null;
         List<int>? returnSet = null;
-        string? returnPlate = null;
         string? returnVehicle = null;
         foreach (var unit in units)
         {
@@ -292,22 +291,17 @@ public static class WhatsAppVehicleGrouping
 
             // Only an accepted read can return across a separated unsure album;
             // a different accepted vehicle keeps the existing plate cut.
-            if (returnSet is { } earlier && returnPlate is { } earlierPlate
-                && unitVehicles is [var acceptedVehicle]
-                && string.Equals(vehicle, returnVehicle, StringComparison.Ordinal)
-                && (VrmRegistrationMatching.IsMatch(acceptedVehicle, earlierPlate)
-                    || VrmRegistrationMatching.IsMatch(earlierPlate, acceptedVehicle)))
+            if (returnSet is { } earlier && unitVehicles.Length == 1
+                && string.Equals(vehicle, returnVehicle, StringComparison.Ordinal))
             {
                 current = earlier;
                 current.AddRange(unit);
                 previousVehicle = vehicle;
                 returnSet = null;
-                returnPlate = null;
                 returnVehicle = null;
                 continue;
             }
             returnSet = null;
-            returnPlate = null;
             returnVehicle = null;
 
             if (current is null || vehicle is null || !string.Equals(vehicle, previousVehicle, StringComparison.Ordinal))
@@ -315,7 +309,6 @@ public static class WhatsAppVehicleGrouping
                 current = [];
                 sets.Add(current);
                 returnSet = null;
-                returnPlate = null;
             }
             else if (album && albumAccepted.Length == 0)
             {
@@ -329,7 +322,6 @@ public static class WhatsAppVehicleGrouping
                     && !reads.Any(read => VrmRegistrationMatching.IsMatch(read, plate)))
                 {
                     returnSet = current;
-                    returnPlate = plate;
                     returnVehicle = previousVehicle;
                     current = [];
                     sets.Add(current);
