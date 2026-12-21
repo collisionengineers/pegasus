@@ -1438,6 +1438,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         for (var index = 0; index < blocks.Count; index++)
         {
             var from = blocks[index].Groups["from"].Value;
+            if (string.IsNullOrWhiteSpace(from)) return false;
             if (!from.Contains('@'))
             {
                 if (index == 0) return false;
@@ -1445,8 +1446,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                 continue;
             }
             var addresses = StaffForwardBodyCleaner.HeaderAddresses(from);
-            if (addresses.Count != 1 || !TryGetMailboxDomain(addresses[0], out _)
-                || from.Replace(addresses[0], string.Empty, StringComparison.OrdinalIgnoreCase).Contains('@'))
+            if (addresses.Count != 1 || !TryGetMailboxDomain(addresses[0], out _))
             {
                 return false;
             }

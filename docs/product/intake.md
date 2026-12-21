@@ -88,9 +88,9 @@ the forwarded-message header in its body names it, and an e-mail it also
 carried as an attachment is then just an attachment. With several outside senders in the body, an attached original decides instead. With no such header,
 the e-mail staff attached is the original. A later quoted sender header with a
 name but no address does not discard an address proved by the first header.
-A first sender header without an address, a malformed sender address, or a
-sender matching both a direct identity and an intermediary, needs sorting
-([principals](principals.md)). When a forwarded thread has several outside
+A first sender header without an address proves no inline sender. A malformed
+sender address, or a sender matching both a direct identity and an
+intermediary, needs sorting ([principals](principals.md)). When a forwarded thread has several outside
 senders, each is checked against the direct Principal routes. Exactly one
 matching sender supplies the route, reply and current message; none or more
 than one matching sender needs sorting, including two senders of the same

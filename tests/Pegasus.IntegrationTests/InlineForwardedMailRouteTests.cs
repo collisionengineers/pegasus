@@ -206,9 +206,8 @@ public sealed class InlineForwardedMailRouteTests
 
     [Theory]
     [InlineData("bad@")]
-    [InlineData("bad@handler@qdosassist.co.uk")]
-    [InlineData("handler@qdosassist.co.uk bad@")]
     [InlineData("one@qdosassist.co.uk; two@qdosassist.co.uk")]
+    [InlineData("   ")]
     public async Task AMalformedLaterHeaderStillRefusesTheWholeForward(string sender)
     {
         var body = StaffSignature + AddressedQdosBlock
@@ -218,6 +217,35 @@ public sealed class InlineForwardedMailRouteTests
         Assert.DoesNotContain(result.TransportEvidence,
             item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal);
         Assert.Equal(MailRouteDisposition.NeedsSorting, new PrincipalMailRoutePolicy().Evaluate(result).Disposition);
+    }
+
+    [Fact]
+    public async Task OneRecognisedAddressKeepsDevsExistingTreatmentOfAnUnrecognisedToken()
+    {
+        var body = StaffSignature
+            + "From: sburton@qdosassist.co.uk; asburton@qdosassist.co.uk.\r\n"
+            + "Sent: today\r\nTo: desk@example.com\r\nSubject: Request\r\n\r\nRequest.\r\n\r\n"
+            + NameOnlyBlock;
+        var result = await ReadAsync(ThreadForward(body));
+
+        Assert.Equal("sburton@qdosassist.co.uk", Assert.Single(result.TransportEvidence,
+            item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal).Value);
+        Assert.Equal(MailRouteDisposition.Accepted, new PrincipalMailRoutePolicy().Evaluate(result).Disposition);
+    }
+
+    [Theory]
+    [InlineData("sburton@qdosassist.co.uk bad@")]
+    [InlineData("bad@sburton@qdosassist.co.uk")]
+    public async Task ARecognisedAddressWithOtherAtTextKeepsDevsTreatment(string from)
+    {
+        var body = StaffSignature
+            + $"From: {from}\r\nSent: today\r\nTo: desk@example.com\r\nSubject: Request\r\n\r\nRequest.\r\n\r\n"
+            + NameOnlyBlock;
+        var result = await ReadAsync(ThreadForward(body));
+
+        Assert.Equal("sburton@qdosassist.co.uk", Assert.Single(result.TransportEvidence,
+            item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal).Value);
+        Assert.Equal(MailRouteDisposition.Accepted, new PrincipalMailRoutePolicy().Evaluate(result).Disposition);
     }
 
     [Fact]
@@ -233,7 +261,7 @@ public sealed class InlineForwardedMailRouteTests
     }
 
     /// <summary>
-    /// A thread proves no sender when a block has no address or more than one.
+    /// A thread proves no sender when its first block has no address or a block names more than one.
     /// </summary>
     [Theory]
     [InlineData("name-only first block")]
