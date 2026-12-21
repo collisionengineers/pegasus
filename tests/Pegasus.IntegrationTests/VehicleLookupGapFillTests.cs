@@ -1601,6 +1601,89 @@ public sealed class VehicleLookupGapFillTests
             $"SELECT SourceKind FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_year' AND ValueKind = 'fact'"));
     }
 
+    /// <summary>
+    /// Image intake links the new Case in the moment a lookup reads it. The
+    /// lookup's event would take the version the link already took, the
+    /// database refuses it, and the outcome is recorded on a second read
+    /// instead of failing the invocation.
+    /// </summary>
+    [Fact]
+    public async Task AnOutcomeRecordedWhileAnotherWriterAdvancesTheCaseIsRecordedOnTheNextVersion()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var racing = new AdvancingContextFactory(
+            scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+
+        await RecordLookupAsync(database, caseId, store: new EfVehicleLookupWorkStore(racing));
+
+        Assert.Equal(1, racing.Advances);
+        Assert.Equal(2L, await database.ScalarAsync<long>(
+            $"SELECT Version FROM CaseWorkflows WHERE CaseId = '{caseId:D}'"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseWorkflowEvents WHERE CaseId = '{caseId:D}' AND EventType = 'intake_case_auto_linked' AND AfterVersion = 1"));
+        Assert.Equal(2L, await database.ScalarAsync<long>(
+            $"SELECT AfterVersion FROM CaseWorkflowEvents WHERE CaseId = '{caseId:D}' AND EventType LIKE 'vehicle_lookup_%'"));
+        Assert.Equal("completed", await database.ScalarAsync<string>(
+            $"SELECT State FROM ExternalWorkItems WHERE CaseId = '{caseId:D}'"));
+    }
+
+    /// <summary>
+    /// Advances the Case by one version, as another writer would, the first
+    /// time a context is about to save a lookup's outcome event.
+    /// </summary>
+    private sealed class AdvancingContextFactory(IDbContextFactory<PegasusDbContext> inner)
+        : IDbContextFactory<PegasusDbContext>
+    {
+        public int Advances { get; private set; }
+
+        public PegasusDbContext CreateDbContext() => Watch(inner.CreateDbContext());
+
+        public async Task<PegasusDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
+            Watch(await inner.CreateDbContextAsync(cancellationToken));
+
+        private PegasusDbContext Watch(PegasusDbContext context)
+        {
+            context.SavingChanges += (_, _) =>
+            {
+                var outcome = context.ChangeTracker.Entries<CaseWorkflowEventEntity>().FirstOrDefault(entry =>
+                    entry.State == EntityState.Added
+                    && entry.Entity.EventType.StartsWith("vehicle_lookup_", StringComparison.Ordinal));
+                if (Advances == 0 && outcome is not null)
+                {
+                    Advances++;
+                    AdvanceAsync(outcome.Entity.CaseId).WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
+                }
+            };
+            return context;
+        }
+
+        private async Task AdvanceAsync(Guid caseId)
+        {
+            await using var other = await inner.CreateDbContextAsync();
+            var workflow = await other.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
+            var before = workflow.Version;
+            CaseMutationGuard.Advance(workflow);
+            other.CaseWorkflowEvents.Add(new()
+            {
+                Id = Guid.NewGuid(),
+                CaseId = caseId,
+                Workflow = workflow,
+                EventType = "intake_case_auto_linked",
+                OperationKey = $"race-{Guid.NewGuid():N}",
+                RequestHash = new string('0', 64),
+                ActorKind = ActorKind.SystemWorker.ToString(),
+                ActorSubjectId = "image-intake-automation",
+                ActorRolesJson = "[]",
+                OccurredAtUtc = FixedUtcNow,
+                BeforeVersion = before,
+                AfterVersion = workflow.Version,
+            });
+            await other.SaveChangesAsync();
+        }
+    }
+
     [Fact]
     public async Task RecordOutcomeWritesTheDerivedVehicleTypeAsAutomation()
     {
