@@ -118,6 +118,76 @@ public sealed class WhatsAppPlateSplitTests
     }
 
     [Fact]
+    public void ALaterAlbumWithOnlyDifferentUnsureReadsStartsASeparateUnidentifiedSet()
+    {
+        var run = Run([.. Enumerable.Range(0, 20).Select(index => index switch
+        {
+            0 => Seen(0, "WU19VRL", 0.89),
+            11 => Seen(31, "LX671WC", 0.55),
+            12 => Seen(31, "LX671WW", 0.72),
+            < 11 => None(index / 4),
+            _ => None(31)
+        })]);
+        for (var index = 0; index < run.Length; index++)
+            run[index] = run[index] with { AlbumKey = index < 11 ? "first" : "second" };
+
+        var sets = Cut(run);
+        Assert.Equal(2, sets.Length);
+        Assert.Equal(Enumerable.Range(0, 11), sets[0]);
+        Assert.Equal(Enumerable.Range(11, 9), sets[1]);
+        var members = sets[1].Select(index => new ImageIntakeGroupMemberRecognition(
+            run[index].MessageId, true, run[index].Read.Outcome, run[index].Read.Registration, run[index].Read.Confidence)).ToArray();
+        Assert.Empty(VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(members));
+    }
+
+    [Fact]
+    public void TwoAlbumsWithoutPlateReadsStayTogether()
+    {
+        var run = Run(None(0), None(1), None(30), None(31));
+        for (var index = 0; index < run.Length; index++)
+            run[index] = run[index] with { AlbumKey = index < 2 ? "first" : "second" };
+
+        Assert.Equal(Enumerable.Range(0, 4), Assert.Single(Cut(run)));
+    }
+
+    [Fact]
+    public void LoosePicturesAfterAnAlbumKeepTheExistingGrouping()
+    {
+        var run = Run(Seen(0, "S40SBH"), None(1), None(74), Seen(148, "S4OSBH", 0.72));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "first" };
+
+        var chat = Guid.NewGuid();
+        var pictures = run.Select(item => new WhatsAppGroupingPicture(
+            item.MessageId, chat, "sender", item.AlbumKey, item.TimestampUtc)).ToArray();
+        Assert.Equal(4, Assert.Single(WhatsAppVehicleGrouping.Split(pictures, [])).Pictures.Count);
+        Assert.Equal(Enumerable.Range(0, 4), Assert.Single(Cut(run)));
+    }
+
+    [Fact]
+    public void LoosePicturesWithOneUnsureMisreadStayTogether()
+    {
+        var run = Run([.. Enumerable.Range(0, 17).Select(index => index switch
+        {
+            0 => Seen(index, "WU19VRL"),
+            8 => Seen(index, "LX671WW", 0.72),
+            _ => None(index)
+        })]);
+
+        Assert.Equal(Enumerable.Range(0, 17), Assert.Single(Cut(run)));
+    }
+
+    [Fact]
+    public void ALaterAlbumWithAMatchingTruncatedReadStaysWithTheSet()
+    {
+        var run = Run(Seen(0, "WU19VRL"), None(1), Seen(30, "WU19VR", 0.55), None(31));
+        for (var index = 0; index < run.Length; index++)
+            run[index] = run[index] with { AlbumKey = index < 2 ? "first" : "second" };
+
+        Assert.Equal(Enumerable.Range(0, 4), Assert.Single(Cut(run)));
+    }
+
+    [Fact]
     public void EqualTimestampsUseRowIdAsAStableTieBreak()
     {
         var chat = Guid.NewGuid();

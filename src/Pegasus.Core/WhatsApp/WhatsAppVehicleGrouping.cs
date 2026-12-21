@@ -182,7 +182,8 @@ public static class WhatsAppVehicleGrouping
     /// Automation link, oldest first, by the plates they read: consecutive
     /// pictures of one vehicle are one set, a picture with no plate goes with
     /// the nearest plated picture in time (an exact tie with the earlier one),
-    /// and a run whose pictures read none or one vehicle is one set. A read
+    /// and a later album whose reads do not match the open set's one accepted
+    /// registration starts a set of its own. A read
     /// that failed or was unavailable on any picture keeps the run whole, so
     /// the group reports it. An unsure read takes the confirmed registration
     /// the chat's linked Cases share, as it does when the group is routed.
@@ -207,6 +208,57 @@ public static class WhatsAppVehicleGrouping
                 picture.Read.Registration,
                 picture.Read.Confidence))
             .ToArray();
+
+        // Album pictures form one unit even when interleaved. Loose pictures
+        // remain individual units and keep the existing plate-cut behaviour.
+        var units = new List<List<int>>();
+        var albums = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        for (var index = 0; index < pictures.Count; index++)
+        {
+            if (pictures[index].AlbumKey is not { } album)
+            {
+                units.Add([index]);
+                continue;
+            }
+            if (!albums.TryGetValue(album, out var unit))
+            {
+                unit = [];
+                albums.Add(album, unit);
+                units.Add(unit);
+            }
+            unit.Add(index);
+        }
+
+        var runs = new List<List<int>>();
+        List<int>? open = null;
+        foreach (var unit in units)
+        {
+            var startsSet = open is null;
+            if (open is not null && pictures[unit[0]].AlbumKey is not null)
+            {
+                var accepted = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(
+                    open.Select(index => members[index]), linkedRegistrations);
+                var reads = unit.Select(index => pictures[index].Read)
+                    .Where(read => read.Outcome == VrmRecognitionOutcomeKind.Suggested && !string.IsNullOrEmpty(read.Registration))
+                    .Select(read => read.Registration!)
+                    .ToArray();
+                startsSet = accepted is [var plate] && reads.Length > 0
+                    && !reads.Any(read => VrmRegistrationMatching.IsMatch(read, plate));
+            }
+            if (startsSet)
+            {
+                open = [];
+                runs.Add(open);
+            }
+            open!.AddRange(unit);
+        }
+
+        if (runs.Count > 1)
+        {
+            return [.. runs.SelectMany(run => SplitByPlates(
+                [.. run.OrderBy(index => index).Select(index => pictures[index])], linkedRegistrations))];
+        }
+
         var vehicles = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(members, linkedRegistrations);
         if (vehicles.Length < 2)
         {
@@ -253,24 +305,6 @@ public static class WhatsAppVehicleGrouping
         // An album is one unit of the plate cut, even if its pictures are
         // interleaved with another album. A conflicting album is its own run;
         // the existing group routing will send it to Unidentified.
-        var units = new List<List<int>>();
-        var albums = new Dictionary<string, List<int>>(StringComparer.Ordinal);
-        for (var index = 0; index < pictures.Count; index++)
-        {
-            if (pictures[index].AlbumKey is not { } album)
-            {
-                units.Add([index]);
-                continue;
-            }
-            if (!albums.TryGetValue(album, out var unit))
-            {
-                unit = [];
-                albums.Add(album, unit);
-                units.Add(unit);
-            }
-            unit.Add(index);
-        }
-
         var sets = new List<IReadOnlyList<Guid>>();
         List<Guid>? current = null;
         string? previousVehicle = null;

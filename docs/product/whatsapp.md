@@ -391,7 +391,11 @@ unarchived Cases. This identifies the vehicle without choosing a Case for
 filing or creating a message link.
 A set has no limit on its number of pictures. With no typed registration or
 declared Case, plates may cut it between albums or individual pictures;
-the plate cut never splits an album. The size of one submission
+the plate cut never splits an album. A later album joins an open set with one
+accepted registration when it reads no plate or a read matches that
+registration; an album whose reads all differ starts its own set, even when
+those reads are unsure. An open set with no accepted registration takes a later
+album. Loose pictures keep the 75-second rule. The size of one submission
 (200 MB with its multipart overhead) can also cut a set, in picture order, into
 several, each filed under the same typed registration or Case
 ([image-intake](image-intake.md#whatsapp-bursts)).

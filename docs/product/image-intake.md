@@ -390,14 +390,20 @@ filed by the Worker's minute step as one submission per burst, channel
   identification agree. A read at or above 0.80 counts as usual, and an
   unsure read can take the confirmed registration of the chat's Cases linked
   by staff or Automation as described below. The plate cut never divides an
-  album; one album with two accepted registrations goes to Unidentified.
+  album; one album with two accepted registrations goes to Unidentified. A
+  later album joins an open set with one accepted registration if it reads no
+  plate or at least one read matches that registration under the existing
+  registration match rule. If all its plate reads differ, even unsure reads,
+  it starts a set of its own. An open set without an accepted registration
+  takes a later album. Loose pictures keep the 75-second rule.
   Consecutive pictures of one vehicle are one
   burst; a different vehicle starts a new one, and a vehicle that appears
   again after another starts one of its own. A truncated read of a longer
   plate is the same vehicle. A picture with no plate goes with the nearest
   plated picture in time; when it is exactly as near two vehicles it goes
-  with the earlier one. A run whose pictures read no plate or one vehicle
-  stays one burst, and a run with no plate is one Unidentified item. If any
+  with the earlier one. Subject to the later-album rule, a run whose pictures
+  read no plate or one vehicle stays one burst, and a run with no plate is one
+  Unidentified item. If any
   picture's read failed or the reader was unavailable, the run is not cut: it
   is claimed whole and the group reports the failure. A run is read for at
   most 20 pictures a minute across all bursts; a burst with pictures still
