@@ -494,12 +494,17 @@ reason and report explanation or dismiss it. `pegasus_estimate_preview`
 scales proposed lines and pricing, compares versions or opens the live
 Estimate document. A delivered document records
 `case_estimate_document_previewed`. If it cannot be returned inline, it says "Open it on
-the Case page." The document has no stored download link. For an imported
-file, wait for `pegasus_document_add.custodyState` to be `Confirmed`, then
+the Case page." The document has no stored download link. For an estimate
+document, file with `semanticRole` `ExternalEstimate`. Repeat a Pending filing
+with the same content and operation key to read its current custody state.
+An AlreadyHeld result has no occurrence or version identifier. Wait for
+`pegasus_document_add.custodyState` to be `Confirmed`, then
 pass its `occurrenceId`, `versionId` as `documentVersionId`, and `sha256` to
 import. Take `expectedVersion` from `pegasus_assessment_get.caseVersion` and
-use a separate operation key. An
-Automation import is a Draft; staff put it in use.
+use a separate operation key. A fresh Automation import is a Draft; staff
+put it in use. Importing the same
+file on the same work replays its existing spec and leaves the spec in use
+unchanged.
 The rate input is before regional uplift; results include base and effective
 rates. Changing the Custom rate without an uplift input turns uplift off, as
 in the repair spec editor ([estimates](estimates.md)).

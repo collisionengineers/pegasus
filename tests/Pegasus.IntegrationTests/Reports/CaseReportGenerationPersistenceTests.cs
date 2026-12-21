@@ -4076,14 +4076,14 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         private sealed class RefusingRepairSpecificationDocuments : IRenderCaseEstimateDocument
         {
             public Task<RenderCaseEstimateDocumentResult> ExecuteAsync(
-                Guid caseId, Guid estimateId, ActionActor actor, CancellationToken cancellationToken = default) =>
+                Guid caseId, Guid estimateId, ActionActor actor, CancellationToken cancellationToken = default, CaseWorkSelector work = CaseWorkSelector.Current) =>
                 throw new InvalidOperationException("No repair specification document was expected.");
         }
 
         private sealed class RenderedRepairSpecificationDocuments : IRenderCaseEstimateDocument
         {
             public Task<RenderCaseEstimateDocumentResult> ExecuteAsync(
-                Guid caseId, Guid estimateId, ActionActor actor, CancellationToken cancellationToken = default) =>
+                Guid caseId, Guid estimateId, ActionActor actor, CancellationToken cancellationToken = default, CaseWorkSelector work = CaseWorkSelector.Current) =>
                 Task.FromResult(new RenderCaseEstimateDocumentResult(
                     RenderCaseEstimateDocumentOutcome.Rendered,
                     new RenderedReportArtifact(

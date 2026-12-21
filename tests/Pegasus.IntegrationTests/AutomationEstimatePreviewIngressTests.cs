@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Reports;
@@ -36,6 +37,13 @@ public sealed class AutomationEstimatePreviewIngressTests
         var caseId = await SeedAcceptedCaseAsync(mcpFactory);
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AllScopes);
+        using (var response = await PostMcpAsync(client, token, ToolsListPayload(9)))
+        {
+            using var list = await ReadJsonRpcAsync(response);
+            var tool = list.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
+                .Single(item => item.GetProperty("name").GetString() == "pegasus_estimate_preview");
+            Assert.Contains("Print Repair Spec", tool.GetProperty("description").GetString(), StringComparison.Ordinal);
+        }
         var lease = await BeginEditAsync(client, token, caseId, 0, rpcId: 1);
         Guid estimateId;
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_estimate_save", new
@@ -364,7 +372,7 @@ public sealed class AutomationEstimatePreviewIngressTests
     private sealed class StubRenderer(byte[] pdf) : IRenderCaseEstimateDocument
     {
         public int Calls { get; private set; }
-        public Task<RenderCaseEstimateDocumentResult> ExecuteAsync(Guid caseId, Guid estimateId, ActionActor actor, CancellationToken cancellationToken = default)
+        public Task<RenderCaseEstimateDocumentResult> ExecuteAsync(Guid caseId, Guid estimateId, ActionActor actor, CancellationToken cancellationToken = default, CaseWorkSelector work = CaseWorkSelector.Current)
         {
             Calls++;
             return Task.FromResult(new RenderCaseEstimateDocumentResult(RenderCaseEstimateDocumentOutcome.Rendered,

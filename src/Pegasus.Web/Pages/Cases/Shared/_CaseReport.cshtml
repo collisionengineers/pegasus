@@ -223,7 +223,7 @@
                             @* P42: the Repair Spec as it will print, the same
                                document the specification section opens. *@
                             <a class="btn" asp-page="/Cases/Details" asp-page-handler="EstimateDocument"
-                               asp-route-id="@caseId" asp-route-estimateId="@currentSpecification"
+                               asp-route-id="@caseId" asp-route-estimateId="@currentSpecification" asp-route-view="@Model.ViewRoute"
                                target="_blank" rel="noopener" data-document-preview data-busy-label="@OperatorLabels.Busy.Loading" data-no-inplace
                                data-report-preview-spec>
                                 <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-file-text")" /></svg>

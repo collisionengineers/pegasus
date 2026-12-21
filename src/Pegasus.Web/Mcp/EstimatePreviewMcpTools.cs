@@ -63,7 +63,7 @@ internal sealed class EstimatePreviewMcpTools(
         Destructive = false,
         Idempotent = true,
         OpenWorld = false)]
-    [Description("Preview scaling for a Repair spec, compare two versions or open its Estimate document.")]
+    [Description("Preview scaling for a Repair spec, compare two versions or open its Estimate document as Print Repair Spec does.")]
     public Task<CallToolResult> PreviewAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("scale, compare or document.")] string action,
@@ -138,7 +138,7 @@ internal sealed class EstimatePreviewMcpTools(
             {
                 var limit = AutomationFileContent.NormalizeInlineLimit(maxInlineBytes);
                 if (fromPage is < 1) throw new McpException("fromPage must be 1 or greater.");
-                var rendered = await renderDocument.ExecuteAsync(caseId, fromVersion.EstimateId, context.Actor, cancellationToken);
+                var rendered = await renderDocument.ExecuteAsync(caseId, fromVersion.EstimateId, context.Actor, cancellationToken, selector);
                 if (rendered.Outcome == RenderCaseEstimateDocumentOutcome.NotFound)
                     throw new McpException("The estimate was not found on this case.");
                 if (rendered.Outcome == RenderCaseEstimateDocumentOutcome.NotRenderable)
