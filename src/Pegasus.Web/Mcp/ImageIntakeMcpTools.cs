@@ -19,7 +19,10 @@ internal sealed record ImageIntakeToolSummary(
     int ImageCount,
     string Source,
     string? PrincipalCode,
-    Guid OriginReceiptId);
+    Guid OriginReceiptId,
+    [property: Description("The Case the record is associated with now (an association can change after a reversal); null when it has none. With a t. reference it is a Triage Case: open it with pegasus_triage_get and this caseId. Any other Case opens with pegasus_case_get, which needs the Cases grant.")] Guid? AssociatedCaseId = null,
+    [property: Description("The reference of that Case; a t. reference marks a Triage Case.")] string? AssociatedCaseReference = null,
+    [property: Description("Why the record was closed, for a Staff-closed record.")] string? ClosureReason = null);
 
 internal sealed record ImageIntakeListToolResult(
     IReadOnlyList<ImageIntakeToolSummary> Items,
@@ -126,6 +129,7 @@ internal sealed class ImageIntakeMcpTools(
     ITriageQueries triages,
     OneCommandEdit leases,
     ListAwaitingImageIntakesByCursor listAwaiting,
+    FindImageIntakesByCursor find,
     AutomationMcpAuditor auditor,
     IImageIntakeSourceReads? sourceReads = null,
     Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null)
@@ -145,14 +149,16 @@ internal sealed class ImageIntakeMcpTools(
 
     [McpServerTool(
         Name = "pegasus_image_intake_list",
-        Title = "List Vehicle images awaiting instruction",
+        Title = "List or find Vehicle images",
         ReadOnly = true,
         Destructive = false,
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists the Image Intake records (staff label Vehicle images) awaiting instruction with no Case, newest first, as the Cases page lists them. Each item carries its id, Image Intake Reference, registration and state; pass the id as imageIntakeId to pegasus_image_intake_get.")]
+    [Description("Lists the Image Intake records (staff label Vehicle images) awaiting instruction with no Case, newest first, as the Cases page lists them. Each item carries its id, Image Intake Reference, registration and state; pass the id as imageIntakeId to pegasus_image_intake_get. With reference, registration or both it instead finds records in every state (Awaiting instruction, Merged, Staff-closed), as the Cases page's Search does (with both, the records either one finds, each once, newest first), each with the Case it is associated with now (associatedCaseId and associatedCaseReference; a t. reference is a Triage Case, opened with pegasus_triage_get and that caseId, any other Case with pegasus_case_get under the Cases grant) and its closure reason.")]
     public async Task<ImageIntakeListToolResult> ListAsync(
+        [Description("Find the record under this exact Image Intake Reference, in any state. With registration as well, the records either one finds are listed. The result pages with a cursor tied to this lookup.")] string? reference = null,
+        [Description("Find the records under this vehicle registration (spaces and case are ignored), newest first, in any state. With reference as well, the records either one finds are listed. The result pages with a cursor tied to this lookup.")] string? registration = null,
         [Description(AutomationToolText.Cursor)] string? cursor = null,
         [Description(AutomationToolText.PageSize)] int? limit = null,
         CancellationToken cancellationToken = default)
@@ -162,25 +168,47 @@ internal sealed class ImageIntakeMcpTools(
             "image-intake",
             async context =>
             {
+                if (!string.IsNullOrWhiteSpace(reference) || !string.IsNullOrWhiteSpace(registration))
+                {
+                    if (!string.IsNullOrWhiteSpace(registration)
+                        && ImageIntakeLifecycleRules.NormalizeRegistrationInput(registration).Length == 0)
+                    {
+                        throw new McpException("registration must hold letters or digits.");
+                    }
+
+                    var found = await find.ExecuteAsync(
+                        context.Actor, reference, registration, cursor, limit, cancellationToken);
+                    return new ImageIntakeListToolResult(
+                        found.Items.Select(ToSummary).ToArray(),
+                        found.NextCursor,
+                        CursorPaging.NormalizeLimit(limit),
+                        context.TraceIdentifier);
+                }
+
                 var page = await listAwaiting.ExecuteAsync(
                     context.Actor, cursor, limit, cancellationToken);
                 return new ImageIntakeListToolResult(
-                    page.Items.Select(item => new ImageIntakeToolSummary(
-                        item.Id,
-                        item.ImageIntakeReference,
-                        item.NormalizedVehicleRegistration,
-                        item.State.ToString(),
-                        item.RegisteredAtUtc,
-                        item.ImageCount,
-                        item.Source.ToString(),
-                        item.PrincipalCode,
-                        item.OriginReceiptId)).ToArray(),
+                    page.Items.Select(ToSummary).ToArray(),
                     page.NextCursor,
                     CursorPaging.NormalizeLimit(limit),
                     context.TraceIdentifier);
             },
             cancellationToken);
     }
+
+    private static ImageIntakeToolSummary ToSummary(ImageIntakeSummary item) => new(
+        item.Id,
+        item.ImageIntakeReference,
+        item.NormalizedVehicleRegistration,
+        item.State.ToString(),
+        item.RegisteredAtUtc,
+        item.ImageCount,
+        item.Source.ToString(),
+        item.PrincipalCode,
+        item.OriginReceiptId,
+        item.AssociatedCaseId,
+        item.AssociatedCaseReference,
+        item.ClosureReason);
 
     [McpServerTool(
         Name = "pegasus_image_intake_get",

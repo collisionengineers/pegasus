@@ -207,6 +207,39 @@ public sealed class AutomationIntakeSubmitIngressTests
             Assert.NotEqual("Open", closed.GetProperty("state").GetString());
         }
 
+        // The Closed list is the Cases page's Closed filter: the item, with its reason, and no continuation.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(14, "pegasus_unidentified_list", new { state = "Closed" })))
+        {
+            var list = await ReadStructuredContentAsync(response);
+            var closedItem = Assert.Single(list.GetProperty("items").EnumerateArray());
+            Assert.Equal(reference, closedItem.GetProperty("reference").GetString());
+            Assert.Equal("Not ours.", closedItem.GetProperty("closedReason").GetString());
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(15, "pegasus_unidentified_list", new { })))
+        {
+            Assert.Empty((await ReadStructuredContentAsync(response)).GetProperty("items").EnumerateArray());
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(17, "pegasus_unidentified_list", new { state = "Closed", cursor = "x" })))
+        {
+            Assert.Contains("no continuation", await ReadErrorTextAsync(response), StringComparison.Ordinal);
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(18, "pegasus_unidentified_list", new { state = "Closed", limit = 101 })))
+        {
+            _ = await ReadErrorTextAsync(response);
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(19, "pegasus_unidentified_list", new { state = "Closed", limit = 1 })))
+        {
+            var page = await ReadStructuredContentAsync(response);
+            Assert.Equal(1, page.GetProperty("limit").GetInt32());
+            Assert.Single(page.GetProperty("items").EnumerateArray());
+            Assert.True(
+                !page.TryGetProperty("nextCursor", out var next) || next.ValueKind == JsonValueKind.Null);
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(16, "pegasus_unidentified_list", new { state = "Resolved" })))
+        {
+            Assert.Contains("Open or Closed", await ReadErrorTextAsync(response), StringComparison.Ordinal);
+        }
+
         Assert.Equal(2, await (await factory.DatabaseAsync).ScalarAsync<int>(
             """
             SELECT COUNT(*) FROM ActionHistory
@@ -499,6 +532,9 @@ public sealed class AutomationIntakeSubmitIngressTests
         Assert.Contains("pegasus_triage_get", descriptions["pegasus_triage_list"], StringComparison.Ordinal);
         Assert.Contains("pegasus_unidentified_get", descriptions["pegasus_unidentified_list"], StringComparison.Ordinal);
         Assert.Contains("pegasus_image_intake_get", descriptions["pegasus_image_intake_list"], StringComparison.Ordinal);
+        // A record can be associated with a Triage Case, which pegasus_case_get does not open.
+        Assert.Contains("pegasus_triage_get", descriptions["pegasus_image_intake_list"], StringComparison.Ordinal);
+        Assert.Contains("pegasus_case_get", descriptions["pegasus_image_intake_list"], StringComparison.Ordinal);
     }
 
     [Fact]

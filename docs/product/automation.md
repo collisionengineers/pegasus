@@ -330,6 +330,27 @@ and other Case work.
 - `pegasus_case_search` and `pegasus_case_get` say where Triage Cases, Unidentified items
   and Vehicle images waiting for an instruction are found: their lists and getters,
   all under the Received files grant, and each list says which getter opens its items.
+  The lists find what the Cases page and its Search find:
+  `pegasus_triage_list` takes `activeOnly` (the Triage tab's states: Open,
+  Awaiting information, Finding recorded; a Completed or Cancelled Triage Case
+  is found without it) or one `state`, and an exact t. reference.
+  `pegasus_case_search` with `includeTriage` lists Triage Cases in any Triage
+  state beside Cases, as Search does, and refuses the flag without the Received
+  files grant; a Triage row carries its `triageState` and no Case stage
+  (`state` is null), its `caseId` opens in `pegasus_triage_get`, and a Case
+  state filter leaves Triage Cases out.
+  `pegasus_unidentified_list` with state `Closed` lists the newest items closed
+  with a reason, newest closed first, as the Closed filter does: at most 100,
+  with no continuation, each with its `closedReason`.
+  `pegasus_image_intake_list` stays the awaiting-instruction queue; with an
+  exact Image Intake Reference, a registration or both it finds the matching
+  records (with both, those either one finds, each once) in every state
+  (Awaiting instruction, Merged, Staff-closed) as Search lists them, each with the Case it is associated with now and its closure reason,
+  newest first, paged on a cursor. A t. reference on that Case marks a Triage
+  Case, which opens in `pegasus_triage_get` with that `caseId`; any other Case
+  opens in `pegasus_case_get`, which needs the Cases grant. A cursor belongs to the
+  filters it was returned for (state or active, reference, Triage inclusion,
+  registration) and is refused with any other.
 - Logic a page and a tool share lives once in Core; the tools carry no
   duplicate output and no second route to the same act.
 - A value the Automation Actor records is the Case's value, shown with its
