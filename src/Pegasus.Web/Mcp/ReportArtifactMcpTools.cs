@@ -51,8 +51,9 @@ internal sealed class ReportArtifactMcpTools(
         [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         [Description("Byte budget for inline content; 0 selects 100 KiB, at most 10 MiB.")] int maxInlineBytes = 0,
         [Description("For a PDF only, the first page to return (1-based); omit to start at page 1.")] int? fromPage = null,
-        CancellationToken cancellationToken = default) =>
-        auditor.CallAsync("pegasus_report_artifact_download", AutomationMcpAuditor.Resource(caseId), async context =>
+        CancellationToken cancellationToken = default)
+    {
+        return auditor.CallAsync("pegasus_report_artifact_download", AutomationMcpAuditor.Resource(caseId), async context =>
         {
             AutomationMcpErrors.RequireId(caseId, "case identifier");
             AutomationMcpErrors.RequireId(generationId, "generation identifier");
@@ -110,4 +111,5 @@ internal sealed class ReportArtifactMcpTools(
                 await artifacts.RecordDeliveredAsync(context.Actor, caseId, generationId, artifactId, cancellationToken);
             return AutomationFileContent.ToResult(delivery, Metadata(delivery.ContentIncluded, delivery.Notice));
         }, cancellationToken);
+    }
 }
