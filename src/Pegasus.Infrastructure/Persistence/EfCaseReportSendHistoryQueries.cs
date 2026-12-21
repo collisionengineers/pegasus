@@ -76,7 +76,8 @@ internal sealed class EfCaseReportSendHistoryQueries(
                     where declaration.WorkId == workId && declaration.UndoneAtUtc == null && !generation.IsInitial
                     orderby declaration.MarkedAtUtc descending, declaration.Id
                     select new { declaration.MarkedAtUtc, generation.SnapshotJson }).FirstOrDefault()
-            }).SingleAsync(cancellationToken).ConfigureAwait(false);
+            }).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        if (facts is null) return CaseReportSendHistory.None;
         var anySend = facts.AnySend;
         var declaration = facts.Declaration;
         var accepted =
