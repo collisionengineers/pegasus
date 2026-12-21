@@ -535,13 +535,18 @@ Pegasus can schedule mail for the Worker to dispatch in their name. EVA submissi
   is the one holding the message, alone. The mail is filed against the
   instruction Case the caller names, at that Case's version, as the mail send
   files it. It says whether the send takes To and Cc from the caller: a
-  chaser and a forward need To, a reply and a reply all take neither.
+  chaser and a forward need To, a reply and a reply all take neither. A
+  retained message's subject and recipients are carried only for a caller
+  holding the Mail scope; a Triage reply also says which reply the Triage
+  offers and whether its composer is offered now, not while a send is in
+  flight or once the outcome reply has been sent.
 - `pegasus_send_status` reads a send operation by its identifier: its state
   as the staff send log shows it and what it means
   ([reports-and-sending](reports-and-sending.md), Send operations), the stage
   it reached, its failure code and reason, and whether the same send may be
   made again at once (a Failed stop proved to be before the send; never an
-  Unknown one).
+  Unknown one). An operation is answered to the sender who made it, as the
+  store reads it; to any other caller it is not found.
 
 ## WhatsApp
 

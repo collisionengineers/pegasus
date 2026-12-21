@@ -30,9 +30,10 @@ internal sealed record SendAttachmentToolItem(
     long ContentLength);
 
 internal sealed record SendDocumentToolItem(
-    [property: Description("AssessmentReport, FeeNote, PrincipalInvoice, RepairSpecification or ImagePack: the kind pegasus_report_send's attach takes.")] string Kind,
-    [property: Description("Stored, BeingStored, NotProduced, StorageFailed or Unconfirmed: only Stored and BeingStored can be sent.")] string Filing,
-    string? FileName);
+    [property: Description("AssessmentReport is always sent; FeeNote, PrincipalInvoice, RepairSpecification or ImagePack are the companions pegasus_report_send's attach takes.")] string Kind,
+    [property: Description("Stored, BeingStored, NotProduced, StorageFailed or Unconfirmed.")] string Filing,
+    string? FileName,
+    [property: Description("Whether this document can be sent: Stored, or BeingStored with its digest.")] bool Sendable);
 
 internal sealed record SendOfferedFileToolItem(
     [property: Description("The Case file's occurrence: the caseDocumentIds pegasus_report_send takes.")] Guid OccurrenceId,
@@ -54,7 +55,7 @@ internal sealed record SendReportPreparationToolResult(
     Guid GenerationId,
     [property: Description("The generation's version, as pegasus_report_send's expectedGenerationVersion takes it.")] long GenerationVersion,
     [property: Description("Whether the generation is an initial report, whose send offers the Case's CE estimates ticked.")] bool InitialReport,
-    [property: Description("Whether the report is stored or storing and the generation is current, so it can be sent; a missing companion still refuses the send.")] bool Sendable,
+    [property: Description("Whether the generation is current and its report can be sent. True with a missing companion or a Stop too: either still refuses the send.")] bool Sendable,
     IReadOnlyList<SendDocumentToolItem> Documents,
     [property: Description("The companions the Principal's rules require; the send is refused while any is in missingCompanions.")] IReadOnlyList<string> RequiredCompanions,
     IReadOnlyList<string> MissingCompanions,
@@ -63,25 +64,34 @@ internal sealed record SendReportPreparationToolResult(
     IReadOnlyList<SendRemovalToolItem> Removed,
     IReadOnlyList<SendRemovalToolItem> Excluded,
     IReadOnlyList<string> Warnings,
-    [property: Description("The holds the dialogue shows as ticked before Send.")] IReadOnlyList<string> Holds,
+    [property: Description("The holds the plan names, which staff tick off before Send; pegasus_report_send records none.")] IReadOnlyList<string> Holds,
     [property: Description("A Stop that refuses the send; pegasus_report_send overrides no Stop.")] string? Stop,
     IReadOnlyList<string> AfterSendTasks);
+
+internal sealed record SendTriageReplyToolResult(
+    [property: Description("The reply the Triage's state offers: TriageChaser until its outcome is recorded, TriageOutcomeReply once Completed, and none once Cancelled.")] string? Purpose,
+    [property: Description("Whether the outcome reply for the Triage's completion has been sent, so Reply with finding is no longer offered.")] bool OutcomeReplySent,
+    [property: Description("Whether the reply's composer is offered now: the state has a reply, a mailbox can send, no send is in flight and the outcome reply is not sent.")] bool Offered,
+    [property: Description("The latest send made for the Triage's origin message, if any.")] Guid? OperationId,
+    [property: Description("That send's state, as the staff send log shows it.")] string? OperationState);
 
 internal sealed record SendPrepareToolResult(
     [property: Description("report, chaser, reply, reply_all, forward or triage_reply.")] string Mode,
     Guid CaseId,
     [property: Description("The Case's version, as the send's expectedVersion takes it; the Triage version for triage_reply.")] long CaseVersion,
     [property: Description("From is a default, not a rule: every send but Forward may leave any send-ready Outgoing mailbox. The default first. Forward's is the mailbox that holds the message, alone, and only while it can send.")] IReadOnlyList<SendMailboxToolItem> FromMailboxes,
-    IReadOnlyList<SendRecipientToolItem> To,
-    IReadOnlyList<SendRecipientToolItem> Cc,
-    [property: Description("The subject the dialogue starts on: the instruction e-mail's with Re: for a chaser that has one, else the registration and claimant; Re: or Fwd: of the message for a reply or a forward. Null for a report without an instruction e-mail.")] string? Subject,
+    [property: Description("The addresses the dialogue starts on: a report's plan with where each comes from, or a chaser's, the Case's recorded ones. For a reply, a reply all or a Triage reply, carried only for a caller holding the Mail scope. Null when there is none or the scope is not held.")] IReadOnlyList<SendRecipientToolItem>? To,
+    [property: Description("The Cc the dialogue starts on: a report's plan. For a reply all, carried only for a caller holding the Mail scope. Null when there is none or the scope is not held.")] IReadOnlyList<SendRecipientToolItem>? Cc,
+    [property: Description("The subject the dialogue starts on: a report's derived subject; a chaser's, the registration and claimant, or the instruction e-mail's with Re: for a caller holding the Mail scope; a reply's or forward's, carried only for a caller holding the Mail scope. Null when there is none or the scope is not held.")] string? Subject,
     [property: Description("The message the dialogue starts on, where the composer supplies one: the chaser's template. Null where the message is the caller's own words.")] string? Message,
     IReadOnlyList<SendAttachmentToolItem> Attachments,
     [property: Description("Whether the send takes To from the caller: required for chaser and forward, optional for triage_reply and report (what is listed is used when omitted), never for reply or reply_all.")] bool AcceptsTo,
     [property: Description("Whether the send takes Cc from the caller: chaser, forward, triage_reply and report; never reply or reply_all.")] bool AcceptsCc,
+    [property: Description("reply_all: the mailbox the recipients were made for, the default sender, whose own address leaves the Cc. Null when to is null.")] string? RecipientsForMailbox,
     Guid? MessageId,
     [property: Description("reply and reply_all: whether the message holds an open query on the Case, so pegasus_mail_send's markQueryDone applies. Null otherwise.")] bool? HoldsOpenQuery,
-    [property: Description("report only: the send's plan and files. Null for the other modes.")] SendReportPreparationToolResult? Report);
+    [property: Description("report only: the send's plan and files. Null for the other modes.")] SendReportPreparationToolResult? Report,
+    [property: Description("triage_reply only: which reply the Triage offers and whether it is offered now. Null for the other modes.")] SendTriageReplyToolResult? TriageReply);
 
 internal sealed record SendStatusToolResult(
     Guid OperationId,
@@ -131,16 +141,18 @@ internal sealed class SendPreparationMcpTools(
     /// <summary>What one mode's dialogue starts with.</summary>
     private sealed record Prepared(
         IReadOnlyList<SendMailboxToolItem> From,
-        IReadOnlyList<SendRecipientToolItem> To,
-        IReadOnlyList<SendRecipientToolItem> Cc,
+        IReadOnlyList<SendRecipientToolItem>? To,
+        IReadOnlyList<SendRecipientToolItem>? Cc,
         string? Subject,
         string? Message,
         IReadOnlyList<SendAttachmentToolItem> Attachments,
         bool AcceptsTo,
         bool AcceptsCc,
+        string? RecipientsForMailbox,
         Guid? MessageId,
         bool? HoldsOpenQuery,
         SendReportPreparationToolResult? Report,
+        SendTriageReplyToolResult? TriageReply,
         long Version);
 
     [McpServerTool(
@@ -151,7 +163,7 @@ internal sealed class SendPreparationMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Reads what a send's dialogue starts with, before anything is sent: mode report for pegasus_report_send; chaser, reply, reply_all, forward and triage_reply for pegasus_mail_send. All sends share one dialogue (From, To and Cc as editable boxes, Subject, Message, attachments), each with its own rules. From is a default, not a rule: every send but Forward may leave any send-ready Outgoing mailbox. Forward leaves the holding mailbox and shows only while it can send. Reply starts on the Reply-To addresses, else From; Reply all adds the original's To and Cc less the sending mailbox. A report's send gives the senders, the plan's To and Cc, the subject and the files; the covering message is the caller's own words, and required companions are ticked and fixed, the send refused while one is not generated. A chaser takes To from the caller, required; reply and reply_all take neither To nor Cc. Nothing is sent.")]
+    [Description("Reads what a send's dialogue starts with, before anything is sent: mode report for pegasus_report_send; chaser, reply, reply_all, forward and triage_reply for pegasus_mail_send. All sends share one dialogue (From, To and Cc as editable boxes, Subject, Message, attachments), each with its own rules. From is a default, not a rule: every send but Forward may leave any send-ready Outgoing mailbox. Forward leaves the holding mailbox and shows only while it can send. Reply starts on the Reply-To addresses, else From; Reply all adds the original's To and Cc less the sending mailbox. A retained message's subject and recipients are carried only for a caller holding the Mail scope. A report's send gives the senders, the plan's To and Cc, the subject and the files; the covering message is the caller's own words, and required companions are ticked and fixed, the send refused while one is not generated. A chaser takes To from the caller, required; reply and reply_all take neither To nor Cc. Nothing is sent.")]
     public async Task<SendPrepareToolResult> PrepareAsync(
         [Description("report, chaser, reply, reply_all, forward or triage_reply.")] string mode,
         [Description(AutomationToolText.CaseId + " The Triage Case for triage_reply.")] Guid caseId,
@@ -187,7 +199,7 @@ internal sealed class SendPreparationMcpTools(
                 // A Triage Case is read as a Triage record, not as an instruction Case's header.
                 if (verb == "triage_reply")
                 {
-                    return ToResult(verb, caseId, await TriageReplyAsync(actor, caseId, cancellationToken));
+                    return ToResult(verb, caseId, await TriageReplyAsync(actor, caseId, MayReadMail(context), cancellationToken));
                 }
 
                 var header = await getCaseHeader.ExecuteAsync(new(caseId, actor), cancellationToken)
@@ -213,8 +225,8 @@ internal sealed class SendPreparationMcpTools(
                 }
 
                 return verb == "chaser"
-                    ? ToResult(verb, caseId, await ChaserAsync(actor, header, cancellationToken))
-                    : ToResult(verb, caseId, await RetainedReplyAsync(actor, verb, header, messageId, cancellationToken));
+                    ? ToResult(verb, caseId, await ChaserAsync(actor, header, MayReadMail(context), cancellationToken))
+                    : ToResult(verb, caseId, await RetainedReplyAsync(actor, verb, header, messageId, MayReadMail(context), cancellationToken));
             },
             cancellationToken);
     }
@@ -227,7 +239,7 @@ internal sealed class SendPreparationMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Checks the send operation by its identifier, the operationId pegasus_report_send and pegasus_mail_send return, without sending again. Each send is one durable operation; progress survives a restart without a second send. It answers the state as the staff send log shows it and what it means: Submitted is accepted by the provider and not yet sent; Sent is its exact Sent item matched; Failed is refused or stopped before the send, nothing sent; Unknown is an ambiguous answer to the send itself. An Unknown send is never resent; its key is replayed.")]
+    [Description("Checks the send operation by its identifier, the operationId pegasus_report_send and pegasus_mail_send return, without sending again. Each send is one durable operation; progress survives a restart without a second send. It answers the state as the staff send log shows it and what it means: Submitted is accepted by the provider and not yet sent; Sent is its exact Sent item matched; Failed is refused or stopped before the send, nothing sent; Unknown is an ambiguous answer to the send itself. An Unknown send is never resent; its key is replayed. An operation is answered to the sender who made it, the Automation Actor's to the Automation Actor and a person's to that person; to any other caller it is not found.")]
     public async Task<SendStatusToolResult> StatusAsync(
         [Description("The send operation, the operationId a send tool returned.")] Guid operationId,
         CancellationToken cancellationToken = default)
@@ -272,6 +284,9 @@ internal sealed class SendPreparationMcpTools(
             cancellationToken);
     }
 
+    private static bool MayReadMail(AutomationActorContext context) =>
+        context.Scopes.Contains(AutomationMcp.MailScope, StringComparer.Ordinal);
+
     private static SendPrepareToolResult ToResult(string verb, Guid caseId, Prepared prepared) =>
         new(
             verb,
@@ -285,9 +300,11 @@ internal sealed class SendPreparationMcpTools(
             prepared.Attachments,
             prepared.AcceptsTo,
             prepared.AcceptsCc,
+            prepared.RecipientsForMailbox,
             prepared.MessageId,
             prepared.HoldsOpenQuery,
-            prepared.Report);
+            prepared.Report,
+            prepared.TriageReply);
 
     /// <summary>
     /// Send report's dialogue: the Principal's plan for the work's report, read
@@ -340,6 +357,7 @@ internal sealed class SendPreparationMcpTools(
             true,
             null,
             null,
+            null,
             new SendReportPreparationToolResult(
                 workName,
                 generation.Id,
@@ -347,7 +365,10 @@ internal sealed class SendPreparationMcpTools(
                 generation.IsInitial,
                 CaseReportDeliveryPolicy.IsDeliverable(generation),
                 [.. generation.Artifacts.Select(artifact => new SendDocumentToolItem(
-                    artifact.Kind.ToString(), artifact.Filing.ToString(), artifact.FileName))],
+                    artifact.Kind.ToString(),
+                    artifact.Filing.ToString(),
+                    artifact.FileName,
+                    CaseReportDeliveryPolicy.IsDeliverable(artifact)))],
                 [.. plan.RequiredCompanions.Select(kind => kind.ToString())],
                 [.. plan.MissingCompanions.Select(kind => kind.ToString())],
                 [.. plan.FiledEstimates.Select(estimate => new SendFiledEstimateToolItem(
@@ -360,15 +381,17 @@ internal sealed class SendPreparationMcpTools(
                 plan.Holds,
                 plan.Stop,
                 plan.AfterSendTasks),
+            null,
             header.Workflow.Version);
     }
 
     /// <summary>
     /// Send chaser's dialogue, as its page prefills it: the Case's recorded
-    /// addresses, the instruction e-mail's subject or else the registration and
-    /// claimant, the chaser's template, and the Case's files that may be attached.
+    /// addresses, the registration and claimant (or, with the Mail scope, the
+    /// instruction e-mail's subject), the chaser's template, and the Case's
+    /// files that may be attached.
     /// </summary>
-    private async Task<Prepared> ChaserAsync(ActionActor actor, CaseHeader header, CancellationToken cancellationToken)
+    private async Task<Prepared> ChaserAsync(ActionActor actor, CaseHeader header, bool mayReadMail, CancellationToken cancellationToken)
     {
         var caseId = header.Summary.CaseId;
         var options = await senders.OptionsAsync(caseId, cancellationToken);
@@ -381,8 +404,8 @@ internal sealed class SendPreparationMcpTools(
         return new(
             DefaultFirst(options.Default?.Mailbox, options.Mailboxes),
             [.. CaseChaserAddressing.To(recipients).Select(address => new SendRecipientToolItem(address, null))],
-            [],
-            options.ReplySubject ?? facts.Subject(),
+            null,
+            mayReadMail ? options.ReplySubject ?? facts.Subject() : facts.Subject(),
             await renderTemplate.ExecuteAsync(actor, EmailTemplatePurpose.CaseChaser, facts.Values(), cancellationToken),
             await AttachmentsAsync(actor, caseId, cancellationToken),
             true,
@@ -390,18 +413,17 @@ internal sealed class SendPreparationMcpTools(
             null,
             null,
             null,
+            null,
+            null,
             header.Workflow.Version);
     }
 
-    /// <summary>The Case's files a mail send may attach, as the composer lists them.</summary>
-    private async Task<IReadOnlyList<SendAttachmentToolItem>> AttachmentsAsync(ActionActor actor, Guid caseId, CancellationToken cancellationToken) =>
-        Attachments(await attachmentResolver.ListCaseAsync(actor, caseId, cancellationToken));
-
-    private static IReadOnlyList<SendAttachmentToolItem> Attachments(IReadOnlyList<StaffMailAttachmentOption> options) =>
-        [.. options.Select(option => new SendAttachmentToolItem(option.SourceId, option.FileName, option.MediaType, option.ContentLength))];
-
-    /// <summary>The Triage Case's reply: answered from the e-mail the Triage was opened from, as its page starts it.</summary>
-    private async Task<Prepared> TriageReplyAsync(ActionActor actor, Guid caseId, CancellationToken cancellationToken)
+    /// <summary>
+    /// The Triage Case's reply, as its page starts it, and which reply the
+    /// Triage offers now: the chaser until its outcome is recorded, Reply with
+    /// finding once Completed and not yet sent.
+    /// </summary>
+    private async Task<Prepared> TriageReplyAsync(ActionActor actor, Guid caseId, bool mayReadMail, CancellationToken cancellationToken)
     {
         var triage = await getTriage.ExecuteAsync(new(caseId, actor), cancellationToken)
             ?? throw new McpException("The Triage record was not found.");
@@ -411,25 +433,38 @@ internal sealed class SendPreparationMcpTools(
             throw new McpException("A Triage reply answers the e-mail the Triage was opened from; this Triage has none.");
         }
 
-        if (TriageLifecycleRules.ReplyPurpose(triage.Record.State) is null)
+        if (TriageLifecycleRules.ReplyPurpose(triage.Record.State) is not { } purpose)
         {
             throw new McpException("A cancelled Triage takes no reply.");
         }
 
         var detail = await getRetainedMail.ExecuteByOriginReceiptAsync(actor, origin.ReceiptId, cancellationToken)
             ?? throw new McpException("The Triage's originating retained message was not found.");
+        var from = await AnswerMailboxesAsync(
+            (await StaffMailAnswer.ForMessageAsync(detail, approvedMailboxes, cancellationToken)).Reply, triage.Record.CaseId, cancellationToken);
+        var latest = await staffMailSend.GetLatestForOriginalAsync(actor, detail.Summary.Id, cancellationToken);
+        var outcomeReplySent = TriageLifecycleRules.OutcomeReplySent(triage);
         return new(
-            await AnswerMailboxesAsync((await StaffMailAnswer.ForMessageAsync(detail, approvedMailboxes, cancellationToken)).Reply, triage.Record.CaseId, cancellationToken),
-            [.. StaffMailReplyRecipients.TriageReply(detail).Select(recipient => new SendRecipientToolItem(recipient.Address, null))],
-            [],
-            StaffMailReplySubject.For(detail.Summary.Subject, detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress),
+            from,
+            mayReadMail ? [.. StaffMailReplyRecipients.TriageReply(detail).Select(recipient => new SendRecipientToolItem(recipient.Address, null))] : null,
+            null,
+            mayReadMail
+                ? StaffMailReplySubject.For(detail.Summary.Subject, detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress)
+                : null,
             null,
             Attachments(await attachmentResolver.ListIntakeAsync(actor, origin.ReceiptId, cancellationToken)),
             true,
             true,
+            null,
             detail.Summary.Id,
             null,
             null,
+            new SendTriageReplyToolResult(
+                purpose.ToString(),
+                outcomeReplySent,
+                from.Count > 0 && !outcomeReplySent && !StaffMailOperations.IsActive(latest),
+                latest?.Id,
+                latest is { } operation ? OperatorLabels.StaffMail.State(operation.State) : null),
             triage.Record.Version);
     }
 
@@ -438,13 +473,15 @@ internal sealed class SendPreparationMcpTools(
     /// its composer starts. The mail is filed against the instruction Case the
     /// caller names, at that Case's version, and the open query asked about is
     /// that Case's; the default sender follows the message's own Case, as the
-    /// send's does.
+    /// send's does. The message's subject and recipients are carried only to a
+    /// caller holding the Mail scope.
     /// </summary>
     private async Task<Prepared> RetainedReplyAsync(
         ActionActor actor,
         string verb,
         CaseHeader header,
         Guid? messageId,
+        bool mayReadMail,
         CancellationToken cancellationToken)
     {
         var id = messageId is { } named
@@ -453,26 +490,26 @@ internal sealed class SendPreparationMcpTools(
         var detail = await getRetainedMail.ExecuteAsync(actor, id, cancellationToken)
             ?? throw new McpException("The retained message was not found.");
         var (holding, answer) = await StaffMailAnswer.ForMessageAsync(detail, approvedMailboxes, cancellationToken);
-        var subject = StaffMailReplySubject.For(detail.Summary.Subject, detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress);
+        var attachments = await AttachmentsAsync(actor, header.Summary.CaseId, cancellationToken);
 
         // The Case the mail is filed against, and its version as the send's expectedVersion takes it.
         var filedVersion = header.Workflow.Version;
-
-        var attachments = await AttachmentsAsync(actor, header.Summary.CaseId, cancellationToken);
 
         // Forward leaves the holding mailbox and shows only while it can send, and takes its own To.
         if (verb == "forward")
         {
             return new(
                 holding is { CanSend: true } ? [new SendMailboxToolItem(holding.Id, holding.Address, true)] : [],
-                [],
-                [],
-                StaffMailReplySubject.Forward(detail.Summary.Subject),
+                null,
+                null,
+                mayReadMail ? StaffMailReplySubject.Forward(detail.Summary.Subject) : null,
                 null,
                 attachments,
                 true,
                 true,
+                null,
                 detail.Summary.Id,
+                null,
                 null,
                 null,
                 filedVersion);
@@ -486,15 +523,19 @@ internal sealed class SendPreparationMcpTools(
         var holdsOpenQuery = await CaseQueryRules.HoldsOpenQueryAsync(caseQueries, header.Summary.CaseId, detail.Summary.Id, cancellationToken);
         return new(
             from,
-            [.. to.Select(recipient => new SendRecipientToolItem(recipient.Address, null))],
-            [.. cc.Select(recipient => new SendRecipientToolItem(recipient.Address, null))],
-            subject,
+            mayReadMail ? [.. to.Select(recipient => new SendRecipientToolItem(recipient.Address, null))] : null,
+            mayReadMail ? [.. cc.Select(recipient => new SendRecipientToolItem(recipient.Address, null))] : null,
+            mayReadMail
+                ? StaffMailReplySubject.For(detail.Summary.Subject, detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress)
+                : null,
             null,
             attachments,
             false,
             false,
+            verb == "reply_all" && mayReadMail ? defaultAddress : null,
             detail.Summary.Id,
             holdsOpenQuery,
+            null,
             null,
             filedVersion);
     }
@@ -517,6 +558,13 @@ internal sealed class SendPreparationMcpTools(
         var resolved = await answer.OrSendFromAsync(caseSendFrom, caseId, cancellationToken);
         return DefaultFirst(resolved.Default, resolved.Choices);
     }
+
+    /// <summary>The Case's files a mail send may attach, as the composer lists them.</summary>
+    private async Task<IReadOnlyList<SendAttachmentToolItem>> AttachmentsAsync(ActionActor actor, Guid caseId, CancellationToken cancellationToken) =>
+        Attachments(await attachmentResolver.ListCaseAsync(actor, caseId, cancellationToken));
+
+    private static IReadOnlyList<SendAttachmentToolItem> Attachments(IReadOnlyList<StaffMailAttachmentOption> options) =>
+        [.. options.Select(option => new SendAttachmentToolItem(option.SourceId, option.FileName, option.MediaType, option.ContentLength))];
 
     private static IReadOnlyList<SendMailboxToolItem> DefaultFirst(ApprovedMailbox? defaultMailbox, IReadOnlyList<ApprovedMailbox> mailboxes) =>
         [.. mailboxes
