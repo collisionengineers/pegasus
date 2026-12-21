@@ -95,11 +95,13 @@ public sealed class CaseWorkspaceTests
         Assert.Equal("Registration changed from AB12CDE to —; vehicle details, valuations and Experian check cleared.", line);
     }
 
+    private static readonly string[] OtherFieldsChanged = ["Claimant name", "Vehicle mileage"];
+
     [Fact]
     public void WhatElseARegistrationChangesSaveChangedIsListedBelowItsLine()
     {
         var line = CaseWorkspaceChangeSummary.RegistrationChanged(
-            "AB12CDE", "BB22BBB", null, ["Claimant name", "Vehicle mileage"]);
+            "AB12CDE", "BB22BBB", null, OtherFieldsChanged);
 
         Assert.Equal(
             "Registration changed from AB12CDE to BB22BBB; vehicle details, valuations and Experian check cleared.\nClaimant name, Vehicle mileage",
