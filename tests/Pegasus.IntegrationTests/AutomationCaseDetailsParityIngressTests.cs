@@ -218,6 +218,7 @@ public sealed class AutomationCaseDetailsParityIngressTests
         await UpdateAsync("f1-clear", new() { ["clearMileage"] = true });
         details = (await ReadAsync()).GetProperty("details");
         Assert.Equal(JsonValueKind.Null, details.GetProperty("vehicleMileage").ValueKind);
+        Assert.Equal(JsonValueKind.Null, details.GetProperty("vehicleMileageUnit").ValueKind);
 
         using var both = await PostMcpAsync(client, token, ToolCallPayload(rpc++, "pegasus_case_update_details",
             new { caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
@@ -294,8 +295,11 @@ public sealed class AutomationCaseDetailsParityIngressTests
             operationKey = "mcp:pick-typed", vehicleMileage = 12000L
         });
         var version = typed.GetProperty("caseVersion").GetInt64();
-        var registration = (await CallAsync("pegasus_case_get", new { caseId }))
-            .GetProperty("details").GetProperty("vehicleRegistration").GetString()!;
+        var seeded = (await CallAsync("pegasus_case_get", new { caseId })).GetProperty("details");
+        var registration = seeded.GetProperty("vehicleRegistration").GetString()!;
+        // A reading saved with no stated unit reads as miles.
+        Assert.True(CaseOdometer.TryParseUnit(seeded.GetProperty("vehicleMileageUnit").GetString(), out var typedUnit));
+        Assert.Equal(CaseOdometerUnit.Miles, typedUnit);
         var listed = Guid.NewGuid();
         var other = Guid.NewGuid();
         await using (var scope = mcpFactory.Services.CreateAsyncScope())

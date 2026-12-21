@@ -471,7 +471,8 @@ internal sealed class CaseMcpTools(
                         Accepted(data.Vehicle.Model),
                         Accepted(data.Vehicle.Year),
                         Accepted(data.Vehicle.Mileage),
-                        Accepted(data.Vehicle.MileageUnit),
+                        // A reading with no stated unit is in miles.
+                        CaseOdometer.UnitOf(Accepted(data.Vehicle.Mileage), Accepted(data.Vehicle.MileageUnit)),
                         Accepted(data.Inspection.Address),
                         Accepted(data.Inspection.StorageLocation),
                         Accepted(data.Inspection.InspectionDate),
