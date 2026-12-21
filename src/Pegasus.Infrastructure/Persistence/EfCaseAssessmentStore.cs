@@ -7,6 +7,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -91,6 +92,11 @@ public sealed class EfCaseAssessmentStore(
         }
 
         var workId = await CaseWorkScope.ResolveIdAsync(context, request.CaseId, request.Work, cancellationToken);
+        if (request.HistoryCheckRegistration is { } registration
+            && !await ValuationRegistrationGuard.MatchesAsync(context, workId, registration, cancellationToken))
+        {
+            throw new StaleVehicleAnswerException(request.CaseId);
+        }
         AssessmentPolicy.RequireOriginalReportScope(
             request.Fields.Keys,
             CaseTypeCodes.Parse(workflow.Case.Type),
@@ -368,7 +374,23 @@ public sealed class EfCaseAssessmentStore(
             .ToArray();
         var fields = request.Fields.OrderBy(pair => pair.Key, StringComparer.Ordinal);
         var command = request.Work == CaseWorkSelector.Primary ? "save_assessment:primary" : "save_assessment";
-        var material = request.HistoryCheckPreviousTotalLoss is { } previousTotalLoss
+        var material = request.HistoryCheckRegistration is { } registration
+            ? JsonSerializer.Serialize(new
+            {
+                Command = command,
+                request.CaseId,
+                request.ExpectedVersion,
+                ActorKind = request.Actor.Kind.ToString(),
+                request.Actor.SubjectId,
+                Roles = roles,
+                request.OperationKey,
+                request.Reason,
+                request.EditLeaseToken,
+                Fields = fields,
+                request.HistoryCheckPreviousTotalLoss,
+                HistoryCheckRegistration = registration
+            }, JsonOptions)
+            : request.HistoryCheckPreviousTotalLoss is { } previousTotalLoss
             ? JsonSerializer.Serialize(new
             {
                 Command = command,

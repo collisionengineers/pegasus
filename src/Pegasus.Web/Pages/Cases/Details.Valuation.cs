@@ -967,6 +967,14 @@ public sealed partial class DetailsModel
             }
             TempData["CaseError"] = message;
         }
+        catch (StaleVehicleAnswerException)
+        {
+            if (json)
+            {
+                return new JsonResult(new { status = "refused", message = CaseWorkspaceLabels.GlassSession.CaseChanged });
+            }
+            TempData["CaseError"] = CaseWorkspaceLabels.GlassSession.CaseChanged;
+        }
         catch (Exception exception) when (exception is ArgumentException
             or InvalidOperationException
             or KeyNotFoundException)

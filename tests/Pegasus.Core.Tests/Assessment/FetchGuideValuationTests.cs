@@ -1101,6 +1101,24 @@ public sealed class FetchGuideValuationTests
         Assert.Equal<string>(["begin", "complete:Waiting"], store.Steps);
     }
 
+    [Fact]
+    public async Task AnAutomaticAnswerForAnEarlierRegistrationIsKeptButNotRecorded()
+    {
+        var caseId = Guid.NewGuid();
+        var ledger = new MemoryLedger();
+        var data = new RecordingCaseData(Valued(caseId, "KY12CAB", 69000));
+        var store = new RecordingAutomaticStore(Open());
+        var fetch = Fetch([new CountingProvider()], data, new RecordingSchedule(), new RecordingVins { Matches = false }, ledger);
+        var runner = AutomaticRequestDoubles.Runner(fetch, data, store, Now, ledger: ledger);
+
+        var outcome = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+
+        Assert.Equal(AutomaticRequestOutcome.NotRecorded, outcome);
+        Assert.Empty(store.Recorded);
+        Assert.Single(await ledger.AnswersAsync(caseId, default));
+        Assert.Equal<string>(["begin", "complete:NotRecorded"], store.Steps);
+    }
+
     /// <summary>
     /// Each answer keeps the mileage and the unit it was asked at and the
     /// figures it gave, and the cards tied to it, so a card can be tied to its ask.
@@ -1822,12 +1840,13 @@ public sealed class FetchGuideValuationTests
     private sealed class RecordingVins : IFillGlassVin
     {
         public List<(ActionActor Actor, Guid CaseId, CaseWorkSelector Work, string Vin)> Fills { get; } = [];
+        public bool Matches { get; init; } = true;
 
-        public Task FillAsync(
-            ActionActor actor, Guid caseId, CaseWorkSelector work, string vin, CancellationToken cancellationToken)
+        public Task<bool> FillAsync(
+            ActionActor actor, Guid caseId, CaseWorkSelector work, string? vin, string registration, CancellationToken cancellationToken)
         {
-            Fills.Add((actor, caseId, work, vin));
-            return Task.CompletedTask;
+            if (vin is not null) Fills.Add((actor, caseId, work, vin));
+            return Task.FromResult(Matches);
         }
     }
 
