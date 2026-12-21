@@ -59,6 +59,15 @@ public sealed record UnidentifiedItemContext(
     public string? SuggestedRegistration => PendingPlateRegistrations is [var single] ? single : null;
 
     /// <summary>
+    /// Whether the item still offers crop and tag on its photographs: open, and
+    /// no Vehicle images record has taken them. Register images hands a
+    /// photograph's preparation to the Vehicle images record for good, so a
+    /// reopened item offers none while that record stands, and the store
+    /// refuses a fresh change in the item's name.
+    /// </summary>
+    public bool OffersPreparation => UnidentifiedValidation.IsOpen(Item.State) && ImageIntake is null;
+
+    /// <summary>
     /// The registration readings the item's History lists with its events: a
     /// submission-group item's every member's, in member order, keeping that
     /// order for simultaneous readings; any other item's own.

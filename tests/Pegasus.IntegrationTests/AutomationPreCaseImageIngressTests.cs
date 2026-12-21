@@ -205,6 +205,19 @@ public sealed class AutomationPreCaseImageIngressTests
             }
         }
 
+        // A tag's key retried after the tag was taken off is answered with the
+        // preparation as it stands, with no tag, and writes nothing. This is the
+        // exception to a repeat getting its first answer again; it is with the lead.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(26, "pegasus_pre_case_image_action", Change(
+            itemId, assetId, "tag", "mcp:pre-case-tag", tagId: Overview))))
+        {
+            var replay = await ReadStructuredContentAsync(response);
+            Assert.Empty(replay.GetProperty("tags").EnumerateArray());
+            Assert.Equal(1, replay.GetProperty("preparationVersion").GetInt64());
+        }
+
+        await AssertPreparationAsync(mcpFactory, assetId, version: 1, rotation: 90, prepared: true);
+
         using (var refused = await PostMcpAsync(client, token, ToolCallPayload(19, "pegasus_pre_case_image_action", Change(
             itemId, Guid.NewGuid(), "crop", "mcp:pre-case-no-image",
             expectedVersion: 0,
@@ -228,6 +241,26 @@ public sealed class AutomationPreCaseImageIngressTests
             Assert.Equal(2, result.GetProperty("preparationVersion").GetInt64());
             Assert.False(result.GetProperty("isPrepared").GetBoolean());
         }
+
+        // A crop's key retried after the clear reads the cleared preparation and
+        // writes nothing, whatever preparationVersion it carries: the repeat is
+        // matched on the key and the change alone. With the lead, as above.
+        foreach (var expectedVersion in new long[] { 0, 99 })
+        {
+            using (var response = await PostMcpAsync(client, token, ToolCallPayload(30 + (int)expectedVersion, "pegasus_pre_case_image_action", Change(
+                itemId, assetId, "crop", "mcp:pre-case-crop",
+                expectedVersion: expectedVersion,
+                rotation: 90,
+                crop: new { left = 0.1m, top = 0.2m, width = 0.5m, height = 0.6m }))))
+            {
+                var replay = await ReadStructuredContentAsync(response);
+                Assert.Equal(JsonValueKind.Null, replay.GetProperty("crop").ValueKind);
+                Assert.Equal(0, replay.GetProperty("rotation").GetInt32());
+                Assert.Equal(2, replay.GetProperty("preparationVersion").GetInt64());
+            }
+        }
+
+        await AssertPreparationAsync(mcpFactory, assetId, version: 2, rotation: 0, prepared: false);
 
         // A closed item keeps what was prepared readable, without the tools.
         long version;
@@ -412,6 +445,71 @@ public sealed class AutomationPreCaseImageIngressTests
         }
 
         await AssertPreparationAsync(mcpFactory, firstAsset, version: 1, rotation: 90, prepared: true, tags: 1);
+
+        // Reopened, the item is open again but its photographs stay with the
+        // Vehicle images record: the item offers nothing and refuses a fresh
+        // change in its name, and the record still takes one. Read before any
+        // sweep runs.
+        long resolvedVersion;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(13, "pegasus_unidentified_get", new { reference = firstReference })))
+        {
+            resolvedVersion = (await ReadStructuredContentAsync(response)).GetProperty("item").GetProperty("version").GetInt64();
+        }
+
+        using (var reopened = await PostMcpAsync(client, token, ToolCallPayload(14, "pegasus_unidentified_reopen", new
+        {
+            reference = firstReference,
+            expectedVersion = resolvedVersion,
+            reason = "The registration was wrong.",
+            operationKey = "mcp:pre-case-reopen"
+        })))
+        {
+            _ = await ReadStructuredContentAsync(reopened);
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(15, "pegasus_pre_case_image_get", new
+        {
+            recordKind = "Unidentified",
+            recordId = firstItem
+        })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.Equal("Open", detail.GetProperty("state").GetString());
+            Assert.Single(detail.GetProperty("images").EnumerateArray());
+            Assert.False(detail.GetProperty("canPrepare").GetBoolean());
+            Assert.Empty(detail.GetProperty("tagOptions").EnumerateArray());
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(16, "pegasus_pre_case_image_get", new
+        {
+            recordKind = "ImageIntake",
+            recordId = imageIntakeId
+        })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.True(detail.GetProperty("canPrepare").GetBoolean());
+            Assert.NotEmpty(detail.GetProperty("tagOptions").EnumerateArray());
+        }
+
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(17, "pegasus_pre_case_image_action", Change(
+            firstItem, firstAsset, "untag", "mcp:pre-case-reopened-untag", tagId: Overview))))
+        {
+            Assert.Contains(
+                "This record no longer holds the photograph's preparation.",
+                await RefusalTextAsync(refused),
+                StringComparison.Ordinal);
+        }
+
+        await AssertPreparationAsync(mcpFactory, firstAsset, version: 1, rotation: 90, prepared: true, tags: 1);
+
+        using (var untagged = await PostMcpAsync(client, token, ToolCallPayload(18, "pegasus_pre_case_image_action", Change(
+            imageIntakeId, firstAsset, "untag", "mcp:pre-case-after-reopen", tagId: Overview, recordKind: "ImageIntake"))))
+        {
+            var result = await ReadStructuredContentAsync(untagged);
+            Assert.Empty(result.GetProperty("tags").EnumerateArray());
+        }
+
+        await AssertPreparationAsync(mcpFactory, firstAsset, version: 1, rotation: 90, prepared: true);
     }
 
     [Fact]

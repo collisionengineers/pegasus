@@ -1198,15 +1198,24 @@ corrected.
 carry a retained asset, as its page shows them: the receipt each came from,
 the asset identifier `pegasus_pre_case_image_action` takes, and its recorded
 crop, rotation, tags and preparation version. `canPrepare` says whether crop
-and tag are offered (while the record is open and has photographs), and
-`tagOptions` then lists the tags. `pegasus_pre_case_image_action` is the
+and tag are offered, by Core's rule: while a Vehicle images record awaits its
+Case, or an Unidentified item is open and still holds its photographs, which
+Register images hands to its Vehicle images record for good, so a reopened
+item offers none; `tagOptions` then lists the tags. `pegasus_pre_case_image_action` is the
 viewer's Crop and Tag on one of those photographs
 ([pre-Case images](image-intake.md#pre-case-images)): the caller names the
 record and the photograph, a photograph the record does not show is refused,
 and a fresh change is refused in the name of a record that no longer holds
 the photograph, because once Register images has resolved an Unidentified
-item its Vehicle images record owns the preparation. A retry of a key that
-was answered before that move is still answered. `crop` records a clockwise rotation and a crop rectangle as
+item its Vehicle images record owns the preparation, whether the item is
+resolved or reopened since. A retry of a key that was answered before that
+move is still answered.
+
+A repeat of a key already recorded is answered with the preparation as it
+stands, not with the answer first given, and nothing is written again: a crop
+retried after a clear reads the cleared preparation, a tag retried after it
+was taken off reads none, and a crop retried with another preparationVersion
+is still that repeat. `crop` records a clockwise rotation and a crop rectangle as
 fractions of the rotated image, either alone; `clear_crop` removes both, each
 under the photograph's preparation version; `tag` and `untag` put a tag on or
 take it off. A stale version is refused, a merged or closed record or a

@@ -70,7 +70,7 @@ internal sealed class PreCaseImageMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Reads the photographs on one Vehicle images record (recordKind ImageIntake) or Unidentified item (recordKind Unidentified) that carry a retained asset, as its page shows them: for each, the receipt it came from, the intakeAssetId pegasus_pre_case_image_action takes, its recorded crop, rotation, tags and preparation version. canPrepare says whether crop and tag are offered: while the record is open and has photographs. tagOptions lists the tags tag and untag take, while the record can be prepared.")]
+    [Description("Reads the photographs on one Vehicle images record (recordKind ImageIntake) or Unidentified item (recordKind Unidentified) that carry a retained asset, as its page shows them: for each, the receipt it came from, the intakeAssetId pegasus_pre_case_image_action takes, its recorded crop, rotation, tags and preparation version. canPrepare says whether crop and tag are offered: while a Vehicle images record awaits its Case, or an Unidentified item is open and still holds its photographs, which Register images hands to its Vehicle images record. tagOptions lists the tags tag and untag take, while the record can be prepared.")]
     public async Task<PreCaseImageToolDetail> GetAsync(
         [Description(AutomationIntakeRecords.RecordKindDescription)] string recordKind,
         [Description(AutomationIntakeRecords.RecordIdDescription)] Guid recordId,
@@ -94,9 +94,9 @@ internal sealed class PreCaseImageMcpTools(
                     record.Id,
                     record.Reference,
                     record.State,
-                    record.IsOpen && images.Length > 0,
+                    record.OffersPreparation && images.Length > 0,
                     images,
-                    record.IsOpen && images.Length > 0
+                    record.OffersPreparation && images.Length > 0
                         ? (await tagVocabulary.ListAsync(cancellationToken))
                             .Select(tag => new ImageTagVocabularyItem(tag.Id, tag.Name, tag.Colour.ToString(), tag.IsBuiltIn))
                             .ToArray()
@@ -114,7 +114,7 @@ internal sealed class PreCaseImageMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One change to a photograph of one Vehicle images record (recordKind ImageIntake) or Unidentified item (recordKind Unidentified) that the record shows, as its viewer's Crop and Tag do: name the record and the photograph's intakeAssetId from pegasus_pre_case_image_get. crop records the clockwise rotation and the crop rectangle as fractions of the rotated image; either may come alone, and without a rectangle the photograph keeps its whole frame. clear_crop removes both and leaves the whole frame. Each takes the image's preparationVersion from pegasus_pre_case_image_get, and a stale value is refused. tag puts a tag from tagOptions on the photograph and untag takes it off; neither takes a version. A merged or closed record, or a resolved item, refuses the change. Requires a mcp:-prefixed operation key; the same key with the same change records nothing again. Returns the photograph's preparation as it stands.")]
+    [Description("One change to a photograph of one Vehicle images record (recordKind ImageIntake) or Unidentified item (recordKind Unidentified) that the record shows, as its viewer's Crop and Tag do: name the record and the photograph's intakeAssetId from pegasus_pre_case_image_get. crop records the clockwise rotation and the crop rectangle as fractions of the rotated image; either may come alone, and without a rectangle the photograph keeps its whole frame. clear_crop removes both and leaves the whole frame. Each takes the image's preparationVersion from pegasus_pre_case_image_get, and a stale value is refused. tag puts a tag from tagOptions on the photograph and untag takes it off; neither takes a version. A merged or closed record refuses the change, and so does an Unidentified item that is resolved or whose photographs a Vehicle images record holds, even once it is reopened. Requires a mcp:-prefixed operation key; the same key with the same change writes nothing again. Returns the photograph's preparation as it stands, on a repeat as on a first change.")]
     public async Task<PreCaseImageActionToolResult> ActAsync(
         [Description(AutomationIntakeRecords.RecordKindDescription)] string recordKind,
         [Description(AutomationIntakeRecords.RecordIdDescription)] Guid recordId,
