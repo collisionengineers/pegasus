@@ -1006,6 +1006,7 @@ else
 }
 // The Tools page's asks about a registration with no Case.
 builder.Services.AddScoped<VehicleTools>();
+builder.Services.AddScoped<PressVehicleLookup>();
 // The audit store, the intake work store, the dispatchers and the intake
 // submissions are registered by AddPegasusInfrastructure for both hosts.
 builder.Services.AddScoped<ISecurityEventWriter>(serviceProvider =>

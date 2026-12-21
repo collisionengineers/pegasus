@@ -135,20 +135,27 @@ public sealed class CaseVehicleWebTests
     {
         var store = new RecordingCaseDetailsStore();
         using var workspace = await EnterEditModeAsync(store, services =>
-            Substitute<IRequestVehicleLookup>(services, store));
+        {
+            Substitute<IVehicleLookupPressStore>(services, store);
+            Substitute<IVehicleLookupAdapter>(services, store);
+        });
 
         using var requested = await workspace.PostAsync(
             "Vehicle?handler=RequestVehicleLookup",
             workspace.MutationForm("request-lookup", "Registration on the instruction", ("registration", "AB12 CDE")));
 
-        AssertPrg(requested, store.CaseId, "?section=vehicle");
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, requested.StatusCode);
+        Assert.StartsWith(
+            $"/Cases/{store.CaseId:D}?section=vehicle&dialog=vehicle-lookup&observation=",
+            requested.Headers.Location?.OriginalString,
+            StringComparison.Ordinal);
 
-        var lookup = Assert.Single(store.LookupRequests);
+        var lookup = Assert.Single(store.LookupPresses);
         AssertClaimant(workspace, lookup.Actor);
         Assert.Equal(store.CaseVersion, lookup.ExpectedCaseVersion);
         Assert.Equal(store.LeaseToken, lookup.EditLeaseToken);
         Assert.Equal("request-lookup", lookup.OperationKey);
-        Assert.Equal("AB12 CDE", lookup.Registration);
+        Assert.Equal("AB12CDE", lookup.Registration);
 
         await AssertRefusalKeepsEditModeAsync(
             workspace,

@@ -404,46 +404,6 @@ internal static class CaseDataFieldWriter
             SetConfirmed(context, snapshot, name, CaseDataCodes.Integer, Integer(value), actor, now);
         void Day(string name, DateOnly? value) =>
             SetConfirmed(context, snapshot, name, CaseDataCodes.Date, Date(value), actor, now);
-        // A mileage with no stated unit is in miles: the default, never
-        // staff's choice. Staff's row holds a unit only where it
-        // differs from the one standing without it (CaseOdometer.UnitWrite).
-        void MileageUnit(string? unit)
-        {
-            const string name = CaseDataFieldNames.VehicleMileageUnit;
-            var staff = snapshot.Fields.SingleOrDefault(
-                item => item.FieldName == name && item.ValueKind == CaseDataCodes.Confirmed);
-            if (unit is null)
-            {
-                // A mileage staff emptied empties its unit with it.
-                // With no reading at all there is no unit to clear, so staff's
-                // own unit goes and nothing is recorded over the instruction's.
-                if (CaseDataFieldValues.IsClearedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage))
-                {
-                    Text(name, null);
-                }
-                else if (staff is not null)
-                {
-                    context.CaseDataFields.Remove(staff);
-                    snapshot.Fields.Remove(staff);
-                }
-                return;
-            }
-
-            // A cleared unit row reads as no stated unit: miles.
-            var extracted = snapshot.Fields.SingleOrDefault(
-                item => item.FieldName == name && item.ValueKind == CaseDataCodes.Fact);
-            var write = CaseOdometer.UnitWrite((staff ?? extracted)?.Value, extracted?.Value, unit);
-            if (write == CaseOdometerUnitWrite.RecordStaffValue)
-            {
-                Text(name, unit);
-            }
-            else if (write == CaseOdometerUnitWrite.RemoveStaffValue && staff is not null)
-            {
-                context.CaseDataFields.Remove(staff);
-                snapshot.Fields.Remove(staff);
-            }
-        }
-
         Text(CaseDataFieldNames.ClaimantName, data.ClaimantName);
         Text(CaseDataFieldNames.ClaimantContactNumber, data.ClaimantContactNumber);
         Text(CaseDataFieldNames.ClaimantAddress, data.ClaimantAddress);
@@ -454,7 +414,7 @@ internal static class CaseDataFieldWriter
         Text(CaseDataFieldNames.VehicleYear, data.VehicleYear);
         SetConfirmed(context, snapshot, CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer,
             Integer(data.VehicleMileage), actor, now, mileageTyped, mileagePick);
-        MileageUnit(data.VehicleMileageUnit);
+        SetMileageUnit(context, snapshot, data.VehicleMileageUnit, actor, now);
         // A picked figure's unit row, where one stands, names the same source.
         if (mileagePick is not null
             && snapshot.Fields.SingleOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
@@ -514,6 +474,26 @@ internal static class CaseDataFieldWriter
             snapshot.Fields
                 .Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
                 .Select(item => (item.ValueKind, item.Value)));
+
+    /// <summary>
+    /// Removes every make, model and year row when the registration changes, so
+    /// each reads empty and a lookup of the new registration may fill it.
+    /// </summary>
+    public static void RemovePreviousVehicleIdentity(
+        PegasusDbContext context,
+        CaseDataSnapshotEntity snapshot)
+    {
+        var rows = snapshot.Fields
+            .Where(item => item.FieldName is CaseDataFieldNames.VehicleMake
+                or CaseDataFieldNames.VehicleModel
+                or CaseDataFieldNames.VehicleYear)
+            .ToArray();
+        foreach (var row in rows)
+        {
+            context.CaseDataFields.Remove(row);
+            snapshot.Fields.Remove(row);
+        }
+    }
 
     /// <summary>
     /// The facts only the vehicle lookup records
@@ -600,6 +580,117 @@ internal static class CaseDataFieldWriter
         ClaimSourceOverrideContactTelephone: snapshot.ClaimSourceOverrideContactTelephone,
         ClaimSourceOverrideContactEmailAddress: snapshot.ClaimSourceOverrideContactEmailAddress,
         InHire: AcceptedFlag(snapshot, CaseDataFieldNames.InHire));
+
+    /// <summary>
+    /// A looked-up make, model or year a person ticked: theirs, under the
+    /// lookup's provenance, so it stands over anything typed or extracted.
+    /// </summary>
+    public static void SetLookupPick(
+        CaseDataSnapshotEntity snapshot,
+        string fieldName,
+        string value,
+        Guid observationId,
+        string sourceLabel,
+        ActionActor actor,
+        DateTimeOffset now)
+    {
+        var row = snapshot.Fields.SingleOrDefault(
+            item => item.FieldName == fieldName && item.ValueKind == CaseDataCodes.Confirmed);
+        if (row is null)
+        {
+            row = new()
+            {
+                WorkId = snapshot.WorkId,
+                Snapshot = snapshot,
+                FieldName = fieldName,
+                ValueKind = CaseDataCodes.Confirmed,
+                ValueType = CaseDataCodes.Text,
+                Value = value,
+                SourceKind = CaseDataCodes.VehicleLookup,
+                SourceIdentity = observationId.ToString("D"),
+                SourceLabel = sourceLabel,
+                PolicyKey = Pegasus.Core.Vehicle.VehicleLookupFillPolicy.PolicyKey,
+                PolicyVersion = Pegasus.Core.Vehicle.VehicleLookupFillPolicy.PolicyVersion
+            };
+            snapshot.Fields.Add(row);
+        }
+        row.ValueType = CaseDataCodes.Text;
+        row.Value = value;
+        row.SourceKind = CaseDataCodes.VehicleLookup;
+        row.SourceIdentity = observationId.ToString("D");
+        row.SourceLabel = sourceLabel;
+        row.PolicyKey = Pegasus.Core.Vehicle.VehicleLookupFillPolicy.PolicyKey;
+        row.PolicyVersion = Pegasus.Core.Vehicle.VehicleLookupFillPolicy.PolicyVersion;
+        row.ConfirmedByActor = actor.SubjectId;
+        row.ConfirmedAtUtc = now;
+    }
+
+    /// <summary>
+    /// The looked-up mileage a person ticked: the figure is theirs, under the
+    /// candidate's provenance, as a figure picked from the Mileage source list.
+    /// </summary>
+    public static void ApplyMileagePick(
+        PegasusDbContext context,
+        CaseDataSnapshotEntity snapshot,
+        long miles,
+        WorkMileageCandidateEntity picked,
+        ActionActor actor,
+        DateTimeOffset now)
+    {
+        SetConfirmed(context, snapshot, CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer,
+            Integer(miles), actor, now, picked: picked);
+        SetMileageUnit(context, snapshot, "miles", actor, now);
+        if (snapshot.Fields.SingleOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
+                && item.ValueKind == CaseDataCodes.Confirmed) is { } unitRow)
+        {
+            Provenance(unitRow, picked);
+        }
+    }
+
+    // A mileage with no stated unit is in miles: the default, never
+    // staff's choice. Staff's row holds a unit only where it
+    // differs from the one standing without it (CaseOdometer.UnitWrite).
+    private static void SetMileageUnit(
+        PegasusDbContext context,
+        CaseDataSnapshotEntity snapshot,
+        string? unit,
+        ActionActor actor,
+        DateTimeOffset now)
+    {
+        const string name = CaseDataFieldNames.VehicleMileageUnit;
+        var staff = snapshot.Fields.SingleOrDefault(
+            item => item.FieldName == name && item.ValueKind == CaseDataCodes.Confirmed);
+        if (unit is null)
+        {
+            // A mileage staff emptied empties its unit with it.
+            // With no reading at all there is no unit to clear, so staff's
+            // own unit goes and nothing is recorded over the instruction's.
+            if (CaseDataFieldValues.IsClearedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage))
+            {
+                SetConfirmed(context, snapshot, name, CaseDataCodes.Text, null, actor, now);
+            }
+            else if (staff is not null)
+            {
+                context.CaseDataFields.Remove(staff);
+                snapshot.Fields.Remove(staff);
+            }
+            return;
+        }
+
+        // A cleared unit row reads as no stated unit: miles.
+        var extracted = snapshot.Fields.SingleOrDefault(
+            item => item.FieldName == name && item.ValueKind == CaseDataCodes.Fact);
+        var write = CaseOdometer.UnitWrite((staff ?? extracted)?.Value, extracted?.Value, unit);
+        if (write == CaseOdometerUnitWrite.RecordStaffValue)
+        {
+            SetConfirmed(context, snapshot, name, CaseDataCodes.Text, unit, actor, now);
+        }
+        else if (write == CaseOdometerUnitWrite.RemoveStaffValue && staff is not null)
+        {
+            context.CaseDataFields.Remove(staff);
+            snapshot.Fields.Remove(staff);
+        }
+    }
 
     private static void SetConfirmed(
         PegasusDbContext context,

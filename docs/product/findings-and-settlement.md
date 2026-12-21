@@ -230,8 +230,11 @@ deductions exceed the value has no figure and says so.
   recorded at least one previous total loss (write-off of any category) and no
   valuation has been saved on the work yet, editing Valuation opens with
   Previous total loss pre-selected at −20 % (never recalculating or changing a
-  saved valuation behind staff's back; cleared if the accepted registration
-  changes; applied when staff or Automation save the valuation, and surfaced to
+  saved valuation behind staff's back; cleared when a registration change is
+  confirmed, as the whole Valuation section is: the guide cards, the chosen card,
+  Retail, Trade, the Engineer's Value and the PAV commentary
+  ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md#registration-changes));
+  applied when staff or Automation save the valuation, and surfaced to
   Automation on valuation list/get).
 - Adopting a Brego valuation or a prior total loss deduction automatically ticks
   and fills PAV commentary (and updates or clears it while untouched if later
