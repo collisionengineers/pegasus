@@ -99,7 +99,7 @@ internal sealed class ReportArtifactMcpTools(
             await content.Content.CopyToAsync(buffer, cancellationToken);
             var delivery = url is null
                 ? await AutomationFileContent.DeliverWithoutUrlIfCompleteAsync(images, pdfText, content.FileName, content.MediaType,
-                    content.ContentLength, content.Sha256, buffer.ToArray(), limit, cancellationToken, fromPage)
+                    content.ContentLength, content.Sha256, buffer.ToArray(), limit, fromPage, cancellationToken)
                 : await AutomationFileContent.DeliverAsync(images, pdfText, content.FileName, content.MediaType,
                     content.ContentLength, content.Sha256, buffer.ToArray(), limit, url, cancellationToken, fromPage,
                     renderScannedPages: true, requirePageContent: true);

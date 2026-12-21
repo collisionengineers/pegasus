@@ -162,8 +162,8 @@ internal static class AutomationFileContent
                     firstPage,
                     inlineLimit,
                     original,
-                    cancellationToken,
-                    requirePageContent);
+                    requirePageContent,
+                    cancellationToken);
             }
 
             return PageText(
@@ -197,7 +197,7 @@ internal static class AutomationFileContent
     public static async Task<AutomationFileDelivery> DeliverWithoutUrlIfCompleteAsync(
         IRenderImageForDelivery images, IExtractPdfPageText pdfText, string fileName, string mediaType,
         long contentLength, string sha256, ReadOnlyMemory<byte> content, int inlineLimit,
-        CancellationToken cancellationToken, int? fromPage = null)
+        int? fromPage, CancellationToken cancellationToken)
     {
         var delivery = await DeliverAsync(images, pdfText, fileName, mediaType, contentLength, sha256,
             content, inlineLimit, null, cancellationToken, fromPage, renderScannedPages: true,
@@ -263,8 +263,8 @@ internal static class AutomationFileContent
         int fromPage,
         int inlineLimit,
         Original original,
-        CancellationToken cancellationToken,
-        bool requirePageContent)
+        bool requirePageContent,
+        CancellationToken cancellationToken)
     {
         var headerTail = PdfHeaderTail(
             extracted.PageCount,
