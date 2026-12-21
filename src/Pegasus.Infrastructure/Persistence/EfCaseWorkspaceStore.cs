@@ -103,7 +103,7 @@ public sealed class EfCaseWorkspaceStore(
     /// as they were; <see cref="VehicleRegistrationChanges"/> keeps every one
     /// of them from being read as the new vehicle's.
     /// </summary>
-    private static async Task ClearPreviousVehicleAsync(
+    private static async Task<Dictionary<string, string?>> ClearPreviousVehicleAsync(
         PegasusDbContext context,
         CaseDataSnapshotEntity snapshot,
         List<CaseAssessmentFieldEntity> assessmentFields,
@@ -112,6 +112,10 @@ public sealed class EfCaseWorkspaceStore(
         CancellationToken cancellationToken)
     {
         var clears = CaseWorkspacePolicy.RegistrationChangeClears;
+        // What was held, for the save's permanent record.
+        var held = assessmentFields
+            .Where(item => clears.Contains(item.FieldPath))
+            .ToDictionary(item => item.FieldPath, item => item.Value, StringComparer.Ordinal);
         context.CaseAssessmentFields.RemoveRange(assessmentFields.Where(item => clears.Contains(item.FieldPath)));
         assessmentFields.RemoveAll(item => clears.Contains(item.FieldPath));
         snapshot.Work.HistoryCheckPreviousTotalLoss = false;
@@ -137,6 +141,8 @@ public sealed class EfCaseWorkspaceStore(
             card.LastEditedBy = actor.SubjectId;
             card.LastEditedAtUtc = now;
         }
+
+        return held;
     }
 
     /// <summary>
@@ -417,9 +423,10 @@ public sealed class EfCaseWorkspaceStore(
             .Where(item => item.WorkId == workId)
             .ToListAsync(cancellationToken);
         var requestedFields = CaseWorkspacePolicy.AssessmentFields(request);
+        var clearedValues = new Dictionary<string, string?>(StringComparer.Ordinal);
         if (registrationChanged)
         {
-            await ClearPreviousVehicleAsync(
+            clearedValues = await ClearPreviousVehicleAsync(
                 context, snapshot, assessmentFields, request.Actor, now, cancellationToken);
             VehicleRegistrationChanges.Record(
                 context, request.CaseId, workId, request.Actor, request.OperationKey,
@@ -435,6 +442,10 @@ public sealed class EfCaseWorkspaceStore(
         var removedLookupFacts = await CaseDataFieldWriter.RemoveLookupFactsOnRegistrationChangeAsync(
             context, snapshot, registrationBefore, cancellationToken);
         assessmentFields.RemoveAll(item => removedLookupFacts.Contains(item));
+        foreach (var fact in removedLookupFacts)
+        {
+            clearedValues.TryAdd(fact.FieldPath, fact.Value);
+        }
         if (request.ExpectedVersion < workflow.Version && workId == currentWorkId)
         {
             // System work moved the version under this lease: a lookup that
@@ -476,6 +487,14 @@ public sealed class EfCaseWorkspaceStore(
             fieldsToWrite,
             request.Actor,
             now);
+        // The values the change cleared stay in this save's before and after:
+        // the History line names the change alone, and the permanent record
+        // keeps what the previous vehicle held.
+        foreach (var (path, value) in clearedValues)
+        {
+            beforeFields[path] = value;
+            afterFields.TryAdd(path, null);
+        }
         var afterAssessment = merged.ToDictionary(
             item => item.Key,
             item => (string?)item.Value,
@@ -1070,10 +1089,12 @@ public sealed class EfCaseWorkspaceStore(
     {
         var claim = EfCaseWorkflowStore.ClaimLeaseOperationKind;
         var release = EfCaseWorkflowStore.ReleaseLeaseOperationKind;
+        var changes = VehicleRegistrationChanges.Records(context, caseId);
         var atVersion = await context.CaseWorkflowEvents.AsNoTracking()
             .Where(item => item.CaseId == caseId && item.AfterVersion == version)
             .Select(item => new
             {
+                RegistrationChange = changes.Any(change => change.CorrelationId == item.OperationKey),
                 item.EventType,
                 item.ActorKind,
                 item.ActorSubjectId,
@@ -1092,7 +1113,7 @@ public sealed class EfCaseWorkspaceStore(
             && only.ActorSubjectId == actor.SubjectId
             && only.Claims == 0
             && only.Releases == 0
-            && !CaseWorkspaceChangeSummary.IsRegistrationChange(only.Reason ?? string.Empty)
+            && !only.RegistrationChange
                 ? new SaveSession(only.Reason ?? string.Empty, only.BeforeVersion)
                 : null;
     }
@@ -1202,7 +1223,14 @@ public sealed class EfCaseWorkspaceStore(
                 Make = fromCase.HasFlag(CaseVehicleValues.Make) ? null : vehicle.Make,
                 Model = fromCase.HasFlag(CaseVehicleValues.Model) ? null : vehicle.Model,
                 Year = fromCase.HasFlag(CaseVehicleValues.Year) ? null : vehicle.Year,
-                Odometer = fromCase.HasFlag(CaseVehicleValues.Odometer) ? null : vehicle.Odometer
+                // A figure and a unit the caller did not send are the Case's or a
+                // picked line's, which the change itself withdraws.
+                Odometer = vehicle.Odometer is { } odometer
+                    ? new(
+                        fromCase.HasFlag(CaseVehicleValues.Odometer) ? null : odometer.OriginalValue,
+                        fromCase.HasFlag(CaseVehicleValues.OdometerUnit) ? null : odometer.OriginalUnit,
+                        fromCase.HasFlag(CaseVehicleValues.OdometerUnit) ? null : odometer.DisplayUnit)
+                    : null
             };
         }
 
@@ -1263,6 +1291,11 @@ public sealed class EfCaseWorkspaceStore(
         if (request.MileageSourceId is { } sourceId)
         {
             material += $"|mileageSourceId:{sourceId:D}";
+        }
+
+        if (request.MileageUnitSent is { } unitSent)
+        {
+            material += $"|mileageUnitSent:{unitSent}";
         }
 
         return CaseOperationReplay.Hash(material);

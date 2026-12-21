@@ -676,7 +676,7 @@ public sealed class EfValuationStore(
     private static (DateOnly Date, TimeOnly Time, DateTimeOffset RecordedAtUtc, Guid Id) OrderKey(
         CaseValuationEntity item) => (item.Date, item.Time, item.RecordedAtUtc, item.Id);
 
-    private static async Task<CaseReportValuationDependencies> ReadReportDependenciesAsync(
+    internal static async Task<CaseReportValuationDependencies> ReadReportDependenciesAsync(
         PegasusDbContext context,
         Guid workId,
         CancellationToken cancellationToken)

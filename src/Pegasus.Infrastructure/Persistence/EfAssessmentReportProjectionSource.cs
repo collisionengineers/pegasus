@@ -339,7 +339,7 @@ internal sealed class EfAssessmentReportProjectionSource(
     /// comes back by card too, so the applied valuation's basis card names
     /// its guide without a second read.
     /// </summary>
-    private static async Task<(ReportGuideSources Guides, IReadOnlyDictionary<Guid, ValuationSource> ByCard)> GuidesOfAsync(
+    internal static async Task<(ReportGuideSources Guides, IReadOnlyDictionary<Guid, ValuationSource> ByCard)> GuidesOfAsync(
         PegasusDbContext context, Guid workId, CancellationToken cancellationToken)
     {
         var cards = await VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations)

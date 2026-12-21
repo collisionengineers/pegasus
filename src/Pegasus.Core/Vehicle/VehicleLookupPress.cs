@@ -48,6 +48,15 @@ public sealed record AppliedVehicleLookupPicks(long Version, CaseSessionLease? S
 public interface IVehicleLookupPressStore
 {
     /// <summary>
+    /// Refuses a press that may not be recorded, before DVLA or DVSA is asked,
+    /// and answers a repeated press with what it recorded. Null when the press
+    /// is new and may go on.
+    /// </summary>
+    Task<VehicleLookupObservation?> PreflightPressAsync(
+        PressVehicleLookupCommand command,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// Records a pressed lookup as a settled lookup: its work item, its request
     /// and its observation. It changes nothing on the Case.
     /// </summary>
@@ -168,15 +177,21 @@ public sealed class PressVehicleLookup(
         // What is typed is what is looked up, spaces and letter case aside.
         var registration = VehicleTools.Registration(command.Registration)?.Registration
             ?? throw new ArgumentException("The vehicle registration is invalid.", nameof(command));
+        var press = command with
+        {
+            Registration = registration,
+            OperationKey = command.OperationKey.Trim(),
+            EditLeaseToken = command.EditLeaseToken.Trim()
+        };
+        if (await store.PreflightPressAsync(press, cancellationToken) is { } recorded)
+        {
+            return recorded;
+        }
+
         // A registration always has an answer: only one that is not gives none.
         var outcome = (await tools.LookUpAsync(command.Actor, registration, cancellationToken))!;
         return await store.RecordPressAsync(
-            command with
-            {
-                Registration = registration,
-                OperationKey = command.OperationKey.Trim(),
-                EditLeaseToken = command.EditLeaseToken.Trim()
-            },
+            press,
             outcome,
             // A press is asked once: nothing retries it.
             ProcessQueuedVehicleLookup.SettledState(outcome.Result),

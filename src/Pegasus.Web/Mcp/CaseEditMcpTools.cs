@@ -106,7 +106,7 @@ internal sealed class CaseEditMcpTools(
         Name = "pegasus_case_update_details",
         Title = "Update case details",
         ReadOnly = false,
-        Destructive = true,
+        Destructive = false,
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
@@ -294,6 +294,7 @@ internal sealed class CaseEditMcpTools(
                         }
 
                         CaseWorkspaceVehicle? vehicle = null;
+                        CaseOdometerUnit? sentUnit = null;
                         if (Any(vehicleRegistration, vehicleMake, vehicleModel, vehicleYear, vehicleMileageUnit)
                             || vehicleMileage is not null || clearsMileage || mileageSourceId is not null)
                         {
@@ -320,6 +321,7 @@ internal sealed class CaseEditMcpTools(
                                     ? parsed
                                     : throw new McpException("The mileage unit must be miles or km.");
                             }
+                            sentUnit = vehicleMileageUnit is null ? null : unit;
                             vehicle = new(
                                 Text(vehicleRegistration, Accepted(data.Vehicle.Registration)),
                                 Text(vehicleMake, Accepted(data.Vehicle.Make)),
@@ -362,16 +364,20 @@ internal sealed class CaseEditMcpTools(
                                     MileageTyped = vehicleMileage is not null || clearsMileage,
                                     MileageUnchangedSinceOpen = vehicleMileage is null && !clearsMileage && vehicleMileageUnit is null,
                                     MileageSourceId = mileageSourceId,
+                                    MileageUnitSent = sentUnit,
                                     Report = report,
                                     ClearVehicleData = clearVehicleData is true,
                                     VehicleValuesFromCase =
                                         (vehicleMake is null ? CaseVehicleValues.Make : CaseVehicleValues.None)
                                         | (vehicleModel is null ? CaseVehicleValues.Model : CaseVehicleValues.None)
                                         | (vehicleYear is null ? CaseVehicleValues.Year : CaseVehicleValues.None)
-                                        | (vehicleMileage is null && !clearsMileage && vehicleMileageUnit is null
-                                            && mileageSourceId is null
-                                                ? CaseVehicleValues.Odometer
-                                                : CaseVehicleValues.None),
+                                        // The figure the caller did not type is the Case's or a
+                                        // picked line's, and the unit is always derived; what the
+                                        // caller sent is MileageUnitSent.
+                                        | (vehicleMileage is null && !clearsMileage
+                                            ? CaseVehicleValues.Odometer
+                                            : CaseVehicleValues.None)
+                                        | CaseVehicleValues.OdometerUnit,
                                 },
                                 cancellationToken);
                         }

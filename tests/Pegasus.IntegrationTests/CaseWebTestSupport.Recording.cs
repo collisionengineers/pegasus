@@ -547,6 +547,14 @@ internal static partial class CaseWebTestSupport
                 null,
                 null));
 
+        Task<VehicleLookupObservation?> IVehicleLookupPressStore.PreflightPressAsync(
+            PressVehicleLookupCommand command,
+            CancellationToken cancellationToken)
+        {
+            ThrowNextFailure();
+            return Task.FromResult<VehicleLookupObservation?>(null);
+        }
+
         /// <summary>A press changes nothing on the Case, so no lease is spent.</summary>
         Task<VehicleLookupObservation> IVehicleLookupPressStore.RecordPressAsync(
             PressVehicleLookupCommand command,
@@ -554,7 +562,6 @@ internal static partial class CaseWebTestSupport
             VehicleLookupWorkState state,
             CancellationToken cancellationToken)
         {
-            ThrowNextFailure();
             LookupPresses.Add(command);
             return Task.FromResult(new VehicleLookupObservation(
                 Guid.NewGuid(),

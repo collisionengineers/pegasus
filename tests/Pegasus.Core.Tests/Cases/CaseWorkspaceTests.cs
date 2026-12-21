@@ -93,8 +93,6 @@ public sealed class CaseWorkspaceTests
         var line = CaseWorkspaceChangeSummary.RegistrationChanged("AB12CDE", null, null);
 
         Assert.Equal("Registration changed from AB12CDE to —; vehicle details, valuations and Experian check cleared.", line);
-        Assert.True(CaseWorkspaceChangeSummary.IsRegistrationChange(line));
-        Assert.False(CaseWorkspaceChangeSummary.IsRegistrationChange("Vehicle registration"));
     }
 
     [Fact]
@@ -106,7 +104,6 @@ public sealed class CaseWorkspaceTests
         Assert.Equal(
             "Registration changed from AB12CDE to BB22BBB; vehicle details, valuations and Experian check cleared.\nClaimant name, Vehicle mileage",
             line);
-        Assert.True(CaseWorkspaceChangeSummary.IsRegistrationChange(line));
     }
 
     [Fact]

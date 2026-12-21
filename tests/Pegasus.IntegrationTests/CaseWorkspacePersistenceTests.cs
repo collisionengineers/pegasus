@@ -4378,11 +4378,9 @@ public sealed partial class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase 
         var fields = await AssessmentFieldsAsync(harness);
         Assert.Empty(fields.Keys.Where(CaseWorkspacePolicy.RegistrationChangeClears.Contains));
         Assert.Equal("good", fields[AssessmentVocabulary.VehicleCondition].Value);
-        // The previous vehicle's card and calculation are history: neither is
-        // listed. The Engineer's Value record stands.
-        var cards = await valuations.ListForCaseAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None);
-        Assert.Equal(ValuationSource.EngineersValue, Assert.Single(cards).Details.Source);
-        Assert.Equal(12_500m, cards[0].Details.RetailValue);
+        // The previous vehicle's cards and calculation are history, the
+        // Engineer's Value record among them: none is listed.
+        Assert.Empty(await valuations.ListForCaseAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None));
         Assert.Empty(await valuations.ListAppliedAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None));
         await using var context = await harness.Factory.CreateDbContextAsync();
         var blanked = await context.CaseValuations.AsNoTracking().SingleAsync(item => item.Id == card.ValuationId);

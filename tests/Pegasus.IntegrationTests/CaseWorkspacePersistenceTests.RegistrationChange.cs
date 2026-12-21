@@ -146,6 +146,172 @@ public sealed partial class CaseWorkspacePersistenceTests
         Assert.DoesNotContain(sentBefore, listed);
     }
 
+    /// <summary>
+    /// What a change cleared stays in the save's permanent record, though
+    /// the History line names the change alone.
+    /// </summary>
+    [Fact]
+    public async Task TheValuesAChangeClearedStayInTheSavesRecord()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var initial = await harness.GetRequiredDataAsync();
+        var engineer = Engineer(harness);
+        var lease = await harness.AcquireLeaseAsync(initial.Version, engineer, "kept-values-lease");
+        var first = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "kept-values", engineer) with
+            {
+                Vehicle = new(
+                    "AB12 CDE", null, null, null,
+                    new Dictionary<string, string?>(StringComparer.Ordinal)
+                    {
+                        [AssessmentVocabulary.VehicleVin] = "WVWZZZ1JZXW000001"
+                    }),
+                Valuation = new([], AssessmentFields: EngineerValue("5000"))
+            }, CancellationToken.None);
+
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
+        var changeLease = await harness.AcquireLeaseAsync(first.Version, engineer, "kept-values-change-lease");
+        await harness.WorkspaceStore.SaveAsync(
+            Request(harness, first.Version, changeLease.Token, "kept-values-change", engineer) with
+            {
+                ClearVehicleData = true,
+                Vehicle = new("BB22 BBB", null, null, null, null)
+            }, CancellationToken.None);
+
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var record = await context.ActionHistory.AsNoTracking()
+            .Where(item => item.AggregateType == "case" && item.AggregateId == harness.CaseId.ToString("D")
+                && item.CorrelationId == "kept-values-change" && item.EventKind == "case_workspace_saved")
+            .SingleAsync();
+        using var before = System.Text.Json.JsonDocument.Parse(record.BeforeJson!);
+        using var after = System.Text.Json.JsonDocument.Parse(record.AfterJson!);
+        Assert.Equal("5000.00", before.RootElement.GetProperty("fields")
+            .GetProperty(AssessmentVocabulary.ValueEngineer).GetString());
+        Assert.Equal("WVWZZZ1JZXW000001", before.RootElement.GetProperty("fields")
+            .GetProperty(AssessmentVocabulary.VehicleVin).GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, after.RootElement.GetProperty("fields")
+            .GetProperty(AssessmentVocabulary.ValueEngineer).ValueKind);
+        // The line the History shows names the change and not what it cleared.
+        Assert.DoesNotContain("Engineer", record.Reason, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A connector's correction that also picked the old registration's
+    /// mileage line is the same request when it is sent again, and a changed
+    /// pick or unit is not.
+    /// </summary>
+    [Fact]
+    public async Task ARepeatedCorrectionThatPickedTheOldMileageLineIsTheSameRequest()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var lookupId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.WorkMileageCandidates.Add(new()
+            {
+                Id = lookupId, WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.MotEstimate),
+                Rank = WorkMileagePolicy.GetRank(MileageCandidateSource.MotEstimate), SourceIdentity = Guid.NewGuid().ToString("D"),
+                DataSourceKind = CaseDataCodes.VehicleLookup, DataSourceLabel = "dvsa", Occurrence = "mot-estimate",
+                Value = Harness.FixtureMileage, Unit = nameof(VehicleMileageUnit.Miles), ObservedAtUtc = DateTimeOffset.UtcNow,
+                Qualifier = nameof(MileageCandidateQualifier.Reading), Registration = "AB12CDE", PolicyKey = "mot-estimate", PolicyVersion = 1
+            });
+            context.WorkMileageDecisions.Add(new() { Id = Guid.NewGuid(), CandidateId = lookupId, Sequence = 1,
+                CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Held" });
+            await context.SaveChangesAsync();
+        }
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "connector-pick-lease");
+        const CaseVehicleValues derived = CaseVehicleValues.Make | CaseVehicleValues.Model | CaseVehicleValues.Year
+            | CaseVehicleValues.Odometer | CaseVehicleValues.OdometerUnit;
+        SaveCaseWorkspaceRequest Correction(Guid pick, CaseWorkspaceOdometer? odometer, CaseOdometerUnit? sent = null) =>
+            Request(harness, initial.Version, lease.Token, "connector-pick") with
+            {
+                MileageSourceId = pick,
+                MileageUnchangedSinceOpen = true,
+                MileageUnitSent = sent,
+                ClearVehicleData = true,
+                VehicleValuesFromCase = derived,
+                Vehicle = new("BB22 BBB", null, null, odometer, null)
+            };
+
+        var first = await harness.WorkspaceStore.SaveAsync(
+            Correction(lookupId, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null)), CancellationToken.None);
+        // The pick withdrew the old line: sent again, the figure the Case now
+        // gives is empty, and the caller's inputs are what they were.
+        var again = await harness.WorkspaceStore.SaveAsync(
+            Correction(lookupId, new(null, null, null)), CancellationToken.None);
+
+        Assert.True(again.WasReplay);
+        Assert.Equal(first.Version, again.Version);
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => harness.WorkspaceStore.SaveAsync(
+            Correction(Guid.NewGuid(), new(null, null, null)), CancellationToken.None));
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => harness.WorkspaceStore.SaveAsync(
+            Correction(lookupId, new(null, null, null), CaseOdometerUnit.Kilometres), CancellationToken.None));
+    }
+
+    /// <summary>
+    /// A Glass's card the change blanked is not the Glass's use that the
+    /// report discloses, and the report's guide sources do not name the
+    /// previous vehicle's cards; a card recorded for the new vehicle is.
+    /// </summary>
+    [Fact]
+    public async Task ABlankedGlassCardIsNotGlassesUseAndANewOneIs()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var april = new DateOnly(2030, 4, 1);
+        var initial = await harness.GetRequiredDataAsync();
+        var engineer = Engineer(harness);
+        var lease = await harness.AcquireLeaseAsync(initial.Version, engineer, "glass-first-lease");
+        var first = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "glass-first", engineer) with
+            {
+                Valuation = new([GuideCard(ValuationSource.Glasses, april, 12_500m)])
+            }, CancellationToken.None);
+        var valuations = new EfValuationStore(harness.Factory);
+        var card = Assert.Single(await valuations.ListForCaseAsync(
+            harness.CaseId, CaseWorkSelector.Current, CancellationToken.None));
+        Assert.True(await UsesGlassesAsync(harness));
+
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
+        var changeLease = await harness.AcquireLeaseAsync(first.Version, engineer, "glass-change-lease");
+        var changed = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, first.Version, changeLease.Token, "glass-change", engineer) with
+            {
+                ClearVehicleData = true,
+                Vehicle = new("BB22 BBB", null, null, null, null)
+            }, CancellationToken.None);
+
+        Assert.False(await UsesGlassesAsync(harness));
+        Assert.Empty((await GuideCardsAsync(harness)).Keys);
+
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
+        var againLease = await harness.AcquireLeaseAsync(changed.Version, engineer, "glass-again-lease");
+        await harness.WorkspaceStore.SaveAsync(
+            Request(harness, changed.Version, againLease.Token, "glass-again", engineer) with
+            {
+                Valuation = new([GuideCard(ValuationSource.Glasses, april, 14_000m)])
+            }, CancellationToken.None);
+
+        Assert.True(await UsesGlassesAsync(harness));
+        var named = await GuideCardsAsync(harness);
+        Assert.DoesNotContain(card.ValuationId, named.Keys);
+        Assert.Equal(ValuationSource.Glasses, Assert.Single(named).Value);
+    }
+
+    private static async Task<bool> UsesGlassesAsync(Harness harness)
+    {
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        return (await EfValuationStore.ReadReportDependenciesAsync(context, harness.CaseId, CancellationToken.None))
+            .UsesGlassesValuationGuide;
+    }
+
+    private static async Task<IReadOnlyDictionary<Guid, ValuationSource>> GuideCardsAsync(Harness harness)
+    {
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        return (await EfAssessmentReportProjectionSource.GuidesOfAsync(context, harness.CaseId, CancellationToken.None))
+            .ByCard;
+    }
+
     [Fact]
     public async Task EmptyingTheRegistrationIsAChangeAndTheNextRegistrationIsNot()
     {

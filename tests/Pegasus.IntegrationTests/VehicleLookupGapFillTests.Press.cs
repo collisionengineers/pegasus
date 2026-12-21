@@ -134,6 +134,140 @@ public sealed partial class VehicleLookupGapFillTests
             row.Key.ToString()));
     }
 
+    /// <summary>
+    /// The press is checked before DVLA and DVSA are asked: a refused press
+    /// asks nothing, and a repeated one is answered with what it recorded.
+    /// </summary>
+    [Fact]
+    public async Task ARefusedOrRepeatedPressDoesNotAskDvlaAndDvsa()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var lease = await ClaimPressLeaseAsync(database, caseId, "ask-claim");
+        var adapter = new AnsweringAdapter();
+        await using var scope = database.CreateAsyncScope();
+        var press = Press(
+            scope.ServiceProvider.GetRequiredService<IVehicleLookupPressStore>(),
+            scope.ServiceProvider.GetRequiredService<TimeProvider>(),
+            adapter);
+
+        await Assert.ThrowsAsync<AcceptedVehicleRegistrationConflictException>(() => press.ExecuteAsync(
+            new(caseId, lease.Version, CorrectedRegistration, Staff, "ask-wrong-plate", lease.Token),
+            CancellationToken.None));
+        await Assert.ThrowsAnyAsync<Exception>(() => press.ExecuteAsync(
+            new(caseId, lease.Version, FixtureRegistration, Staff, "ask-wrong-lease", "not-the-lease"),
+            CancellationToken.None));
+        await Assert.ThrowsAnyAsync<Exception>(() => press.ExecuteAsync(
+            new(caseId, lease.Version + 7, FixtureRegistration, Staff, "ask-wrong-version", lease.Token),
+            CancellationToken.None));
+        Assert.Equal(0, adapter.Calls);
+
+        var first = await press.ExecuteAsync(
+            new(caseId, lease.Version, FixtureRegistration, Staff, "ask-once", lease.Token),
+            CancellationToken.None);
+        var again = await press.ExecuteAsync(
+            new(caseId, lease.Version, FixtureRegistration, Staff, "ask-once", lease.Token),
+            CancellationToken.None);
+
+        Assert.Equal(first.Id, again.Id);
+        Assert.Equal(1, adapter.Calls);
+    }
+
+    /// <summary>
+    /// A value the Case already holds is not written again: the same words
+    /// around spaces change neither the Case nor its source.
+    /// </summary>
+    [Fact]
+    public async Task ATickedValueTheCaseAlreadyHoldsIsNotWrittenAgain()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await database.ExecuteAsync($"""
+            INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion, ConfirmedByActor, ConfirmedAtUtc)
+            VALUES ('{caseId:D}', 'vehicle_make', 'confirmed', 'text', ' RENAULT ', 'staff_correction', 'typed', 'Staff', 'case-edit', 1, '{Staff.SubjectId}', SYSUTCDATETIME())
+            """);
+        var lease = await ClaimPressLeaseAsync(database, caseId, "held-claim");
+        var observation = await PressAsync(database, caseId, lease, "held-press", FixtureRegistration);
+
+        var applied = await UsePicksAsync(
+            database, caseId, lease, observation.Id, "held-use", VehicleLookupPick.Make);
+
+        Assert.Equal(lease.Version, applied.Version);
+        Assert.Equal(lease.Version, await CaseVersionAsync(database, caseId));
+        Assert.Equal("staff_correction", await database.ScalarAsync<string>(
+            $"SELECT SourceKind FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make' AND ValueKind = 'confirmed'"));
+        Assert.Equal(" RENAULT ", await ConfirmedValueAsync(database, caseId, CaseDataFieldNames.VehicleMake));
+    }
+
+    /// <summary>A Model and Year the Case does not hold are new rows, recorded as the lookup's.</summary>
+    [Fact]
+    public async Task TickingAModelAndYearTheCaseLacksRecordsThem()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var lease = await ClaimPressLeaseAsync(database, caseId, "identity-claim");
+        var observation = await PressAsync(database, caseId, lease, "identity-press", FixtureRegistration);
+
+        await UsePicksAsync(
+            database, caseId, lease, observation.Id, "identity-use", VehicleLookupPick.Model, VehicleLookupPick.Year);
+
+        Assert.Equal("CAPTUR", await ConfirmedValueAsync(database, caseId, CaseDataFieldNames.VehicleModel));
+        Assert.Equal("2016", await ConfirmedValueAsync(database, caseId, CaseDataFieldNames.VehicleYear));
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_make'"));
+    }
+
+    /// <summary>The same figure in kilometres is a different mileage from the offered miles.</summary>
+    [Fact]
+    public async Task TheSameMileageFigureInKilometresIsTakenAsMiles()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var miles = MotMileagePackage.Estimate(FixtureMotHistory(), FixtureRetrievedOn).Miles!.Value
+            .ToString(CultureInfo.InvariantCulture);
+        await database.ExecuteAsync($"""
+            INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion, ConfirmedByActor, ConfirmedAtUtc)
+            VALUES ('{caseId:D}', 'vehicle_mileage', 'confirmed', 'integer', '{miles}', 'staff_correction', 'typed', 'Staff', 'case-edit', 1, '{Staff.SubjectId}', SYSUTCDATETIME()),
+                   ('{caseId:D}', 'vehicle_mileage_unit', 'confirmed', 'text', 'kilometres', 'staff_correction', 'typed', 'Staff', 'case-edit', 1, '{Staff.SubjectId}', SYSUTCDATETIME())
+            """);
+        var lease = await ClaimPressLeaseAsync(database, caseId, "km-claim");
+        var observation = await PressAsync(database, caseId, lease, "km-press", FixtureRegistration);
+
+        var applied = await UsePicksAsync(
+            database, caseId, lease, observation.Id, "km-use", VehicleLookupPick.Mileage);
+
+        Assert.Equal(lease.Version + 1, applied.Version);
+        Assert.Equal(miles, await ConfirmedValueAsync(database, caseId, CaseDataFieldNames.VehicleMileage));
+        Assert.Equal("miles", await ConfirmedValueAsync(database, caseId, CaseDataFieldNames.VehicleMileageUnit));
+    }
+
+    /// <summary>
+    /// A report that printed what a pick changes goes stale; one that did not
+    /// print it stays current.
+    /// </summary>
+    [Fact]
+    public async Task APickOfAPrintedValueMakesTheReportStaleAndOfAnUnprintedOneDoesNot()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var (currentId, _) = await SeedGenerationsAsync(database, caseId);
+        var lease = await ClaimPressLeaseAsync(database, caseId, "stale-claim");
+        var observation = await PressAsync(database, caseId, lease, "stale-press", FixtureRegistration);
+
+        var colour = await UsePicksAsync(
+            database, caseId, lease, observation.Id, "stale-colour", VehicleLookupPick.Colour);
+        Assert.Equal("Confirmed", await database.ScalarAsync<string>(
+            $"SELECT State FROM CaseReportGenerations WHERE Id = '{currentId:D}'"));
+        Assert.Equal(0, await StaleRowCountAsync(database, caseId));
+
+        var next = new PressLease(colour.Version, colour.SessionLease!.Token);
+        await UsePicksAsync(
+            database, caseId, next, observation.Id, "stale-fuel", VehicleLookupPick.Fuel);
+        Assert.Equal("Stale", await database.ScalarAsync<string>(
+            $"SELECT State FROM CaseReportGenerations WHERE Id = '{currentId:D}'"));
+        Assert.Equal(1, await StaleRowCountAsync(database, caseId));
+    }
+
     [Fact]
     public async Task UsingNothingChangesNothing()
     {
@@ -226,8 +360,9 @@ public sealed partial class VehicleLookupGapFillTests
         database.ScalarAsync<string>(
             $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = '{fieldName}' AND ValueKind = 'confirmed'");
 
-    private static PressVehicleLookup Press(IVehicleLookupPressStore store, TimeProvider clock) => new(
-        new VehicleTools(new AnsweringAdapter(), [], [], clock),
+    private static PressVehicleLookup Press(
+        IVehicleLookupPressStore store, TimeProvider clock, IVehicleLookupAdapter? adapter = null) => new(
+        new VehicleTools(adapter ?? new AnsweringAdapter(), [], [], clock),
         store,
         VehicleLookupAvailability.DevelopmentOfflineReplay);
 
@@ -259,9 +394,16 @@ public sealed partial class VehicleLookupGapFillTests
     /// <summary>DVLA and DVSA's answer, the same one the queued lookup fixtures record.</summary>
     private sealed class AnsweringAdapter : IVehicleLookupAdapter
     {
+        public int Calls { get; private set; }
+
         public Task<VehicleLookupResult> LookupAsync(
             VehicleLookupRequest request, CancellationToken cancellationToken) =>
-            Task.FromResult(new VehicleLookupResult(
+            Task.FromResult(Answer(request));
+
+        private VehicleLookupResult Answer(VehicleLookupRequest request)
+        {
+            Calls++;
+            return new VehicleLookupResult(
                 request.Registration,
                 VehicleLookupOutcome.Current,
                 "offline-replay",
@@ -283,6 +425,7 @@ public sealed partial class VehicleLookupGapFillTests
                     TaxDueDate: FixtureTaxDueDate),
                 FixtureMotHistory(),
                 null,
-                null));
+                null);
+        }
     }
 }

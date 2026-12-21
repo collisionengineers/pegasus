@@ -20,6 +20,16 @@ internal sealed class EfVehicleLookupPressStore(
     private static readonly string PolicyVersion =
         $"{VehicleLookupFillPolicy.PolicyKey}/v{VehicleLookupFillPolicy.PolicyVersion}";
 
+    public async Task<VehicleLookupObservation?> PreflightPressAsync(
+        PressVehicleLookupCommand command,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var check = await CheckPressAsync(context, command, timeProvider.GetUtcNow(), cancellationToken);
+        return check.Replay;
+    }
+
     public Task<VehicleLookupObservation> RecordPressAsync(
         PressVehicleLookupCommand command,
         VehicleLookupProcessedOutcome outcome,
@@ -42,55 +52,17 @@ internal sealed class EfVehicleLookupPressStore(
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(outcome);
-        var fingerprint = Hash(new
-        {
-            command.CaseId,
-            command.Registration,
-            ActorKind = command.Actor.Kind.ToString(),
-            command.Actor.SubjectId,
-            command.OperationKey
-        });
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
-
-        var replay = await context.VehicleLookupObservations.AsNoTracking()
-            .Include(item => item.Request)
-            .Where(item => item.Request.CaseId == command.CaseId
-                && item.Request.OperationKey == command.OperationKey)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (replay is not null)
-        {
-            return replay.Request.RequestFingerprint == fingerprint
-                ? EfVehicleLookupWorkStore.MapObservation(replay)
-                : throw new VehicleOperationConflictException(command.CaseId, command.OperationKey);
-        }
-        if (await EfVehicleWorkflowStore.OperationKeyExistsAsync(
-            context, command.CaseId, command.OperationKey, cancellationToken))
-        {
-            throw new VehicleOperationConflictException(command.CaseId, command.OperationKey);
-        }
-
         var now = timeProvider.GetUtcNow();
-        var workflow = await CaseMutationGuard.RequireMutableAsync(context, command.CaseId, cancellationToken);
-        CaseMutationGuard.RequireWriteVersion(workflow, command.Actor, command.ExpectedCaseVersion);
-        EfVehicleWorkflowStore.RequireVehicleDataWritable(workflow);
-        CaseMutationGuard.RequireLease(workflow, command.Actor, command.EditLeaseToken, now);
-
-        // What the Case page shows is looked up, and nothing else.
-        var workId = await CaseWorkScope.CurrentIdAsync(context, command.CaseId, cancellationToken);
-        var registrationFields = await context.CaseDataFields.AsNoTracking()
-            .Where(item => item.WorkId == workId
-                && item.FieldName == CaseDataFieldNames.VehicleRegistration)
-            .Select(item => new { item.ValueKind, item.Value })
-            .ToListAsync(cancellationToken);
-        var held = EfVehicleWorkflowStore.CurrentRegistration(
-                registrationFields.Select(item => (item.ValueKind, item.Value)))
-            ?? throw new AcceptedVehicleRegistrationRequiredException(command.CaseId);
-        if (!string.Equals(held, command.Registration, StringComparison.Ordinal))
+        var check = await CheckPressAsync(context, command, now, cancellationToken);
+        if (check.Replay is { } replayed)
         {
-            throw new AcceptedVehicleRegistrationConflictException(command.CaseId);
+            return replayed;
         }
+        var workflow = check.Workflow!;
+        var fingerprint = check.Fingerprint;
 
         // Settled as the Worker settles a finished lookup: there is nothing to
         // run. The request row also tells the automatic lookup that this
@@ -160,6 +132,66 @@ internal sealed class EfVehicleLookupPressStore(
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return EfVehicleLookupWorkStore.MapObservation(observation);
+    }
+
+    private sealed record PressCheck(
+        VehicleLookupObservation? Replay,
+        CaseWorkflowEntity? Workflow,
+        string Fingerprint);
+
+    /// <summary>
+    /// The press's refusals and its replay: asked before DVLA and DVSA are,
+    /// and again under the Case's lock as the answer is recorded.
+    /// </summary>
+    private static async Task<PressCheck> CheckPressAsync(
+        PegasusDbContext context,
+        PressVehicleLookupCommand command,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var fingerprint = Hash(new
+        {
+            command.CaseId,
+            command.Registration,
+            ActorKind = command.Actor.Kind.ToString(),
+            command.Actor.SubjectId,
+            command.OperationKey
+        });
+        var replay = await context.VehicleLookupObservations.AsNoTracking()
+            .Include(item => item.Request)
+            .Where(item => item.Request.CaseId == command.CaseId
+                && item.Request.OperationKey == command.OperationKey)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (replay is not null)
+        {
+            return replay.Request.RequestFingerprint == fingerprint
+                ? new(EfVehicleLookupWorkStore.MapObservation(replay), null, fingerprint)
+                : throw new VehicleOperationConflictException(command.CaseId, command.OperationKey);
+        }
+        if (await EfVehicleWorkflowStore.OperationKeyExistsAsync(
+            context, command.CaseId, command.OperationKey, cancellationToken))
+        {
+            throw new VehicleOperationConflictException(command.CaseId, command.OperationKey);
+        }
+
+        var workflow = await CaseMutationGuard.RequireMutableAsync(context, command.CaseId, cancellationToken);
+        CaseMutationGuard.RequireWriteVersion(workflow, command.Actor, command.ExpectedCaseVersion);
+        EfVehicleWorkflowStore.RequireVehicleDataWritable(workflow);
+        CaseMutationGuard.RequireLease(workflow, command.Actor, command.EditLeaseToken, now);
+
+        // What the Case page shows is looked up, and nothing else.
+        var workId = await CaseWorkScope.CurrentIdAsync(context, command.CaseId, cancellationToken);
+        var registrationFields = await context.CaseDataFields.AsNoTracking()
+            .Where(item => item.WorkId == workId
+                && item.FieldName == CaseDataFieldNames.VehicleRegistration)
+            .Select(item => new { item.ValueKind, item.Value })
+            .ToListAsync(cancellationToken);
+        var held = EfVehicleWorkflowStore.CurrentRegistration(
+                registrationFields.Select(item => (item.ValueKind, item.Value)))
+            ?? throw new AcceptedVehicleRegistrationRequiredException(command.CaseId);
+        return string.Equals(held, command.Registration, StringComparison.Ordinal)
+            ? new(null, workflow, fingerprint)
+            : throw new AcceptedVehicleRegistrationConflictException(command.CaseId);
     }
 
     private async Task<AppliedVehicleLookupPicks> ApplyPicksOnceAsync(
@@ -249,8 +281,8 @@ internal sealed class EfVehicleLookupPressStore(
         })
         {
             if (Picked(pick) is { } value
-                && !string.Equals(
-                    CaseDataFieldValues.Accepted(snapshot.Fields, fieldName), value, StringComparison.Ordinal))
+                && !VehicleLookupPicks.Matches(
+                    pick, value, CaseDataFieldValues.Accepted(snapshot.Fields, fieldName), null))
             {
                 CaseDataFieldWriter.SetLookupPick(
                     snapshot,
@@ -307,7 +339,8 @@ internal sealed class EfVehicleLookupPressStore(
         })
         {
             var existing = assessment.SingleOrDefault(item => item.FieldPath == path);
-            if (Picked(pick) is not { } value || string.Equals(existing?.Value, value, StringComparison.Ordinal))
+            if (Picked(pick) is not { } value
+                || VehicleLookupPicks.Matches(pick, value, existing?.Value, null))
             {
                 continue;
             }

@@ -260,7 +260,8 @@ public enum CaseVehicleValues
     Make = 1,
     Model = 2,
     Year = 4,
-    Odometer = 8
+    Odometer = 8,
+    OdometerUnit = 16
 }
 
 public sealed record CaseWorkspaceVehicle(
@@ -432,6 +433,12 @@ public sealed record SaveCaseWorkspaceRequest(
     /// of the change is not compared on them.
     /// </summary>
     public CaseVehicleValues VehicleValuesFromCase { get; init; }
+
+    /// <summary>
+    /// The unit the caller sent with a connector's mileage, apart from the unit
+    /// the save derives; compared when a request is repeated.
+    /// </summary>
+    public CaseOdometerUnit? MileageUnitSent { get; init; }
 
     /// <summary>The person explicitly edited the mileage control.</summary>
     public bool MileageTyped { get; init; }
@@ -620,16 +627,6 @@ public static class CaseWorkspaceChangeSummary
     {
         var line = WithReason($"Registration changed from {before} to {after ?? "—"}{RegistrationClearedSuffix}", reason);
         return Bound(otherParts is { Count: > 0 } ? $"{line}\n{string.Join(PartSeparator, otherParts)}" : line);
-    }
-
-    /// <summary>
-    /// Whether a History line is a registration change's. A later save does not
-    /// extend it: the line stands as it was written.
-    /// </summary>
-    public static bool IsRegistrationChange(string line)
-    {
-        ArgumentNullException.ThrowIfNull(line);
-        return line.Contains(RegistrationClearedSuffix, StringComparison.Ordinal);
     }
 
     private const string PartSeparator = ", ";

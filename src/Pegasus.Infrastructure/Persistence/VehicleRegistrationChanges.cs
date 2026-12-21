@@ -10,8 +10,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// what was valued for it as history. Its mark is one of the Case's
 /// action-history rows, whose event says which work changed. A valuation or
 /// applied calculation made at or before the work's latest mark is the previous
-/// vehicle's: no reader takes it as current. An Engineer's Value row is a
-/// record, shown only while the box holds its figure, so it is not filtered.
+/// vehicle's: no reader takes it as current. An Audit inherits the marks its
+/// Inspection had when the Audit was created.
 /// </summary>
 internal static class VehicleRegistrationChanges
 {
@@ -50,21 +50,29 @@ internal static class VehicleRegistrationChanges
             PolicyVersion = $"{Pegasus.Core.Cases.CaseWorkspacePolicy.PolicyKey}/v{Pegasus.Core.Cases.CaseWorkspacePolicy.PolicyVersion}"
         });
 
+    /// <summary>The Case's marks, one for each save that changed a registration.</summary>
+    public static IQueryable<ActionHistoryEntity> Records(PegasusDbContext context, Guid caseId)
+    {
+        var aggregateId = caseId.ToString("D");
+        return context.ActionHistory.Where(item => item.AggregateType == AggregateType
+            && item.AggregateId == aggregateId
+            && (item.EventKind == PrimaryEvent || item.EventKind == AuditEvent));
+    }
+
     /// <summary>
-    /// The guide and research cards that are the current vehicle's. A guide or
-    /// typed card counts from when it was last written. AI research counts
-    /// from when it was asked for, since research asked for the previous
-    /// vehicle can land after the change.
+    /// The valuation cards that are the current vehicle's. A card counts from
+    /// when it was last written. AI research counts from when it was asked
+    /// for, since research asked for the previous vehicle can land after the
+    /// change. A work with no mark is filtered no further.
     /// </summary>
     public static IQueryable<CaseValuationEntity> CurrentValuations(
         PegasusDbContext context,
         IQueryable<CaseValuationEntity> valuations)
     {
         var changes = Marks(context);
-        var engineersValue = nameof(ValuationSource.EngineersValue);
         var research = nameof(ValuationSource.AiMarketResearch);
         return valuations.Where(item =>
-            item.Source == engineersValue
+            !changes.Any(change => change.WorkId == item.WorkId)
             || (item.Source != research
                 && !changes.Any(change => change.WorkId == item.WorkId
                     && change.OccurredAtUtc >= (item.LastEditedAtUtc ?? item.RecordedAtUtc)))
@@ -103,8 +111,15 @@ internal static class VehicleRegistrationChanges
         from work in context.CaseWorks
         from change in context.ActionHistory
         where change.AggregateType == AggregateType
+            // SQL writes the identifier in capitals where the row holds it in
+            // small letters: the column's collation ignores case.
             && change.AggregateId == work.CaseId.ToString()
-            && change.EventKind == (work.Id == work.CaseId ? PrimaryEvent : AuditEvent)
+            && (change.EventKind == (work.Id == work.CaseId ? PrimaryEvent : AuditEvent)
+                // An Audit starts from its Inspection's marks as they then
+                // stood; the Inspection's later ones are its own.
+                || (work.Id != work.CaseId
+                    && change.EventKind == PrimaryEvent
+                    && change.OccurredAtUtc <= work.CreatedAtUtc))
         select new Mark { WorkId = work.Id, OccurredAtUtc = change.OccurredAtUtc };
 
     private sealed class Mark
