@@ -75,6 +75,23 @@ public static class VehicleLookupPicks
             || !(CaseOdometer.TryParseUnit(heldMileageUnit, out var unit) && unit == CaseOdometerUnit.Kilometres));
 
     /// <summary>
+    /// Whether the dialog says every value is an exact match: the answer gave
+    /// values and the Case already holds each of them. A row the answer gave
+    /// no value for says why and does not count against it.
+    /// </summary>
+    public static bool AllMatch(
+        IReadOnlyDictionary<VehicleLookupPick, string> offered,
+        IReadOnlyDictionary<VehicleLookupPick, string?> held,
+        string? heldMileageUnit)
+    {
+        ArgumentNullException.ThrowIfNull(offered);
+        ArgumentNullException.ThrowIfNull(held);
+        return offered.Count > 0
+            && offered.All(item =>
+                Matches(item.Key, item.Value, held.GetValueOrDefault(item.Key), heldMileageUnit));
+    }
+
+    /// <summary>
     /// The values one answer offers, as the Case would hold them. A value the
     /// answer does not carry offers no row. The mileage is the MOT figure in
     /// miles: the exact reading, or the estimate where the package fills one.

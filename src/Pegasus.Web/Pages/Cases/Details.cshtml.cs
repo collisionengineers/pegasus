@@ -728,12 +728,13 @@ public sealed partial class DetailsModel(
             OpenDialog ??= tasksOpen
                 ? "tasks"
                 : alertsOpen ? "alerts"
-                : dialog is "hold" or "close" ? dialog : null;
+                : dialog is "hold" or "close" or VehicleLookupDialogKey or RegistrationChangeDialogKey ? dialog : null;
             using (DocumentReadTelemetry.Start("web.case.extras"))
             {
                 await LoadExtrasAsync(id, actor, cancellationToken);
                 AvailableClosureOutcomes = DescribeClosureOutcomes(Case.Workflow, actor);
                 RestoreProposedValues(id);
+                await LoadVehicleLookupAsync(id, cancellationToken);
             }
             return Page();
         }
@@ -1589,6 +1590,7 @@ public sealed partial class DetailsModel(
         GuideEntryForm[]? guideEntries,
         ValuationSelectionForm? selection,
         string? section,
+        bool confirmRegistrationChange,
         CancellationToken cancellationToken)
     {
         // A commit made by the page script is answered with the parts it swaps;
@@ -1624,6 +1626,7 @@ public sealed partial class DetailsModel(
         string? savedEstimate = null;
         CaseDataProjection? savedData = null;
         var operationConflict = false;
+        var unconfirmedRegistration = false;
         var result = await ExecuteCaseCommandAsync(
             id,
             editLeaseToken,
@@ -1859,6 +1862,9 @@ public sealed partial class DetailsModel(
                     // Save as you go: the session's lease is kept and its
                     // next token issued inside the save.
                     ContinuesSession = true,
+                    // A changed registration clears the previous vehicle only
+                    // when the person accepted that.
+                    ClearVehicleData = confirmRegistrationChange,
                     MileageTyped = Posted(nameof(vehicleMileage))
                         && (mileageTyped || (!mileageScriptRan && mileageOpenedPresent && vehicleMileage != mileageOpened)),
                     MileageUnchangedSinceOpen = Posted(nameof(vehicleMileage)) && mileageOpenedPresent && !mileageTyped
@@ -1966,7 +1972,16 @@ public sealed partial class DetailsModel(
             // save keeps the lease and issues its next token itself;
             // the reclaim stays for a replay that handed no lease back. Done
             // releases it.
-            caseId => RedirectToSection(caseId, section, savedEstimate),
+            caseId => unconfirmedRegistration && !AnswersInPlace
+                // Without script the refused save asks the question.
+                ? RedirectToPage("/Cases/Details", new
+                {
+                    id = caseId,
+                    view = ReturnView,
+                    section = "vehicle",
+                    dialog = RegistrationChangeDialogKey
+                })
+                : RedirectToSection(caseId, section, savedEstimate),
             keepEditing: true,
             // A refusal names its own reason (a field's value, a spec line, a
             // valuation figure); a lost lease or a changed Case keeps the
@@ -1974,7 +1989,8 @@ public sealed partial class DetailsModel(
             refusal: exception =>
             {
                 operationConflict = exception is CaseOperationConflictException;
-                return SaveRefusalMessage(exception);
+                unconfirmedRegistration = exception is RegistrationChangeNotConfirmedException;
+                return unconfirmedRegistration ? exception.Message : SaveRefusalMessage(exception);
             });
 
         if (bankError is not null)
@@ -1995,8 +2011,13 @@ public sealed partial class DetailsModel(
             && Request.Headers.Accept.Any(value => value?.Contains("application/json", StringComparison.OrdinalIgnoreCase) == true))
         {
             // A normal answer is the same small partial as before. Only a
-            // failed redraw or an ended session needs a separate receipt.
-            var rendered = await AnswerCommitAsync(id, section, preparationEdits is { Length: > 0 }, savedData, result, cancellationToken);
+            // failed redraw or an ended session needs a separate receipt, and
+            // an accepted registration change: it clears values across the
+            // record, so the page reads the Case again before anything else
+            // is sent.
+            var rendered = confirmRegistrationChange
+                ? result
+                : await AnswerCommitAsync(id, section, preparationEdits is { Length: > 0 }, savedData, result, cancellationToken);
             if (rendered is PartialViewResult) return rendered;
             var token = PeekGuid(LeaseCaseIdKey) == id ? PeekLeaseToken() : null;
             return new JsonResult(new
@@ -2456,6 +2477,7 @@ public sealed partial class DetailsModel(
             return;
         }
 
+        ProposedRegistration = retained?.FirstOrDefault(value => value.Field == "vehicleRegistration")?.Value;
         ProposedValues = retained is null
             ? []
             : retained

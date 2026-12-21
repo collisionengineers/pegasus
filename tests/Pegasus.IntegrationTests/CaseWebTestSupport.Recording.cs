@@ -515,9 +515,11 @@ internal static partial class CaseWebTestSupport
         public bool HoldAwaitsRepairInvoice { get; set; }
     }
 
-    internal sealed partial class RecordingCaseDetailsStore : IRequestVehicleLookup
+    internal sealed partial class RecordingCaseDetailsStore :
+        IVehicleLookupPressStore,
+        IVehicleLookupAdapter
     {
-        public List<RequestVehicleLookupCommand> LookupRequests { get; } = [];
+        public List<PressVehicleLookupCommand> LookupPresses { get; } = [];
 
         /// <summary>The case's recorded vehicle lookups, when a test supplies them.</summary>
         public CaseVehicleEvidence? VehicleLookupEvidence { get; init; }
@@ -528,21 +530,53 @@ internal static partial class CaseWebTestSupport
         /// </summary>
         public bool OmitVehicleValues { get; init; }
 
-        Task<RequestedVehicleLookup> IRequestVehicleLookup.ExecuteAsync(
-            RequestVehicleLookupCommand command,
+        Task<VehicleLookupResult> IVehicleLookupAdapter.LookupAsync(
+            VehicleLookupRequest request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new VehicleLookupResult(
+                request.Registration,
+                VehicleLookupOutcome.NotFound,
+                "offline-replay",
+                "fixture-v1",
+                "recorded-response",
+                IntakeWebApplicationFactory.FixedUtcNow,
+                IntakeWebApplicationFactory.FixedUtcNow,
+                IntakeWebApplicationFactory.FixedUtcNow,
+                null,
+                [],
+                null,
+                null));
+
+        /// <summary>A press changes nothing on the Case, so no lease is spent.</summary>
+        Task<VehicleLookupObservation> IVehicleLookupPressStore.RecordPressAsync(
+            PressVehicleLookupCommand command,
+            VehicleLookupProcessedOutcome outcome,
+            VehicleLookupWorkState state,
             CancellationToken cancellationToken)
         {
             ThrowNextFailure();
-            LookupRequests.Add(command);
-            ConsumeLease();
-            return Task.FromResult(new RequestedVehicleLookup(
+            LookupPresses.Add(command);
+            return Task.FromResult(new VehicleLookupObservation(
+                Guid.NewGuid(),
                 Guid.NewGuid(),
                 CaseId,
+                1,
+                outcome.Result.Outcome,
                 command.Registration,
-                VehicleLookupWorkState.Pending,
-                CaseVersion + 1,
-                IsReplay: false));
+                new("offline-replay", "fixture-v1", "recorded-response",
+                    IntakeWebApplicationFactory.FixedUtcNow, null, null),
+                null,
+                [],
+                null,
+                null,
+                null,
+                IntakeWebApplicationFactory.FixedUtcNow));
         }
+
+        Task<AppliedVehicleLookupPicks> IVehicleLookupPressStore.ApplyPicksAsync(
+            ApplyVehicleLookupPicksCommand command,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 
     internal sealed partial class RecordingCaseDetailsStore :

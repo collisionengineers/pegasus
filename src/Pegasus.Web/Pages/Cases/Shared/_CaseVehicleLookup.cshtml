@@ -1,0 +1,126 @@
+@*
+    The two questions about the Case's vehicle (operator, 21 December 2026).
+    The lookup dialog shows what the Case holds beside what DVLA and DVSA just
+    answered; nothing changes until Use selected. The registration question is
+    asked before a changed registration is saved: by the script as the cell is
+    left, and without script by the refused save.
+*@
+@model Pegasus.Web.Pages.Cases.DetailsModel
+@using Pegasus.Web.Pages.Cases
+@using Pegasus.Web.Presentation
+@using VehicleLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Vehicle
+@{
+    var workflow = Model.Case!.Workflow;
+    var data = Model.VehicleSection?.Data ?? Model.Case!.Data;
+    var registration = data is null ? null
+        : (data.Vehicle.Registration.Confirmed ?? data.Vehicle.Registration.Fact)?.Value;
+    var vehicleSection = $"/Cases/{workflow.CaseId:D}?section=vehicle"
+        + (Model.ViewRoute is { Length: > 0 } view ? "&view=" + Uri.EscapeDataString(view) : string.Empty);
+    var asking = Model.OpenDialog == DetailsModel.RegistrationChangeDialogKey;
+}
+
+@if (Model.CanEditCaseData)
+{
+    <div id="case-registration-change-dialog" class="dialog-backdrop" data-dialog="case-registration-change-dialog"@Html.Raw(asking ? " data-dialog-open-on-load=\"true\"" : " hidden")>
+        <section class="dialog dialog--compact" role="dialog" aria-modal="true" aria-labelledby="case-registration-change-title">
+            <div class="dialog-head">
+                <h2 id="case-registration-change-title" tabindex="-1">@VehicleLabels.RegistrationChangeTitle</h2>
+                <button type="button" class="dialog-close" data-dialog-close aria-label="Close dialog">
+                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-x")" /></svg>
+                </button>
+            </div>
+            <div class="dialog-body stack">
+                <p><span class="mono" data-registration-old>@registration</span> → <span class="mono" data-registration-new>@(asking ? (string.IsNullOrWhiteSpace(Model.ProposedRegistration) ? OperatorLabels.CaseWorkspace.AbsentValue : Model.ProposedRegistration) : null)</span></p>
+                <p>@VehicleLabels.RegistrationChangeWarning</p>
+            </div>
+            <div class="dialog-foot">
+                <a class="btn" data-dialog-close href="@vehicleSection">Cancel</a>
+                <button type="submit" form="case-edit-form" name="confirmRegistrationChange" value="true" class="btn btn--primary" data-registration-confirm>@VehicleLabels.RegistrationChangeButton</button>
+            </div>
+        </section>
+    </div>
+}
+
+@if (Model.VehicleLookup is { } lookup)
+{
+    <div id="case-vehicle-lookup-dialog" class="dialog-backdrop" data-dialog="case-vehicle-lookup-dialog" data-dialog-open-on-load="true">
+        <section class="dialog dialog--wide" role="dialog" aria-modal="true" aria-labelledby="case-vehicle-lookup-title">
+            <div class="dialog-head">
+                <h2 id="case-vehicle-lookup-title" tabindex="-1">@VehicleLabels.LookupDialogTitle · <span class="mono">@lookup.Registration</span></h2>
+                <button type="button" class="dialog-close" data-dialog-close aria-label="Close dialog">
+                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-x")" /></svg>
+                </button>
+            </div>
+            <form method="post" asp-page="/Cases/Vehicle" asp-route-id="@workflow.CaseId" asp-page-handler="UseVehicleLookup" data-lookup-picks>
+                <input type="hidden" name="id" value="@workflow.CaseId" />
+                <input type="hidden" name="expectedVersion" value="@workflow.Version" />
+                <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.Cases.CaseMutationPageModel.NewOperationKey()" />
+                <input type="hidden" name="editLeaseToken" value="@Model.RenderLeaseToken" />
+                <input type="hidden" name="observationId" value="@lookup.ObservationId" />
+                <input type="hidden" name="view" value="@Model.ViewRoute" />
+                <div class="dialog-body stack">
+                    @if (!lookup.Answered)
+                    {
+                        <div class="notice notice--danger" role="alert">
+                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-circle")" /></svg>
+                            <span>@lookup.Line</span>
+                        </div>
+                    }
+                    else
+                    {
+                        if (lookup.AllMatch)
+                        {
+                            <div class="notice notice--success" role="status">
+                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-check-circle")" /></svg>
+                                <span>@VehicleLabels.LookupAllMatch</span>
+                            </div>
+                        }
+                        <span class="quiet">@lookup.Line</span>
+                        <table class="table table--compact lookup-pick">
+                            <thead>
+                                <tr>
+                                    <th><span class="sr-only">Use</span></th>
+                                    <th>Field</th>
+                                    <th>@VehicleLabels.LookupOnTheCase</th>
+                                    <th>@VehicleLabels.LookupAnswer</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var row in lookup.Rows)
+                                {
+                                    <tr data-lookup-row="@row.Pick">
+                                        <td>@if (row.Pickable) { <input type="checkbox" name="picks" value="@row.Pick" aria-label="Use @row.Label" /> }</td>
+                                        <td>@row.Label</td>
+                                        <td class="@(row.Matches ? "same" : null)">@if (row.Held is null) { <span class="fv empty">@OperatorLabels.CaseWorkspace.AbsentValue</span> } else { <text>@row.Held @(row.HeldTag?.Render())</text> }</td>
+                                        <td class="@(row.Pickable ? "is-new" : "same")">
+                                            @if (row.Matches)
+                                            {
+                                                <span class="match"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-check")" /></svg>@VehicleLabels.LookupMatches</span>
+                                            }
+                                            else
+                                            {
+                                                <text>@(row.Offered ?? row.Note ?? OperatorLabels.CaseWorkspace.AbsentValue) @(row.OfferedTag?.Render())</text>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </div>
+                <div class="dialog-foot">
+                    @if (lookup.Answered && lookup.AnyPickable)
+                    {
+                        <div class="left"><button type="button" class="btn" data-lookup-select-all>@VehicleLabels.LookupSelectAll</button></div>
+                        <a class="btn" data-dialog-close href="@vehicleSection">Cancel</a>
+                        <button type="submit" class="btn btn--primary">@VehicleLabels.LookupUseSelected</button>
+                    }
+                    else
+                    {
+                        <a class="btn" data-dialog-close href="@vehicleSection">Cancel</a>
+                    }
+                </div>
+            </form>
+        </section>
+    </div>
+}

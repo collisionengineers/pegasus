@@ -624,7 +624,8 @@
         return saveState.phase === 'saving' || saveState.phase === 'recovering';
     }
     function queueBusy() {
-        return submitting || saving() || commitTimer !== null || commitPending || saveState.phase === 'gave-up';
+        return submitting || saving() || commitTimer !== null || commitPending || saveState.phase === 'gave-up'
+            || registrationAsked;
     }
     function clearCommitTimer() {
         if (commitTimer !== null) { window.clearTimeout(commitTimer); commitTimer = null; }
@@ -695,6 +696,8 @@
     }
     function settleQueue() {
         if (submitting || saving() || saveState.phase === 'stopped') { return; }
+        // The queue waits on the answer to the registration question.
+        if (registrationAsked) { return; }
         if (saveState.phase === 'gave-up') {
             // A queued send or fresh news from the heartbeat or edit watch
             // needs one read. Reaching the bound alone never starts one.
@@ -715,6 +718,82 @@
         var waiters = commitWaiters;
         commitWaiters = [];
         waiters.forEach(function (waiter) { if (waiter.abandon) { waiter.abandon(); } });
+    }
+    // ---- the registration and the DVLA and DVSA lookup ----------------------
+    // Saving a changed registration clears what described the previous vehicle,
+    // so the question is asked before the save is sent (operator,
+    // 21 December 2026). The box's default is the registration the Case holds.
+    var registrationAsked = false;
+    var registrationAccepted = null;
+    function compactRegistration(value) { return (value || '').replace(/ /g, '').toUpperCase(); }
+    function registrationBox() {
+        var form = caseForm();
+        var box = form ? form.elements.namedItem('vehicleRegistration') : null;
+        return box && typeof box.defaultValue === 'string' ? box : null;
+    }
+    function changedRegistration() {
+        var box = registrationBox();
+        if (!box) { return null; }
+        var held = compactRegistration(box.defaultValue);
+        return held && held !== compactRegistration(box.value) ? box : null;
+    }
+    function registrationDialog() {
+        return document.querySelector('[data-dialog="case-registration-change-dialog"]');
+    }
+    // True when the save must wait for the answer.
+    function asksRegistration() {
+        var box = changedRegistration();
+        if (!box || compactRegistration(box.value) === registrationAccepted) { return false; }
+        var dialog = registrationDialog();
+        if (!dialog || typeof dialog.pegasusOpen !== 'function') { return false; }
+        if (!registrationAsked) {
+            registrationAsked = true;
+            dialog.querySelector('[data-registration-old]').textContent = box.defaultValue;
+            dialog.querySelector('[data-registration-new]').textContent = box.value.trim() || '\u2014';
+            dialog.pegasusOpen(box);
+        }
+        return true;
+    }
+    document.addEventListener('click', function (event) {
+        var yes = event.target.closest && event.target.closest('[data-registration-confirm]');
+        if (!yes || !registrationAsked) { return; }
+        event.preventDefault();
+        var box = registrationBox();
+        registrationAccepted = box ? compactRegistration(box.value) : null;
+        registrationAsked = false;
+        registrationDialog().pegasusClose();
+        commitNow(true);
+    });
+    // Cancel, Escape and the close cross: the box holds the saved registration
+    // again, nothing of the change is sent and what waited for it does not run.
+    document.addEventListener('pegasus:dialog-close', function (event) {
+        if (!registrationAsked || event.target !== registrationDialog()) { return; }
+        registrationAsked = false;
+        var box = registrationBox();
+        if (box) { box.value = box.defaultValue; }
+        abandonWaiters();
+        var form = caseForm();
+        if (commitPending || (form && Array.prototype.some.call(form.elements, unsentControl))) { commitNow(); }
+    });
+    // A dialog's Cancel is a link for the page without script; with script it
+    // only closes the dialog.
+    document.addEventListener('click', function (event) {
+        if (event.target.closest && event.target.closest('[data-case-dialogs] a[data-dialog-close]')) {
+            event.preventDefault();
+        }
+    }, true);
+    document.addEventListener('click', function (event) {
+        var all = event.target.closest && event.target.closest('[data-lookup-select-all]');
+        if (!all) { return; }
+        Array.prototype.forEach.call(all.closest('form').querySelectorAll('input[name="picks"]'),
+            function (box) { box.checked = true; });
+    });
+    // The lookup and the Experian check ask about the registration as its box
+    // now stands: the press waited for that box's save.
+    function readRegistration(form) {
+        var box = registrationBox();
+        var copy = form.elements.namedItem('registration');
+        if (box && copy) { copy.value = box.value; }
     }
     // A choice that only says the value will be typed (Manual entry at
     // Inspect at, a Custom labour rate) is not a value. Nothing is saved
@@ -892,6 +971,14 @@
             var beaconKey = freshSaveKey();
             if (!beaconKey) { return; }
             body.set('operationKey', beaconKey);
+            // A registration change nobody accepted would refuse the whole
+            // save: the saved registration goes instead.
+            var changed = changedRegistration();
+            if (changed && compactRegistration(changed.value) === registrationAccepted) {
+                body.set('confirmRegistrationChange', 'true');
+            } else if (changed) {
+                body.set('vehicleRegistration', changed.defaultValue);
+            }
             omitBlockedEstimate(form, body);
             withoutUnchangedWording(form, body);
             navigator.sendBeacon(form.getAttribute('action') || window.location.href, body);
@@ -2514,6 +2601,16 @@
         } : null;
         var isCommit = !!command && command.editor === 'case-edit-form'
             && record.getAttribute('data-case-editing') === 'true';
+        // An accepted change of registration clears values drawn in the record,
+        // so the record takes no typing until it is drawn again.
+        var clearing = null;
+        if (isCommit && changedRegistration()
+            && compactRegistration(registrationBox().value) === registrationAccepted) {
+            body.set('confirmRegistrationChange', 'true');
+            registrationAccepted = null;
+            clearing = main;
+            clearing.setAttribute('inert', '');
+        }
         if (isCommit) {
             body.set('mileageScriptRan', 'true');
             clearCommitTimer();
@@ -2647,6 +2744,7 @@
                 : error.message + ' Your last change is still on the page.';
             showActionError(failure);
         }).finally(function () {
+            if (clearing) { clearing.removeAttribute('inert'); }
             form.removeAttribute('aria-busy');
             holder(form, submitter).removeAttribute('data-inplace-submitting');
             // Every pin form shares one action, so a done tick would be drawn on
@@ -3232,6 +3330,7 @@
                 submitDocumentAction(next, button);
                 return;
             }
+            if (next.hasAttribute('data-reads-registration')) { readRegistration(next); }
             submitInPlace(next, button);
         }
         if (submitting) {
@@ -3250,7 +3349,10 @@
         // Every other post (an action, Done, a refresh) follows the change
         // not yet sent, so it reads the Case as the operator has it.
         if (isCommit && saveState.phase === 'gave-up') { commitNow(true); }
-        else if (isCommit) { proceed(); } else { busy(form, submitter); afterCommit(proceed, abandon); }
+        else if (isCommit) {
+            var editing = record.getAttribute('data-case-editing') === 'true';
+            if (form.getAttribute('id') !== 'case-edit-form' || !editing || !asksRegistration()) { proceed(); }
+        } else { busy(form, submitter); afterCommit(proceed, abandon); }
     });
     // A note's pin form drawn again may now ask the opposite: another person
     // pinned or unpinned the note meanwhile, or the card's form is gone and the

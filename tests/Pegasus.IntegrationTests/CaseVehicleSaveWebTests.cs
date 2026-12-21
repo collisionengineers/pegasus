@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Assessment;
@@ -1380,7 +1381,11 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
         Assert.Contains(">AB12CDE</span>", RibbonRegistrationCell(editing), StringComparison.Ordinal);
 
-        using (var save = await client.PostAsync(
+        // Changing a registration asks first (operator, 21 December 2026): the
+        // save without script is refused and the page asks, holding what was
+        // proposed in the box.
+        string question;
+        using (var refused = await client.PostAsync(
                    $"/Cases/{caseId:D}?handler=Save",
                    Form(
                        AntiforgeryValue(editing),
@@ -1391,6 +1396,30 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
                            reason: "Corrected the registration from the vehicle's plate.",
                            vehicleRegistration: "CD34EFG"))))
         {
+            Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+            question = refused.Headers.Location!.OriginalString;
+        }
+        Assert.Contains("dialog=registration-change", question, StringComparison.Ordinal);
+        var asking = await GetHtmlAsync(client, question);
+        Assert.Contains(
+            CaseWorkspaceLabels.Vehicle.RegistrationChangeWarning, asking, StringComparison.Ordinal);
+        Assert.Contains(">AB12CDE</span>", RibbonRegistrationCell(asking), StringComparison.Ordinal);
+        Assert.Equal("CD34EFG", InputValue(asking, "vehicleRegistration"));
+
+        // Its button is the Case form's own submit, saying yes.
+        using (var save = await client.PostAsync(
+                   $"/Cases/{caseId:D}?handler=Save",
+                   Form(
+                       AntiforgeryValue(asking),
+                       [
+                           .. CurrentCaseSaveValues(
+                               asking,
+                               caseId,
+                               vehicleMake: InputValue(asking, "vehicleMake"),
+                               reason: "Corrected the registration from the vehicle's plate."),
+                           ("confirmRegistrationChange", "true")
+                       ])))
+        {
             Assert.Equal(HttpStatusCode.Redirect, save.StatusCode);
         }
 
@@ -1398,6 +1427,184 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         Assert.Contains(">CD34EFG</span>", RibbonRegistrationCell(saved), StringComparison.Ordinal);
         var search = await GetHtmlAsync(client, "/Search?registration=CD34EFG");
         Assert.Contains(caseId.ToString("D"), search, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The lookup button answers in a dialog and changes nothing; only what is
+    /// ticked is written, and the edit session carries on (operator, 21
+    /// December 2026).
+    /// </summary>
+    [Fact]
+    public async Task TheLookupDialogChangesOnlyTheTickedValues()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(
+            useIntegrationTestAuthentication: true);
+        var adapter = new DialogLookup();
+        using var factory = WithLookup(baseFactory, adapter);
+        var caseId = await AcceptCaseAsync(
+            factory, "accept-case-vehicle-lookup-dialog", withMileage: true);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+
+        var (page, dialog) = await PressLookupAsync(client, caseId, "dialog-press");
+
+        Assert.Contains(CaseWorkspaceLabels.Vehicle.LookupDialogTitle, dialog, StringComparison.Ordinal);
+        Assert.Contains("name=\"picks\" value=\"Make\"", dialog, StringComparison.Ordinal);
+        Assert.Contains("name=\"picks\" value=\"Mileage\"", dialog, StringComparison.Ordinal);
+        Assert.Contains(CaseWorkspaceLabels.Vehicle.LookupUseSelected, dialog, StringComparison.Ordinal);
+        Assert.DoesNotContain(CaseWorkspaceLabels.Vehicle.LookupAllMatch, dialog, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, InputValue(page, "vehicleMake"));
+
+        await UseLookupAsync(client, caseId, dialog, "dialog-use", VehicleLookupPick.Make);
+
+        var after = await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=vehicle");
+        Assert.Contains("data-case-editing=\"true\"", after, StringComparison.Ordinal);
+        Assert.Equal("RENAULT", InputValue(after, "vehicleMake"));
+        Assert.Equal(string.Empty, InputValue(after, "vehicleModel"));
+    }
+
+    /// <summary>
+    /// With every value DVLA and DVSA gave already on the Case the dialog says
+    /// so and offers nothing; the mileage row of a vehicle with no MOT history
+    /// says why and does not stop the line.
+    /// </summary>
+    [Fact]
+    public async Task TheLookupDialogSaysWhenEveryValueGivenMatches()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(
+            useIntegrationTestAuthentication: true);
+        var adapter = new DialogLookup { WithMot = false };
+        using var factory = WithLookup(baseFactory, adapter);
+        var caseId = await AcceptCaseAsync(
+            factory, "accept-case-vehicle-lookup-match", withMileage: false);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+
+        var (_, offered) = await PressLookupAsync(client, caseId, "match-press");
+        await UseLookupAsync(client, caseId, offered, "match-use", Enum.GetValues<VehicleLookupPick>());
+        var (_, matched) = await PressLookupAsync(client, caseId, "match-press-again");
+
+        Assert.Contains(CaseWorkspaceLabels.Vehicle.LookupAllMatch, matched, StringComparison.Ordinal);
+        Assert.Contains(
+            WebUtility.HtmlEncode(CaseWorkspaceLabels.Vehicle.NoMotHistory), matched, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"picks\"", matched, StringComparison.Ordinal);
+        Assert.DoesNotContain(CaseWorkspaceLabels.Vehicle.LookupUseSelected, matched, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheLookupDialogForAVehicleNotFoundOffersOnlyCancel()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(
+            useIntegrationTestAuthentication: true);
+        var adapter = new DialogLookup { Outcome = VehicleLookupOutcome.NotFound };
+        using var factory = WithLookup(baseFactory, adapter);
+        var caseId = await AcceptCaseAsync(
+            factory, "accept-case-vehicle-lookup-missing", withMileage: true);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+
+        var (_, dialog) = await PressLookupAsync(client, caseId, "missing-press");
+
+        Assert.Contains("notice--danger", dialog, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"picks\"", dialog, StringComparison.Ordinal);
+        Assert.DoesNotContain(CaseWorkspaceLabels.Vehicle.LookupUseSelected, dialog, StringComparison.Ordinal);
+        Assert.Contains(">Cancel</a>", dialog, StringComparison.Ordinal);
+    }
+
+    private static WebApplicationFactory<Program> WithLookup(
+        IntakeWebApplicationFactory factory,
+        IVehicleLookupAdapter adapter) =>
+        factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IVehicleLookupAdapter>();
+            services.AddSingleton(adapter);
+        }));
+
+    /// <summary>Presses the button and follows it to the dialog it opens.</summary>
+    private static async Task<(string Page, string Dialog)> PressLookupAsync(
+        HttpClient client,
+        Guid caseId,
+        string operationKey)
+    {
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        using var pressed = await client.PostAsync(
+            $"/Cases/{caseId:D}/Vehicle?handler=RequestVehicleLookup",
+            Form(
+                AntiforgeryValue(editing),
+                ("id", caseId.ToString("D")),
+                ("expectedVersion", InputValue(editing, "expectedVersion")),
+                ("operationKey", operationKey),
+                ("editLeaseToken", InputValue(editing, "editLeaseToken")),
+                ("registration", "AB12CDE")));
+        Assert.Equal(HttpStatusCode.Redirect, pressed.StatusCode);
+        var address = pressed.Headers.Location!.OriginalString;
+        Assert.Contains("dialog=vehicle-lookup", address, StringComparison.Ordinal);
+
+        var page = await GetHtmlAsync(client, address);
+        var start = page.IndexOf("id=\"case-vehicle-lookup-dialog\"", StringComparison.Ordinal);
+        Assert.True(start >= 0, "The lookup dialog is drawn.");
+        return (page, page[start..(page.IndexOf("</section>", start, StringComparison.Ordinal))]);
+    }
+
+    private static async Task UseLookupAsync(
+        HttpClient client,
+        Guid caseId,
+        string dialog,
+        string operationKey,
+        params VehicleLookupPick[] picks)
+    {
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        using var used = await client.PostAsync(
+            $"/Cases/{caseId:D}/Vehicle?handler=UseVehicleLookup",
+            Form(
+                AntiforgeryValue(editing),
+                [
+                    ("id", caseId.ToString("D")),
+                    ("expectedVersion", InputValue(editing, "expectedVersion")),
+                    ("operationKey", operationKey),
+                    ("editLeaseToken", InputValue(editing, "editLeaseToken")),
+                    ("observationId", InputValue(dialog, "observationId")),
+                    .. picks.Select(pick => ("picks", pick.ToString()))
+                ]));
+        Assert.Equal(HttpStatusCode.Redirect, used.StatusCode);
+    }
+
+    /// <summary>DVLA and DVSA's answer for the dialog's tests.</summary>
+    private sealed class DialogLookup : IVehicleLookupAdapter
+    {
+        public VehicleLookupOutcome Outcome { get; init; } = VehicleLookupOutcome.Current;
+
+        public bool WithMot { get; init; } = true;
+
+        public Task<VehicleLookupResult> LookupAsync(
+            VehicleLookupRequest request, CancellationToken cancellationToken)
+        {
+            var at = IntakeWebApplicationFactory.FixedUtcNow;
+            var found = Outcome == VehicleLookupOutcome.Current;
+            MotTestObservation[] tests = found && WithMot
+                ?
+                [
+                    new(new(2029, 3, 20), "PASSED", new(2030, 3, 19), 22_000, VehicleMileageUnit.Miles),
+                    new(new(2030, 3, 20), "PASSED", new(2031, 3, 19), 30_000, VehicleMileageUnit.Miles),
+                    new(new(2031, 3, 18), "PASSED", new(2032, 3, 17), 38_000, VehicleMileageUnit.Miles),
+                ]
+                : [];
+            return Task.FromResult(new VehicleLookupResult(
+                request.Registration,
+                Outcome,
+                "offline-replay",
+                "fixture-v1",
+                "dialog-response",
+                at,
+                at,
+                at,
+                found
+                    ? new("RENAULT", "CAPTUR", 2016, 1_461, "DIESEL", "M1", "2 AXLE RIGID BODY", 1_800, Colour: "BLUE")
+                    : null,
+                tests,
+                null,
+                null));
+        }
     }
 
     /// <summary>
