@@ -953,6 +953,33 @@ public sealed class SettleWhatsAppMediaBurstsTests
     }
 
     [Fact]
+    public async Task ADifferentUnsureLaterAlbumIsClaimedSeparately()
+    {
+        var sha = Convert.ToHexString(SHA256.HashData(Bytes));
+        var images = Enumerable.Range(0, 4).Select(index =>
+        {
+            var image = Image(index + 1, At.AddSeconds(index < 2 ? index : 30));
+            return image with
+            {
+                AlbumKey = index < 2 ? "first" : "second",
+                PlateRead = new(image.StagedBlobKey, sha, VrmRecognitionOutcomeKind.Suggested,
+                    index < 2 ? "WU19VRL" : "LX671WW", index < 2 ? 0.89 : 0.72, "e", "1", "h", null, null)
+            };
+        }).ToArray();
+        var store = new FakeStore(Burst(images[0].MessageId, images));
+        var engine = new SequenceEngine();
+
+        await new SettleWhatsAppMediaBursts(
+                store, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)), engine)
+            .ExecuteAsync(5, CancellationToken.None);
+
+        Assert.Equal(0, engine.Calls);
+        Assert.Equal(2, store.Claimed.Count);
+        Assert.Equal(images.Take(2).Select(image => image.MessageId), store.Claimed[0].Members.Select(member => member.MessageId));
+        Assert.Equal(images.Skip(2).Select(image => image.MessageId), store.Claimed[1].Members.Select(member => member.MessageId));
+    }
+
+    [Fact]
     public async Task AReadAlreadyTakenOfTheSameFileIsNotTakenAgain()
     {
         var sha = Convert.ToHexString(SHA256.HashData(Bytes));
