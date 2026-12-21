@@ -408,11 +408,11 @@ filed by the Worker's minute step as one submission per burst, channel
   Consecutive pictures of one vehicle are one
   burst; a different vehicle starts a new one, and a vehicle that appears
   again after another starts one of its own. A truncated read of a longer
-  plate is the same vehicle. A loose picture without an accepted read goes
-  with the nearest accepted plate in time; when it is exactly as near two
-  vehicles it goes with the earlier one. Subject to the later-album rule, a run whose pictures
-  read no plate or one vehicle stays one burst, and a run with no plate is one
-  Unidentified item. If any
+  plate is the same vehicle. Subject to the later-album rule, a picture or
+  album without an accepted read goes with the nearest accepted plate in time;
+  when it is exactly as near two vehicles it goes with the earlier one. Subject
+  to that rule, a run whose pictures read no plate or one vehicle stays one
+  burst, and a run with no plate is one Unidentified item. If any
   picture's read failed or the reader was unavailable, the run is not cut: it
   is claimed whole and the group reports the failure. A run is read for at
   most 20 pictures a minute across all bursts; a burst with pictures still
