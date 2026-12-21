@@ -283,7 +283,8 @@ public sealed class StaffMailSend(
     IAiJobStore aiJobs,
     IConfirmAiJob confirmAiJob,
     IAutomationIngressStatusQueries? automationIngress = null,
-    StaffMailPreSendFaultLog? preSendFaultLog = null) : IStaffMailSend
+    StaffMailPreSendFaultLog? preSendFaultLog = null,
+    StaffMailContentRefusalLog? contentRefusalLog = null) : IStaffMailSend
 {
     public async Task<StaffMailOperation> SendAsync(
         StaffMailSendCommand command, CancellationToken cancellationToken)
@@ -355,9 +356,11 @@ public sealed class StaffMailSend(
         }
 
         var contents = new List<(StaffMailAttachment Attachment, LogicalDocumentContent Content)>();
+        long? encodedLimit = null;
         try
         {
             var mailbox = await RequireMailboxAsync(command, cancellationToken);
+            encodedLimit = mailbox.EncodedMessageSizeLimit;
             var attachmentCaseId = command.Purpose == StaffMailPurpose.CaseReport
                 ? (await store.GetExecutionAsync(command.Actor.SubjectId, operation.Id, cancellationToken)
                         ?? throw new InvalidOperationException("The prepared staff mail execution is unavailable."))
@@ -447,8 +450,10 @@ public sealed class StaffMailSend(
             return await MarkFailedAsync(
                 command.Actor.SubjectId, operation, "staff_send_authorization_lost", cancellationToken);
         }
-        catch (InvalidDataException)
+        catch (InvalidDataException exception)
         {
+            contentRefusalLog?.Invoke(operation, command.Attachments.Count,
+                command.Attachments.Sum(attachment => attachment.ContentLength), encodedLimit, exception);
             return await MarkFailedAsync(command.Actor.SubjectId, operation,
                 "staff_send_content_invalid", cancellationToken);
         }

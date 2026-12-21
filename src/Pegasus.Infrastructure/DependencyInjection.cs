@@ -1728,6 +1728,8 @@ public static class DependencyInjection
         services.AddScoped<IStaffMailExecutionLock, SqlStaffMailExecutionLock>();
         services.AddSingleton<StaffMailPreSendFaultLog>(provider => StaffMailPreSendLog.Writer(
             provider.GetRequiredService<ILoggerFactory>().CreateLogger("Pegasus.Infrastructure.Email.StaffMailPreSend")));
+        services.AddSingleton<StaffMailContentRefusalLog>(provider => StaffMailPreSendLog.ContentRefusalWriter(
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Pegasus.Infrastructure.Email.StaffMailPreSend")));
         services.AddScoped<StaffMailSend>();
         services.AddScoped<IStaffMailSend>(provider => provider.GetRequiredService<StaffMailSend>());
         services.AddScoped<IStaffReportSend>(provider => new StaffReportSend(

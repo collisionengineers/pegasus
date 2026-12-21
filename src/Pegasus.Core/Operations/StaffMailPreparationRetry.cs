@@ -33,6 +33,15 @@ public delegate void StaffMailPreSendFaultLog(
     StaffMailOperation operation, string failureCode, Exception fault);
 
 /// <summary>
+/// Records a send refused because its content could not be prepared (the
+/// message larger than the mailbox allows, or a file that did not verify):
+/// what it carried, against the mailbox's limit, with the fault that says which.
+/// </summary>
+public delegate void StaffMailContentRefusalLog(
+    StaffMailOperation operation, int attachmentCount, long attachmentBytes, long? encodedLimit,
+    Exception fault);
+
+/// <summary>
 /// How many times, and after what wait, one staff mail preparation step (the
 /// draft, an attachment, an upload session) is tried again (operator,
 /// 16 December 2026: "Each preparation step is tried up to three times,
