@@ -755,6 +755,7 @@ public sealed partial class MultiFormatIntakeWebTests
         Assert.False(IntakeSearchProjection.IsStaffForward(route));
         // The list and the message name our own sender and keep our own words.
         Assert.Equal(DeskAddress, detail.Summary.EffectiveSenderAddress);
+        Assert.Null(Pegasus.Web.Pages.Mail.IndexModel.ForwarderLine(detail.Summary));
         Assert.Contains("we will inspect on Thursday", detail.BodyPlainText, StringComparison.Ordinal);
         Assert.Contains("we will inspect on Thursday", detail.Summary.BodyExcerpt, StringComparison.Ordinal);
     }

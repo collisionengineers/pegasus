@@ -126,6 +126,79 @@ public sealed class RetainedInstructionAnalysisTests
         Assert.Equal(receipt.Fields.Count, after.Fields.Count);
     }
 
+    /// <summary>
+    /// Re-analysis reaches the same answer as intake about a staff message
+    /// quoting an instruction: with the arrival mailbox in its To it is a
+    /// forward and the quoted instruction is read; only copied there, it is our
+    /// own reply and the quoted instruction is history.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnAnalysisReadsAQuotedInstructionOnlyFromAStaffForward(bool arrivalMailboxInTo)
+    {
+        const string arrivalMailbox = "instructions@collisionengineers.co.uk";
+        const string desk = "desk@collisionengineers.co.uk";
+        using var factory = new IntakeWebApplicationFactory();
+        using var host = WithAnalysis(factory);
+        var body = "Thanks, we will call to arrange.\r\n\r\n"
+            + "From: Broker <post@an-unrecognised-broker.example>\r\n"
+            + "Sent: 08 July 2031 09:10\r\n"
+            + "To: Desk <desk@collisionengineers.co.uk>\r\n"
+            + "Subject: Instruction paperwork\r\n\r\n"
+            + QdosShapedBody;
+        var recipient = arrivalMailboxInTo ? arrivalMailbox : "post@an-unrecognised-broker.example";
+        var email = IntakeTestEvidence.CreateEmail(
+            "retained-staff-message.eml",
+            body,
+            senderAddress: desk,
+            subject: "RE: Instruction paperwork",
+            recipientAddress: recipient);
+        var token = Guid.NewGuid().ToString("N");
+
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var received = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        await services.GetRequiredService<EfRetainedMailboxMessageStore>().RetainAsync(
+            new(
+                TestMailboxId.From("instructions"),
+                arrivalMailbox,
+                "immutable-" + token,
+                token,
+                received,
+                email.Content.Length,
+                Convert.ToHexString(SHA256.HashData(email.Content)),
+                new(
+                    "inbox",
+                    "conversation-" + token,
+                    $"<{token}@example.invalid>",
+                    [],
+                    desk,
+                    "Desk",
+                    [recipient],
+                    arrivalMailboxInTo ? [] : [arrivalMailbox],
+                    [],
+                    "RE: Instruction paperwork",
+                    body,
+                    [],
+                    IsRead: false),
+                received),
+            CancellationToken.None);
+        var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(
+            host.Services, email, token);
+        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(receiptId, CancellationToken.None);
+
+        var result = await services.GetRequiredService<AnalyzeRetainedInstruction>().ExecuteAsync(
+            new(StaffActor(), receiptId, receipt!.Version, $"analysis:{receiptId:N}:1"));
+
+        Assert.Equal(
+            arrivalMailboxInTo
+                ? RetainedInstructionAnalysisOutcome.Analyzed
+                : RetainedInstructionAnalysisOutcome.NoProfile,
+            result.Outcome);
+    }
+
     [Fact]
     public async Task AReplayUnderTheSameKeyWritesNoDuplicateCandidates()
     {
