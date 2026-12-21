@@ -1200,8 +1200,9 @@ the asset identifier `pegasus_pre_case_image_action` takes, and its recorded
 crop, rotation, tags and preparation version. `canPrepare` says whether crop
 and tag are offered, by Core's rule: while a Vehicle images record awaits its
 Case, or an Unidentified item is open and still holds its photographs, which
-Register images hands to its Vehicle images record for good, so a reopened
-item offers none; `tagOptions` then lists the tags. `pegasus_pre_case_image_action` is the
+Register images hands to its Vehicle images record, and while that record
+holds the photographs a reopened item offers none; `tagOptions` then lists
+the tags. `pegasus_pre_case_image_action` is the
 viewer's Crop and Tag on one of those photographs
 ([pre-Case images](image-intake.md#pre-case-images)): the caller names the
 record and the photograph, a photograph the record does not show is refused,
@@ -1219,9 +1220,9 @@ was taken off reads none, and a crop retried with another preparationVersion
 is still that repeat, the version being no part of the change. `crop` records a clockwise rotation and a crop rectangle as
 fractions of the rotated image, either alone; `clear_crop` removes both, each
 under the photograph's preparation version; `tag` and `untag` put a tag on or
-take it off. A stale version is refused, a merged or closed record or a
-resolved item refuses the change, and the same operation key with the same
-change records nothing again.
+take it off. On a fresh change a stale version is refused, and so is a merged
+or closed record, or an Unidentified item that is resolved or whose
+photographs a Vehicle images record holds, even once reopened.
 
 Correspondence follows the scopes. `mail` is the retained e-mail the material
 came in (its `retainedMessageId` opens it with `pegasus_mail_get`), carried

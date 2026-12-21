@@ -61,9 +61,9 @@ public sealed record UnidentifiedItemContext(
     /// <summary>
     /// Whether the item still offers crop and tag on its photographs: open, and
     /// no Vehicle images record has taken them. Register images hands a
-    /// photograph's preparation to the Vehicle images record for good, so a
-    /// reopened item offers none while that record stands, and the store
-    /// refuses a fresh change in the item's name.
+    /// photograph's preparation to the Vehicle images record; while that record
+    /// holds the photographs a reopened item offers none, and the store refuses
+    /// a fresh change in the item's name.
     /// </summary>
     public bool OffersPreparation => UnidentifiedValidation.IsOpen(Item.State) && ImageIntake is null;
 
