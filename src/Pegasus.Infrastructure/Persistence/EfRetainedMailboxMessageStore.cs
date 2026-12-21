@@ -743,7 +743,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                         StringComparison.OrdinalIgnoreCase) == true,
                 entity.BodyPlainText,
                 null,
-                entity.DismissedAtUtc)
+                entity.DismissedAtUtc,
+                entity.ToAddressesJson)
         };
         if (searchTerm is not null)
         {
@@ -1058,7 +1059,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                         false,
                         entity.BodyPlainText,
                         null,
-                        entity.DismissedAtUtc)
+                        entity.DismissedAtUtc,
+                        entity.ToAddressesJson)
                 ],
                 cancellationToken))[0];
             folderScope = entity.FolderScope;
@@ -1196,7 +1198,10 @@ internal sealed class EfRetainedMailboxMessageStore(
                 item.FolderScope,
                 item.SourceSha256,
                 item.SenderAddress,
-                item.HasHtmlBody
+                item.HasHtmlBody,
+                item.MailboxId,
+                item.MailboxAddress,
+                item.ToAddressesJson
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (row is null)
@@ -1225,7 +1230,13 @@ internal sealed class EfRetainedMailboxMessageStore(
             string.IsNullOrWhiteSpace(row.SourceSha256) ? null : row.SourceSha256.Trim(),
             ParseFolderScope(row.FolderScope),
             isStaffForward,
-            row.HasHtmlBody);
+            row.HasHtmlBody)
+        {
+            IsStaffCopy = row.MailboxId != null
+                && row.FolderScope == ToCode(MailFolderScope.Inbox)
+                && PrincipalMailRoutePolicy.IsStaffCopy(
+                    row.SenderAddress, row.MailboxAddress, Deserialize(row.ToAddressesJson))
+        };
     }
 
     public async Task<IReadOnlyList<string>> ListPrincipalsAsync(CancellationToken cancellationToken)
@@ -1954,7 +1965,9 @@ internal sealed class EfRetainedMailboxMessageStore(
                     ? receipt.EffectiveSenderAddress
                     : PrincipalMailRoutePolicy.ProvisionalEffectiveSender(
                         row.SenderAddress,
-                        fullForwardBodies.TryGetValue(row.Id, out var fullForwardBody) ? fullForwardBody : row.BodyHead);
+                        fullForwardBodies.TryGetValue(row.Id, out var fullForwardBody) ? fullForwardBody : row.BodyHead,
+                        ArrivalMailbox(row),
+                        Deserialize(row.ToAddressesJson));
                 var isStaffForward = effectiveSenderAddress is { } effectiveSender
                     && !string.Equals(effectiveSender, row.SenderAddress, StringComparison.OrdinalIgnoreCase);
                 var cleanedExcerpt = CleanedExcerpt(receipt?.BodyHead, row.BodyExcerpt, isStaffForward);
@@ -2343,6 +2356,10 @@ internal sealed class EfRetainedMailboxMessageStore(
         string? EffectiveSenderAddress,
         string? BodySearchText);
 
+    /// <summary>The approved mailbox a row arrived in; an uploaded e-mail arrived in none.</summary>
+    private static string? ArrivalMailbox(SummaryRow row) =>
+        row.MailboxId == UploadedCorrespondence.MailboxId ? null : row.MailboxAddress;
+
     /// <summary>
     /// The one sender read the list and the single message share: a staff
     /// forward with no stored route decision has its original sender read from
@@ -2361,7 +2378,9 @@ internal sealed class EfRetainedMailboxMessageStore(
                 && PrincipalMailRoutePolicy.IsStaffTransportSender(row.SenderAddress)
                 && !(receiptsByToken.TryGetValue(row.ExternalReceiptToken, out var receipt)
                     && receipt.HasRouteDecision)
-                && PrincipalMailRoutePolicy.ProvisionalEffectiveSender(row.SenderAddress, head) is null)
+                && !PrincipalMailRoutePolicy.IsStaffCopy(row.SenderAddress, ArrivalMailbox(row), Deserialize(row.ToAddressesJson))
+                && PrincipalMailRoutePolicy.ProvisionalEffectiveSender(
+                    row.SenderAddress, head, ArrivalMailbox(row), Deserialize(row.ToAddressesJson)) is null)
             .Select(row => row.Id)
             .ToArray();
         return wanted.Length == 0
@@ -2408,7 +2427,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                 ? null
                 : item.BodyPlainText.Substring(0, 600),
             null,
-            item.DismissedAtUtc);
+            item.DismissedAtUtc,
+            item.ToAddressesJson);
 
     private sealed record SummaryRow(
         Guid Id,
@@ -2426,9 +2446,12 @@ internal sealed class EfRetainedMailboxMessageStore(
         // Enough retained body, blank lines intact, to read the forwarded
         // header block from. BodyExcerpt drops blank lines, so it cannot
         // answer this question (MAIL-009).
-        string? BodyHead = null,
-        IReadOnlyList<RetainedMailSearchMatch>? SearchMatches = null,
-        DateTimeOffset? DismissedAtUtc = null);
+        // No defaults: every projection states every column, To included,
+        // since it decides whether a staff message is a forward.
+        string? BodyHead,
+        IReadOnlyList<RetainedMailSearchMatch>? SearchMatches,
+        DateTimeOffset? DismissedAtUtc,
+        string ToAddressesJson);
 
     private sealed record PrincipalMessageRow(Guid ReceiptId, Guid MessageId, bool IsSent);
 

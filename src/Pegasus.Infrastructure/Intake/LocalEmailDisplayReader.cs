@@ -49,12 +49,20 @@ public static partial class LocalEmailDisplayReader
     /// </summary>
     public static LocalEmailDisplay Read(
         MimeMessage message,
-        IReadOnlyDictionary<MimeEntity, long>? decodedLengths = null)
+        IReadOnlyDictionary<MimeEntity, long>? decodedLengths = null,
+        string? arrivedInMailbox = null)
     {
         ArgumentNullException.ThrowIfNull(message);
         var body = BodyText(message);
         var textSource = message;
-        var (shown, isAttachedOriginal) = ShownMessage(message);
+        // A staff message only copied to the mailbox it arrived in is our own
+        // message: its own text is shown, never an e-mail it attaches.
+        var (shown, isAttachedOriginal) = PrincipalMailRoutePolicy.IsStaffCopy(
+            message.From.Mailboxes.FirstOrDefault()?.Address,
+            arrivedInMailbox,
+            message.To.Mailboxes.Select(mailbox => mailbox.Address).ToArray())
+                ? (message, false)
+                : ShownMessage(message);
         if (isAttachedOriginal)
         {
             var originalBody = BodyText(shown);

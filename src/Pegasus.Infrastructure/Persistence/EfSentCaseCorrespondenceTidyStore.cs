@@ -218,13 +218,15 @@ internal sealed class EfSentCaseCorrespondenceTidyStore(
                     mailbox.AllowIncoming || mailbox.AllowOutgoing,
                     mailbox.ActivatedAtUtc,
                     message.InternetMessageIdentity,
-                    mailbox.SentFolderIdentity))
+                    mailbox.SentFolderIdentity,
+                    message.ToAddressesJson))
             .ToArrayAsync(cancellationToken);
     }
 
     /// <summary>
     /// The staff forwards among <paramref name="received"/>: held in
-    /// instructions@ or pegasustest@, with the address
+    /// instructions@ or pegasustest@ with that mailbox in their own To (one
+    /// only copied there is our own message, not a forward), with the address
     /// that forwarded each and the one message it was made from, the first
     /// identity it retained, as retained and in the forms an identity
     /// column is compared with.
@@ -232,7 +234,9 @@ internal sealed class EfSentCaseCorrespondenceTidyStore(
     private static StaffForward[] StaffForwards(MessageRow[] received) =>
         received
             .Where(row => PrincipalMailRoutePolicy.HoldsStaffForwards(row.MailboxAddress)
-                && !string.IsNullOrWhiteSpace(row.SenderAddress))
+                && !string.IsNullOrWhiteSpace(row.SenderAddress)
+                && (JsonSerializer.Deserialize<string[]>(row.ToAddressesJson) ?? [])
+                    .Contains(row.MailboxAddress, StringComparer.OrdinalIgnoreCase))
             .Select(row => new
             {
                 ForwardingAddress = row.SenderAddress!,
@@ -297,7 +301,8 @@ internal sealed class EfSentCaseCorrespondenceTidyStore(
                     mailbox.AllowIncoming || mailbox.AllowOutgoing,
                     mailbox.ActivatedAtUtc,
                     message.InternetMessageIdentity,
-                    mailbox.SentFolderIdentity))
+                    mailbox.SentFolderIdentity,
+                    message.ToAddressesJson))
             .ToArrayAsync(cancellationToken);
         var originals = new List<MessageRow>();
         // The original sits in the mailbox that forwarded it, never another one
@@ -351,7 +356,8 @@ internal sealed class EfSentCaseCorrespondenceTidyStore(
         bool MailboxInUse,
         DateTimeOffset? MailboxActivatedAtUtc,
         string? InternetMessageIdentity,
-        string? SentFolderIdentity);
+        string? SentFolderIdentity,
+        string ToAddressesJson);
 
     public async Task<bool> RecordAsync(
         Guid operationId,
