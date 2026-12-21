@@ -4,6 +4,7 @@ using ModelContextProtocol.Server;
 using Pegasus.Core;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Workflow;
+using Pegasus.Web.Presentation;
 
 namespace Pegasus.Web.Mcp;
 
@@ -109,7 +110,7 @@ internal sealed record CaseGetDetailsToolItem(
 
 internal sealed record CaseMileageSourceToolItem(
     [property: Description("The identifier pegasus_case_update_details mileageSourceId takes.")] Guid SourceId,
-    string Source,
+    string? Source,
     string? FileName,
     long Value,
     string Unit,
@@ -375,10 +376,10 @@ internal sealed class CaseMcpTools(
                         ? (await caseDataQueries.GetMileageSourcesAsync(caseId, selector, cancellationToken))
                             .Select(line => new CaseMileageSourceToolItem(
                                 line.CandidateId,
-                                line.Source.ToString(),
+                                CaseWorkspaceLabels.Vehicle.MileageSourceWord(line.Source),
                                 line.FileName,
                                 line.Value,
-                                line.Unit.ToString(),
+                                CaseWorkspaceLabels.Vehicle.MileageUnitWord(line.Unit),
                                 line.Qualifier.ToString(),
                                 line.FailedMotCheck,
                                 line.Current))

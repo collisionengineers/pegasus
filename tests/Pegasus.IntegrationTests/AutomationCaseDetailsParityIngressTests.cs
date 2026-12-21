@@ -296,35 +296,88 @@ public sealed class AutomationCaseDetailsParityIngressTests
         var version = typed.GetProperty("caseVersion").GetInt64();
         var registration = (await CallAsync("pegasus_case_get", new { caseId }))
             .GetProperty("details").GetProperty("vehicleRegistration").GetString()!;
-        var sourceId = Guid.NewGuid();
+        var listed = Guid.NewGuid();
+        var other = Guid.NewGuid();
         await using (var scope = mcpFactory.Services.CreateAsyncScope())
         {
             await using var context = await scope.ServiceProvider
                 .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
                 .CreateDbContextAsync();
-            CaseWorkspacePersistenceTests.AddHeldMileage(context, caseId, sourceId, MileageCandidateSource.ExactMot,
-                Guid.NewGuid().ToString("D"), "mot-test", CaseDataCodes.VehicleLookup, "dvsa", 45000,
-                DateTimeOffset.UtcNow, registration.Replace(" ", string.Empty, StringComparison.Ordinal).ToUpperInvariant());
+            var plate = registration.Replace(" ", string.Empty, StringComparison.Ordinal).ToUpperInvariant();
+            foreach (var (id, value) in new[] { (listed, 45000L), (other, 52000L) })
+            {
+                CaseWorkspacePersistenceTests.AddHeldMileage(context, caseId, id, MileageCandidateSource.ExactMot,
+                    Guid.NewGuid().ToString("D"), "mot-test", CaseDataCodes.VehicleLookup, "dvsa", value,
+                    DateTimeOffset.UtcNow, plate);
+            }
             await context.SaveChangesAsync();
         }
 
+        async Task<JsonElement> LineAsync(long value)
+        {
+            var read = await CallAsync("pegasus_case_get", new { caseId });
+            return read.GetProperty("mileageSources").EnumerateArray()
+                .Single(line => line.GetProperty("value").GetInt64() == value);
+        }
+        async Task<(long Mileage, CaseOdometerUnit Unit)> FigureAsync()
+        {
+            var read = (await CallAsync("pegasus_case_get", new { caseId })).GetProperty("details");
+            Assert.True(CaseOdometer.TryParseUnit(read.GetProperty("vehicleMileageUnit").GetString(), out var unit));
+            return (read.GetProperty("vehicleMileage").GetInt64(), unit);
+        }
+
+        var offered = await LineAsync(45000);
+        Assert.Equal("Lookup", offered.GetProperty("source").GetString());
+        Assert.Equal("miles", offered.GetProperty("unit").GetString());
+        var sourceId = offered.GetProperty("sourceId").GetGuid();
         var pick = new
         {
             caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
             operationKey = "mcp:pick-listed", mileageSourceId = sourceId
         };
         var first = await CallAsync("pegasus_case_update_details", pick);
-        var details = (await CallAsync("pegasus_case_get", new { caseId })).GetProperty("details");
-        Assert.Equal(45000, details.GetProperty("vehicleMileage").GetInt64());
+        Assert.Equal((45000L, CaseOdometerUnit.Miles), await FigureAsync());
+        Assert.True((await LineAsync(45000)).GetProperty("current").GetBoolean());
         var again = await CallAsync("pegasus_case_update_details", pick);
-        Assert.Equal(first.GetProperty("caseVersion").GetInt64(), again.GetProperty("caseVersion").GetInt64());
+        version = first.GetProperty("caseVersion").GetInt64();
+        Assert.Equal(version, again.GetProperty("caseVersion").GetInt64());
 
-        using var changed = await PostMcpAsync(client, token, ToolCallPayload(rpc, "pegasus_case_update_details", new
+        using (var changed = await PostMcpAsync(client, token, ToolCallPayload(rpc++, "pegasus_case_update_details", new
+        {
+            caseId, expectedVersion = pick.expectedVersion, editLeaseToken = lease.LeaseToken,
+            operationKey = "mcp:pick-listed", mileageSourceId = other
+        })))
+        {
+            _ = await ReadErrorTextAsync(changed);
+        }
+        using (var badUnit = await PostMcpAsync(client, token, ToolCallPayload(rpc++, "pegasus_case_update_details", new
         {
             caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
-            operationKey = "mcp:pick-listed", mileageSourceId = Guid.NewGuid()
-        }));
-        _ = await ReadErrorTextAsync(changed);
+            operationKey = "mcp:pick-bad-unit", mileageSourceId = sourceId, vehicleMileageUnit = "bananas"
+        })))
+        {
+            Assert.Contains("The mileage unit must be miles or km.", await ReadErrorTextAsync(badUnit), StringComparison.Ordinal);
+        }
+
+        // The line the figure stands on picks nothing, so its unit changes.
+        var relabelled = await CallAsync("pegasus_case_update_details", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
+            operationKey = "mcp:pick-current-unit", mileageSourceId = sourceId, vehicleMileageUnit = "km"
+        });
+        version = relabelled.GetProperty("caseVersion").GetInt64();
+        Assert.Equal((45000L, CaseOdometerUnit.Kilometres), await FigureAsync());
+
+        // Another line takes its own unit, and the same call repeated is the same request.
+        var repick = new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
+            operationKey = "mcp:pick-other", mileageSourceId = other, vehicleMileageUnit = "km"
+        };
+        var picked = await CallAsync("pegasus_case_update_details", repick);
+        Assert.Equal((52000L, CaseOdometerUnit.Miles), await FigureAsync());
+        var repeated = await CallAsync("pegasus_case_update_details", repick);
+        Assert.Equal(picked.GetProperty("caseVersion").GetInt64(), repeated.GetProperty("caseVersion").GetInt64());
     }
 
     [Fact]

@@ -89,6 +89,7 @@ internal sealed class CaseEditMcpTools(
     IGetCaseHeader getCaseHeader,
     IGetCaseEditBasis getCaseEditBasis,
     IGetCaseAssessment getAssessment,
+    ICaseDataQueries caseDataQueries,
     ISaveCaseWorkspace saveCaseWorkspace,
     IAddCaseNote addCaseNote,
     IContactDirectoryQueries contactDirectory,
@@ -137,7 +138,7 @@ internal sealed class CaseEditMcpTools(
         [Description("Vehicle mileage (whole number).")] long? vehicleMileage = null,
         [Description("Vehicle mileage unit: miles or km.")] string? vehicleMileageUnit = null,
         [Description("True clears the vehicle mileage, which then stays empty as when staff clear it on the Case; not with vehicleMileage.")] bool? clearMileage = null,
-        [Description("Picks a figure from pegasus_case_get mileageSources (its sourceId), which it lists while you hold the Case's edit lease: the Case takes that figure and unit and keeps the figure's source. Without vehicleMileage, vehicleMileageUnit is not used. vehicleMileage sent with it is saved as your own typed figure when it, or its unit (vehicleMileageUnit, else the Case's), differs from the figure picked. clearMileage clears the mileage whatever is picked. Naming the line the mileage already stands on changes nothing, and a line no longer listed is refused as a changed case.")] Guid? mileageSourceId = null,
+        [Description("Picks a figure from pegasus_case_get mileageSources (its sourceId), which it lists while you hold the Case's edit lease: the Case takes that figure and unit and keeps the figure's source. vehicleMileage sent with it is saved as your own typed figure when it, or its unit (vehicleMileageUnit, else the Case's), differs from the figure picked. clearMileage clears the mileage whatever is picked. Naming the line the mileage already stands on picks nothing, so a vehicleMileageUnit sent with it changes the unit as it would alone; with another line and no vehicleMileage, that line's unit is used. A line no longer listed is refused as a changed case.")] Guid? mileageSourceId = null,
         [Description("The day the Case was received, yyyy-MM-dd (UK date); omit to keep. A Case always has one, so an empty value leaves it as it is. Once the Case has its Audit, the earlier report's work (work inspection or primary) only reads it: a date sent there is not saved.")] string? receivedDate = null,
         [Description("Whether the claimant's vehicle is in hire: Yes or No; omit to keep, empty for Not told.")] string? inHire = null,
         [Description("Inspection address (Inspect at): a place, or the words 'Image Based Assessment'.")] string? inspectionAddress = null,
@@ -161,7 +162,6 @@ internal sealed class CaseEditMcpTools(
                     AutomationMcpErrors.RequireId(pickedSource, "mileage source identifier");
                 }
                 var clearsMileage = clearMileage is true;
-                var picksMileage = mileageSourceId is not null && vehicleMileage is null && !clearsMileage;
                 if (clearsMileage && vehicleMileage is not null)
                 {
                     throw new McpException("Name a vehicleMileage or clearMileage, not both.");
@@ -295,11 +295,21 @@ internal sealed class CaseEditMcpTools(
                             || vehicleMileage is not null || clearsMileage || mileageSourceId is not null)
                         {
                             await LoadAssessmentAsync();
-                            // A pick posts no figure or unit: both come from the
-                            // picked line, and a repeat of the call after the pick
-                            // has landed stays the same request.
-                            var mileage = clearsMileage || picksMileage ? null : vehicleMileage ?? Accepted(data.Vehicle.Mileage);
-                            var unitText = picksMileage ? null : Text(vehicleMileageUnit, Accepted(data.Vehicle.MileageUnit));
+                            // A call that picks a line posts that line's figure
+                            // and unit, not the Case's, so a repeat of it after the
+                            // pick has landed stays the same request. A unit sent
+                            // with the line the figure already stands on is a unit
+                            // change, as it is alone.
+                            var line = mileageSourceId is { } picked && vehicleMileage is null && !clearsMileage
+                                ? (await caseDataQueries.GetMileageSourcesAsync(caseId, selector, cancellationToken))
+                                    .FirstOrDefault(item => item.CandidateId == picked)
+                                : null;
+                            var mileage = clearsMileage ? null : vehicleMileage ?? line?.Value ?? Accepted(data.Vehicle.Mileage);
+                            var unitText = Text(
+                                vehicleMileageUnit,
+                                line is null
+                                    ? Accepted(data.Vehicle.MileageUnit)
+                                    : CaseWorkspaceLabels.Vehicle.MileageUnitWord(line.Unit));
                             CaseOdometerUnit? unit = null;
                             if (!string.IsNullOrWhiteSpace(unitText))
                             {
@@ -345,8 +355,7 @@ internal sealed class CaseEditMcpTools(
                                 Inspection = inspection,
                                 Vehicle = vehicle,
                                 MileageTyped = vehicleMileage is not null || clearsMileage,
-                                MileageUnchangedSinceOpen = picksMileage
-                                    || (vehicleMileage is null && !clearsMileage && vehicleMileageUnit is null),
+                                MileageUnchangedSinceOpen = vehicleMileage is null && !clearsMileage && vehicleMileageUnit is null,
                                 MileageSourceId = mileageSourceId,
                                 Report = report,
                             },
