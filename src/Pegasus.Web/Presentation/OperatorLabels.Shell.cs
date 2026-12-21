@@ -40,7 +40,6 @@ public static partial class OperatorLabels
         /// <summary>The calculator's answer, in the Case's words.</summary>
         public const string TargetRepairCost = CaseWorkspaceLabels.Frame.RepairCostIncVat;
 
-        // The next three await the operator's approval.
         public const string TargetRepairCostExVat = "Repair cost ex VAT";
         public const string FreeLookup = "Free lookup";
         public const string PaidLookup = "Paid lookup";

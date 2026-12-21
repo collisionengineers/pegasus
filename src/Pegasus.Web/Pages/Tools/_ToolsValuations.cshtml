@@ -77,11 +77,11 @@
                                     <span class="tools-chosen-word" data-tools-chosen hidden="@(quote is null ? "hidden" : null)">@ValuationLabels.Selected</span>
                                     @if (VehicleTools.IsPaid(source))
                                     {
-                                        <span class="status status--amber status--plain tools-cost"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-pound-sterling")" /></svg> @OperatorLabels.Tools.PaidLookup</span>
+                                        <span class="tools-cost tools-cost--paid"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-pound-sterling")" /></svg>@OperatorLabels.Tools.PaidLookup</span>
                                     }
                                     else
                                     {
-                                        <span class="status status--green status--plain tools-cost"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-check-circle")" /></svg> @OperatorLabels.Tools.FreeLookup</span>
+                                        <span class="tools-cost tools-cost--free"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-check-circle")" /></svg>@OperatorLabels.Tools.FreeLookup</span>
                                     }
                                 </th>
                                 <td data-tools-figure hidden="@(says ? "hidden" : null)">

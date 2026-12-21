@@ -111,6 +111,7 @@ public sealed partial class ToolsPageWebTests
         var cells = Regex.Match(html, "data-tools-source=\"" + source + "\"[\\s\\S]*?</th>").Value;
         Assert.Contains(paid ? OperatorLabels.Tools.PaidLookup : OperatorLabels.Tools.FreeLookup, cells, StringComparison.Ordinal);
         Assert.DoesNotContain(paid ? OperatorLabels.Tools.FreeLookup : OperatorLabels.Tools.PaidLookup, cells, StringComparison.Ordinal);
+        Assert.Contains(paid ? "tools-cost--paid" : "tools-cost--free", cells, StringComparison.Ordinal);
     }
 
     [Theory]
