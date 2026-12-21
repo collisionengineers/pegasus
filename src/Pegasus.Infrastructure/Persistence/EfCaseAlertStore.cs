@@ -21,8 +21,9 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken)
     {
-        // The alert's identifier travels with its history entry, so a repeat of the act
-        // answers the alert it raised.
+        // The alert's identifier travels with its history entry as a JSON object, since the
+        // timeline asks every entry's result for its guidance, so a repeat of the act answers
+        // the alert it raised.
         var alertId = Guid.NewGuid();
         var entry = await CaseRecordEvents.ActAsync(
             contextFactory,
@@ -42,10 +43,14 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
                 return Task.FromResult<string?>(request.Text);
             },
             cancellationToken,
-            JsonSerializer.Serialize(alertId)) ?? throw new InvalidDataException("A raised alert records a history entry.");
-        return entry.ResultJson is { } recorded
-            ? JsonSerializer.Deserialize<Guid>(recorded)
-            : throw new InvalidDataException("A raised alert's history entry names no alert.");
+            JsonSerializer.Serialize(new { alertId })) ?? throw new InvalidDataException("A raised alert records a history entry.");
+        if (entry.ResultJson is not { } recorded)
+        {
+            throw new InvalidDataException("A raised alert's history entry names no alert.");
+        }
+
+        using var result = JsonDocument.Parse(recorded);
+        return result.RootElement.GetProperty("alertId").GetGuid();
     }
 
     public Task AcknowledgeAsync(
