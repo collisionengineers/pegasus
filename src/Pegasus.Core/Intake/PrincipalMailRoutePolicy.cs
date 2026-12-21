@@ -138,6 +138,12 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
         }
     }
 
+    /// <summary>Whether the transport sender is on the Collision Engineers domain.</summary>
+    public static bool IsStaffTransportSender(string? transportSenderAddress) =>
+        !string.IsNullOrWhiteSpace(transportSenderAddress)
+        && TryGetMailboxDomain(transportSenderAddress, out var domain)
+        && string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// The effective sender for a retained message whose route decision
     /// intake processing has not written yet: the same staff-forward unwrap
@@ -151,11 +157,6 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
     /// carrying a single external original sender yields null, so the
     /// surface shows a pending state rather than a wrong name.
     /// </summary>
-    public static bool IsStaffTransportSender(string? transportSenderAddress) =>
-        !string.IsNullOrWhiteSpace(transportSenderAddress)
-        && TryGetMailboxDomain(transportSenderAddress, out var domain)
-        && string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase);
-
     public static string? ProvisionalEffectiveSender(
         string? transportSenderAddress,
         string? retainedBodyPlainText,
