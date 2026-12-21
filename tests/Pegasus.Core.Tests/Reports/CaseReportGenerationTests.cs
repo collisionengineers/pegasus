@@ -1223,6 +1223,16 @@ public sealed class CaseReportGenerationTests
         Assert.Empty(store.Sequence);
     }
 
+    [Fact]
+    public async Task ACompanionCannotCarryAFeeNoteOperationKey()
+    {
+        var store = new FakeStore();
+        var request = Request() with { Kind = CaseReportArtifactKind.FeeNote, FeeNoteOperationKey = "other-fee" };
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            Use(store, new RecordingRenderer(), new RecordingCustody()).ExecuteAsync(request, default));
+        Assert.Empty(store.Freezes);
+    }
+
     /// <summary>
     /// The report and its fee note of one press are filed inside the one
     /// custody batch the press opens, so the Case folder is proved once for
@@ -1242,6 +1252,8 @@ public sealed class CaseReportGenerationTests
         using var resource = DocumentReadTelemetry.Start("web.case.resource");
         var documents = await Acts(generator: generate).GenerateReportAsync(
             Request(), new CaseReportCompanionKeys("fee-note-1", null, null, null), default);
+
+        Assert.Equal("fee-note-1", store.Freezes[0].FeeNoteOperationKey);
 
         Assert.Equal(
             [CaseReportArtifactKind.AssessmentReport, CaseReportArtifactKind.FeeNote],
