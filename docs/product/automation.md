@@ -537,7 +537,9 @@ Pegasus can schedule mail for the Worker to dispatch in their name. EVA submissi
   files it. It says whether the send takes To and Cc from the caller: a
   chaser and a forward need To, a reply and a reply all take neither. A
   retained message's subject and recipients are carried only for a caller
-  holding the Mail scope; a Triage reply also says which reply the Triage
+  holding the Mail scope. When a report's plan uses an instruction message,
+  its To, Cc, removed and excluded addresses are withheld without that scope;
+  the instruction's subject is withheld for a report or chaser. A Triage reply also says which reply the Triage
   offers and whether its composer is offered now, not while a send is in
   flight or once the outcome reply has been sent.
 - `pegasus_send_status` reads a send operation by its identifier: its state

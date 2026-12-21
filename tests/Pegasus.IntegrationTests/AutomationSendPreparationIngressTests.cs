@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Text.Json;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
@@ -23,13 +24,104 @@ namespace Pegasus.IntegrationTests;
 public sealed class AutomationSendPreparationIngressTests
 {
     private const string CasesOnly = "automation.cases";
-    private const string Sending = "automation.cases automation.send";
-    private const string SendingAndMail = "automation.cases automation.send automation.mail";
+    private const string Sending = "automation.send";
+    private const string SendingAndMail = "automation.send automation.mail";
     private const string Claims = "claims@collisionengineers.example";
     private const string Other = "chaser@collisionengineers.example";
     private const string Qdos = "QDOS";
 
     private static readonly ApprovedMailboxRouteScope[] Outgoing = [ApprovedMailboxRouteScope.Outgoing];
+
+    [Fact]
+    public async Task InstructionMessageDetailsRequireMailForReportAndChaser()
+    {
+        var mail = new RecordingStaffMailSend();
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithMailSend(factory, mail, Holding("mcp-report-instruction", Claims));
+        var caseId = await SeedAcceptedCaseAsync(host);
+        await AutomationCaseLifecycleIngressTests.SeedConfirmedAssessmentReportAsync(host, caseId);
+        var messageId = await AutomationSendIngressTests.SeedRetainedMessageAsync(host, "mcp-report-instruction", Claims);
+        await using (var scope = host.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var receiptId = (await db.Cases.SingleAsync(item => item.Id == caseId)).OriginIntakeReceiptId!.Value;
+            var receipt = await db.IntakeReceipts.SingleAsync(item => item.Id == receiptId);
+            receipt.SourceChannel = "mailbox";
+            var message = await db.RetainedMailboxMessages.SingleAsync(item => item.Id == messageId);
+            message.ExternalReceiptToken = receipt.ExternalReceiptToken;
+            message.CcAddressesJson = "[\"copy@principal.example\"]";
+            await db.SaveChangesAsync();
+        }
+        using var client = host.CreateClient();
+        var sending = await RequestTokenAsync(client, Sending);
+        var both = await RequestTokenAsync(client, SendingAndMail);
+        foreach (var mode in new[] { "report", "chaser" })
+        {
+            using (var response = await PostMcpAsync(client, sending, ToolCallPayload(1, "pegasus_send_prepare", new { mode, caseId })))
+            {
+                var result = await ReadStructuredContentAsync(response);
+                Assert.Equal(JsonValueKind.Null, result.GetProperty("subject").ValueKind);
+                if (mode == "report")
+                {
+                    Assert.Equal(JsonValueKind.Null, result.GetProperty("to").ValueKind);
+                    Assert.Equal(JsonValueKind.Null, result.GetProperty("cc").ValueKind);
+                    Assert.Equal(JsonValueKind.Null, result.GetProperty("report").GetProperty("removed").ValueKind);
+                    Assert.Equal(JsonValueKind.Null, result.GetProperty("report").GetProperty("excluded").ValueKind);
+                }
+            }
+            using (var response = await PostMcpAsync(client, both, ToolCallPayload(2, "pegasus_send_prepare", new { mode, caseId })))
+            {
+                var result = await ReadStructuredContentAsync(response);
+                Assert.Equal("Re: The labour rate", result.GetProperty("subject").GetString());
+                if (mode == "report")
+                {
+                    Assert.Equal(JsonValueKind.Array, result.GetProperty("to").ValueKind);
+                    Assert.Equal(JsonValueKind.Array, result.GetProperty("cc").ValueKind);
+                }
+            }
+        }
+        Assert.Empty(mail.Commands);
+    }
+
+    [Fact]
+    public async Task ReplyToStaffForwardOutsideInstructionsKeepsItsForwardPrefix()
+    {
+        var mail = new RecordingStaffMailSend();
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithMailSend(factory, mail, Holding("forward-outside-instructions", Other));
+        var caseId = await SeedAcceptedCaseAsync(host);
+        var messageId = await AutomationSendIngressTests.SeedRetainedMessageAsync(host, "forward-outside-instructions", Other);
+        await using (var scope = host.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var receiptId = (await db.Cases.SingleAsync(item => item.Id == caseId)).OriginIntakeReceiptId!.Value;
+            var receipt = await db.IntakeReceipts.SingleAsync(item => item.Id == receiptId);
+            receipt.SourceChannel = "mailbox";
+            var message = await db.RetainedMailboxMessages.SingleAsync(item => item.Id == messageId);
+            message.ExternalReceiptToken = receipt.ExternalReceiptToken;
+            message.Subject = "FW: The labour rate";
+            message.SenderAddress = "staff@collisionengineers.co.uk";
+            var route = await db.IntakeMailRouteDecisions.SingleOrDefaultAsync(item => item.IntakeReceiptId == receiptId);
+            if (route is null)
+            {
+                route = new IntakeMailRouteDecisionEntity
+                {
+                    IntakeReceiptId = receiptId, Disposition = "accepted", PredicatesJson = "[]", Reason = "test",
+                    PolicyKey = "test", PolicyVersion = 1, TransportIdentitiesJson = "[]", OriginalIdentitiesJson = "[]"
+                };
+                db.IntakeMailRouteDecisions.Add(route);
+            }
+            route.EffectiveSenderAddress = "handler@principal.example";
+            await db.SaveChangesAsync();
+        }
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, SendingAndMail);
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_send_prepare", new
+        {
+            mode = "reply", caseId, messageId
+        }));
+        Assert.Equal("Re: FW: The labour rate", (await ReadStructuredContentAsync(response)).GetProperty("subject").GetString());
+    }
 
     [Fact]
     public async Task AReportsPlanAndSendersAreReadWithoutSending()
@@ -59,7 +151,7 @@ public sealed class AutomationSendPreparationIngressTests
 
         var caseVersion = await GetWorkflowVersionAsync(mcpFactory, caseId);
         using var client = mcpFactory.CreateClient();
-        var token = await RequestTokenAsync(client, Sending);
+        var token = await RequestTokenAsync(client, SendingAndMail);
         var casesOnly = await RequestTokenAsync(client, CasesOnly);
 
         // The dialogue is the send's: a grant without Sending does not reach it.
@@ -117,11 +209,26 @@ public sealed class AutomationSendPreparationIngressTests
             await using var db = await scope.ServiceProvider
                 .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
                 .CreateDbContextAsync();
+            var documentId = Guid.NewGuid();
+            var versionId = Guid.NewGuid();
+            db.Set<CaseDocumentEntity>().Add(new CaseDocumentEntity
+            {
+                Id = documentId, CaseId = caseId, Ordinal = 2,
+                SourceOccurrenceIdentity = $"send-prepare-image-pack:{generationId:N}"
+            });
+            db.Set<DocumentVersionEntity>().Add(new DocumentVersionEntity
+            {
+                Id = versionId, DocumentId = documentId, Version = 1,
+                FileName = "image-pack.pdf", MediaType = "application/pdf", ContentLength = 10,
+                Sha256 = new string('b', 64), BoxFileId = $"file-{versionId:N}",
+                BoxVersionId = $"version-{versionId:N}", CustodyStatus = DocumentCustodyStatus.Confirmed,
+                CreatedAtUtc = DateTimeOffset.UtcNow, CreatedBy = ClientId, IsCurrent = true
+            });
             db.GeneratedCaseArtifacts.Add(new GeneratedCaseArtifactEntity
             {
                 Id = Guid.NewGuid(),
                 GenerationId = generationId,
-                VersionId = Guid.NewGuid(),
+                VersionId = versionId,
                 Kind = nameof(CaseReportArtifactKind.ImagePack),
                 Sha256 = new string('b', 64),
                 State = nameof(CaseReportArtifactStatus.Confirmed),
@@ -157,7 +264,7 @@ public sealed class AutomationSendPreparationIngressTests
     {
         var mail = new RecordingStaffMailSend();
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
-        using var mcpFactory = WithMailSend(factory, mail);
+        using var mcpFactory = WithMailSend(factory, mail, Holding("mcp-send-prepare-b", Other));
         var caseA = await SeedAcceptedCaseAsync(mcpFactory);
         var caseB = await SeedAcceptedCaseAsync(mcpFactory);
         const long versionA = 7;
@@ -229,7 +336,7 @@ public sealed class AutomationSendPreparationIngressTests
             var result = await ReadStructuredContentAsync(prepared);
             Assert.Equal("Re: The labour rate", result.GetProperty("subject").GetString());
             Assert.Single(result.GetProperty("to").EnumerateArray());
-            Assert.Equal(JsonValueKind.Null, result.GetProperty("cc").ValueKind);
+            Assert.Empty(result.GetProperty("cc").EnumerateArray());
         }
 
         // The open query asked about is the named Case's: Case A is asked, and the message's query is on B.
@@ -334,7 +441,7 @@ public sealed class AutomationSendPreparationIngressTests
             Assert.Equal(triage.Version, result.GetProperty("caseVersion").GetInt64());
             Assert.Equal(triage.RetainedMessageId, result.GetProperty("messageId").GetGuid());
             Assert.Equal("Re: Originating triage subject", result.GetProperty("subject").GetString());
-            Assert.False(result.GetProperty("to").EnumerateArray().IsEmpty());
+            Assert.NotEmpty(result.GetProperty("to").EnumerateArray());
             _ = result.GetProperty("attachments").GetArrayLength();
             Assert.Equal(address, result.GetProperty("fromMailboxes").EnumerateArray().First().GetProperty("address").GetString());
             var reply = result.GetProperty("triageReply");
@@ -408,7 +515,7 @@ public sealed class AutomationSendPreparationIngressTests
             // An operation is answered to the sender who made it: another caller is told it is not found.
             using var desktop = CreateConnector(host);
             var (staffId, staffToken) = await SignedInStaffAsync(host, desktop, "send-status-reader", StaffRole.Engineer);
-            using (var other = await PostMcpAsync(client, staffToken, ToolCallPayload(3, "pegasus_send_status", new { operationId })))
+            using (var other = await PostMcpAsync(desktop, staffToken, ToolCallPayload(3, "pegasus_send_status", new { operationId })))
             {
                 Assert.Contains("The send operation was not found.", await RefusalAsync(other), StringComparison.Ordinal);
             }
@@ -416,7 +523,7 @@ public sealed class AutomationSendPreparationIngressTests
             var own = mail.Seed(ActionActor.Staff(staffId, [StaffRole.Engineer]), new StaffMailOperation(
                 Guid.NewGuid(), StaffMailState.Sent, StaffMailAttemptStage.ObserveSent, 3, SeedUtcNow, SeedUtcNow, SeedUtcNow, null,
                 mail.LastMailboxId, 3, new string('A', 64), null, null, StaffMailPurpose.CaseReport, caseId, 1, null));
-            using (var mine = await PostMcpAsync(client, staffToken, ToolCallPayload(4, "pegasus_send_status", new { operationId = own.Id })))
+            using (var mine = await PostMcpAsync(desktop, staffToken, ToolCallPayload(4, "pegasus_send_status", new { operationId = own.Id })))
             {
                 var mineResult = await ReadStructuredContentAsync(mine);
                 Assert.Equal("Sent", mineResult.GetProperty("state").GetString());
@@ -487,8 +594,8 @@ public sealed class AutomationSendPreparationIngressTests
     {
         ApprovedMailbox[] mailboxes =
         [
-            Mailbox(Other),
-            Mailbox(Claims),
+            .. new[] { Other, Claims }.Where(address => !holding.Any(mailbox =>
+                string.Equals(mailbox.Address, address, StringComparison.OrdinalIgnoreCase))).Select(Mailbox),
             .. holding
         ];
         return WithRecordingSend(WithAutomationMcp(factory), mail, mailboxes);

@@ -15,7 +15,7 @@ using Pegasus.Web.Presentation;
 namespace Pegasus.Web.Mcp;
 
 internal sealed record SendMailboxToolItem(
-    [property: Description("The Outgoing approved mailbox. The address is what pegasus_report_send and pegasus_mail_send take as fromMailbox.")] Guid MailboxId,
+    [property: Description("The Outgoing approved mailbox. Its address is what pegasus_report_send and pegasus_mail_send take as fromMailbox, except for forward, which takes none.")] Guid MailboxId,
     string Address,
     [property: Description("Whether it is the default the send leaves from when none is named.")] bool IsDefault);
 
@@ -24,7 +24,7 @@ internal sealed record SendRecipientToolItem(
     [property: Description("Where the address comes from, as the Send report dialogue names it; null for a reply's own recipients.")] string? Source);
 
 internal sealed record SendAttachmentToolItem(
-    [property: Description("What pegasus_mail_send's attachments takes: a Case document's versionId, or for triage_reply the intake asset id. Null for a report, whose files are in report.offeredFiles.")] Guid? SourceId,
+    [property: Description("What pegasus_mail_send's attachments takes: a Case document's versionId, or for triage_reply the intake asset id. A report's files are in report.offeredFiles.")] Guid? SourceId,
     string FileName,
     string MediaType,
     long ContentLength);
@@ -61,8 +61,8 @@ internal sealed record SendReportPreparationToolResult(
     IReadOnlyList<string> MissingCompanions,
     IReadOnlyList<SendFiledEstimateToolItem> FiledEstimates,
     IReadOnlyList<SendOfferedFileToolItem> OfferedFiles,
-    IReadOnlyList<SendRemovalToolItem> Removed,
-    IReadOnlyList<SendRemovalToolItem> Excluded,
+    [property: Description("The plan's removed addresses. Null when instruction message recipients are withheld without the Mail scope.")] IReadOnlyList<SendRemovalToolItem>? Removed,
+    [property: Description("The plan's excluded addresses. Null when instruction message recipients are withheld without the Mail scope.")] IReadOnlyList<SendRemovalToolItem>? Excluded,
     IReadOnlyList<string> Warnings,
     [property: Description("The holds the plan names, which staff tick off before Send; pegasus_report_send records none.")] IReadOnlyList<string> Holds,
     [property: Description("A Stop that refuses the send; pegasus_report_send overrides no Stop.")] string? Stop,
@@ -80,14 +80,14 @@ internal sealed record SendPrepareToolResult(
     Guid CaseId,
     [property: Description("The Case's version, as the send's expectedVersion takes it; the Triage version for triage_reply.")] long CaseVersion,
     [property: Description("From is a default, not a rule: every send but Forward may leave any send-ready Outgoing mailbox. The default first. Forward's is the mailbox that holds the message, alone, and only while it can send.")] IReadOnlyList<SendMailboxToolItem> FromMailboxes,
-    [property: Description("The addresses the dialogue starts on: a report's plan with where each comes from, or a chaser's, the Case's recorded ones. For a reply, a reply all or a Triage reply, carried only for a caller holding the Mail scope. Null when there is none or the scope is not held.")] IReadOnlyList<SendRecipientToolItem>? To,
-    [property: Description("The Cc the dialogue starts on: a report's plan. For a reply all, carried only for a caller holding the Mail scope. Null when there is none or the scope is not held.")] IReadOnlyList<SendRecipientToolItem>? Cc,
-    [property: Description("The subject the dialogue starts on: a report's derived subject; a chaser's, the registration and claimant, or the instruction e-mail's with Re: for a caller holding the Mail scope; a reply's or forward's, carried only for a caller holding the Mail scope. Null when there is none or the scope is not held.")] string? Subject,
+    [property: Description("The addresses the dialogue starts on: a report's plan or a chaser's Case addresses. A retained message's recipients require the Mail scope. Null when withheld; an empty list has no recipients.")] IReadOnlyList<SendRecipientToolItem>? To,
+    [property: Description("The Cc the dialogue starts on. A retained message's recipients require the Mail scope. Null when withheld; an empty list has no recipients.")] IReadOnlyList<SendRecipientToolItem>? Cc,
+    [property: Description("The subject the dialogue starts on. A retained message's subject requires the Mail scope. Null when withheld or unavailable.")] string? Subject,
     [property: Description("The message the dialogue starts on, where the composer supplies one: the chaser's template. Null where the message is the caller's own words.")] string? Message,
     IReadOnlyList<SendAttachmentToolItem> Attachments,
-    [property: Description("Whether the send takes To from the caller: required for chaser and forward, optional for triage_reply and report (what is listed is used when omitted), never for reply or reply_all.")] bool AcceptsTo,
+    [property: Description("Whether the send takes To from the caller: required for chaser and forward, optional for triage_reply and report, never for reply or reply_all. A report uses its plan when both To and Cc are omitted.")] bool AcceptsTo,
     [property: Description("Whether the send takes Cc from the caller: chaser, forward, triage_reply and report; never reply or reply_all.")] bool AcceptsCc,
-    [property: Description("reply_all: the mailbox the recipients were made for, the default sender, whose own address leaves the Cc. Null when to is null.")] string? RecipientsForMailbox,
+    [property: Description("reply_all: the mailbox the recipients were made for, the default sender, whose own address leaves To and Cc. Null when to is null.")] string? RecipientsForMailbox,
     Guid? MessageId,
     [property: Description("reply and reply_all: whether the message holds an open query on the Case, so pegasus_mail_send's markQueryDone applies. Null otherwise.")] bool? HoldsOpenQuery,
     [property: Description("report only: the send's plan and files. Null for the other modes.")] SendReportPreparationToolResult? Report,
@@ -212,7 +212,7 @@ internal sealed class SendPreparationMcpTools(
                         throw new McpException("The case was not found or its report cannot be sent in its state.");
                     }
 
-                    return ToResult(verb, caseId, await ReportAsync(actor, header, work, generationId, cancellationToken));
+                    return ToResult(verb, caseId, await ReportAsync(actor, header, work, generationId, MayReadMail(context), cancellationToken));
                 }
 
                 // Correspondence is filed against the instruction Case the caller names, as the mail send requires.
@@ -316,6 +316,7 @@ internal sealed class SendPreparationMcpTools(
         CaseHeader header,
         string? work,
         Guid? generationId,
+        bool mayReadMail,
         CancellationToken cancellationToken)
     {
         var caseId = header.Summary.CaseId;
@@ -346,11 +347,12 @@ internal sealed class SendPreparationMcpTools(
         };
         var plan = ReportDispatchPolicy.Plan(facts, timeProvider.GetUtcNow());
         var options = await senders.OptionsAsync(caseId, cancellationToken);
+        var mayReadPlan = mayReadMail || (facts.Instruction is null && facts.OriginalSender is null);
         return new(
             DefaultFirst(options.Default?.Mailbox, options.Mailboxes),
-            [.. plan.To.Select(recipient => new SendRecipientToolItem(recipient.Address, recipient.Source))],
-            [.. plan.Cc.Select(recipient => new SendRecipientToolItem(recipient.Address, recipient.Source))],
-            CaseReportDeliveryPolicy.DerivedSubject(options.ReplyTo, facts),
+            mayReadPlan ? [.. plan.To.Select(recipient => new SendRecipientToolItem(recipient.Address, recipient.Source))] : null,
+            mayReadPlan ? [.. plan.Cc.Select(recipient => new SendRecipientToolItem(recipient.Address, recipient.Source))] : null,
+            mayReadMail || options.ReplyTo is null ? CaseReportDeliveryPolicy.DerivedSubject(options.ReplyTo, facts) : null,
             null,
             [],
             true,
@@ -375,8 +377,8 @@ internal sealed class SendPreparationMcpTools(
                     estimate.OccurrenceId, estimate.Attachment.FileName, estimate.Provider))],
                 [.. plan.OfferedFiles.Select(file => new SendOfferedFileToolItem(
                     file.OccurrenceId, file.Type.ToString(), file.Attachment.FileName, ReportDispatchPolicy.OffersTicked(file)))],
-                [.. plan.Removed.Select(removal => new SendRemovalToolItem(removal.Address, removal.Reason))],
-                [.. plan.Excluded.Select(removal => new SendRemovalToolItem(removal.Address, removal.Reason))],
+                mayReadPlan ? [.. plan.Removed.Select(removal => new SendRemovalToolItem(removal.Address, removal.Reason))] : null,
+                mayReadPlan ? [.. plan.Excluded.Select(removal => new SendRemovalToolItem(removal.Address, removal.Reason))] : null,
                 plan.Warnings,
                 plan.Holds,
                 plan.Stop,
@@ -405,7 +407,7 @@ internal sealed class SendPreparationMcpTools(
             DefaultFirst(options.Default?.Mailbox, options.Mailboxes),
             [.. CaseChaserAddressing.To(recipients).Select(address => new SendRecipientToolItem(address, null))],
             null,
-            mayReadMail ? options.ReplySubject ?? facts.Subject() : facts.Subject(),
+            mayReadMail || options.ReplyTo is null ? options.ReplySubject ?? facts.Subject() : null,
             await renderTemplate.ExecuteAsync(actor, EmailTemplatePurpose.CaseChaser, facts.Values(), cancellationToken),
             await AttachmentsAsync(actor, caseId, cancellationToken),
             true,
@@ -526,7 +528,9 @@ internal sealed class SendPreparationMcpTools(
             mayReadMail ? [.. to.Select(recipient => new SendRecipientToolItem(recipient.Address, null))] : null,
             mayReadMail ? [.. cc.Select(recipient => new SendRecipientToolItem(recipient.Address, null))] : null,
             mayReadMail
-                ? StaffMailReplySubject.For(detail.Summary.Subject, detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress)
+                ? StaffMailAnswer.OriginalSender(detail.Summary.MailboxAddress, detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress) is not null
+                    ? StaffMailReplySubject.For(detail.Summary.Subject, detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress)
+                    : StaffMailReplySubject.For(detail.Summary.Subject, null, null)
                 : null,
             null,
             attachments,
