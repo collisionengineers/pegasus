@@ -750,7 +750,7 @@ public sealed class CaseNotePersistenceTests
                 Reference = "NOTE31003",
                 Type = "audit",
                 InitialState = "NotReady",
-                CustodyState = "Pending",
+                CustodyState = "pending",
                 OriginIntakeReceiptId = receiptId,
                 CreatedAtUtc = FixedUtcNow,
                 Version = 1,
