@@ -2790,10 +2790,75 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(max)")
                         .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.agreedFee') END", false);
 
+                    b.Property<string>("FrozenEngineerValue")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("nvarchar(max)")
+                        .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.report.engineerValue') END", false);
+
+                    b.Property<string>("FrozenGross")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("nvarchar(max)")
+                        .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.report.costs.totals.printed.gross') END", false);
+
+                    b.Property<int>("FrozenIsJson")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("int")
+                        .HasComputedColumnSql("ISJSON([SnapshotJson])", false);
+
+                    b.Property<string>("FrozenMaterials")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("nvarchar(max)")
+                        .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.report.costs.totals.printed.materials') END", false);
+
+                    b.Property<string>("FrozenNet")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("nvarchar(max)")
+                        .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.report.costs.totals.printed.net') END", false);
+
+                    b.Property<string>("FrozenOurReference")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("nvarchar(max)")
+                        .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.report.ourReference') END", false);
+
                     b.Property<string>("FrozenOutcome")
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("nvarchar(max)")
                         .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.report.outcome') END", false);
+
+                    b.Property<string>("FrozenPaintLabour")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("nvarchar(max)")
+                        .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.report.costs.totals.printed.paintLabour') END", false);
+
+                    b.Property<string>("FrozenPanelLabour")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("nvarchar(max)")
+                        .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.report.costs.totals.printed.panelLabour') END", false);
+
+                    b.Property<string>("FrozenParts")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("nvarchar(max)")
+                        .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.report.costs.totals.printed.parts') END", false);
+
+                    b.Property<string>("FrozenSalvageCategory")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("nvarchar(max)")
+                        .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.report.salvageCategory') END", false);
+
+                    b.Property<string>("FrozenSalvageValue")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("nvarchar(max)")
+                        .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.report.salvageValue') END", false);
+
+                    b.Property<string>("FrozenSpecialist")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("nvarchar(max)")
+                        .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.report.costs.totals.printed.specialist') END", false);
+
+                    b.Property<string>("FrozenVat")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("nvarchar(max)")
+                        .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.report.costs.totals.printed.vat') END", false);
 
                     b.Property<DateTimeOffset>("GeneratedAtUtc")
                         .HasColumnType("datetimeoffset");
@@ -2849,6 +2914,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex(new[] { "Id" }, "IX_CaseReportGenerations_Id_FrozenOutcome");
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Id" }, "IX_CaseReportGenerations_Id_FrozenOutcome"), new[] { "FrozenOutcome" });
+
+                    b.HasIndex(new[] { "Id" }, "IX_CaseReportGenerations_Id_PrincipalFigures");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Id" }, "IX_CaseReportGenerations_Id_PrincipalFigures"), new[] { "FrozenIsJson", "FrozenOutcome", "FrozenOurReference", "FrozenPanelLabour", "FrozenPaintLabour", "FrozenMaterials", "FrozenParts", "FrozenSpecialist", "FrozenNet", "FrozenVat", "FrozenGross", "FrozenEngineerValue", "FrozenSalvageCategory", "FrozenSalvageValue" });
 
                     b.ToTable("CaseReportGenerations", (string)null);
                 });

@@ -237,11 +237,38 @@ internal sealed class EfPrincipalCaseReadStore(
             .Select(send => send.GenerationId)
             .ToHashSet();
 
-        var figuresByGeneration = chosenGenerationIds.Count == 0
-            ? new Dictionary<Guid, FrozenPrincipalReportSnapshotValues>()
-            : (await FrozenReportSnapshot.ReadAsync(
+        // Most snapshots are valid objects. Read their figures from the
+        // covering index; a malformed or scalar JSON snapshot is opened using
+        // the former projection so its existing failure behaviour is retained.
+        var figureRows = chosenGenerationIds.Count == 0
+            ? []
+            : await db.Set<CaseReportGenerationEntity>().AsNoTracking()
+                .Where(generation => EF.Parameter(chosenGenerationIds).Contains(generation.Id))
+                .Select(generation => new SnapshotFigureRow
+                {
+                    GenerationId = generation.Id,
+                    IsJson = generation.FrozenIsJson,
+                    OurReference = generation.FrozenOurReference,
+                    Outcome = generation.FrozenOutcome,
+                    PanelLabour = generation.FrozenPanelLabour,
+                    PaintLabour = generation.FrozenPaintLabour,
+                    Materials = generation.FrozenMaterials,
+                    Parts = generation.FrozenParts,
+                    Specialist = generation.FrozenSpecialist,
+                    Net = generation.FrozenNet,
+                    Vat = generation.FrozenVat,
+                    Gross = generation.FrozenGross,
+                    EngineerValue = generation.FrozenEngineerValue,
+                    SalvageCategory = generation.FrozenSalvageCategory,
+                    SalvageValue = generation.FrozenSalvageValue
+                })
+                .ToListAsync(cancellationToken);
+        var unreadIds = figureRows.Where(row => row.IsJson != 1).Select(row => row.GenerationId).ToHashSet();
+        if (unreadIds.Count > 0)
+        {
+            var fallback = await FrozenReportSnapshot.ReadAsync(
                 db.Set<CaseReportGenerationEntity>().AsNoTracking()
-                    .Where(generation => EF.Parameter(chosenGenerationIds).Contains(generation.Id))
+                    .Where(generation => EF.Parameter(unreadIds).Contains(generation.Id))
                     .Select(generation => new SnapshotFigureRow
                     {
                         GenerationId = generation.Id,
@@ -258,25 +285,27 @@ internal sealed class EfPrincipalCaseReadStore(
                         EngineerValue = SqlJson.Value(generation.SnapshotJson, FrozenReportSnapshot.EngineerValuePath),
                         SalvageCategory = SqlJson.Value(generation.SnapshotJson, FrozenReportSnapshot.SalvageCategoryPath),
                         SalvageValue = SqlJson.Value(generation.SnapshotJson, FrozenReportSnapshot.SalvageValuePath)
-                    }),
-                cancellationToken))
-                .ToDictionary(
-                    row => row.GenerationId,
-                    row => new FrozenPrincipalReportSnapshotValues(
-                        row.GenerationId,
-                        row.OurReference,
-                        row.Outcome,
-                        row.PanelLabour,
-                        row.PaintLabour,
-                        row.Materials,
-                        row.Parts,
-                        row.Specialist,
-                        row.Net,
-                        row.Vat,
-                        row.Gross,
-                        row.EngineerValue,
-                        row.SalvageCategory,
-                        row.SalvageValue));
+                    }), cancellationToken);
+            figureRows.RemoveAll(row => row.IsJson != 1);
+            figureRows.AddRange(fallback);
+        }
+        var figuresByGeneration = figureRows.ToDictionary(
+            row => row.GenerationId,
+            row => new FrozenPrincipalReportSnapshotValues(
+                row.GenerationId,
+                row.OurReference,
+                row.Outcome,
+                row.PanelLabour,
+                row.PaintLabour,
+                row.Materials,
+                row.Parts,
+                row.Specialist,
+                row.Net,
+                row.Vat,
+                row.Gross,
+                row.EngineerValue,
+                row.SalvageCategory,
+                row.SalvageValue));
 
         // Final statement: re-check eligibility for every Case about to be returned
         // (sent report or not) and compute LastActivityAtUtc with the same SQL
@@ -393,6 +422,8 @@ internal sealed class EfPrincipalCaseReadStore(
     private sealed class SnapshotFigureRow
     {
         public Guid GenerationId { get; init; }
+
+        public int IsJson { get; init; }
 
         public string? OurReference { get; init; }
 
