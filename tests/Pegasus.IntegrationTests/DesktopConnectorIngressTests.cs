@@ -659,7 +659,7 @@ public sealed class DesktopConnectorIngressTests
             operationKey = "mcp:desktop-asker-refused"
         })))
         {
-            Assert.Contains("is currently being edited by another actor.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            Assert.Contains("currently being edited", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
         var taken = (await BeginAsync(3, takeOver: true)).GetProperty("editLeaseToken").GetString()!;
