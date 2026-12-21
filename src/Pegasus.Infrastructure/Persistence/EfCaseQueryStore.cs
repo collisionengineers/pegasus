@@ -233,15 +233,14 @@ public sealed class EfCaseQueryStore(
 
     /// <summary>
     /// The keyset-paged sibling of <see cref="SearchAsync"/>:
-    /// shares <see cref="SearchRows"/> and <see cref="OrderRows"/> so the two
-    /// entry points can never read a different projection or sort a column
-    /// differently. The after-values are the decoded cursor's position, both
-    /// null on the first page; nullable text columns keyset-compare with
-    /// <c>string.Compare</c> so the EF Core SQL Server provider translates
-    /// the comparison the same way the official keyset-pagination pattern
-    /// does, and a null column sorts as the empty string — the normalized
-    /// filters below never store an empty string, so this matches the
-    /// database's own NULL-is-lowest ordering in practice.
+    /// shares <see cref="SearchRows"/> with it so the two entry points can
+    /// never read a different projection. The after-values are the decoded
+    /// cursor's position, both null on the first page; text columns
+    /// keyset-compare with the two-argument <c>string.Compare</c>, which the
+    /// EF Core SQL Server provider translates to the column's own comparison.
+    /// A Case without a registration or claimant (null or empty) comes last
+    /// in either direction, so a null <paramref name="afterSortText"/> with an
+    /// identifier means the cursor stands among those Cases.
     /// </summary>
     public async Task<IReadOnlyList<CaseSearchItem>> SearchByCursorAsync(
         CaseSearchFilters filters,
@@ -265,7 +264,7 @@ public sealed class EfCaseQueryStore(
         // keyset test below — unlike the numbered SearchAsync, which always
         // ties on ascending Reference/CaseId because it pages by
         // Skip/Take and never re-derives a predicate from the last row.
-        var ordered = OrderRows(rows, order);
+        var ordered = OrderKeyset(rows, order);
         var tieBroken = IsDescendingOrder(order)
             ? ordered.ThenByDescending(item => item.CaseId)
             : ordered.ThenBy(item => item.CaseId);
@@ -297,28 +296,39 @@ public sealed class EfCaseQueryStore(
             item.ReceivedAtUtc > afterReceivedAtUtc
             || (item.ReceivedAtUtc == afterReceivedAtUtc && item.CaseId > afterId)),
         CaseSearchOrder.ReferenceAsc => rows.Where(item =>
-            string.Compare(item.Reference, afterSortText, StringComparison.Ordinal) > 0
+            string.Compare(item.Reference, afterSortText) > 0
             || (item.Reference == afterSortText && item.CaseId > afterId)),
         CaseSearchOrder.ReferenceDesc => rows.Where(item =>
-            string.Compare(item.Reference, afterSortText, StringComparison.Ordinal) < 0
+            string.Compare(item.Reference, afterSortText) < 0
             || (item.Reference == afterSortText && item.CaseId < afterId)),
-        CaseSearchOrder.RegistrationAsc => rows.Where(item =>
-            string.Compare(item.Registration ?? "", afterSortText, StringComparison.Ordinal) > 0
-            || ((item.Registration ?? "") == afterSortText && item.CaseId > afterId)),
-        CaseSearchOrder.RegistrationDesc => rows.Where(item =>
-            string.Compare(item.Registration ?? "", afterSortText, StringComparison.Ordinal) < 0
-            || ((item.Registration ?? "") == afterSortText && item.CaseId < afterId)),
-        CaseSearchOrder.ClaimantAsc => rows.Where(item =>
-            string.Compare(item.Claimant ?? "", afterSortText, StringComparison.Ordinal) > 0
-            || ((item.Claimant ?? "") == afterSortText && item.CaseId > afterId)),
-        CaseSearchOrder.ClaimantDesc => rows.Where(item =>
-            string.Compare(item.Claimant ?? "", afterSortText, StringComparison.Ordinal) < 0
-            || ((item.Claimant ?? "") == afterSortText && item.CaseId < afterId)),
+        // A Case without the value comes last either way: after a Case that
+        // has one, every such Case follows; after one that has none, only the
+        // ones after it by Case id in the direction of the order.
+        CaseSearchOrder.RegistrationAsc => afterSortText is null
+            ? rows.Where(item => (item.Registration == null || item.Registration == "") && item.CaseId > afterId)
+            : rows.Where(item => item.Registration == null || item.Registration == ""
+                || string.Compare(item.Registration, afterSortText) > 0
+                || (item.Registration == afterSortText && item.CaseId > afterId)),
+        CaseSearchOrder.RegistrationDesc => afterSortText is null
+            ? rows.Where(item => (item.Registration == null || item.Registration == "") && item.CaseId < afterId)
+            : rows.Where(item => item.Registration == null || item.Registration == ""
+                || string.Compare(item.Registration, afterSortText) < 0
+                || (item.Registration == afterSortText && item.CaseId < afterId)),
+        CaseSearchOrder.ClaimantAsc => afterSortText is null
+            ? rows.Where(item => (item.Claimant == null || item.Claimant == "") && item.CaseId > afterId)
+            : rows.Where(item => item.Claimant == null || item.Claimant == ""
+                || string.Compare(item.Claimant, afterSortText) > 0
+                || (item.Claimant == afterSortText && item.CaseId > afterId)),
+        CaseSearchOrder.ClaimantDesc => afterSortText is null
+            ? rows.Where(item => (item.Claimant == null || item.Claimant == "") && item.CaseId < afterId)
+            : rows.Where(item => item.Claimant == null || item.Claimant == ""
+                || string.Compare(item.Claimant, afterSortText) < 0
+                || (item.Claimant == afterSortText && item.CaseId < afterId)),
         CaseSearchOrder.PrincipalAsc => rows.Where(item =>
-            string.Compare(item.Principal, afterSortText, StringComparison.Ordinal) > 0
+            string.Compare(item.Principal, afterSortText) > 0
             || (item.Principal == afterSortText && item.CaseId > afterId)),
         CaseSearchOrder.PrincipalDesc => rows.Where(item =>
-            string.Compare(item.Principal, afterSortText, StringComparison.Ordinal) < 0
+            string.Compare(item.Principal, afterSortText) < 0
             || (item.Principal == afterSortText && item.CaseId < afterId)),
         _ => rows.Where(item =>
             item.ReceivedAtUtc < afterReceivedAtUtc
@@ -439,9 +449,32 @@ public sealed class EfCaseQueryStore(
         };
 
     /// <summary>
+    /// The keyset search's order: <see cref="OrderRows"/>, except that a Case
+    /// without a registration or claimant comes last in either direction, as
+    /// <see cref="OrderPage"/> has it, which the continuation test above
+    /// assumes.
+    /// </summary>
+    private static IOrderedQueryable<SearchRow> OrderKeyset(IQueryable<SearchRow> rows, CaseSearchOrder order) =>
+        order switch
+        {
+            CaseSearchOrder.RegistrationAsc => rows
+                .OrderBy(item => item.Registration == null || item.Registration == "")
+                .ThenBy(item => item.Registration ?? ""),
+            CaseSearchOrder.RegistrationDesc => rows
+                .OrderBy(item => item.Registration == null || item.Registration == "")
+                .ThenByDescending(item => item.Registration ?? ""),
+            CaseSearchOrder.ClaimantAsc => rows
+                .OrderBy(item => item.Claimant == null || item.Claimant == "")
+                .ThenBy(item => item.Claimant ?? ""),
+            CaseSearchOrder.ClaimantDesc => rows
+                .OrderBy(item => item.Claimant == null || item.Claimant == "")
+                .ThenByDescending(item => item.Claimant ?? ""),
+            _ => OrderRows(rows, order)
+        };
+
+    /// <summary>
     /// The numbered search's order. A row without the sorted value comes last
-    /// in either direction. The keyset search keeps <see cref="OrderRows"/>,
-    /// whose empty-first order its continuation test assumes.
+    /// in either direction.
     /// </summary>
     private static IOrderedQueryable<SearchRow> OrderPage(
         PegasusDbContext context,

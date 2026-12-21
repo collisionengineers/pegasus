@@ -211,9 +211,9 @@ internal sealed class CaseMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Searches cases by free text, reference, registration, claimant, claim number, principal, and lifecycle state. Triage Cases, in any Triage state, are listed only with includeTriage and the Received files grant: a t. reference finds one, and its caseId opens it with pegasus_triage_get. A Triage Case has no Case stage, so a state filter leaves Triage Cases out. Returns a bounded page and an opaque continuation cursor. " + AutomationToolText.ReceivedFilesDiscovery)]
+    [Description("Searches Cases as the Cases page and Search do: by text, reference, registration, claimant, claim number and Principal, and by the page's filters: Case stage (Not ready, Review, With Engineer, Report sent, Query, Held or Closed), urgent only, Engineer or Unassigned, Received date or Received from and to, Origin, and the order of the list. Triage Cases, in any Triage state, are listed only with includeTriage and the Received files grant: a t. reference finds one, and its caseId opens it with pegasus_triage_get. A Triage Case has no Case stage, so a state filter leaves Triage Cases out. Returns a bounded page and an opaque continuation cursor. " + AutomationToolText.ReceivedFilesDiscovery)]
     public async Task<CaseSearchToolResult> SearchAsync(
-        [Description("Free-text query over reference, registration, claimant, and claim number.")] string? query = null,
+        [Description("Free text, as the Search page's Case or reference box takes it: part of a Case reference, Audit reference, registration (ignoring spaces and hyphens), claimant or claim number, a whole Principal code or an Engineer's account id. It does not match a Case's state or where it came from.")] string? query = null,
         [Description("Exact or partial case reference filter.")] string? caseReference = null,
         [Description("Vehicle registration filter.")] string? registration = null,
         [Description("Claimant name filter.")] string? claimant = null,
@@ -228,7 +228,7 @@ internal sealed class CaseMcpTools(
         [Description("Only the Cases received on this day, yyyy-MM-dd (UK time).")] string? receivedDate = null,
         [Description("Only the Cases received on or after this day, yyyy-MM-dd (UK time).")] string? fromDate = null,
         [Description("Only the Cases received on or before this day, yyyy-MM-dd (UK time).")] string? toDate = null,
-        [Description("The Search page's Origin box: the Case's origin, written exactly.")] string? origin = null,
+        [Description("The Search page's Origin box: the Case's origin, written exactly as items[].origin shows it.")] string? origin = null,
         [Description("The order: ReceivedDesc (the default), ReceivedAsc, ReferenceAsc, ReferenceDesc, RegistrationAsc, RegistrationDesc, ClaimantAsc, ClaimantDesc, PrincipalAsc or PrincipalDesc. A cursor belongs to the order it was returned for.")] string? sort = null,
         [Description(AutomationToolText.Cursor)] string? cursor = null,
         [Description(AutomationToolText.PageSize)] int? limit = null,
