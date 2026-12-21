@@ -265,7 +265,17 @@ public sealed class EfCaseAcceptanceStore(
             Version = 0
         };
         context.Cases.Add(caseEntity);
-        NewCaseAssessmentDefaults.Apply(context, caseId, principal, acceptedAtUtc);
+        // Only a receipt with a draft has a review-field envelope.
+        InstructionReviewField[] reviewFields = receipt.InstructionDraft is null
+            ? []
+            : EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson);
+        var reportDateField = reviewFields.FirstOrDefault(field => field.Name == "Report date");
+        var instructionReportDate = receipt.ExtractionPolicyKey == MpInstructionExtractionPolicy.Key
+            && principal.Code == MpInstructionExtractionPolicy.SupportedPrincipalCode
+            && CaseDataSnapshotFactory.HasClearSource(receipt, reportDateField)
+                ? MpInstructionExtractionPolicy.ReportDate(reviewFields)
+                : null;
+        NewCaseAssessmentDefaults.Apply(context, caseId, principal, acceptedAtUtc, instructionReportDate);
         Pegasus.Core.Assessment.OriginalReportReading? reportReading = null;
         if (standaloneAuditEvidence is not null)
         {
@@ -306,11 +316,6 @@ public sealed class EfCaseAcceptanceStore(
                 context, receipt, principal.Code, instructionText, cancellationToken),
             await CaseDataSnapshotFactory.EstablishInspectionContactAddressAsync(
                 context, receipt, cancellationToken));
-        // The review fields are read only for an item with an instruction
-        // draft, as the snapshot reads them.
-        InstructionReviewField[] reviewFields = receipt.InstructionDraft is null
-            ? []
-            : EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson);
         var mileageSource = CaseDataFieldValues.AcceptedField(dataSnapshot.Fields, CaseDataFieldNames.VehicleMileage);
         var printedMileageRegistration = receipt.ExtractionPolicyKey == QdosInstructionExtractionPolicy.Key
             && mileageSource is { SourceKind: CaseDataCodes.IntakeEvidence }

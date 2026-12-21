@@ -1137,7 +1137,7 @@ internal static class CaseDataSnapshotFactory
     /// review field is unconflicted, with a single candidate, a candidate
     /// equal to its value, or a pick that still names its value.
     /// </summary>
-    private static bool HasClearSource(IntakeReceiptEntity receipt, InstructionReviewField? field) =>
+    internal static bool HasClearSource(IntakeReceiptEntity receipt, InstructionReviewField? field) =>
         !string.IsNullOrWhiteSpace(receipt.ExtractionPolicyKey)
         && receipt.ExtractionPolicyVersion is >= 1
         && field is { HasConflict: false, Candidates.Count: > 0 }
