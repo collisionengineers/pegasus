@@ -299,6 +299,44 @@ public sealed class SentCaseCorrespondenceTidyPersistenceTests
     }
 
     /// <summary>
+    /// A staff message only copied to instructions@ is our own reply, not a
+    /// forward: it moves no original, retained or not, out of the sender's
+    /// mailbox.
+    /// </summary>
+    [Fact]
+    public async Task AStaffMessageOnlyCopiedToInstructionsMovesNoOriginal()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var estate = await SeedEstateAsync(database);
+        await EnableInstructionsMailboxAsync(database);
+        var answered = await ReceiveOriginalAsync(
+            database, estate.CaseId, Linking.None, estate.MailboxId, PreparedAtUtc.AddHours(-6));
+        var copy = await ReceiveForwardAsync(
+            database, estate.CaseId, InstructionsMailboxId, EngineersAddress, answered, PreparedAtUtc.AddHours(-4));
+        var neverRetained = await ReceiveForwardAsync(
+            database, estate.CaseId, InstructionsMailboxId, EngineersAddress, Guid.NewGuid(), PreparedAtUtc.AddHours(-3));
+        await using (var db = await database.CreateContextAsync())
+        {
+            foreach (var row in await db.RetainedMailboxMessages
+                .Where(item => item.Id == copy || item.Id == neverRetained)
+                .ToArrayAsync())
+            {
+                row.CcAddressesJson = row.ToAddressesJson;
+                row.ToAddressesJson = """["handler@example.invalid"]""";
+            }
+
+            await db.SaveChangesAsync();
+        }
+        var store = Store(database);
+
+        var messages = await store.ListMessagesAsync(estate.CaseId, PreparedAtUtc, CancellationToken.None);
+
+        Assert.Equal([copy, neverRetained], messages.Select(item => item.RetainedMessageId));
+        Assert.Empty(await store.ListUnretainedForwardOriginalsAsync(
+            estate.CaseId, PreparedAtUtc, CancellationToken.None));
+    }
+
+    /// <summary>
     /// A forward held in the test instance's own mailbox, pegasustest@, names
     /// its original as one held in instructions@ does.
     /// </summary>
@@ -941,25 +979,35 @@ public sealed class SentCaseCorrespondenceTidyPersistenceTests
     /// and whose In-Reply-To names <paramref name="original"/>, without angle
     /// brackets, as the MIME reader retains a reply identity.
     /// </summary>
-    private static Task<Guid> ReceiveForwardAsync(
+    private static async Task<Guid> ReceiveForwardAsync(
         LocalDbTestDatabase database,
         Guid caseId,
         Guid holdingMailboxId,
         string forwardedFrom,
         Guid original,
         DateTimeOffset receivedAtUtc,
-        params Guid[] earlierInThread) =>
-        ReceiveAsync(
+        params Guid[] earlierInThread)
+    {
+        // A forward names the mailbox holding it in its own To.
+        string holdingAddress;
+        await using (var db = await database.CreateContextAsync())
+        {
+            holdingAddress = (await db.ApprovedMailboxes.SingleAsync(item => item.Id == holdingMailboxId)).Address;
+        }
+
+        return await ReceiveAsync(
             database, caseId, Linking.AcceptedLink, holdingMailboxId, receivedAtUtc: receivedAtUtc,
             shape: message =>
             {
                 message.SenderAddress = forwardedFrom;
+                message.ToAddressesJson = JsonSerializer.Serialize(new[] { holdingAddress });
                 // The message answered first, then the rest of its thread, as the reader retains them.
                 message.InReplyToIdentitiesJson = JsonSerializer.Serialize(earlierInThread
                     .Prepend(original)
                     .Select(id => MailboxMessageIdentity.CanonicalizeInternetMessageIdentity($"{id:N}@example.invalid"))
                     .ToArray());
             });
+    }
 
     /// <summary>A ticked send, prepared five minutes before its Sent item was seen.</summary>
     private static StaffMailSendOperationEntity Operation(

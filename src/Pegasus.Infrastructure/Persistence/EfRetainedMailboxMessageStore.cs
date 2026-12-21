@@ -743,7 +743,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                         StringComparison.OrdinalIgnoreCase) == true,
                 entity.BodyPlainText,
                 null,
-                entity.DismissedAtUtc)
+                entity.DismissedAtUtc,
+                entity.ToAddressesJson)
         };
         if (searchTerm is not null)
         {
@@ -1980,7 +1981,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                     ? receipt.EffectiveSenderAddress
                     : PrincipalMailRoutePolicy.ProvisionalEffectiveSender(
                         row.SenderAddress,
-                        fullForwardBodies.GetValueOrDefault(row.Id, row.BodyHead),
+                        fullForwardBodies.TryGetValue(row.Id, out var fullForwardBody) ? fullForwardBody : row.BodyHead,
                         ArrivalMailbox(row),
                         Deserialize(row.ToAddressesJson));
                 var isStaffForward = effectiveSenderAddress is { } effectiveSender
@@ -2461,10 +2462,12 @@ internal sealed class EfRetainedMailboxMessageStore(
         // Enough retained body, blank lines intact, to read the forwarded
         // header block from. BodyExcerpt drops blank lines, so it cannot
         // answer this question (MAIL-009).
-        string? BodyHead = null,
-        IReadOnlyList<RetainedMailSearchMatch>? SearchMatches = null,
-        DateTimeOffset? DismissedAtUtc = null,
-        string ToAddressesJson = "[]");
+        // No defaults: every projection states every column, To included,
+        // since it decides whether a staff message is a forward.
+        string? BodyHead,
+        IReadOnlyList<RetainedMailSearchMatch>? SearchMatches,
+        DateTimeOffset? DismissedAtUtc,
+        string ToAddressesJson);
 
     private sealed record PrincipalMessageRow(Guid ReceiptId, Guid MessageId, bool IsSent);
 

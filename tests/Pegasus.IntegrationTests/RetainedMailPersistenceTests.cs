@@ -3372,6 +3372,41 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
     }
 
     /// <summary>
+    /// Before intake has read it, the list and the message take the same
+    /// sender from the message's own recipients: the quoted sender of a
+    /// forward, and the staff sender of a copy.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "original@qdosassist.co.uk")]
+    [InlineData(false, "desk@collisionengineers.co.uk")]
+    public async Task AStaffMessageNotYetReadShowsOneSenderInTheListAndTheMessage(bool inTo, string expected)
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        await RetainAsync(database, Message(
+            "message-not-yet-read",
+            senderAddress: "desk@collisionengineers.co.uk",
+            senderDisplayName: "Desk",
+            bodyPlainText: "Noted.\n\n"
+                + "From: Original <original@qdosassist.co.uk>\n"
+                + "Sent: 08 July 2031 09:10\n"
+                + "To: intake@collisionengineers.co.uk\n"
+                + "Subject: Instruction\n\n"
+                + "Please inspect AB12CDE on Thursday.",
+            toAddresses: [inTo ? MailboxAddress : "handler@qdosassist.co.uk"]));
+
+        await using var scope = database.CreateAsyncScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IRetainedMailQueries>();
+        var listed = Assert.Single((await queries.ListAsync(
+            new(null, MailFolderScope.Inbox), 1, 25, CancellationToken.None)).Items);
+        var detail = Assert.IsType<RetainedMailDetail>(await queries.GetAsync(listed.Id, CancellationToken.None));
+
+        // A pending copy shows no proved original; a copy's own sender is what stands.
+        Assert.Equal(expected, listed.EffectiveSenderAddress ?? listed.SenderAddress);
+        Assert.Equal(listed.EffectiveSenderAddress, detail.Summary.EffectiveSenderAddress);
+    }
+
+    /// <summary>
     /// A stored route decision is the whole answer, including "no one original
     /// sender proved": a forward carrying two originals that the route left for
     /// sorting reads no effective sender in the list and in the message, and the
