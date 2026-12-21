@@ -1432,7 +1432,7 @@ running classifier to be `Resolved`.
 | `AUTOMATION_MCP_SIGNING_CERTIFICATE_SECRET_URIS`, `AUTOMATION_MCP_ENCRYPTION_CERTIFICATE_SECRET_URIS` | Comma-separated exact versioned secret URIs of the current and retained signing certificates, and separately the encryption certificates. No default. |
 | `AUTOMATION_MCP_REDIRECT_URIS` | Exact redirect URIs of the external connectors allowed the authorization-code flow. Default claude.ai's callback; empty turns the flow off. |
 | `GITHUB_PROBLEM_REPORT_TOKEN_SECRET_URI`, `GITHUB_PROBLEM_REPORT_REPOSITORY` | Versioned secret URI of the fine-grained token that files problem reports, and the `owner/name` repository they go to. No default. |
-| `DVLA_API_KEY_SECRET_URI`; `DVSA_CLIENT_ID_SECRET_URI`, `DVSA_CLIENT_SECRET_SECRET_URI`, `DVSA_API_KEY_SECRET_URI`; `DVSA_TOKEN_URI`, `DVSA_SCOPE` | DVLA and DVSA secret URIs, and DVSA's approved token endpoint and scope. No default. |
+| `DVLA_API_KEY_SECRET_URI`; `DVSA_CLIENT_ID_SECRET_URI`, `DVSA_CLIENT_SECRET_SECRET_URI`, `DVSA_API_KEY_SECRET_URI`; `DVSA_TOKEN_URI`, `DVSA_SCOPE` | DVLA and DVSA secret URIs, and DVSA's approved token endpoint and scope. The Web and the Worker both receive them, so each identity needs `Key Vault Secrets User` at each secret's scope. No default. |
 | `GLASS_MARKET_VALUE_ASSESSOR_BASE_URI`, `GLASS_ESTIMATOR_BASE_URI` | Glass's origins. Defaults `https://www.marketvalueassessor.jdpower.com/` and `https://repairestimate.autovistagroup.com/`. |
 | `GLASS_REPAIR_PROFILE_ID` | The numeric repair-estimate profile new estimates start against; `4063` for the current account. No default. |
 | `EXPERIAN_BASE_URI`, `EXPERIAN_TOKEN_URI` | Experian's API root and OAuth2 token endpoint, HTTPS on an `experian.com` host, as Experian supplies them. No default. |
@@ -1446,8 +1446,9 @@ settings, and derives `Glass__CallbackBaseUri` from the Web App's own
 hostname; these are references, never PFX bytes or passwords. The Web host
 lists the four `Glass:*` keys, `Experian:BaseUri` and `Experian:TokenUri`
 among its Production required settings, so a Web App deployed without one
-stops at startup naming the key; the migration host is built the same way and
-needs the same values. `Test-AzureDeploymentPlan.ps1 -Mode PreProvision` does
+stops at startup naming the key; it does the same for the `Dvla:*` and
+`Dvsa:*` settings the Tools page asks with. The migration host is built the
+same way and needs the same values. `Test-AzureDeploymentPlan.ps1 -Mode PreProvision` does
 not read the App Service quota.
 
 The Glass's valuation, Cazana Companion, Brego and two Experian accounts are

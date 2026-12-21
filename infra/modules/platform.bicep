@@ -540,6 +540,16 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = if (webActivationApproved) {
         { name: 'Glass__EstimatorBaseUri', value: glassEstimatorBaseUri }
         { name: 'Glass__CallbackBaseUri', value: webPublicOrigin }
         { name: 'Glass__RepairProfileId', value: glassRepairProfileId }
+        // DVLA and DVSA, for the Tools page's lookup of a registration with no
+        // Case; a Case's lookup is the Worker's.
+        { name: 'Dvla__BaseUri', value: 'https://driver-vehicle-licensing.api.gov.uk/vehicle-enquiry/v1/' }
+        { name: 'Dvla__ApiKey', value: '@Microsoft.KeyVault(SecretUri=${dvlaApiKeySecretUri})' }
+        { name: 'Dvsa__BaseUri', value: 'https://history.mot.api.gov.uk/v1/trade/vehicles/registration/' }
+        { name: 'Dvsa__TokenUri', value: dvsaTokenUri }
+        { name: 'Dvsa__ClientId', value: '@Microsoft.KeyVault(SecretUri=${dvsaClientIdSecretUri})' }
+        { name: 'Dvsa__ClientSecret', value: '@Microsoft.KeyVault(SecretUri=${dvsaClientSecretSecretUri})' }
+        { name: 'Dvsa__ApiKey', value: '@Microsoft.KeyVault(SecretUri=${dvsaApiKeySecretUri})' }
+        { name: 'Dvsa__Scope', value: dvsaScope }
         // Experian endpoints, read on each call. The integrations' logins are
         // the database's, not settings.
         { name: 'Experian__BaseUri', value: experianBaseUri }

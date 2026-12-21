@@ -49,9 +49,10 @@ Search and the command palette are how staff get back to a record.
 | Cases | `/Cases` | always |
 | Photo capture | `/PhotoCapture` | while the `Features:PhotoCapture` switch is on |
 | Search | `/Search` | always |
+| Tools | `/Tools` | always; [Tools page](vehicle-checks-and-valuations.md#tools-page) |
 | Administration | `/Administration` | Administrators only, under its own Manage heading |
 
-- The first six sit under a Work heading, in the order above.
+- The first seven sit under a Work heading, in the order above.
 - No rail item carries a count, Photo capture included.
 - The current route is marked by more than colour. The Unidentified and
   Vehicle images record pages mark Cases; the Send a photo link page marks
@@ -136,8 +137,8 @@ shows on that Case page ([case-workspace](case-workspace.md)).
 
 The command palette (Ctrl K) lists the pages the person may reach, Work
 Centre, Inbox and Upload where composed, Cases, Photo capture where
-composed, Search and, for Administrators, Administration, filtered as they
-type, and always offers "Search Cases for {text}", which opens Search with
+composed, Search, Tools and, for Administrators, Administration, filtered as
+they type, and always offers "Search Cases for {text}", which opens Search with
 the typed text. Arrow keys move the selection and Enter follows it.
 
 | Key | Action |

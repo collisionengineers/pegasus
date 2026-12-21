@@ -564,10 +564,10 @@ try {
     }
     $web = Split-PegasusLocalSettings -Settings $settings -HostKind Web
     $worker = Split-PegasusLocalSettings -Settings $settings -HostKind Worker
-    if ($web.Contains('Dvla__ApiKey') -or $web.Contains('DocumentIntelligence__Endpoint') -or -not $web.Contains('Glass__RepairProfileId') -or -not $web.Contains('Graph__TenantId') -or
+    if (-not $web.Contains('Dvla__ApiKey') -or $web.Contains('DocumentIntelligence__Endpoint') -or -not $web.Contains('Glass__RepairProfileId') -or -not $web.Contains('Graph__TenantId') -or
         -not $web.Contains('DevelopmentOffline__AdministratorPassword') -or -not $web.Contains('Box__ConfigJson') -or
         -not $web.Contains('Experian__BaseUri') -or -not $web.Contains('WhatsApp__Readers__office1__Token')) {
-        throw 'The Web split must carry Features, Box, Glass, Experian, Graph, GitHub, DevelopmentOffline, AutomationMcp and WhatsApp keys only.'
+        throw 'The Web split must carry Features, Box, Glass, Dvla, Dvsa, Experian, Graph, GitHub, DevelopmentOffline, AutomationMcp and WhatsApp keys only.'
     }
     if ($worker.Contains('Glass__RepairProfileId') -or $worker.Contains('DevelopmentOffline__AdministratorPassword') -or
         $worker.Contains('Experian__BaseUri') -or

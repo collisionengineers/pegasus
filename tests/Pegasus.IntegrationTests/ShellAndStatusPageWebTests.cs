@@ -766,6 +766,23 @@ public sealed class ShellAndStatusPageWebTests
     }
 
     /// <summary>
+    /// Tools follows Search on the rail and in the command palette, with one
+    /// wrench in both.
+    /// </summary>
+    [Fact]
+    public async Task ToolsFollowsSearchOnTheRailAndInTheCommandPalette()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        var html = await client.GetStringAsync("/Search");
+        var palette = await client.GetStringAsync("/Notifications?handler=ShellDialog&name=command");
+
+        Assert.Matches("href=\"/Search\"[\\s\\S]*?href=\"/Tools\"[^>]*>\\s*<svg[^>]*><use href=\"[^\"]*#icon-wrench\"", html);
+        Assert.Matches("data-route=\"/Search\">[\\s\\S]*?data-route=\"/Tools\">\\s*<svg[^>]*><use href=\"[^\"]*#icon-wrench\"", palette);
+    }
+
+    /// <summary>
     /// The command palette lists Photo capture where the rail does, with the
     /// rail's own camera icon.
     /// </summary>

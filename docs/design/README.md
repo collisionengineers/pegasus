@@ -99,7 +99,8 @@ stripe. Top to bottom:
    3. Cases, `list-checks`, also current on Unidentified, Vehicle images
       and retained-source pages;
    4. Photo capture, `camera`, while photo capture is switched on;
-   5. Search, `search`.
+   5. Search, `search`;
+   6. Tools, `wrench`.
 3. **"Manage"** label and Administration, `settings`, for Administrators
    only; absent for everyone else.
 4. **Collapse** control.
@@ -413,7 +414,7 @@ stroke. No emoji, Unicode dingbats, hand-drawn icons or infrastructure
 symbols. The provider-neutral label for AI handoff is "Send to AI".
 
 `src/Pegasus.Web/wwwroot/images/lucide-sprite.svg` is the glyph record: one
-fingerprinted file of 84 `<symbol>` elements, used as
+fingerprinted file of 85 `<symbol>` elements, used as
 `<svg class="icon"><use href="…#icon-…"/></svg>` through `IconSprite.Href`.
 The `.icon` rule applies the stroke and caps, which a `<use>` clone does not
 inherit. Every glyph carries `aria-hidden="true"`; an icon-only button
@@ -422,8 +423,8 @@ system.
 
 Each checksum is the SHA-256 of the glyph's UTF-8
 `<symbol id="icon-…">…</symbol>` element in the sprite. The original sprite
-used Lucide v0.344.0. The zap, arrow-left-right and circle-x shapes match
-Lucide v0.468.0.
+used Lucide v0.344.0. The zap, arrow-left-right, circle-x and wrench shapes
+match Lucide v0.468.0.
 
 | Lucide id | Glyph SHA-256 | Main uses |
 | --- | --- | --- |
@@ -435,7 +436,7 @@ Lucide v0.468.0.
 | image | CEEBF527AED25201398D2C1E31DCFE6267CB7CAD95873771A5371DC4A6BF8721 | Image records, gallery, image-led rows |
 | loader | 465B8F3CB2BF55A7E24020ED0DBBB8889B459067F0726CA9823096D966CEF049 | Busy buttons, running jobs |
 | layout-grid | 4E1BD5FDEDB37C02C0F269937F3F3FC692DC4EE269DB0DD217BCCDE2281785F0 | Command palette: Administration; QR code |
-| search | 952DB09E029919CD450AD0FEB8CC55F5BAACD91D807C976A7A0E28A9575E893F | Rail: Search; utility search; palette; DVLA and MOT lookup |
+| search | 952DB09E029919CD450AD0FEB8CC55F5BAACD91D807C976A7A0E28A9575E893F | Rail: Search; utility search; palette; DVLA and MOT lookup, and the Experian check on Tools |
 | plus | C73FC35CF2FB795464D0C22E80F1813767F46CC8B90E318A4EA48407C50632E1 | New case, Add, Create, Add impact |
 | refresh-cw | 3C170FEBF30E95F23CEFEC720790C6054E0E008079F6B07E6C40D8F8D6BEFE65 | The one Refresh control (`_RefreshButton`) |
 | chevron-right | 9E0C76988880A796061C1B7C22AABF234E0DDD486F5FE590B2EFBE378168C616 | Row affordance, stepper |
@@ -448,7 +449,7 @@ Lucide v0.468.0.
 | alert-circle | 563457371665FE2C918D74439CBD5CCFF0382D39B39691DBB7228EEAC26F6F42 | Error summary, blocked |
 | alert-triangle | B90088818042B44505F214F711BB9D79F5751ED6D3E489699D5DC9BF01C2989C | Warning notice, Report a problem, Case alerts |
 | check | A3E47237FD915A5F988C75EE90F1E85EA2C3E682E7301829C87CA627DB4E4F27 | Save, confirm, a finished busy action |
-| check-circle | D2F9F42C4597323E817B24647215BC97274BCECF121B2FEBA78328976FC43953 | Confirmed completion |
+| check-circle | D2F9F42C4597323E817B24647215BC97274BCECF121B2FEBA78328976FC43953 | Confirmed completion; a free valuation lookup on Tools |
 | file | E9F859A5D8F33262E1D99A22ECDBBD38C861D10F27E4E64F4FB440B12C9D7E31 | Document rows |
 | mail | 1B61B1C98D63DE2270AA1B5E498115F209A86EB4B9C8EACB64D973EC8D14A367 | Mail rows, correspondence |
 | link | 419DB6E93B579C03EB3E8FFD3498C344C54DA7938C6F8EFB11C69BDE4C012AAC | Case link; Administration: Integrations |
@@ -494,7 +495,7 @@ Lucide v0.468.0.
 | bot | 91A0B1650FB3AE4CAC2615A264F8F023989CEFB119F21012937B322B5F941CCC | Administration: Automation & AI |
 | file-spreadsheet | 16CF1ECDEF4DF9F53F2B22B78B633FBB9754BEC4ACF9D3BB9FEAEF3B0EB00DD9 | Management Reports: Download workbook |
 | heart-pulse | 995A8F1F889A4EC78A7CD23E35DC50DAA9B7983AD78FDAA370D70F6608EC2718 | Administration: Service health |
-| pound-sterling | 72454D0BBC72046B76787C89101DC263E6060D4F4AF8B2DDD47EF2BB9976171A | Administration: Valuation presets |
+| pound-sterling | 72454D0BBC72046B76787C89101DC263E6060D4F4AF8B2DDD47EF2BB9976171A | Administration: Valuation presets; a paid valuation lookup on Tools |
 | scroll-text | 9AD7578BF07319745EE8D157FDE09551A4AD21445317910C61AA569A2BB550F5 | Administration: Logs |
 | square | 7FA36224EAE826CF7CE1320F27BB389EF13B3FA5D359948A7A78720FEF80E8ED | An unticked item; tile In report off |
 | square-check | 05FC6728D20C44ACD31C6226C6B99396AD5B490B89460D8E018CC004655A7F41 | Tile In report on; Case Tasks |
@@ -511,6 +512,7 @@ Lucide v0.468.0.
 | zap | 998D4DC807CBE0CE4AF837D6282BCB925F8B169A1CE6DF4B1A2B06D6210474A0 | Case urgency action, Urgent banner, and the Cases list's Urgent toggle and chip |
 | arrow-left-right | 9293E8A4107D2C7DF8EBD3CDC21E33DBD88D3CB3B2AC75F29094BC7B4F3D517A | Correct principal |
 | circle-x | AB23FEE882887883D738FAEA0F43891AE372E1C49312A08205C099D08B185BA8 | Close case |
+| wrench | 2470663ACD9A7612A6670EDD7DB6AA6B5433698337C2693AB9EA9619D7A38ED3 | Rail and command palette: Tools |
 
 ### Imagery and evidence
 
