@@ -443,6 +443,16 @@ WhatsApp omits pictures silently. For an image follow-on,
 `pegasus_whatsapp_link_case` reports `imageAlreadyHeld` when it leaves
 out a duplicate and returns no document occurrence id.
 
+A received message's original sender is read once, from the same text, by
+`pegasus_mail_list`, `pegasus_mail_get` and `pegasus_intake_get`: the stored
+route decision's when intake has made one, else, for a message staff forwarded
+from the firm's own address, the sender named in the forwarded header block of
+the whole retained body. `effectiveSenderAddress` (mail tools) is that address,
+or null when none is proved. `hasEffectiveSender` (`pegasus_intake_get`) is
+true when the item's route proved one original sender, false when its route was
+evaluated and proved none, and null when no sender step ran for the item, so
+nothing is known about its sender.
+
 For a new filing the result carries the version's custody state
 (`Confirmed` or `Pending`). When the Case has no Box folder yet
 (initial custody still pending or failed), the verified bytes are staged and

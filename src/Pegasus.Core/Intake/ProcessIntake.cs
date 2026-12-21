@@ -225,7 +225,7 @@ public sealed class ProcessIntake(
         // A photo link's item has nothing to identify either: its capture
         // declared its Case, or its capture settles into a Vehicle images
         // record; no principal, route, match or OCR work runs.
-        var assessment = safeSource.DeclaredCaseId is null
+        var assessment = WithReadLimit(safeSource.DeclaredCaseId is null
             && safeSource.SourceIdentity.Channel is not (IntakeSourceChannel.PhotoCapture or IntakeSourceChannel.WhatsApp)
             ? await AssessAsync(
                 readResult,
@@ -236,7 +236,8 @@ public sealed class ProcessIntake(
                 cancellationToken)
             : DeclaredDestinationAssessment(
                 readResult,
-                await PhotoLinkDestinationReasonAsync(safeSource, cancellationToken));
+                await PhotoLinkDestinationReasonAsync(safeSource, cancellationToken)),
+            readResult);
         var draft = new IntakeReceiptDraft(
             safeSource.FileName,
             safeSource.MediaType,
@@ -876,7 +877,7 @@ public sealed class ProcessIntake(
                 photoLinkReason ?? ProcessQueuedIntake.DeclaredDestinationReason,
                 [
                     .. readerEvidence,
-                    .. (readResult.IsIncomplete ? new[] { IncompleteReadEvidence() } : []),
+                    .. (readResult.IsIncomplete || readResult.ImageBudgetStopped ? new[] { IncompleteReadEvidence() } : []),
                     new IntakeEvidence(
                         IntakeEvidenceSource.SystemDefault,
                         IntakeEvidenceStrength.Strong,
@@ -903,6 +904,49 @@ public sealed class ProcessIntake(
                 issue.Code,
                 issue.Reason))
             .ToArray();
+
+    /// <summary>
+    /// A read a limit cut short is recorded with the limit's own sentence as
+    /// the receipt's failure, and never allocates: an incomplete read is held
+    /// for sorting before anything else runs, and a read whose image budget
+    /// stopped ran the whole assessment (route, sender, classification and the
+    /// instruction's fields stay) but is held for sorting here, with
+    /// <see cref="IntakeEvidenceSignals.IncompleteRead"/> keeping it out of
+    /// image automation.
+    /// </summary>
+    private static IntakeAssessment WithReadLimit(IntakeAssessment assessment, IntakeSourceReadResult readResult)
+    {
+        if (!readResult.IsIncomplete && !readResult.ImageBudgetStopped)
+        {
+            return assessment;
+        }
+
+        var limit = readResult.Issues.FirstOrDefault(issue => issue.Code == "intake_limit_exceeded");
+        var limited = limit is null
+            ? assessment
+            : assessment with
+            {
+                FailureCode = assessment.FailureCode ?? limit.Code,
+                FailureReason = assessment.FailureReason ?? limit.Reason
+            };
+        if (!readResult.ImageBudgetStopped
+            || limited.Decision is not (IntakeDecision.CaseCreated or IntakeDecision.OcrRequired or IntakeDecision.NeedsSorting))
+        {
+            return limited;
+        }
+
+        // Held for sorting whatever the policies found: nothing allocates from a source that broke a reader bound.
+        return limited with
+        {
+            Decision = IntakeDecision.NeedsSorting,
+            DecisionReason = limited.Decision == IntakeDecision.NeedsSorting ? limited.DecisionReason : IncompleteReadReason,
+            Evidence = limited.Evidence.Any(item => item.Signal == IntakeEvidenceSignals.IncompleteRead)
+                ? limited.Evidence
+                : [.. limited.Evidence, IncompleteReadEvidence()],
+            FailureCode = limit?.Code ?? (limited.Decision == IntakeDecision.OcrRequired ? null : limited.FailureCode),
+            FailureReason = limit?.Reason ?? (limited.Decision == IntakeDecision.OcrRequired ? null : limited.FailureReason)
+        };
+    }
 
     private const string IncompleteReadReason =
         "The source was retained, but processing could not be completed safely and requires manual sorting.";

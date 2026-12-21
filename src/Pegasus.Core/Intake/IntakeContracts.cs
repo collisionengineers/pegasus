@@ -664,6 +664,14 @@ public sealed record IntakePdfReading(
     int PageCount,
     bool HasTextLayer);
 
+/// <param name="ImageBudgetStopped">
+/// An image budget (image objects, decoded pixels or extracted image bytes) was
+/// spent, so no further image was extracted from the source. Every text of the
+/// source was still read, so the read is not <see cref="IsIncomplete"/>: the
+/// route, the sender, the classification and the instruction's fields are read
+/// from it as from any other. The source never enters image automation and
+/// allocates nothing; its limit sentence is among <see cref="Issues"/>.
+/// </param>
 /// <param name="CarriesWordDocument">
 /// Whether the source carries a Word or OpenDocument file (.doc, .docx or .odt) rather than
 /// being one. The reader states it before it opens the file, so a Word or OpenDocument
@@ -687,7 +695,8 @@ public sealed record IntakeSourceReadResult(
     IReadOnlyList<IntakeContentFragment>? Companions = null,
     IntakeEmailSummary? RootEmail = null,
     IReadOnlyList<IntakePdfReading>? Pdfs = null,
-    bool CarriesWordDocument = false)
+    bool CarriesWordDocument = false,
+    bool ImageBudgetStopped = false)
 {
     public IReadOnlyList<IntakeAssetCandidate> AssetCandidates => Assets ?? [];
 

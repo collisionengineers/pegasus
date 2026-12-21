@@ -66,7 +66,12 @@ MP4 and MOV video without reading it.
   files, package relationships, image pixels, a deadline). What happens to a
   source that breaks a bound is [intake](intake.md)'s. An attachment the
   reader does not keep is named (below); it never stops the rest of the
-  message being read.
+  message being read. An image budget (image objects, decoded pixels or
+  extracted image bytes) stops only the extraction of further images: the
+  text is read in full, the receipt records the limit's sentence as its
+  failure, and the source is routed, its sender identified, classified and its
+  instruction extracted, but held for sorting, allocating nothing and outside
+  image automation.
 - Macros, active content, external relationships and embedded instructions
   are never run or fetched.
 - A reading returns text, images and provenance, with explicit partial,

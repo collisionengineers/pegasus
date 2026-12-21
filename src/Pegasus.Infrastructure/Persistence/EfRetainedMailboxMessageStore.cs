@@ -1888,6 +1888,7 @@ internal sealed class EfRetainedMailboxMessageStore(
             .ToDictionary(
                 group => group.Key,
                 group => group.OrderByDescending(item => item.IsOpen).ThenBy(item => item.Id).First());
+        var fullForwardBodies = await FullBodiesOfUnreadForwardsAsync(context, rows, receiptsByToken, cancellationToken);
         return rows
             .Select(row =>
             {
@@ -1946,7 +1947,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 var effectiveSenderAddress = receipt?.EffectiveSenderAddress
                     ?? PrincipalMailRoutePolicy.ProvisionalEffectiveSender(
                         row.SenderAddress,
-                        row.BodyHead);
+                        fullForwardBodies.GetValueOrDefault(row.Id, row.BodyHead));
                 var isStaffForward = effectiveSenderAddress is { } effectiveSender
                     && !string.Equals(effectiveSender, row.SenderAddress, StringComparison.OrdinalIgnoreCase);
                 var cleanedExcerpt = CleanedExcerpt(receipt?.BodyHead, row.BodyExcerpt, isStaffForward);
@@ -2334,6 +2335,36 @@ internal sealed class EfRetainedMailboxMessageStore(
         string ExternalReceiptToken,
         string? EffectiveSenderAddress,
         string? BodySearchText);
+
+    /// <summary>
+    /// The one sender read the list and the single message share: a staff
+    /// forward with no stored route decision has its original sender read from
+    /// the whole retained body, as the single message reads it. The list's row
+    /// carries only the head of the body, so a row whose head names no sender
+    /// is read in full for those few forwards, and no other row is.
+    /// </summary>
+    private static async Task<Dictionary<Guid, string>> FullBodiesOfUnreadForwardsAsync(
+        PegasusDbContext context,
+        IEnumerable<SummaryRow> rows,
+        IReadOnlyDictionary<string, ReceiptFacts> receiptsByToken,
+        CancellationToken cancellationToken)
+    {
+        var wanted = rows
+            .Where(row => row.BodyHead is { Length: >= ExcerptLength } head
+                && PrincipalMailRoutePolicy.IsStaffTransportSender(row.SenderAddress)
+                && !(receiptsByToken.TryGetValue(row.ExternalReceiptToken, out var receipt)
+                    && receipt.EffectiveSenderAddress is not null)
+                && PrincipalMailRoutePolicy.ProvisionalEffectiveSender(row.SenderAddress, head) is null)
+            .Select(row => row.Id)
+            .ToArray();
+        return wanted.Length == 0
+            ? []
+            : await context.RetainedMailboxMessages
+                .AsNoTracking()
+                .Where(item => wanted.Contains(item.Id) && item.BodyPlainText != null)
+                .Select(item => new { item.Id, item.BodyPlainText })
+                .ToDictionaryAsync(item => item.Id, item => item.BodyPlainText!, cancellationToken);
+    }
 
     private sealed record ReceiptFacts(
         Guid Id,

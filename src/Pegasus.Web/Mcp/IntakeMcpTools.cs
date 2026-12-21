@@ -45,7 +45,7 @@ internal sealed record IntakeToolDetail(
     string? CaseReference,
     string? ClassifiedCaseType,
     string? EstablishedPrincipalCode,
-    bool HasEffectiveSender,
+    [property: Description("Whether the item proved one original sender: true when it did, false when its route was evaluated and found none, and null when no sender step ran for it, so nothing is known about its sender.")] bool? HasEffectiveSender,
     string? SenderDirectoryPrincipalCode,
     [property: Description("When the item has established no Principal and its sender belongs to several by the Contacts directory (its own and those it is a Claim Source for): exactly those Principals' codes, one of which accept takes as principalCode when the instruction says whose work it is. Empty otherwise.")]
     IReadOnlyList<string> SenderDirectoryPrincipalChoices,
@@ -310,7 +310,7 @@ internal sealed class IntakeMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Gets one received item as the Create case page reviews it: its version, processing decision, the Case it already belongs to, the classified case type, the Principal the item has established (establishedPrincipalCode: the draft's suggested Principal, else an accepted mail route's unless the instruction profile conflicts with it) or, when it has established none, the one active Principal Contact its sender belongs to by the Contacts directory (senderDirectoryPrincipalCode, a code to give accept as principalCode) or, when its sender belongs to several Principals by the directory (its own and those it is a Claim Source for), the codes of exactly those (senderDirectoryPrincipalChoices), one of which accept takes when the instruction says whose work it is and the e-mail carries that firm's own-work marker, whether the item proved a sender (hasEffectiveSender: false when it could establish no one original sender, so none was matched against routes or Contacts), whether it is a website enquiry (websiteEnquiry: a private customer's, made a one-off Case with pegasus_case_create), the instruction draft and which identity-critical fields it still lacks, the allocation attempt (with attemptId and whether it can be retried), the inspection address: its state (Unresolved, Suggested, Accepted, Corrected or Supplied), the address extraction suggested with the fingerprint pegasus_intake_action resolve_inspection_address takes, and the settled value with the actor kind and subject that settled it; and the item's files (assetId, name, type, size and custody state; a Triage reply attaches Confirmed files by assetId).")]
+    [Description("Gets one received item as the Create case page reviews it: its version, processing decision, the Case it already belongs to, the classified case type, the Principal the item has established (establishedPrincipalCode: the draft's suggested Principal, else an accepted mail route's unless the instruction profile conflicts with it) or, when it has established none, the one active Principal Contact its sender belongs to by the Contacts directory (senderDirectoryPrincipalCode, a code to give accept as principalCode) or, when its sender belongs to several Principals by the directory (its own and those it is a Claim Source for), the codes of exactly those (senderDirectoryPrincipalChoices), one of which accept takes when the instruction says whose work it is and the e-mail carries that firm's own-work marker, whether the item proved a sender (hasEffectiveSender: true when it did, false when its route was evaluated and could establish no one original sender, so none was matched against routes or Contacts, and null when no sender step ran for it), whether it is a website enquiry (websiteEnquiry: a private customer's, made a one-off Case with pegasus_case_create), the instruction draft and which identity-critical fields it still lacks, the allocation attempt (with attemptId and whether it can be retried), the inspection address: its state (Unresolved, Suggested, Accepted, Corrected or Supplied), the address extraction suggested with the fingerprint pegasus_intake_action resolve_inspection_address takes, and the settled value with the actor kind and subject that settled it; and the item's files (assetId, name, type, size and custody state; a Triage reply attaches Confirmed files by assetId).")]
     public async Task<IntakeToolDetail> GetAsync(
         [Description(ReceiptIdDescription)] Guid receiptId,
         CancellationToken cancellationToken = default)
@@ -345,7 +345,7 @@ internal sealed class IntakeMcpTools(
                         : receipt.ManualLinkedCaseReference,
                     receipt.MailClassificationDecision?.CaseType?.ToString(),
                     established,
-                    sender is not null,
+                    receipt.MailRouteDecision is null ? null : sender is not null,
                     fromTheDirectory?.SingleFor(sender, senderIntermediaries!),
                     fromTheDirectory?.ChoicesFor(sender, senderIntermediaries!) ?? [],
                     websiteEnquiry,

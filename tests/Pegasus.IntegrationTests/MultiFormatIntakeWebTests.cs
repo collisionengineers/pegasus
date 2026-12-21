@@ -592,6 +592,53 @@ public sealed partial class MultiFormatIntakeWebTests
         Assert.DoesNotContain(receipt.AssetRecords, asset => asset.Kind == IntakeAssetKind.EmbeddedImage);
     }
 
+    /// <summary>
+    /// An image budget stops image extraction and nothing else (#2919): an
+    /// instruction e-mail carrying a PDF over the decoded-pixel budget is still
+    /// routed, its sender identified, classified and its instruction extracted,
+    /// while it stays held for sorting, allocates nothing and out of image
+    /// automation, with the limit's own sentence as the receipt's failure.
+    /// </summary>
+    [Fact]
+    public async Task AnImageBudgetStopInsideAnInstructionEmailKeepsItsRouteClassificationAndFieldsAndHoldsItForSorting()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var instruction = IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
+            claimantName: "Budget Claimant", claimNumber: "BUDGET-001", registration: "AB12 CDE");
+        var oversized = CreateImagePdf(new PdfImagePlacement(
+            20, 20, 100, 100, 0xff, 0xff, 0xff, SampleWidth: 10_001, SampleHeight: 10_000));
+
+        var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(
+            factory.Services,
+            IntakeTestEvidence.CreateEmail(
+                "instruction-with-photographs.eml",
+                "Please see the attached instruction.",
+                attachments:
+                [
+                    ("instruction.pdf", "application/pdf", instruction),
+                    ("photographs.pdf", "application/pdf", oversized)
+                ]));
+        var receipt = await GetReceiptAsync(factory, receiptId);
+
+        // Held for sorting: nothing allocates and image automation stays blocked.
+        Assert.Equal(IntakeDecision.NeedsSorting, receipt.Decision);
+        Assert.Null(receipt.CurrentCaseId);
+        Assert.Contains(receipt.Evidence, evidence => evidence.Signal == IntakeEvidenceSignals.IncompleteRead);
+        // The limit's own sentence is the failure the receipt records.
+        Assert.Equal("intake_limit_exceeded", receipt.FailureCode);
+        Assert.Contains(
+            "photographs.pdf expands beyond the safe decoded-image pixel limit.",
+            receipt.FailureReason,
+            StringComparison.Ordinal);
+        // Everything the text allows is still read.
+        Assert.NotNull(receipt.MailRouteDecision);
+        Assert.Equal(MailRouteDisposition.Accepted, receipt.MailRouteDecision!.Disposition);
+        Assert.NotNull(receipt.MailRouteDecision.EffectiveSender);
+        Assert.NotNull(receipt.MailClassificationDecision?.CaseType);
+        Assert.NotNull(receipt.InstructionDraft);
+        Assert.Equal("BUDGET-001", receipt.InstructionDraft!.ClaimNumber);
+    }
+
     [Fact]
     public async Task PdfExtractedTextOverFiveMillionCharactersStopsIntake()
     {
