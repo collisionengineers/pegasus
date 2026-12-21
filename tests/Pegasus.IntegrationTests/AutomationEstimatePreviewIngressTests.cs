@@ -167,18 +167,12 @@ public sealed class AutomationEstimatePreviewIngressTests
         decimal cardRate;
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(23, "pegasus_estimate_list", new { caseId })))
         {
-            var card = (await ReadStructuredContentAsync(response)).GetProperty("rateCards").EnumerateArray().First();
+            var cards = (await ReadStructuredContentAsync(response)).GetProperty("rateCards").EnumerateArray().ToArray();
+            var card = cards[1];
             cardId = card.GetProperty("id").GetGuid();
             cardVersion = card.GetProperty("version").GetInt64();
             cardRate = card.GetProperty("hourlyRate").GetDecimal();
-        }
-        await using (var scope = mcpFactory.Services.CreateAsyncScope())
-        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
-        {
-            var card = await db.LabourRateCards.SingleAsync(item => item.Id == cardId);
-            card.PanelRate = 80m;
-            await db.SaveChangesAsync();
-            cardRate = 80m;
+            Assert.NotEqual(cards[0].GetProperty("hourlyRate").GetDecimal(), cardRate);
         }
         foreach (var supplementary in new object[]
         {
