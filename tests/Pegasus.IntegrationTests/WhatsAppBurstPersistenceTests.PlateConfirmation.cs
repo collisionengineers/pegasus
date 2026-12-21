@@ -18,7 +18,8 @@ public sealed partial class WhatsAppBurstPersistenceTests
     [InlineData("AB12CDE", "triage", true)]
     [InlineData("AB12CDE", "superseded-fact", false)]
     [InlineData("AB12CDF", "linked", false)]
-    [InlineData("AB12CDE", "system", true)]
+    [InlineData("AB12CDE", "system", false)]
+    [InlineData("AB12CDE", "automation", true)]
     [InlineData("AB12CDE", "other-chat", false)]
     [InlineData("AB12CDE", "unlinked", false)]
     [InlineData("AB12CDE", "ended-link", false)]
@@ -59,8 +60,14 @@ public sealed partial class WhatsAppBurstPersistenceTests
         else if (link == "system")
         {
             var automatic = await db.Set<WhatsAppMessageCaseLinkEntity>().SingleAsync();
-            automatic.LinkedByActor = "system";
-            automatic.LinkReason = "image_correspondence";
+            automatic.LinkedByActor = WhatsAppCaseAssociationPolicy.SystemActorId;
+            automatic.LinkReason = WhatsAppCaseAssociationPolicy.ImageCorrespondenceReason;
+            await db.SaveChangesAsync();
+        }
+        else if (link == "automation")
+        {
+            var automatic = await db.Set<WhatsAppMessageCaseLinkEntity>().SingleAsync();
+            automatic.LinkedByActor = "pegasus-automation";
             await db.SaveChangesAsync();
         }
         else if (link == "other-chat")
@@ -123,7 +130,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Equal(1, ChatRegistrationReads(statements));
         var suggestion = await db.ImageVrmSuggestions.SingleAsync(row => row.SuggestedRegistration != null);
         Assert.Equal(read, suggestion.SuggestedRegistration);
-        Assert.Equal(0.705, suggestion.Confidence);
+        Assert.Equal(0.74, suggestion.Confidence);
         Assert.Null(await db.Set<WhatsAppBurstClaimEntity>().Select(row => row.DeclaredCaseId).SingleAsync());
         if (identifies)
         {
@@ -317,7 +324,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var suggestion = await db.ImageVrmSuggestions.SingleAsync(row => row.IntakeReceiptId == id
             && row.SuggestedRegistration != null);
         Assert.Equal("AB12CDE", suggestion.SuggestedRegistration);
-        Assert.Equal(0.705, suggestion.Confidence);
+        Assert.Equal(0.74, suggestion.Confidence);
         Assert.Empty(await db.ImageIntakes.ToListAsync());
         Assert.False(await db.IntakeManualAssociations.AnyAsync(row => row.IntakeReceiptId == id));
         Assert.False(await db.CaseIntakeLinks.AnyAsync(row => row.IntakeReceiptId == id));
@@ -346,7 +353,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         public Task<VrmRecognitionResult> RecognizeAsync(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken) =>
             imageBytes.Span.SequenceEqual(MultiFormatFixture.Photograph(1))
                 ? Task.FromResult(new VrmRecognitionResult(VrmRecognitionOutcomeKind.Suggested,
-                    [new("ZZ99ZZZ", "ZZ99ZZZ", 0.828, new(0, 0, 73, 43)), new(read, read, 0.705, new(0, 0, 240, 104))],
+                    [new("ZZ99ZZZ", "ZZ99ZZZ", 0.828, new(0, 0, 73, 43)), new(read, read, 0.74, new(0, 0, 240, 104))],
                     "fake-engine", "1", "fake"))
                 : new FakeVrmRecognitionEngine().RecognizeAsync(imageBytes, cancellationToken);
     }

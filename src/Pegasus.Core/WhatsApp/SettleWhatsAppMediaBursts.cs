@@ -15,6 +15,9 @@ public sealed record WhatsAppBurstImage(
     /// <summary>The plate read taken before claim for this staged file, when there is one.</summary>
     public WhatsAppStoredPlateRead? PlateRead { get; init; }
 
+    public long? RowId { get; init; }
+    public string? AlbumKey { get; init; }
+
     /// <summary>
     /// The SHA-256 of the staged file in lowercase hex, which the held check
     /// compares with the hashes of the pictures Pegasus holds; null when the
@@ -577,7 +580,7 @@ public sealed class SettleWhatsAppMediaBursts(
         // however many pictures there are, each lands in a set once the
         // vehicles are told apart, and a set past the submission's size is cut
         // into several in picture order.
-        var ordered = burst.Images.OrderBy(item => item.TimestampUtc).ThenBy(item => item.MessageId).ToList();
+        var ordered = WhatsAppVehicleGrouping.Order(burst.Images, item => item.TimestampUtc, item => item.RowId, item => item.MessageId).ToList();
 
         // First gate, before any file is measured or any plate is read: a set
         // every picture of which Pegasus already holds creates nothing. A mixed
@@ -662,7 +665,7 @@ public sealed class SettleWhatsAppMediaBursts(
             [
                 .. WhatsAppVehicleGrouping.SplitByPlates(
                         [.. files.Select(file => new WhatsAppPlatedPicture(
-                            file.Image.MessageId, file.Image.TimestampUtc, taken[file.Image.MessageId]))],
+                            file.Image.MessageId, file.Image.TimestampUtc, taken[file.Image.MessageId]) { AlbumKey = file.Image.AlbumKey })],
                         burst.ChatLinkedRegistrations)
                     .Select(cut => files.Where(file => cut.Contains(file.Image.MessageId)).ToList())
             ];

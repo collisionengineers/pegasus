@@ -37,6 +37,7 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
             join message in context.Set<RetainedWhatsAppMessageEntity>() on claim.ChatId equals message.ChatId
             join link in context.Set<WhatsAppMessageCaseLinkEntity>() on message.Id equals link.MessageId
             where link.UnlinkedAtUtc == null && link.LinkedAtUtc <= identifiedAtUtc
+                && link.LinkedByActor != WhatsAppCaseAssociationPolicy.SystemActorId
             select link.CaseId).Distinct();
         return await LinkedRegistrationsAsync(context, linkedCases, cancellationToken);
     }
@@ -51,11 +52,28 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
                 && item.DeclaredCaseId == null
                 && !item.StaffChosen
                 && item.TypedRegistration == null)
-            .Select(item => new { item.InheritedPlateRegistration, item.RunUnresolved })
+            .Select(item => new { item.InheritedPlateRegistration, item.RunUnresolved, item.RunKey })
             .FirstOrDefaultAsync(cancellationToken);
-        return claim is { InheritedPlateRegistration: not null } or { RunUnresolved: true }
-            ? new ImageIntakeSplitRun(claim.InheritedPlateRegistration, claim.RunUnresolved)
-            : null;
+        if (claim is null) return null;
+        if (claim.RunKey is not { } runKey)
+            return claim.InheritedPlateRegistration is not null || claim.RunUnresolved
+                ? new ImageIntakeSplitRun(claim.InheritedPlateRegistration, claim.RunUnresolved)
+                : null;
+        var rows = await (
+            from part in context.Set<WhatsAppBurstClaimEntity>().AsNoTracking()
+            where part.RunKey == runKey
+            join member in context.Set<WhatsAppBurstClaimMemberEntity>().AsNoTracking() on part.FirstMessageId equals member.FirstMessageId
+            join message in context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking() on member.MessageId equals message.Id
+            select new { message.Id, message.PreClaimPlateOutcome, message.PreClaimPlateRegistration, message.PreClaimPlateConfidence })
+            .ToArrayAsync(cancellationToken);
+        var reads = new List<ImageIntakeGroupMemberRecognition>(rows.Length);
+        foreach (var row in rows)
+        {
+            if (!Enum.TryParse<VrmRecognitionOutcomeKind>(row.PreClaimPlateOutcome, out var outcome))
+                return new ImageIntakeSplitRun(claim.InheritedPlateRegistration, claim.RunUnresolved);
+            reads.Add(new(row.Id, true, outcome, row.PreClaimPlateRegistration, row.PreClaimPlateConfidence));
+        }
+        return new ImageIntakeSplitRun(claim.InheritedPlateRegistration, claim.RunUnresolved) { RunRecognitions = reads };
     }
 
     /// <summary>

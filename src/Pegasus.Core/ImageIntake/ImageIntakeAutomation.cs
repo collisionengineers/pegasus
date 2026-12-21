@@ -545,6 +545,16 @@ public sealed class ImageIntakeAutomation(
                 // as the whole run would have, whatever its own pictures read.
                 routing = new(ImageIntakeGroupRoutingDecision.TechnicalFailure, null, "group_recognition_failure");
             }
+            else if (splitRun.RunRecognitions is { Count: > 0 } runReads)
+            {
+                if (linkedRegistrations is null && runReads.Any(VrmRecognitionProvisionalBar.NeedsConfirmation))
+                    linkedRegistrations = await sourceReads.ReadLinkedRegistrationsAsync(
+                        group.SubmissionToken, timeProvider.GetUtcNow(), cancellationToken);
+                var wholeRun = ImageIntakeGroupRoutingPolicy.Evaluate(runReads, runReads.Count, linkedRegistrations);
+                if (wholeRun.ReasonCode == "conflicting_vrms") routing = wholeRun;
+                else if (routing.ReasonCode == "group_no_accepted_vrm" && splitRun.InheritedPlate is { } inherited)
+                    routing = ImageIntakeGroupRoutingPolicy.Evaluate(recognitions, imageReceipts.Length, linkedRegistrations, inherited);
+            }
             else if (routing.ReasonCode == "group_no_accepted_vrm" && splitRun.InheritedPlate is { } inheritedPlate)
             {
                 routing = ImageIntakeGroupRoutingPolicy.Evaluate(

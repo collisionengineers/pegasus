@@ -1119,6 +1119,26 @@ public sealed class AutomaticImageIntakeTests
     }
 
     [Fact]
+    public async Task ASizeCutPartKeepsTheWholeAlbumsConflictingPlates()
+    {
+        var reads = new[]
+        {
+            new ImageIntakeGroupMemberRecognition(Guid.NewGuid(), true, VrmRecognitionOutcomeKind.Suggested, "AB12CDE", 0.95),
+            new ImageIntakeGroupMemberRecognition(Guid.NewGuid(), true, VrmRecognitionOutcomeKind.Suggested, "EF34GHI", 0.95),
+        };
+        var harness = new GroupHarness(memberCount: 2, sourceChannel: IntakeSourceChannel.WhatsApp, runRecognitions: reads);
+        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+
+        var outcome = await harness.ApplyAsync(triggerOrdinal: 1);
+
+        Assert.Empty(harness.Register.Requests);
+        var request = Assert.IsType<Pegasus.Core.Intake.Unidentified.RegisterUnidentifiedRequest>(outcome.UnidentifiedGroup);
+        Assert.Equal(Pegasus.Core.Intake.Unidentified.UnidentifiedReasonCode.ConflictingIdentification, request.ReasonCode);
+        Assert.Equal("conflicting_vrms", request.SafeDetail);
+    }
+
+    [Fact]
     public async Task AWhatsAppPartWithAFailedReadTakesNoInheritedPlate()
     {
         var harness = new GroupHarness(
@@ -2653,11 +2673,13 @@ public sealed class AutomaticImageIntakeTests
         }
     }
 
-    private static IImageIntakeSourceReads NoSourceReads(string? inheritedPlate = null, bool unresolvedRun = false)
+    private static IImageIntakeSourceReads NoSourceReads(string? inheritedPlate = null, bool unresolvedRun = false,
+        IReadOnlyList<ImageIntakeGroupMemberRecognition>? runRecognitions = null)
     {
         var forwarder = Forwarder.For<IImageIntakeSourceReads>(null);
         forwarder.Overrides["ReadSplitRunAsync"] = _ => Task.FromResult<ImageIntakeSplitRun?>(
-            inheritedPlate is null && !unresolvedRun ? null : new ImageIntakeSplitRun(inheritedPlate, unresolvedRun));
+            inheritedPlate is null && !unresolvedRun && runRecognitions is null ? null
+                : new ImageIntakeSplitRun(inheritedPlate, unresolvedRun) { RunRecognitions = runRecognitions });
         return (IImageIntakeSourceReads)forwarder.Proxy;
     }
 
@@ -2781,7 +2803,8 @@ public sealed class AutomaticImageIntakeTests
             ImageMatchDeclined? imageMatchDeclined = null,
             string? firstMemberPrintedRegistration = null,
             string? inheritedPlate = null,
-            bool unresolvedRun = false)
+            bool unresolvedRun = false,
+            IReadOnlyList<ImageIntakeGroupMemberRecognition>? runRecognitions = null)
         {
             const string submissionToken = "group-token";
             var captureAnalyses = new VehicleCaptureFixture.Analyses();
@@ -2909,7 +2932,7 @@ public sealed class AutomaticImageIntakeTests
                     ReceiptQueries),
                 TimeProvider.System,
                 AssociationStore,
-                NoSourceReads(inheritedPlate, unresolvedRun),
+                NoSourceReads(inheritedPlate, unresolvedRun, runRecognitions),
                 GroupStore,
                 captureReadings: firstMemberPrintedRegistration is null
                     ? null

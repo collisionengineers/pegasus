@@ -180,6 +180,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                         message.AuthorJid,
                         message.ParentAlbumMessageKey,
                         message.TimestampUtc,
+                        message.RowId,
                         message.StagedBlobKey,
                         message.MimeType!,
                         message.FileName,
@@ -217,6 +218,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         // First find each send for its wait clocks. Expired missing files are
         // then removed before the normal vehicle split, just as today's listing
         // removes them before grouping.
+        candidates = [.. WhatsAppVehicleGrouping.Order(candidates, item => item.TimestampUtc, item => item.RowId, item => item.MessageId)];
         var candidatesById = candidates.ToDictionary(item => item.MessageId);
         var eligibleCandidates = new List<Candidate>();
         var sendIdByMessage = new Dictionary<Guid, Guid>();
@@ -248,6 +250,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         }
 
         var settled = new List<(List<Candidate> Burst, string? Typed)>();
+        eligibleCandidates = [.. WhatsAppVehicleGrouping.Order(eligibleCandidates, item => item.TimestampUtc, item => item.RowId, item => item.MessageId)];
         foreach (var (burst, typed) in await SplitAsync(context, eligibleCandidates, cancellationToken))
         {
             var last = burst[^1].TimestampUtc;
@@ -267,9 +270,8 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             }
         }
 
-        var chosen = settled
-            .OrderBy(item => item.Burst[0].TimestampUtc)
-            .ThenBy(item => item.Burst[0].MessageId)
+        var chosen = WhatsAppVehicleGrouping.Order(settled, item => item.Burst[0].TimestampUtc,
+                item => item.Burst[0].RowId, item => item.Burst[0].MessageId)
             .Take(maximumBursts)
             .ToList();
         if (chosen.Count == 0)
@@ -293,7 +295,8 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                 from message in context.Set<RetainedWhatsAppMessageEntity>()
                 where message.ChatId == chatId
                 join link in context.Set<WhatsAppMessageCaseLinkEntity>() on message.Id equals link.MessageId
-                where link.UnlinkedAtUtc == null
+                where link.UnlinkedAtUtc == null && link.LinkedAtUtc <= nowUtc
+                    && link.LinkedByActor != WhatsAppCaseAssociationPolicy.SystemActorId
                 select link.CaseId).Distinct();
             linkedRegistrations[chatId] =
                 await EfImageIntakeSourceReads.LinkedRegistrationsAsync(context, linkedCases, cancellationToken);
@@ -312,6 +315,8 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                     FileNameOf(image))
                 {
                     PlateRead = image.PlateRead,
+                    RowId = image.RowId,
+                    AlbumKey = image.AlbumKey,
                     Sha256 = image.StagedBlobSha256?.Trim().ToLowerInvariant()
                 })],
                 item.Burst.ToDictionary(
@@ -1366,7 +1371,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         image.ChatId,
         EfWhatsAppTypedRegistrations.SenderKey(image.IsGroup, image.AuthorJid, image.MessageId),
         image.AlbumKey,
-        image.TimestampUtc);
+        image.TimestampUtc) { RowId = image.RowId };
 
     private sealed record SendWait(
         DateTimeOffset LastMessageTimestampUtc,
@@ -1393,6 +1398,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         string? AuthorJid,
         string? AlbumKey,
         DateTimeOffset TimestampUtc,
+        long? RowId,
         string? StagedBlobKey,
         string MimeType,
         string? FileName,

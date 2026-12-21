@@ -6,6 +6,25 @@ namespace Pegasus.IntegrationTests;
 public sealed partial class WhatsAppBurstPersistenceTests
 {
     [Fact]
+    public async Task EqualTimestampPicturesCarryRowIdsAndAlbumInStableOrder()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(database,
+            Image("order-3", At) with { RowId = 3, ParentAlbumMessageKey = "album" },
+            Image("order-1", At) with { RowId = 1, ParentAlbumMessageKey = "album" },
+            Image("order-2", At) with { RowId = 2, ParentAlbumMessageKey = "album" });
+        await EnableChatMediaAsync(database);
+        var staging = new InMemoryStaging();
+        foreach (var id in new[] { "order-3", "order-1", "order-2" })
+            await StageContentAsync(database, staging, "reader-1", id, SyntheticProbeBytes, At);
+
+        var burst = Assert.Single(await StoreOf(database).ListSettledAsync(At.AddMinutes(5), 10, CancellationToken.None));
+        Assert.Equal(new long?[] { 1, 2, 3 }, burst.Images.Select(image => image.RowId));
+        Assert.All(burst.Images, image => Assert.Equal("album", image.AlbumKey));
+        Assert.Equal("order-1,order-2,order-3", await NamesAsync(database, burst));
+    }
+
+    [Fact]
     public async Task ABacklogBurstWaitsForItsLastFileAndNinetySecondsOfQuiet()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
