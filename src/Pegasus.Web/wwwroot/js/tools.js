@@ -79,26 +79,33 @@
     }
     var rows = Array.prototype.slice.call(form.querySelectorAll('[data-tools-source]'));
     var mileage = form.querySelector('[name="mileage"]');
-    var repairCost = calculator.querySelector('[data-tools-repair-cost]');
+    var target = calculator.querySelector('[data-tools-target]');
 
-    // The percentage is the Case's "Repair cost of value": a whole percent of
-    // the chosen retail.
+    // The repair spec's Target % of value sum on the chosen retail:
+    // RepairSpecificationScaling.TargetGross (value x percent / 100), rounded
+    // to the penny and shown as RepairSpecificationWording.Money shows it. A
+    // percentage outside 1 to 100 gives no figure.
     function calculate() {
         var row = form.querySelector('tr.selected');
         var basis = row ? parseFloat(row.getAttribute('data-retail')) : NaN;
-        var cost = parseFloat(repairCost.value.replace(/[£,\s]/g, ''));
+        var percent = parseFloat(target.value);
         var absent = calculator.getAttribute('data-absent');
         say(calculator.querySelector('[data-tools-basis-value]'), basis > 0 ? money(basis) : absent, !(basis > 0));
         calculator.querySelector('[data-tools-basis-name]').textContent =
             basis > 0 ? row.getAttribute('data-basis-name') : calculator.getAttribute('data-no-basis');
-        var known = basis > 0 && cost >= 0;
-        say(calculator.querySelector('[data-tools-share]'), known ? Math.round(cost / basis * 100) + '%' : absent, !known);
+        var known = basis > 0 && percent >= 1 && percent <= 100;
+        say(calculator.querySelector('[data-tools-target-cost]'), known ? money(Math.round(basis * percent) / 100) : absent, !known);
     }
 
     function choose(chosen) {
         rows.forEach(function (row) {
             var on = row === chosen;
             row.classList.toggle('selected', on);
+            if (on) {
+                row.setAttribute('aria-selected', 'true');
+            } else {
+                row.removeAttribute('aria-selected');
+            }
             row.querySelector('[data-tools-basis]').checked = on;
             row.querySelector('[data-tools-chosen]').hidden = !on;
         });
@@ -170,7 +177,7 @@
         });
     }
     mileage.addEventListener('input', offer);
-    repairCost.addEventListener('input', calculate);
+    target.addEventListener('input', calculate);
     offer();
     calculate();
 }());

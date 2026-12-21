@@ -32,13 +32,19 @@ public static partial class OperatorLabels
     }
 
     /// <summary>
-    /// The Tools page's own words; its other words are the Case's. "Tools" and
-    /// the empty-registration message await the operator's approval.
+    /// The Tools page's own words; its other words are the Case's.
+    /// "Percentage calculator" is the operator's; "Tools" and the
+    /// empty-registration message await the operator's approval.
     /// </summary>
     public static class Tools
     {
         public const string PercentageCalculator = "Percentage calculator";
         public const string EnterRegistration = "Enter a registration.";
+
+        /// <summary>
+        /// The calculator's answer. The operator is still to confirm the label.
+        /// </summary>
+        public const string TargetRepairCost = CaseWorkspaceLabels.Frame.RepairCostIncVat;
     }
 
     /// <summary>The administration areas (§1.12) — one list.</summary>

@@ -877,10 +877,11 @@ source charges again.
   London month unless changed; CAP is valued only as of today. Glass's saves
   the vehicle to its stock list as it does for a Case. Super CAP is not
   connected and is not listed.
-- **Percentage calculator.** An answer with a retail figure chooses its row as
-  the basis, as a Case card is chosen, and staff may choose any row with a
-  retail figure. The typed Repair cost inc VAT reads as Repair cost of value,
-  a whole percent of the chosen retail.
+- **Percentage calculator.** It works out a repair cost to aim at. An answer
+  with a retail figure chooses its row as the basis, as a Case card is chosen,
+  and staff may choose any row with a retail figure. A typed Target % of value,
+  1 to 100 with no default, gives that share of the chosen retail, to the
+  penny, as Repair cost inc VAT.
 
 The sources a host connects are those in
 [where sources are connected](#where-sources-are-connected).

@@ -5,7 +5,6 @@
 @using Pegasus.Core.Vehicle
 @using VehicleLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Vehicle
 @using ValuationLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Valuation
-@using FrameLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Frame
 @{
     ViewData["Title"] = OperatorLabels.Nav.Tools;
 
@@ -15,7 +14,7 @@
         ? OperatorLabels.VehicleLookup.NotYetLookedUp
         : VehicleLabels.LookupLine(answer.Result);
     // The calculator's basis: the chosen row's retail. An answer chooses its
-    // own row; the script moves the choice and works the percentage out.
+    // own row; the script moves the choice and works the figure out.
     var chosen = Model.Valuation?.Quote is null ? null : Model.Valuation;
 
     string? Date(DateOnly? value) => value?.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
@@ -140,12 +139,12 @@
                                 <span class="muted" data-tools-basis-name>@(chosen is null ? CaseWorkspaceLabels.Settlement.SetInValuation : string.Format(CultureInfo.InvariantCulture, ValuationLabels.FromRetail, ValuationLabels.SourceLabel(chosen.Source)))</span>
                             </div>
                             <div class="fc">
-                                <label for="tools-repair-cost">@FrameLabels.RepairCostIncVat</label>
-                                <input id="tools-repair-cost" type="text" class="fi mono" inputmode="decimal" autocomplete="off" data-tools-repair-cost />
+                                <label for="tools-target">@CaseWorkspaceLabels.Estimate.TargetPercentOfValue</label>
+                                <input id="tools-target" type="number" class="fi mono" min="1" max="100" step="0.1" inputmode="decimal" autocomplete="off" data-tools-target />
                             </div>
                             <div class="fc ro">
-                                <span class="lbl">@FrameLabels.RepairCostOfValue</span>
-                                <div class="fv mono empty" data-tools-share>@OperatorLabels.CaseWorkspace.AbsentValue</div>
+                                <span class="lbl">@OperatorLabels.Tools.TargetRepairCost</span>
+                                <div class="fv mono empty" data-tools-target-cost>@OperatorLabels.CaseWorkspace.AbsentValue</div>
                             </div>
                         </div>
                     </div>

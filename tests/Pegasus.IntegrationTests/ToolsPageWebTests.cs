@@ -79,8 +79,15 @@ public sealed partial class ToolsPageWebTests
         Assert.Contains(CaseWorkspaceLabels.Vehicle.MileageSourceEstimated + " · ", html, StringComparison.Ordinal);
         Assert.Contains(CaseWorkspaceLabels.Vehicle.RunExperianCheck, html, StringComparison.Ordinal);
         Assert.Contains(OperatorLabels.Tools.PercentageCalculator, html, StringComparison.Ordinal);
-        Assert.Contains(CaseWorkspaceLabels.Frame.RepairCostIncVat, html, StringComparison.Ordinal);
-        Assert.Contains(CaseWorkspaceLabels.Settlement.SetInValuation, html, StringComparison.Ordinal);
+        var calculator = Regex.Match(html, "data-tools-calculator[\\s\\S]*?</section>").Value;
+        Assert.Contains(CaseWorkspaceLabels.Settlement.SetInValuation, calculator, StringComparison.Ordinal);
+        Assert.Contains(CaseWorkspaceLabels.Estimate.TargetPercentOfValue, calculator, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.Tools.TargetRepairCost, calculator, StringComparison.Ordinal);
+        Assert.DoesNotContain(CaseWorkspaceLabels.Frame.RepairCostOfValue, calculator, StringComparison.Ordinal);
+        Assert.DoesNotContain("salvage", calculator, StringComparison.OrdinalIgnoreCase);
+        var target = Regex.Match(calculator, "<input[^>]*data-tools-target[^>]*>").Value;
+        Assert.Contains("min=\"1\" max=\"100\"", target, StringComparison.Ordinal);
+        Assert.DoesNotContain("value=", target, StringComparison.Ordinal);
         Assert.Equal(4, Regex.Count(html, "data-tools-source="));
         host.AssertNothingCharged();
     }
@@ -193,7 +200,7 @@ public sealed partial class ToolsPageWebTests
 
         Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
         Assert.Contains("£2,450.00", html, StringComparison.Ordinal);
-        Assert.Matches("data-tools-source=\"Brego\" class=\"selected\"", html);
+        Assert.Matches("data-tools-source=\"Brego\" class=\"selected\" aria-selected=\"true\"", html);
         Assert.Contains("from Brego retail", html, StringComparison.Ordinal);
         Assert.Matches("name=\"mileage\"[\\s\\S]*?value=\"42000\"", html);
     }

@@ -59,7 +59,7 @@
                             var says = unavailable || notValued is not null;
                             var month = Model.GuideMonth(source).ToString("yyyy-MM", CultureInfo.InvariantCulture);
 
-                            <tr data-tools-source="@source" class="@(quote is null ? null : "selected")"
+                            <tr data-tools-source="@source" class="@(quote is null ? null : "selected")" aria-selected="@(quote is null ? null : "true")"
                                 data-retail="@quote?.RetailValue.ToString("0.00", CultureInfo.InvariantCulture)"
                                 data-basis-name="@string.Format(CultureInfo.InvariantCulture, ValuationLabels.FromRetail, name)">
                                 <th scope="row">
