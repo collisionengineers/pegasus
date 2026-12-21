@@ -730,9 +730,9 @@
     // back: every section is drawn as the Case now stands, whatever it holds
     // unsent or has in flight, because what it holds is the previous
     // vehicle's. A valuation fetched for the previous vehicle that answers
-    // later is ignored.
+    // later is ignored: the Get valuation script, another function scope,
+    // reads the generation from the document element.
     var clearedUnread = false;
-    var valuationEpoch = 0;
     function compactRegistration(value) { return (value || '').replace(/ /g, '').toUpperCase(); }
     function registrationBox() {
         var form = caseForm();
@@ -2624,7 +2624,8 @@
             && compactRegistration(registrationBox().value) === registrationAccepted) {
             body.set('confirmRegistrationChange', 'true');
             registrationAccepted = null;
-            valuationEpoch += 1;
+            document.documentElement.setAttribute('data-valuation-epoch', String(
+                Number(document.documentElement.getAttribute('data-valuation-epoch') || 0) + 1));
             clearing = main;
             clearing.setAttribute('inert', '');
             // The change clears every card: no card keeps the ask that priced
@@ -5123,7 +5124,7 @@
                 showNotice(notice, false);
                 if (window.pegasusBusy) { window.pegasusBusy.start(button); }
                 var done = false;
-                var epoch = valuationEpoch;
+                var epoch = document.documentElement.getAttribute('data-valuation-epoch');
                 fetch(url, {
                     method: 'POST',
                     body: body,
@@ -5133,7 +5134,7 @@
                     return response.json().catch(function () { return { status: 'refused' }; });
                 }).then(function (answer) {
                     // Asked of the previous vehicle: nothing of it is drawn.
-                    if (epoch !== valuationEpoch) { return; }
+                    if (epoch !== document.documentElement.getAttribute('data-valuation-epoch')) { return; }
                     if (answer && answer.status === 'ok') {
                         fill(card, '[data-valuation-retail]', answer.retail);
                         fill(card, '[data-valuation-trade]', answer.trade);
@@ -5159,7 +5160,7 @@
                     }
                     showNotice(notice, true, answer && answer.status === 'refused' ? answer.message : null);
                 }).catch(function () {
-                    if (epoch === valuationEpoch) { showNotice(notice, true, null); }
+                    if (epoch === document.documentElement.getAttribute('data-valuation-epoch')) { showNotice(notice, true, null); }
                 }).then(function () {
                     if (window.pegasusBusy) { window.pegasusBusy.end(button, { done: done }); }
                 });

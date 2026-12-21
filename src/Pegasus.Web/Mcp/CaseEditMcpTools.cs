@@ -150,7 +150,7 @@ internal sealed class CaseEditMcpTools(
         [Description("The Sign-off Engineer's staff identifier, from pegasus_vocabulary_get signOffEngineers. Naming the engineer the Case already shows records nothing. The empty identifier 00000000-0000-0000-0000-000000000000 removes the recorded pick, so the default applies again.")] Guid? signOffEngineerId = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
         [Description(AutomationCaseWork.WorkDescription)] string? work = null,
-        [Description("True accepts that changing the vehicle registration clears the vehicle details, valuations and Experian check: make, model, year, type, VIN, body, transmission, engine, fuel, colour, tax and MOT expiry, the guide cards, the Engineer's Value, retail and trade, the valuation commentary and the Vehicle history text. A value sent for any of these in the same call is not recorded: send it in a later call. Required to change a registration the Case already holds.")] bool? clearVehicleData = null,
+        [Description("True accepts that changing the vehicle registration clears the vehicle details, valuations and Experian check: make, model, year, type, VIN, body, transmission, engine, fuel, colour, tax and MOT expiry, the guide cards, the Engineer's Value, retail and trade, the valuation commentary and the Vehicle history text. A make, model or year sent in the same call is recorded as the new registration's, after the clearing; the other values listed are cleared and cannot be sent with the change. Required to change a registration the Case already holds.")] bool? clearVehicleData = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(

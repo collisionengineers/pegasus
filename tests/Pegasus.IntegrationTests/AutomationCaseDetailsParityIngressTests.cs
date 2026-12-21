@@ -141,6 +141,17 @@ public sealed class AutomationCaseDetailsParityIngressTests
         var caseId = await SeedAcceptedCaseAsync(mcpFactory);
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AllScopes);
+        // The tool says in tools/list what the flag clears and what a call may send with it.
+        using (var listed = await PostMcpAsync(client, token, ToolsListPayload(69)))
+        {
+            using var tools = await ReadJsonRpcAsync(listed);
+            var flag = tools.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
+                .Single(tool => tool.GetProperty("name").GetString() == "pegasus_case_update_details")
+                .GetProperty("inputSchema").GetProperty("properties").GetProperty("clearVehicleData")
+                .GetProperty("description").GetString()!;
+            Assert.Contains("sent in the same call is recorded as the new registration's", flag, StringComparison.Ordinal);
+            Assert.DoesNotContain("not recorded", flag, StringComparison.Ordinal);
+        }
         var lease = await BeginEditAsync(client, token, caseId, await GetWorkflowVersionAsync(mcpFactory, caseId), rpcId: 70);
 
         using var first = await PostMcpAsync(client, token, ToolCallPayload(71, "pegasus_case_update_details",

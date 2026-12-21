@@ -479,12 +479,18 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("if (saveState.clears) { clearedUnread = true; }", script, StringComparison.Ordinal);
         Assert.Contains("if (pending.clears) { clearedUnread = true; }", script, StringComparison.Ordinal);
         Assert.Contains("saveState = { phase: phase };\n        clearedUnread = false;", script, StringComparison.Ordinal);
-        Assert.Contains("valuationEpoch += 1;", script, StringComparison.Ordinal);
+        // The generation is shared through the document element: the Get valuation
+        // script is a separate function scope and cannot see a local variable.
+        Assert.DoesNotContain("valuationEpoch", script, StringComparison.Ordinal);
+        Assert.Contains("document.documentElement.setAttribute('data-valuation-epoch'", script, StringComparison.Ordinal);
         Assert.Contains("if (clearedUnread) { return false; }", script, StringComparison.Ordinal);
         Assert.Contains("forceSections: clearedUnread", script, StringComparison.Ordinal);
         Assert.Contains("clearedUnread = false;", script, StringComparison.Ordinal);
-        Assert.Contains("if (epoch !== valuationEpoch) { return; }", script, StringComparison.Ordinal);
-        Assert.Contains("var epoch = valuationEpoch;", script, StringComparison.Ordinal);
+        Assert.Contains(
+            "if (epoch !== document.documentElement.getAttribute('data-valuation-epoch')) { return; }",
+            script, StringComparison.Ordinal);
+        Assert.Contains(
+            "var epoch = document.documentElement.getAttribute('data-valuation-epoch');", script, StringComparison.Ordinal);
     }
 
     /// <summary>
