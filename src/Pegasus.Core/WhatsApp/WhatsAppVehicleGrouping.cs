@@ -182,8 +182,8 @@ public static class WhatsAppVehicleGrouping
     /// Automation link, oldest first, by the plates they read: consecutive
     /// pictures of one vehicle are one set, a picture with no plate goes with
     /// the nearest plated picture in time (an exact tie with the earlier one),
-    /// and a later album whose reads do not match the open set's one accepted
-    /// registration starts a set of its own. A read
+    /// and a later album whose reads are all unaccepted and do not match the
+    /// open set's one accepted registration starts a set of its own. A read
     /// that failed or was unavailable on any picture keeps the run whole, so
     /// the group reports it. An unsure read takes the confirmed registration
     /// the chat's linked Cases share, as it does when the group is routed.
@@ -229,40 +229,44 @@ public static class WhatsAppVehicleGrouping
             unit.Add(index);
         }
 
-        var runs = new List<List<int>>();
-        List<int>? open = null;
-        foreach (var unit in units)
+        IReadOnlyList<IReadOnlyList<Guid>> CutLaterAlbums(IEnumerable<List<List<int>>> plateRuns, bool preserveWholeOrder = false)
         {
-            var startsSet = open is null;
-            if (open is not null && pictures[unit[0]].AlbumKey is not null)
+            var sets = new List<List<int>>();
+            foreach (var plateRun in plateRuns)
             {
-                var accepted = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(
-                    open.Select(index => members[index]), linkedRegistrations);
-                var reads = unit.Select(index => pictures[index].Read)
-                    .Where(read => read.Outcome == VrmRecognitionOutcomeKind.Suggested && !string.IsNullOrEmpty(read.Registration))
-                    .Select(read => read.Registration!)
-                    .ToArray();
-                startsSet = accepted is [var plate] && reads.Length > 0
-                    && !reads.Any(read => VrmRegistrationMatching.IsMatch(read, plate));
+                List<int>? open = null;
+                foreach (var unit in plateRun)
+                {
+                    var startsSet = open is null;
+                    if (open is not null && pictures[unit[0]].AlbumKey is not null)
+                    {
+                        var accepted = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(
+                            open.Select(index => members[index]), linkedRegistrations);
+                        var reads = unit.Select(index => pictures[index].Read)
+                            .Where(read => read.Outcome == VrmRecognitionOutcomeKind.Suggested && !string.IsNullOrEmpty(read.Registration))
+                            .Select(read => read.Registration!)
+                            .ToArray();
+                        var albumAccepted = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(
+                            unit.Select(index => members[index]), linkedRegistrations);
+                        startsSet = accepted is [var plate] && albumAccepted.Length == 0 && reads.Length > 0
+                            && !reads.Any(read => VrmRegistrationMatching.IsMatch(read, plate));
+                    }
+                    if (startsSet)
+                    {
+                        open = [];
+                        sets.Add(open);
+                    }
+                    open!.AddRange(unit);
+                }
             }
-            if (startsSet)
-            {
-                open = [];
-                runs.Add(open);
-            }
-            open!.AddRange(unit);
-        }
-
-        if (runs.Count > 1)
-        {
-            return [.. runs.SelectMany(run => SplitByPlates(
-                [.. run.OrderBy(index => index).Select(index => pictures[index])], linkedRegistrations))];
+            return preserveWholeOrder && sets.Count == 1 ? Whole()
+                : [.. sets.Select(set => (IReadOnlyList<Guid>)set.Select(index => pictures[index].MessageId).ToArray())];
         }
 
         var vehicles = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(members, linkedRegistrations);
         if (vehicles.Length < 2)
         {
-            return Whole();
+            return CutLaterAlbums([units], preserveWholeOrder: true);
         }
 
         // The vehicle each picture shows: its own accepted plate, or the
@@ -305,8 +309,8 @@ public static class WhatsAppVehicleGrouping
         // An album is one unit of the plate cut, even if its pictures are
         // interleaved with another album. A conflicting album is its own run;
         // the existing group routing will send it to Unidentified.
-        var sets = new List<IReadOnlyList<Guid>>();
-        List<Guid>? current = null;
+        var plateRuns = new List<List<List<int>>>();
+        List<List<int>>? current = null;
         string? previousVehicle = null;
         foreach (var unit in units)
         {
@@ -315,13 +319,13 @@ public static class WhatsAppVehicleGrouping
             if (current is null || vehicle is null || !string.Equals(vehicle, previousVehicle, StringComparison.Ordinal))
             {
                 current = [];
-                sets.Add(current);
+                plateRuns.Add(current);
             }
-            current.AddRange(unit.Select(index => pictures[index].MessageId));
+            current.Add(unit);
             previousVehicle = vehicle;
         }
 
-        return sets;
+        return CutLaterAlbums(plateRuns);
     }
 
     /// <summary>

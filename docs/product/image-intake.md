@@ -391,11 +391,13 @@ filed by the Worker's minute step as one submission per burst, channel
   unsure read can take the confirmed registration of the chat's Cases linked
   by staff or Automation as described below. The plate cut never divides an
   album; one album with two accepted registrations goes to Unidentified. A
-  later album joins an open set with one accepted registration if it reads no
-  plate or at least one read matches that registration under the existing
-  registration match rule. If all its plate reads differ, even unsure reads,
-  it starts a set of its own. An open set without an accepted registration
-  takes a later album. Loose pictures keep the 75-second rule.
+  later album whose plate reads are all unaccepted starts a set of its own
+  when the open set has one accepted registration and none of the album's
+  reads matches it under the existing registration match rule. An album with
+  no plate reads, or with only unaccepted reads of which one matches, stays
+  with the open set. An open set without an accepted registration takes a
+  later album. The existing cut
+  for accepted registrations and the 75-second rule for loose pictures stay.
   Consecutive pictures of one vehicle are one
   burst; a different vehicle starts a new one, and a vehicle that appears
   again after another starts one of its own. A truncated read of a longer

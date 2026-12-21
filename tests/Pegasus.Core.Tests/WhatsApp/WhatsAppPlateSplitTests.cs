@@ -135,9 +135,18 @@ public sealed class WhatsAppPlateSplitTests
         Assert.Equal(2, sets.Length);
         Assert.Equal(Enumerable.Range(0, 11), sets[0]);
         Assert.Equal(Enumerable.Range(11, 9), sets[1]);
-        var members = sets[1].Select(index => new ImageIntakeGroupMemberRecognition(
-            run[index].MessageId, true, run[index].Read.Outcome, run[index].Read.Registration, run[index].Read.Confidence)).ToArray();
-        Assert.Empty(VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(members));
+        ImageIntakeGroupRoutingResult Route(int[] set)
+        {
+            var members = set.Select(index => new ImageIntakeGroupMemberRecognition(
+                run[index].MessageId, true, run[index].Read.Outcome, run[index].Read.Registration, run[index].Read.Confidence)).ToArray();
+            return ImageIntakeGroupRoutingPolicy.Evaluate(members, members.Length);
+        }
+        var first = Route(sets[0]);
+        Assert.Equal(ImageIntakeGroupRoutingDecision.HandOffToImageIntake, first.Decision);
+        Assert.Equal("WU19VRL", first.NormalizedRegistration);
+        var second = Route(sets[1]);
+        Assert.Equal(ImageIntakeGroupRoutingDecision.RouteToUnidentified, second.Decision);
+        Assert.Equal("group_no_accepted_vrm", second.ReasonCode);
     }
 
     [Fact]
@@ -185,6 +194,109 @@ public sealed class WhatsAppPlateSplitTests
             run[index] = run[index] with { AlbumKey = index < 2 ? "first" : "second" };
 
         Assert.Equal(Enumerable.Range(0, 4), Assert.Single(Cut(run)));
+    }
+
+    [Theory]
+    [InlineData(11, false)]
+    [InlineData(20, true)]
+    public void ALoosePictureBetweenAcceptedAlbumsKeepsItsNearestVehicle(int secondTime, bool tie)
+    {
+        var run = Run(Seen(0, "AB12CDE"), None(10), Seen(secondTime, "EF34GHI"));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[2] = run[2] with { AlbumKey = "second" };
+
+        var sets = Cut(run);
+        Assert.Equal(2, sets.Length);
+        Assert.Equal(Enumerable.Range(0, tie ? 2 : 1), sets[0]);
+        Assert.Equal(Enumerable.Range(tie ? 2 : 1, tie ? 1 : 2), sets[1]);
+    }
+
+    [Fact]
+    public void ADifferentUnsureAlbumIsCutFromTheLastAcceptedVehicle()
+    {
+        var run = Run(Seen(0, "AB12CDE"), Seen(10, "EF34GHI"), Seen(11, "LX671WW", 0.72));
+        run[2] = run[2] with { AlbumKey = "later" };
+
+        var sets = Cut(run);
+        Assert.Equal(3, sets.Length);
+        for (var index = 0; index < sets.Length; index++)
+            Assert.Equal(index, Assert.Single(sets[index]));
+    }
+
+    [Fact]
+    public void AConflictingAlbumDoesNotHideACleanLaterVehiclesBoundary()
+    {
+        var run = Run(Seen(0, "AB12CDE"), Seen(1, "EF34GHI"), Seen(10, "JK56LMN"), Seen(11, "LX671WW", 0.72));
+        run[0] = run[0] with { AlbumKey = "conflict" };
+        run[1] = run[1] with { AlbumKey = "conflict" };
+        run[3] = run[3] with { AlbumKey = "later" };
+
+        var sets = Cut(run);
+        Assert.Equal(3, sets.Length);
+        Assert.Equal(Enumerable.Range(0, 2), sets[0]);
+        Assert.Equal(2, Assert.Single(sets[1]));
+        Assert.Equal(3, Assert.Single(sets[2]));
+    }
+
+    [Fact]
+    public void AcceptedTruncatedAndFullReadsKeepTheExistingSingleVehicleCut()
+    {
+        var run = Run(Seen(0, "WU19VR"), Seen(30, "WU19VRL"));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "second" };
+
+        Assert.Equal(Enumerable.Range(0, 2), Assert.Single(Cut(run)));
+    }
+
+    [Fact]
+    public void AcceptedInsertedMarkKeepsTheExistingSeparateVehicleCut()
+    {
+        var run = Run(Seen(0, "PK20YHR"), Seen(30, "PK201YHR"));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "second" };
+
+        var sets = Cut(run);
+        Assert.Equal(2, sets.Length);
+        Assert.Equal(0, Assert.Single(sets[0]));
+        Assert.Equal(1, Assert.Single(sets[1]));
+    }
+
+    [Fact]
+    public void ALinkedCaseCanConfirmTheOpenSetBeforeADifferentUnsureAlbum()
+    {
+        var run = Run(Seen(0, "WU19VR", 0.55), Seen(30, "LX671WW", 0.72));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "second" };
+        string[] linked = ["WU19VRL"];
+
+        var sets = Cut(run, linked);
+        Assert.Equal(2, sets.Length);
+        Assert.Equal(0, Assert.Single(sets[0]));
+        Assert.Equal(1, Assert.Single(sets[1]));
+    }
+
+    [Fact]
+    public void AFirstAcceptedAlbumCanJoinASetWithoutAnAcceptedPlate()
+    {
+        var run = Run(None(0), Seen(30, "WU19VRL"));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "second" };
+
+        Assert.Equal(Enumerable.Range(0, 2), Assert.Single(Cut(run)));
+    }
+
+    [Fact]
+    public void AnInterleavedUnsureAlbumStaysWholeAndSeparates()
+    {
+        var run = Run(Seen(0, "WU19VRL"), Seen(0, "LX671WW", 0.72), None(1), None(1));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "second" };
+        run[2] = run[2] with { AlbumKey = "first" };
+        run[3] = run[3] with { AlbumKey = "second" };
+
+        Assert.Collection(Cut(run),
+            group => Assert.Collection(group, item => Assert.Equal(0, item), item => Assert.Equal(2, item)),
+            group => Assert.Collection(group, item => Assert.Equal(1, item), item => Assert.Equal(3, item)));
     }
 
     [Fact]
