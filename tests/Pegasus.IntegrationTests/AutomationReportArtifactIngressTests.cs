@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
@@ -26,8 +25,9 @@ public sealed class AutomationReportArtifactIngressTests
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var host = WithAutomationMcp(factory).WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
-            services.RemoveAll<IGeneratedCaseArtifactStore>();
-            services.AddSingleton<IGeneratedCaseArtifactStore>(artifacts);
+            services.RemoveAll<IGeneratedCaseArtifactDeliveryStore>();
+            services.AddScoped<IGeneratedCaseArtifactDeliveryStore>(provider =>
+                new TrackingArtifacts(provider.GetRequiredService<EfCaseReportGenerationStore>(), artifacts));
             services.RemoveAll<IReadLogicalDocumentVersion>();
             services.AddSingleton<IReadLogicalDocumentVersion>(artifacts);
         }));
@@ -53,8 +53,8 @@ public sealed class AutomationReportArtifactIngressTests
             var sha = Convert.ToHexStringLower(SHA256.HashData(RecordingArtifacts.Bytes));
             foreach (var version in versions)
             {
-                version.FileName = "report.txt";
-                version.MediaType = "text/plain";
+                version.FileName = "report.pdf";
+                version.MediaType = "application/pdf";
                 version.ContentLength = RecordingArtifacts.Bytes.Length;
                 version.Sha256 = sha;
                 db.Set<DocumentOccurrenceEntity>().Add(new DocumentOccurrenceEntity
@@ -70,6 +70,19 @@ public sealed class AutomationReportArtifactIngressTests
             firstOccurrence = await db.Set<DocumentOccurrenceEntity>().Where(item => item.VersionId == firstVersion).Select(item => item.Id).SingleAsync();
         }
         var documents = await RequestTokenAsync(client, "automation.documents");
+        using (var tools = await PostMcpAsync(client, documents, ToolsListPayload(0)))
+        using (var json = await ReadJsonRpcAsync(tools))
+        {
+            var toolList = json.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
+            var list = Assert.Single(toolList, item => item.GetProperty("name").GetString() == "pegasus_report_list");
+            var description = list.GetProperty("description").GetString()!;
+            Assert.Contains("readyToGenerate", description, StringComparison.Ordinal);
+            Assert.Contains("notReadyReasons", description, StringComparison.Ordinal);
+            Assert.Contains("generationVersion", description, StringComparison.Ordinal);
+            Assert.Contains("pegasus_report_artifact_download", description, StringComparison.Ordinal);
+            var download = Assert.Single(toolList, item => item.GetProperty("name").GetString() == "pegasus_report_artifact_download");
+            Assert.Contains("Open report", download.GetProperty("description").GetString(), StringComparison.Ordinal);
+        }
         CaseReportReadinessResult expectedReadiness;
         await using (var scope = host.Services.CreateAsyncScope())
         {
@@ -127,6 +140,25 @@ public sealed class AutomationReportArtifactIngressTests
             restored.ContentLength = RecordingArtifacts.Bytes.Length;
             await db.SaveChangesAsync();
         }
+        using (var tooSmall = await PostMcpAsync(client, documents, ToolCallPayload(23, "pegasus_report_artifact_download", new
+        {
+            caseId, work = "inspection", generationId = first, artifactId = firstArtifact, maxInlineBytes = 1
+        })))
+        {
+            var result = await ReadStructuredContentAsync(tooSmall);
+            Assert.False(result.GetProperty("contentIncluded").GetBoolean());
+            Assert.Equal(0, artifacts.Records);
+        }
+        using (var beyond = await PostMcpAsync(client, documents, ToolCallPayload(24, "pegasus_report_artifact_download", new
+        {
+            caseId, work = "inspection", generationId = first, artifactId = firstArtifact, fromPage = 99
+        })))
+        using (var json = await ReadJsonRpcAsync(beyond))
+        {
+            Assert.Contains("fromPage 99 exceeds this PDF", json.RootElement.ToString(), StringComparison.Ordinal);
+            Assert.Equal(0, artifacts.Records);
+        }
+        Assert.Equal(0, await DownloadHistoryCountAsync(host, caseId));
         using (var opened = await PostMcpAsync(client, documents, ToolCallPayload(3, "pegasus_report_artifact_download", new { caseId, work = "inspection", generationId = first, artifactId = firstArtifact })))
         {
             var result = await ReadStructuredContentAsync(opened);
@@ -134,7 +166,16 @@ public sealed class AutomationReportArtifactIngressTests
             Assert.Equal($"/automation/documents/{firstOccurrence:D}/versions/{firstVersion:D}?caseId={caseId:D}", result.GetProperty("contentUrl").GetString());
             Assert.Equal("Stored", result.GetProperty("filing").GetString());
         }
-        Assert.Equal(1, artifacts.Opens);
+        Assert.Equal(3, artifacts.Opens);
+        Assert.Equal(1, artifacts.Records);
+        Assert.Equal(1, await DownloadHistoryCountAsync(host, caseId));
+        using (var secondPage = await PostMcpAsync(client, documents, ToolCallPayload(31, "pegasus_report_artifact_download", new
+        {
+            caseId, work = "inspection", generationId = first, artifactId = firstArtifact, fromPage = 2
+        })))
+        using (var json = await ReadJsonRpcAsync(secondPage))
+            Assert.Contains("Second report page", json.RootElement.ToString(), StringComparison.Ordinal);
+        Assert.Equal(2, artifacts.Records);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", documents);
         using (var downloaded = await client.GetAsync($"/automation/documents/{firstOccurrence:D}/versions/{firstVersion:D}?caseId={caseId:D}"))
         {
@@ -150,6 +191,7 @@ public sealed class AutomationReportArtifactIngressTests
             pending.CustodyStatus = DocumentCustodyStatus.Pending;
             var pendingArtifact = await db.Set<GeneratedCaseArtifactEntity>().SingleAsync(item => item.Id == secondArtifact);
             pendingArtifact.State = nameof(CaseReportArtifactStatus.Pending);
+            pendingArtifact.Sha256 = null;
             await db.SaveChangesAsync();
         }
         using (var pending = await PostMcpAsync(client, documents, ToolCallPayload(4, "pegasus_report_artifact_download", new { caseId, generationId = second, artifactId = secondArtifact })))
@@ -159,7 +201,21 @@ public sealed class AutomationReportArtifactIngressTests
             Assert.True(result.GetProperty("contentIncluded").GetBoolean());
             Assert.Equal(JsonValueKind.Null, result.GetProperty("contentUrl").ValueKind);
         }
-        Assert.Equal(2, artifacts.Opens);
+        Assert.Equal(5, artifacts.Opens);
+        Assert.Equal(3, artifacts.Records);
+        Assert.Equal(2, await DownloadHistoryCountAsync(host, caseId));
+        using (var tooSmallPending = await PostMcpAsync(client, documents, ToolCallPayload(39, "pegasus_report_artifact_download", new
+        {
+            caseId, generationId = second, artifactId = secondArtifact, maxInlineBytes = 1
+        })))
+        {
+            var result = await ReadStructuredContentAsync(tooSmallPending);
+            Assert.False(result.GetProperty("contentIncluded").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("notice").ValueKind);
+        }
+        Assert.Equal(6, artifacts.Opens);
+        Assert.Equal(3, artifacts.Records);
+        Assert.Equal(2, await DownloadHistoryCountAsync(host, caseId));
         await using (var scope = host.Services.CreateAsyncScope())
         await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
         {
@@ -177,7 +233,8 @@ public sealed class AutomationReportArtifactIngressTests
             Assert.Equal(JsonValueKind.Null, result.GetProperty("contentUrl").ValueKind);
             Assert.Equal(JsonValueKind.Null, result.GetProperty("notice").ValueKind);
         }
-        Assert.Equal(2, artifacts.Opens);
+        Assert.Equal(6, artifacts.Opens);
+        Assert.Equal(3, artifacts.Records);
         await using (var scope = host.Services.CreateAsyncScope())
         await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
             await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE CaseWorkflows SET State = {"ReportSent"} WHERE CaseId = {caseId}");
@@ -188,19 +245,37 @@ public sealed class AutomationReportArtifactIngressTests
             await AssertScopeDeniedAsync(refused, "automation.documents");
     }
 
-    private sealed class RecordingArtifacts : IGeneratedCaseArtifactStore, IReadLogicalDocumentVersion
+    private static async Task<int> DownloadHistoryCountAsync(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> host, Guid caseId)
     {
-        public static readonly byte[] Bytes = Encoding.UTF8.GetBytes("report");
-        public int Opens { get; private set; }
-        public Task<LogicalDocumentContent> OpenAsync(ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken)
+        await using var scope = host.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        return await db.CaseWorkflowEvents.CountAsync(item => item.CaseId == caseId
+            && item.EventType == CaseReportPresentationEvents.ArtifactDownloaded);
+    }
+
+    private sealed class TrackingArtifacts(EfCaseReportGenerationStore store, RecordingArtifacts counts) : IGeneratedCaseArtifactDeliveryStore
+    {
+        public async Task<LogicalDocumentContent> OpenForDeliveryAsync(ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken)
         {
-            Opens++;
-            return Task.FromResult(new LogicalDocumentContent(new MemoryStream(Bytes), null, null, null,
-                Convert.ToHexStringLower(SHA256.HashData(Bytes)), Bytes.Length, "report.txt", "text/plain"));
+            counts.Opens++;
+            return await store.OpenForDeliveryAsync(actor, caseId, generationId, artifactId, cancellationToken);
         }
+
+        public async Task RecordDeliveredAsync(ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken)
+        {
+            counts.Records++;
+            await store.RecordDeliveredAsync(actor, caseId, generationId, artifactId, cancellationToken);
+        }
+    }
+
+    private sealed class RecordingArtifacts : IReadLogicalDocumentVersion
+    {
+        public static readonly byte[] Bytes = IntakeTestEvidence.CreateMultiPagePdf("First report page", "Second report page");
+        public int Opens { get; set; }
+        public int Records { get; set; }
 
         public Task<LogicalDocumentContent> OpenAsync(ReadLogicalDocumentVersionRequest request, CancellationToken cancellationToken) =>
             Task.FromResult(new LogicalDocumentContent(new MemoryStream(Bytes), request.DocumentId, request.VersionId,
-                request.IntakeAssetId, Convert.ToHexStringLower(SHA256.HashData(Bytes)), Bytes.Length, "report.txt", "text/plain"));
+                request.IntakeAssetId, Convert.ToHexStringLower(SHA256.HashData(Bytes)), Bytes.Length, "report.pdf", "application/pdf"));
     }
 }

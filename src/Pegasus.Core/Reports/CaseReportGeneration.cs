@@ -553,6 +553,16 @@ public interface IGeneratedCaseArtifactStore
         CancellationToken cancellationToken);
 }
 
+/// <summary>Opens report content for a tool which records a download only after it can return content.</summary>
+public interface IGeneratedCaseArtifactDeliveryStore
+{
+    Task<LogicalDocumentContent> OpenForDeliveryAsync(
+        ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken);
+
+    Task RecordDeliveredAsync(
+        ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken);
+}
+
 /// <summary>
 /// Everything one freeze needs, read once from persisted state at the Case
 /// version the freeze is guarded against. Image bytes are deliberately absent:

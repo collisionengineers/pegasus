@@ -1054,6 +1054,8 @@ public static class DependencyInjection
         AddReportDelivery(services);
         services.AddScoped<IGeneratedCaseArtifactStore>(provider =>
             provider.GetRequiredService<EfCaseReportGenerationStore>());
+        services.AddScoped<IGeneratedCaseArtifactDeliveryStore>(provider =>
+            provider.GetRequiredService<EfCaseReportGenerationStore>());
         services.AddScoped<IEstimateDocumentPresentationStore>(provider =>
             provider.GetRequiredService<EfCaseReportGenerationStore>());
         services.AddScoped<ICaseReportContentSource, EfCaseReportContentSource>();

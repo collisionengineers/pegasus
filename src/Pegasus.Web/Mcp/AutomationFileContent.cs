@@ -97,10 +97,11 @@ internal static class AutomationFileContent
         CancellationToken cancellationToken,
         int? fromPage = null,
         bool renderScannedPages = false,
-        string? noContentUrlStep = null)
+        string? noContentUrlStep = null,
+        bool noUrlWithoutNotice = false)
     {
         var summary = Summary(fileName, mediaType, contentLength, sha256);
-        var original = Original.Of(contentUrl, noContentUrlStep);
+        var original = Original.Of(contentUrl, noContentUrlStep, noUrlWithoutNotice);
         if (fromPage is < 1)
         {
             throw new McpException("fromPage must be 1 or greater.");
@@ -123,6 +124,7 @@ internal static class AutomationFileContent
                         ImageContentBlock.FromBytes(rendered.Content, rendered.MediaType)
                     ]);
             }
+            if (original.Step is null) return new(false, null, []);
             return Withheld(
                 summary,
                 $"The image could not be rendered within {inlineLimit} bytes; {original.Step}",
@@ -139,6 +141,7 @@ internal static class AutomationFileContent
                 fromPage: firstPage);
             if (extracted is null)
             {
+                if (original.Step is null) return new(false, null, []);
                 return Withheld(summary, UnreadablePdf + original.Step, original.Url);
             }
             if (firstPage > extracted.PageCount)
@@ -181,10 +184,23 @@ internal static class AutomationFileContent
                 ]);
         }
 
+        if (original.Step is null) return new(false, null, []);
         return Withheld(
             summary,
             $"The content ({contentLength} bytes, {mediaType}) is not delivered inline; {original.Step}",
             original.Url);
+    }
+
+    /// <summary>Returns inline content without a URL only when the requested range is complete.</summary>
+    public static async Task<AutomationFileDelivery> DeliverWithoutUrlIfCompleteAsync(
+        IRenderImageForDelivery images, IExtractPdfPageText pdfText, string fileName, string mediaType,
+        long contentLength, string sha256, ReadOnlyMemory<byte> content, int inlineLimit,
+        CancellationToken cancellationToken, int? fromPage = null)
+    {
+        var delivery = await DeliverAsync(images, pdfText, fileName, mediaType, contentLength, sha256,
+            content, inlineLimit, null, cancellationToken, fromPage, renderScannedPages: true,
+            noUrlWithoutNotice: true);
+        return delivery.ContentIncluded && delivery.Notice is null ? delivery : new(false, null, []);
     }
 
     /// <summary>
@@ -382,9 +398,10 @@ internal static class AutomationFileContent
         }
         if (!hasDeliveredPage && nextPage == fromPage)
         {
+            if (original.Step is null) return new(false, null, []);
             return Withheld(
                 summary,
-                InlineLimitNotice(content.Length, mediaType, inlineLimit, original.Step),
+                InlineLimitNotice(content.Length, mediaType, inlineLimit, original.Step!),
                 original.Url);
         }
 
@@ -393,11 +410,12 @@ internal static class AutomationFileContent
             : null;
         if (charged + (notice is null ? 0 : Encoding.UTF8.GetByteCount(notice)) > inlineLimit)
         {
+            if (original.Step is null) return new(false, null, []);
             var withheldNotice = InlineLimitNotice(
                 content.Length,
                 mediaType,
                 inlineLimit,
-                original.Step);
+                original.Step!);
             return Withheld(summary, withheldNotice, original.Url);
         }
         if (notice is not null)
@@ -870,16 +888,17 @@ internal static class AutomationFileContent
     /// for a file with no content URL, nowhere a notice can send the caller, so
     /// <see cref="Step"/> is the caller's own sentence in place of fetching it.
     /// </summary>
-    private readonly record struct Original(string? Url, string Step)
+    private readonly record struct Original(string? Url, string? Step)
     {
         public bool HasUrl => Url is not null;
 
-        public static Original Of(string? contentUrl, string? noContentUrlStep)
+        public static Original Of(string? contentUrl, string? noContentUrlStep, bool noUrlWithoutNotice)
         {
             if (contentUrl is not null)
             {
                 return new(contentUrl, FetchContentUrl);
             }
+            if (noUrlWithoutNotice && noContentUrlStep is null) return new(null, null);
             ArgumentException.ThrowIfNullOrWhiteSpace(noContentUrlStep);
             return new(null, noContentUrlStep);
         }

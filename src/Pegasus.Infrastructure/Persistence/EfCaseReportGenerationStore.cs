@@ -38,7 +38,7 @@ public sealed class EfCaseReportGenerationStore(
     ICaseReportSnapshotSource snapshotSource,
     IReadLogicalDocumentVersion documentReader,
     TimeProvider timeProvider)
-    : ICaseReportGenerationStore, IGeneratedCaseArtifactStore,
+    : ICaseReportGenerationStore, IGeneratedCaseArtifactStore, IGeneratedCaseArtifactDeliveryStore,
       IEstimateDocumentPresentationStore
 {
     internal const string PolicyVersion = "case_report_generation/v1";
@@ -1262,6 +1262,36 @@ public sealed class EfCaseReportGenerationStore(
         ActionActor actor, Guid caseId, Guid generationId, Guid artifactId,
         CancellationToken cancellationToken)
     {
+        var opened = await OpenArtifactAsync(actor, caseId, generationId, artifactId, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await RecordArtifactDownloadedAsync(actor, caseId, opened.Record, opened.Artifact, cancellationToken).ConfigureAwait(false);
+            return opened.Content;
+        }
+        catch
+        {
+            await opened.Content.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    public async Task<LogicalDocumentContent> OpenForDeliveryAsync(
+        ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken) =>
+        (await OpenArtifactAsync(actor, caseId, generationId, artifactId, cancellationToken).ConfigureAwait(false)).Content;
+
+    public async Task RecordDeliveredAsync(
+        ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken)
+    {
+        var record = await GetAsync(actor, caseId, generationId, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The case report generation is unavailable.");
+        var artifact = record.Artifacts.SingleOrDefault(item => item.Id == artifactId)
+            ?? throw new InvalidOperationException("The generated artifact is unavailable.");
+        await RecordArtifactDownloadedAsync(actor, caseId, record, artifact, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<(LogicalDocumentContent Content, CaseReportGenerationRecord Record, CaseReportArtifactRecord Artifact)> OpenArtifactAsync(
+        ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken)
+    {
         var record = await GetAsync(actor, caseId, generationId, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The case report generation is unavailable.");
         var artifact = record.Artifacts.SingleOrDefault(item => item.Id == artifactId)
@@ -1293,9 +1323,13 @@ public sealed class EfCaseReportGenerationStore(
                 PendingCopy: canOpenPending),
             cancellationToken).ConfigureAwait(false);
 
-        // Recorded only once the artifact's bytes are actually
-        // reopened — a completed download, never a regeneration
-        // attempt or a failed read.
+        return (content, record, artifact);
+    }
+
+    private async Task RecordArtifactDownloadedAsync(
+        ActionActor actor, Guid caseId, CaseReportGenerationRecord record,
+        CaseReportArtifactRecord artifact, CancellationToken cancellationToken)
+    {
         var occurredAtUtc = timeProvider.GetUtcNow();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -1305,7 +1339,7 @@ public sealed class EfCaseReportGenerationStore(
             CaseReportPresentationEvents.ArtifactDownloaded,
             OperationKeyOf(
                 "case-report-artifact-downloaded",
-                artifactId.ToString("D"),
+                artifact.Id.ToString("D"),
                 artifact.Kind.ToString(),
                 actor,
                 occurredAtUtc),
@@ -1322,7 +1356,6 @@ public sealed class EfCaseReportGenerationStore(
             occurredAtUtc,
             cancellationToken).ConfigureAwait(false);
 
-        return content;
     }
 
     /// <summary>

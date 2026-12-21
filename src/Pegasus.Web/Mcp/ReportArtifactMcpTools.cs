@@ -28,7 +28,7 @@ internal sealed class ReportArtifactMcpTools(
     IGetCaseHeader getCaseHeader,
     CaseReportActs reportActs,
     ICaseReportGenerationStore reportGenerations,
-    IGeneratedCaseArtifactStore artifacts,
+    IGeneratedCaseArtifactDeliveryStore artifacts,
     ICaseDocumentQueries documents,
     IRenderImageForDelivery images,
     IExtractPdfPageText pdfText,
@@ -41,7 +41,7 @@ internal sealed class ReportArtifactMcpTools(
         Destructive = false,
         Idempotent = true,
         OpenWorld = false)]
-    [Description("Open a generated report document using the generation and document IDs from pegasus_report_list.")]
+    [Description("Open report: open a generated report document using generationId and artifactId from pegasus_report_list. A PDF returns complete text pages and scanned pages as image blocks.")]
     public Task<CallToolResult> DownloadAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("The generationId from pegasus_report_list.")] Guid generationId,
@@ -90,19 +90,17 @@ internal sealed class ReportArtifactMcpTools(
                 return AutomationFileContent.ToResult(
                     AutomationFileContent.Withheld(fileName, mediaType, length.Value, sha256, notice, url), Metadata(false, notice));
             }
-            await using var content = await artifacts.OpenAsync(context.Actor, caseId, generationId, artifactId, cancellationToken);
+            await using var content = await artifacts.OpenForDeliveryAsync(context.Actor, caseId, generationId, artifactId, cancellationToken);
             using var buffer = new MemoryStream();
             await content.Content.CopyToAsync(buffer, cancellationToken);
-            // The helper requires a nonempty no-URL step. Q36 supplies the eventual wording;
-            // until then its withheld result is discarded and never returned to a caller.
-            const string noUrlMarker = "__PEGASUS_Q36_NO_URL_STEP__";
-            var delivery = await AutomationFileContent.DeliverAsync(images, pdfText, content.FileName, content.MediaType,
-                content.ContentLength, content.Sha256, buffer.ToArray(), limit, url, cancellationToken, fromPage,
-                renderScannedPages: true, noContentUrlStep: noUrlMarker);
-            if (url is null && (!delivery.ContentIncluded
-                || delivery.Notice?.Contains(noUrlMarker, StringComparison.Ordinal) == true
-                || delivery.Blocks.OfType<TextContentBlock>().Any(block => block.Text.Contains(noUrlMarker, StringComparison.Ordinal))))
-                return AutomationFileContent.ToResult([], Metadata(false, null));
+            var delivery = url is null
+                ? await AutomationFileContent.DeliverWithoutUrlIfCompleteAsync(images, pdfText, content.FileName, content.MediaType,
+                    content.ContentLength, content.Sha256, buffer.ToArray(), limit, cancellationToken, fromPage)
+                : await AutomationFileContent.DeliverAsync(images, pdfText, content.FileName, content.MediaType,
+                    content.ContentLength, content.Sha256, buffer.ToArray(), limit, url, cancellationToken, fromPage,
+                    renderScannedPages: true);
+            if (delivery.ContentIncluded)
+                await artifacts.RecordDeliveredAsync(context.Actor, caseId, generationId, artifactId, cancellationToken);
             return AutomationFileContent.ToResult(delivery, Metadata(delivery.ContentIncluded, delivery.Notice));
         }, cancellationToken);
 }
