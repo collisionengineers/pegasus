@@ -435,6 +435,22 @@ public sealed class WhatsAppPlateSplitTests
             group => Assert.Collection(group, item => Assert.Equal(2, item), item => Assert.Equal(3, item)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnUnacceptedLoosePictureTiedBetweenAcceptedVehiclesGoesToTheEarlierOne(bool unsure)
+    {
+        var loose = unsure ? Seen(5, "YY44YYY", 0.72) : None(5);
+        var run = Run(Seen(0, "AB12CDE"), Seen(1, "ZZ55ZZZ", 0.72), loose, Seen(10, "EF34GHI"));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "unsure" };
+
+        Assert.Collection(Cut(run),
+            group => Assert.Collection(group, item => Assert.Equal(0, item), item => Assert.Equal(2, item)),
+            group => Assert.Equal(1, Assert.Single(group)),
+            group => Assert.Equal(3, Assert.Single(group)));
+    }
+
     [Fact]
     public void AnAcceptedDifferentVehicleEndsTheReturnToTheEarlierSet()
     {
