@@ -477,6 +477,18 @@ public sealed class CreateAudit(
                     document.Failure is ReportRenderRejectedException rejected ? rejected.Message : null,
                     document.Failure is not null) { Failure = document.Failure };
             }).ToArray();
+            if (documents.Any(document => document.Failure is not null))
+            {
+                // A renderer may throw after its artifact was frozen. Recover
+                // that row exactly as a replay does, retaining the fresh fault.
+                var savedOutcome = await _store.CreateAsync(
+                    request with { OperationKey = operationKey, EditLeaseToken = editLeaseToken }, cancellationToken);
+                documents = documents.Select(document => savedOutcome.Result.ReplacementDocuments
+                    .FirstOrDefault(item => item.Kind == document.Kind) is { } saved
+                        ? document with { GenerationId = saved.GenerationId, Filing = saved.Filing,
+                            FailureCode = saved.FailureCode, IsRecorded = saved.IsRecorded }
+                        : document).ToArray();
+            }
             var made = documents.FirstOrDefault(item => item.Kind == CaseReportArtifactKind.AssessmentReport);
             var observed = made is null ? AuditPrimaryReportObservation.NotMade
                 : made.IsRecorded ? AuditPrimaryReportObservation.Made

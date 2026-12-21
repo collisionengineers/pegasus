@@ -577,7 +577,7 @@ public sealed class CaseViewsWebTests
                 ("operationKey", Guid.NewGuid().ToString("N")), ("editLeaseToken", store.LeaseToken),
                 ("confirmedReplacement", namedReport ? Guid.NewGuid().ToString("D") : string.Empty)));
         AssertPrg(response, store.CaseId, expectedQuery: string.Empty);
-        Assert.Contains(CaseWorkspaceLabels.GlassSession.CaseChanged,
+        Assert.Contains("The case action was not applied because the case changed, edit mode was lost, or the action is not permitted.",
             WebUtility.HtmlDecode(await workspace.GetWorkspaceAsync()), StringComparison.Ordinal);
     }
 
@@ -1218,6 +1218,58 @@ public sealed class CaseViewsWebTests
 
         var later = WebUtility.HtmlDecode(await GetHtmlAsync(workspace.Client, $"/Cases/{caseId}?section=report&view=inspection"));
         Assert.DoesNotContain("data-open-on-arrival=\"true\"", later, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GenerateFromTheInspectionViewRetriesTheAuditReplacementKeys(bool failedCompanion)
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation, SummaryCaseType = CaseType.InspectionAndAudit,
+            AssignedEngineerId = Guid.NewGuid()
+        };
+        store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
+        var reports = new ReportsPerWork(store.CaseId);
+        var generation = reports.Inspection!;
+        var auditId = Guid.NewGuid();
+        var reportKey = AuditReplacementKeys.For(auditId, CaseReportArtifactKind.AssessmentReport);
+        var feeKey = AuditReplacementKeys.For(auditId, CaseReportArtifactKind.FeeNote);
+        var report = generation.Artifacts[0] with { OperationKey = reportKey };
+        if (!failedCompanion)
+            report = report with { Status = CaseReportArtifactStatus.Failed, VersionId = null, Sha256 = null };
+        var fee = report with { Id = Guid.NewGuid(), Kind = CaseReportArtifactKind.FeeNote,
+            Status = CaseReportArtifactStatus.Failed, OperationKey = feeKey, VersionId = null, Sha256 = null };
+        reports.Inspection = generation with { Artifacts = failedCompanion ? [report, fee] : [report] };
+        var generator = new RecordingReportCommands();
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            Substitute<IGetCaseHeader>(services, store);
+            Substitute<ICaseReportGenerationStore>(services, reports);
+            Substitute<IGenerateCaseReport>(services, generator);
+            Substitute<ICaseReportSnapshotSource>(services,
+                new AssessmentReportDraftWebTests.FakeProjectionSource(AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
+        }, keepDatabase: true);
+        var caseId = store.CaseId.ToString("D");
+        var html = await GetHtmlAsync(workspace.Client, $"/Cases/{caseId}?section=report&view=inspection");
+        var form = Regex.Match(html, "<form[^>]*id=\"case-generate-report-form\"[\\s\\S]*?</form>").Value;
+        Assert.NotEmpty(form);
+        static string Input(string content, string name) =>
+            Regex.Match(content, $"name=\"{name}\" value=\"([^\"]+)\"").Groups[1].Value;
+        var postedReportKey = Input(form, "operationKey");
+        var postedFeeKey = Input(form, "feeNoteOperationKey");
+        Assert.Equal(reportKey, postedReportKey);
+        if (failedCompanion) Assert.Equal(feeKey, postedFeeKey);
+        using var response = await workspace.Client.PostAsync($"/Cases/{caseId}?handler=GenerateReport&section=report",
+            Form(workspace.AntiforgeryToken, ("id", caseId), ("operationKey", postedReportKey),
+                ("feeNoteOperationKey", postedFeeKey), ("editLeaseToken", store.LeaseToken),
+                ("expectedCaseVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)), ("view", "inspection")));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var request = Assert.IsType<GenerateCaseReportRequest>(Assert.Single(generator.Calls));
+        Assert.Equal(CaseWorkSelector.Primary, request.Work);
+        Assert.Equal(reportKey, request.OperationKey);
+        if (failedCompanion) Assert.Equal(feeKey, request.FeeNoteOperationKey);
     }
 
     /// <summary>

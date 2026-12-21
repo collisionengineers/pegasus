@@ -71,7 +71,8 @@ public sealed class AutomationCaseLifecycleIngressTests
         {
             caseId, expectedVersion, operationKey = "mcp:court-grant", action = "create_audit"
         }));
-        Assert.NotEmpty(await ReadErrorTextAsync(retry));
+        Assert.Contains("Refused: no active edit authority is held for this case.",
+            await ReadErrorTextAsync(retry), StringComparison.Ordinal);
         Assert.Equal(documents ? 1 : 0, generator.Calls);
         await using var readScope = host.Services.CreateAsyncScope();
         await using var read = await readScope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
@@ -85,6 +86,92 @@ public sealed class AutomationCaseLifecycleIngressTests
         {
             Calls++;
             return Task.FromResult(new CaseReportGenerationResult(CaseReportGenerationOutcome.NotReady, null, []));
+        }
+    }
+
+    [Fact]
+    public async Task CreateAuditWithAnExplicitLeaseReportsAndReplaysTheStoredReplacement()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var automationFactory = WithAutomationMcp(factory);
+        using var host = automationFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<IGenerateCaseReport>();
+            services.AddSingleton<IGenerateCaseReport, StoredAuditReportGenerator>();
+        }));
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, "automation.cases automation.documents");
+        var caseId = await SeedAcceptedCaseAsync(host, caseType: CaseType.InspectionAndAudit);
+        var engineerId = await SeedEngineerAsync(host, "audit-explicit");
+        await SeedConfirmedAssessmentReportAsync(host, caseId);
+        await using (var scope = host.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var workflow = await db.CaseWorkflows.Include(item => item.Case).ThenInclude(item => item.Principal)
+                .SingleAsync(item => item.CaseId == caseId);
+            workflow.State = nameof(CaseLifecycleState.ReportPreparation);
+            workflow.AssignedEngineerId = engineerId;
+            workflow.Case.Principal.CourtPartsOmissions = 56;
+            await db.SaveChangesAsync();
+        }
+        var version = await GetWorkflowVersionAsync(host, caseId);
+        var (_, editLeaseToken) = await BeginEditAsync(client, token, caseId, version, 712);
+        var generator = (StoredAuditReportGenerator)host.Services.GetRequiredService<IGenerateCaseReport>();
+        var arguments = new { caseId, expectedVersion = version, operationKey = "mcp:audit-explicit",
+            action = "create_audit", editLeaseToken };
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(713, "pegasus_case_action", arguments));
+        var first = await ReadStructuredContentAsync(response);
+        Assert.Equal("replace", first.GetProperty("primaryReport").GetString());
+        Assert.Equal("Stored", first.GetProperty("primaryReportResult").GetString());
+        var report = Assert.Single(first.GetProperty("primaryReportDocuments").EnumerateArray(),
+            item => item.GetProperty("kind").GetString() == nameof(CaseReportArtifactKind.AssessmentReport));
+        Assert.NotEqual(Guid.Empty, report.GetProperty("generationId").GetGuid());
+        Assert.Equal("Stored", report.GetProperty("filing").GetString());
+        Assert.DoesNotContain(editLeaseToken, first.GetRawText(), StringComparison.Ordinal);
+        var calls = generator.Calls;
+        using var retry = await PostMcpAsync(client, token, ToolCallPayload(714, "pegasus_case_action", arguments));
+        var replay = await ReadStructuredContentAsync(retry);
+        Assert.Equal("Stored", replay.GetProperty("primaryReportResult").GetString());
+        Assert.DoesNotContain(editLeaseToken, replay.GetRawText(), StringComparison.Ordinal);
+        Assert.Equal(calls, generator.Calls);
+        await using var readScope = host.Services.CreateAsyncScope();
+        await using var read = await readScope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var workflowAfter = await read.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId);
+        Assert.Equal(ClientId, workflowAfter.EditLeaseHolder);
+        Assert.Equal(CaseOperationReplay.Hash(editLeaseToken), workflowAfter.EditLeaseTokenHash);
+    }
+
+    private sealed class StoredAuditReportGenerator(IDbContextFactory<PegasusDbContext> factory) : IGenerateCaseReport
+    {
+        public int Calls { get; private set; }
+        public async Task<CaseReportGenerationResult> ExecuteAsync(GenerateCaseReportRequest request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            if (request.Kind != CaseReportArtifactKind.AssessmentReport)
+                return new(CaseReportGenerationOutcome.NotReady, null, []);
+            await using var db = await factory.CreateDbContextAsync(cancellationToken);
+            var previous = await db.Set<CaseReportGenerationEntity>().AsNoTracking()
+                .SingleAsync(item => item.CaseId == request.CaseId && item.WorkId == request.CaseId, cancellationToken);
+            var priorArtifact = await db.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
+                .SingleAsync(item => item.GenerationId == previous.Id, cancellationToken);
+            var generationId = Guid.NewGuid();
+            db.Set<CaseReportGenerationEntity>().Add(new()
+            {
+                Id = generationId, CaseId = request.CaseId, WorkId = request.CaseId,
+                CaseVersion = request.ExpectedCaseVersion, SnapshotHash = previous.SnapshotHash,
+                SnapshotJson = previous.SnapshotJson, TemplateVersion = previous.TemplateVersion,
+                RendererVersion = previous.RendererVersion, State = nameof(CaseReportGenerationState.Confirmed),
+                GeneratedAtUtc = DateTimeOffset.UtcNow, Version = 1
+            });
+            db.Set<GeneratedCaseArtifactEntity>().Add(new()
+            {
+                Id = Guid.NewGuid(), GenerationId = generationId, Kind = nameof(CaseReportArtifactKind.AssessmentReport),
+                State = nameof(CaseReportArtifactStatus.Confirmed), VersionId = priorArtifact.VersionId,
+                Sha256 = priorArtifact.Sha256, OperationKey = request.OperationKey
+            });
+            await db.SaveChangesAsync(cancellationToken);
+            var record = await EfCaseReportGenerationStore.LoadRecordAsync(db, request.CaseId, generationId, cancellationToken);
+            return new(CaseReportGenerationOutcome.Generated, record, []);
         }
     }
     [Fact]

@@ -2308,9 +2308,10 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CreateAuditReplacesAnUnsentReportWithTheRealGenerator(bool companionReadFails)
+    [InlineData("success")]
+    [InlineData("dispatch")]
+    [InlineData("render")]
+    public async Task CreateAuditReplacesAnUnsentReportWithTheRealGenerator(string failure)
     {
         await using var harness = await Harness.CreateAsync(database);
         await using (var context = await harness.Factory.CreateDbContextAsync())
@@ -2342,21 +2343,31 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             store: real.Store, content: real.Content);
         var old = await generate.ExecuteAsync(harness.Request(operationKey: harness.Key("audit-old-report")), default);
         Assert.Equal(CaseReportGenerationOutcome.Generated, old.Outcome);
-        var acts = companionReadFails
-            ? new CaseReportActs(new UnusedAssessmentAccess(), new FailingAuditDispatchFacts(), Harness.Clock, generate)
-            : ActsFor(generate);
+        var replacementGenerator = failure == "render"
+            ? harness.Generate(new RecordingCustody(harness), new RefusingRenderer(), store: real.Store, content: real.Content)
+            : generate;
+        var acts = failure == "dispatch"
+            ? new CaseReportActs(new UnusedAssessmentAccess(), new FailingAuditDispatchFacts(), Harness.Clock, replacementGenerator)
+            : ActsFor(replacementGenerator);
         var createAudit = new CreateAudit(new EfCreateAuditStore(harness.Factory, Harness.Clock),
             new NoopAuditPublisher(), acts);
         var request = new CreateAuditRequest(harness.CaseId, 1, harness.StaffActor,
             harness.Key("audit-replace"), harness.Lease.Token, RendersReplacement: true);
         var created = await createAudit.ExecuteAsync(request, default);
         Assert.Equal(AuditPrimaryReportIntent.Replace, created.Intent);
-        Assert.Equal(AuditPrimaryReportObservation.Made, created.Observed);
-        if (companionReadFails) Assert.IsType<IOException>(created.PressFailure);
+        Assert.Equal(failure == "render" ? AuditPrimaryReportObservation.Failed : AuditPrimaryReportObservation.Made, created.Observed);
+        if (failure == "dispatch") Assert.IsType<IOException>(created.PressFailure);
+        if (failure == "render")
+        {
+            var failed = Assert.Single(created.ReplacementDocuments, document => document.Kind == CaseReportArtifactKind.AssessmentReport);
+            Assert.NotNull(failed.GenerationId);
+            Assert.Equal(CaseReportArtifactFiling.NotProduced, failed.Filing);
+            Assert.IsType<InvalidOperationException>(failed.Failure);
+        }
         var renderedCount = renderer.Kinds.Count;
         var replay = await createAudit.ExecuteAsync(request, default);
         Assert.True(replay.IsReplay);
-        Assert.Equal(AuditPrimaryReportObservation.Made, replay.Observed);
+        Assert.Equal(failure == "render" ? AuditPrimaryReportObservation.NotMade : AuditPrimaryReportObservation.Made, replay.Observed);
         Assert.Equal(renderedCount, renderer.Kinds.Count);
         await using var read = await harness.Factory.CreateDbContextAsync();
         Assert.Equal(nameof(CaseReportGenerationState.Stale), (await read.Set<CaseReportGenerationEntity>()

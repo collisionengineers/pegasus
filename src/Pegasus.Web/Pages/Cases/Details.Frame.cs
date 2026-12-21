@@ -510,9 +510,7 @@ public sealed partial class DetailsModel
             },
             exception => exception is AuditCreationException refusal
                 ? refusal.Message
-                : exception is CaseVersionConflictException
-                    ? CaseWorkspaceLabels.GlassSession.CaseChanged
-                    : MutationRefusalMessage(exception, CaseCommandRefused));
+                : CaseCommandRefused);
 
     private void PresentAuditReplacement(Guid caseId, AuditReplacementDocument document)
     {

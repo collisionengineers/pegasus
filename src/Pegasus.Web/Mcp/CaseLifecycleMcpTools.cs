@@ -243,15 +243,16 @@ internal sealed class CaseLifecycleMcpTools(
                                     AuditWorkId = audit.AuditWorkId,
                                     AuditReference = audit.AuditReference,
                                     PrimaryReport = audit.Intent.ToString().ToLowerInvariant(),
-                                    PrimaryReportResult = audit.ReplacementDocuments
-                                        .FirstOrDefault(document => document.Kind == Pegasus.Core.Reports.CaseReportArtifactKind.AssessmentReport)
-                                        ?.Filing?.ToString(),
+                                    PrimaryReportResult = audit.PressFailure is not null ? AutomationMcpErrors.FaultSentence
+                                        : audit.ReplacementDocuments
+                                            .FirstOrDefault(document => document.Kind == Pegasus.Core.Reports.CaseReportArtifactKind.AssessmentReport)
+                                            ?.Filing?.ToString(),
                                     PrimaryReportDocuments = audit.ReplacementDocuments.Select(document => new AuditReplacementToolDocument(
                                         document.Kind.ToString(), document.Outcome?.ToString(), document.GenerationId,
                                         document.Reasons.Select(reason => new ReportReadinessToolItem(reason.Requirement,
                                             reason.Source, reason.WhyOutstanding, reason.HowToResolve)).ToArray(),
                                         document.Filing?.ToString(), document.FailureMessage ?? (document.Failure is not null
-                                            ? "The automation action failed." : document.FailureCode))).ToArray()
+                                            ? AutomationMcpErrors.FaultSentence : document.FailureCode))).ToArray()
                                 };
                             case "vehicle_lookup":
                                 var lookup = await requestVehicleLookup.ExecuteAsync(

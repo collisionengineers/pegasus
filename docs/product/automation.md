@@ -436,6 +436,7 @@ and other Case work.
   old report was deliverable. `primaryReport` gives the intent (`none`,
   `stale` or `replace`); `primaryReportResult` gives the recorded report's
   filing, or null when no report was recorded under the replacement key.
+  If the press fails as a whole, it says "The automation action failed."
   `primaryReportDocuments` lists each recorded or attempted document and
   its readiness or filing. An explicit-lease retry reads the committed result; a
   tokenless retry follows the one-command lease's released-claim rule.

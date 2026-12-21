@@ -120,11 +120,13 @@ public sealed class CreateAuditPersistenceTests
         Assert.False(await read.CaseWorks.AnyAsync(item => item.CaseId == harness.CaseId && item.Kind == CaseWorkKinds.Audit));
     }
 
-    [Fact]
-    public async Task TheReplacementDecisionUsesTheFrozenAddresseeRatherThanTheLiveOne()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheReplacementDecisionUsesTheFrozenAddresseeRatherThanTheLiveOne(bool deliverable)
     {
         await using var harness = await Harness.CreateAsync();
-        var generationId = await SeedCourtReportAsync(harness, deliverable: false);
+        var generationId = await SeedCourtReportAsync(harness, deliverable);
         await using (var context = await harness.ContextAsync())
         {
             var workflow = await context.CaseWorkflows.Include(item => item.Case).ThenInclude(item => item.Principal)
@@ -134,8 +136,9 @@ public sealed class CreateAuditPersistenceTests
             workflow.Case.Principal.ReportAddresseeFeeFao = false;
             await context.SaveChangesAsync();
         }
-        var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-frozen-addressee"), default);
-        Assert.Equal(AuditPrimaryReportIntent.Stale, result.Intent);
+        var request = (await harness.RequestAsync("court-frozen-addressee")) with { RendersReplacement = true };
+        var result = await harness.CreateAudit.ExecuteAsync(request, default);
+        Assert.Equal(deliverable ? AuditPrimaryReportIntent.Replace : AuditPrimaryReportIntent.Stale, result.Intent);
         await using var read = await harness.ContextAsync();
         Assert.Equal(nameof(CaseReportGenerationState.Stale),
             (await read.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
@@ -457,6 +460,35 @@ public sealed class CreateAuditPersistenceTests
             StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, default);
         await Assert.ThrowsAsync<ReportSendNotReadyException>(() => journal.TransitionAsync(harness.Actor.SubjectId,
             send.Id, send.Version, StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null, default));
+    }
+
+    [Fact]
+    public async Task ABookedReportIsHeldWhenCreateAuditMakesItsCopyStale()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var generationId = await SeedCourtReportAsync(harness, deliverable: true);
+        Guid mailboxId;
+        StaffMailAttachment attachment;
+        await using (var context = await harness.ContextAsync())
+        {
+            mailboxId = await context.ApprovedMailboxes.Select(item => item.Id).FirstAsync();
+            var artifact = await context.Set<GeneratedCaseArtifactEntity>().SingleAsync(item => item.GenerationId == generationId);
+            var version = await context.Set<DocumentVersionEntity>().SingleAsync(item => item.Id == artifact.VersionId);
+            attachment = new(version.DocumentId, version.Id, version.Sha256, version.ContentLength,
+                version.FileName, version.MediaType);
+        }
+        var request = await harness.RequestAsync("court-booked-audit");
+        var command = new StaffMailSendCommand(harness.Actor, mailboxId, 1, StaffMailPurpose.GeneralCorrespondence,
+            harness.CaseId, request.ExpectedVersion, StaffMailComposeMode.New, null,
+            [new("recipient@example.test", null)], [], "Subject", "Body", [attachment], "court-booked-send");
+        var readiness = new ReportSendReadinessRequest(harness.Actor, harness.CaseId, generationId, 1, [attachment]);
+        var item = new ScheduledMail(Guid.NewGuid(), harness.CaseId, request.ExpectedVersion,
+            DateTimeOffset.UtcNow.AddMinutes(5), 1, ScheduledMailState.Pending, command, Report: readiness);
+        var schedules = new EfScheduledMailStore(harness.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+        await schedules.BookAsync(item, default);
+        Assert.DoesNotContain(ScheduledMailReasons.Report, await schedules.HoldReasonsAsync(item, default));
+        await harness.CreateAudit.ExecuteAsync(request, default);
+        Assert.Contains(ScheduledMailReasons.Report, await schedules.HoldReasonsAsync(item, default));
     }
 
     [Fact]
