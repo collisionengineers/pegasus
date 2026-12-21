@@ -120,8 +120,8 @@ internal static class GlassVinFillWriter
 
 /// <summary>
 /// Checks the registration a guide valued and fills its VIN on the work, in a
-/// transaction of its own once the figures have been answered. A fill failure
-/// after the registration check is logged and the valuation stands without it.
+/// transaction of its own once the figures have been answered. A check or
+/// fill failure is logged and the valuation stands without the VIN.
 /// </summary>
 internal sealed partial class EfGlassVinFill(
     IDbContextFactory<PegasusDbContext> contextFactory,
@@ -137,7 +137,6 @@ internal sealed partial class EfGlassVinFill(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(actor);
-        var registrationChecked = false;
         try
         {
             await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -151,7 +150,6 @@ internal sealed partial class EfGlassVinFill(
             {
                 return false;
             }
-            registrationChecked = true;
             if (vin is null) return true;
             CaseMutationGuard.RequireOpen(workflow, actor);
             if (!await GlassVinFillWriter.ApplyAsync(
@@ -168,7 +166,7 @@ internal sealed partial class EfGlassVinFill(
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             LogNotFilled(logger, caseId, exception.GetType().Name);
-            return registrationChecked;
+            return true;
         }
     }
 

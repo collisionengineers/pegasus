@@ -43,8 +43,8 @@ public static class GlassVinFillPolicy
 /// <summary>
 /// Checks the valued registration under the workflow lock and records any VIN
 /// the guide named as system work, keeping whoever is editing in their session.
-/// False means the registration could not be confirmed; a VIN that cannot be
-/// filled after a successful check does not hold back the valuation.
+/// False means the registration differs; a VIN or check that cannot be
+/// completed does not hold back the valuation.
 /// </summary>
 public interface IFillGlassVin
 {

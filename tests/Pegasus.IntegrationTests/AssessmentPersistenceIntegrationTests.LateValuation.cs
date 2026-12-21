@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
@@ -9,6 +10,24 @@ namespace Pegasus.IntegrationTests;
 
 public sealed partial class AssessmentPersistenceIntegrationTests
 {
+    [Theory]
+    [InlineData(null)]
+    [InlineData("WVWZZZ1JZXW000001")]
+    public async Task AFailureCheckingTheVinDoesNotHoldBackTheValuation(string? vin)
+    {
+        var logger = new DiagnosticLogCapture<EfGlassVinFill>();
+        var fill = new EfGlassVinFill(new UnavailableVinContextFactory(), TimeProvider.System, logger);
+        var actor = AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation);
+
+        var mayContinue = await fill.FillAsync(actor, Guid.NewGuid(), CaseWorkSelector.Current,
+            vin, "AB12CDE", CancellationToken.None);
+
+        Assert.True(mayContinue);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains("InvalidOperationException", entry.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(ValuationSource.Glasses, true)]
     [InlineData(ValuationSource.Glasses, false)]
@@ -214,5 +233,13 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             Requests.Add(request);
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class UnavailableVinContextFactory : IDbContextFactory<PegasusDbContext>
+    {
+        public PegasusDbContext CreateDbContext() => throw new InvalidOperationException("Database unavailable.");
+
+        public Task<PegasusDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
+            Task.FromException<PegasusDbContext>(new InvalidOperationException("Database unavailable."));
     }
 }
