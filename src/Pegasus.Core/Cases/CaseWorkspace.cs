@@ -252,6 +252,18 @@ public sealed record CaseWorkspaceInspection(
     decimal? StoragePerDay,
     decimal? RecoveryCharge);
 
+/// <summary>Vehicle values a save can carry unchanged from the Case itself.</summary>
+[Flags]
+public enum CaseVehicleValues
+{
+    None = 0,
+    Make = 1,
+    Model = 2,
+    Year = 4,
+    Odometer = 8,
+    OdometerUnit = 16
+}
+
 public sealed record CaseWorkspaceVehicle(
     string? Registration,
     string? Make,
@@ -408,6 +420,34 @@ public sealed record SaveCaseWorkspaceRequest(
     /// </summary>
     public bool ContinuesSession { get; init; }
 
+    /// <summary>
+    /// The person, or the calling Automation, accepted that changing the
+    /// registration clears the vehicle details, valuations and Experian
+    /// check. A save that changes the registration is refused without it.
+    /// </summary>
+    public bool ClearVehicleData { get; init; }
+
+    /// <summary>
+    /// The vehicle values this request holds only because its caller did not
+    /// send them: the Case's own, which a registration change alters. A repeat
+    /// of the change is not compared on them.
+    /// </summary>
+    public CaseVehicleValues VehicleValuesFromCase { get; init; }
+
+    /// <summary>
+    /// The make, model and year a connector sent with a registration change:
+    /// they are the new registration's, so the change's clearing leaves them.
+    /// A request that does not say so loses all three, as the Case page's
+    /// does, because it posts every box.
+    /// </summary>
+    public CaseVehicleValues VehicleValuesSent { get; init; }
+
+    /// <summary>
+    /// The unit the caller sent with a connector's mileage, apart from the unit
+    /// the save derives; compared when a request is repeated.
+    /// </summary>
+    public CaseOdometerUnit? MileageUnitSent { get; init; }
+
     /// <summary>The person explicitly edited the mileage control.</summary>
     public bool MileageTyped { get; init; }
 
@@ -520,6 +560,14 @@ public interface ISaveCaseWorkspace
         CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// A save changes the Case's registration and did not say that the person
+/// accepts what the change clears. Nothing was saved.
+/// </summary>
+public sealed class RegistrationChangeNotConfirmedException()
+    : InvalidOperationException(
+        "Changing the registration will clear the vehicle details, valuations and Experian check. Do you want to proceed?");
+
 public sealed class SaveCaseWorkspace(
     ICaseWorkspaceStore store,
     IStaffAccountQueries staffAccounts,
@@ -576,6 +624,19 @@ public static class CaseWorkspaceChangeSummary
     public const int MaximumLength = 2000;
 
     private const string NoFieldChanged = "No field changed";
+    private const string RegistrationClearedSuffix = "; vehicle details, valuations and Experian check cleared.";
+
+    /// <summary>
+    /// The History line of a save that changed the Case's registration, and
+    /// below it the ordinary line for whatever else the same save changed.
+    /// </summary>
+    public static string RegistrationChanged(
+        string before, string? after, string? reason, IReadOnlyList<string>? otherParts = null)
+    {
+        var line = WithReason($"Registration changed from {before} to {after ?? "—"}{RegistrationClearedSuffix}", reason);
+        return Bound(otherParts is { Count: > 0 } ? $"{line}\n{string.Join(PartSeparator, otherParts)}" : line);
+    }
+
     private const string PartSeparator = ", ";
     private const string ReasonSeparator = " · ";
     private const string ClaimSourcePrefix = "Claim source: ";
@@ -868,6 +929,46 @@ public static class CaseWorkspacePolicy
 {
     public const string PolicyKey = "case-workspace-save";
     public const int PolicyVersion = 1;
+
+    /// <summary>
+    /// The assessment facts that describe the vehicle the registration named,
+    /// its valuations and its Experian check: a registration change clears
+    /// them, whoever recorded them. The pre-incident condition is the
+    /// Engineer's judgement and stays, as do the outcome and salvage. The
+    /// Case's make, model and year, the guide cards and the Experian
+    /// previous-total-loss pre-selection are cleared with them.
+    /// </summary>
+    public static IReadOnlySet<string> RegistrationChangeClears { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        AssessmentVocabulary.VehicleType,
+        AssessmentVocabulary.VehicleVin,
+        AssessmentVocabulary.VehicleBody,
+        AssessmentVocabulary.VehicleTransmission,
+        AssessmentVocabulary.VehicleEngineCc,
+        AssessmentVocabulary.VehicleFuel,
+        AssessmentVocabulary.VehicleColour,
+        AssessmentVocabulary.VehicleTaxExpiry,
+        AssessmentVocabulary.VehicleMotExpiry,
+        AssessmentVocabulary.HistoryCheck,
+        AssessmentVocabulary.ValueRetail,
+        AssessmentVocabulary.ValueTrade,
+        AssessmentVocabulary.ValueFromMarketResearch,
+        AssessmentVocabulary.ValueEngineer,
+        AssessmentVocabulary.ReportValuationCommentary,
+        AssessmentVocabulary.ReportValuationCommentaryText
+    };
+
+    /// <summary>
+    /// Whether a save changes the registration the Case holds, ignoring spacing
+    /// and case. Recording a Case's first registration changes none.
+    /// </summary>
+    public static bool ChangesRegistration(string? held, string? saved)
+    {
+        static string Compact(string? value) =>
+            (value ?? string.Empty).Replace(" ", string.Empty, StringComparison.Ordinal).ToUpperInvariant();
+        var before = Compact(held);
+        return before.Length > 0 && before != Compact(saved);
+    }
 
     public static SaveCaseWorkspaceRequest ValidateAndNormalize(SaveCaseWorkspaceRequest request)
     {

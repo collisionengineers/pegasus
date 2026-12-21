@@ -248,7 +248,8 @@ internal static class ValuationCommentaryFillWriter
             if (!string.IsNullOrWhiteSpace(engineerValueBox))
             {
                 var latest = await (
-                    from snapshot in context.Set<AppliedValuationSnapshotEntity>().AsNoTracking()
+                    from snapshot in VehicleRegistrationChanges
+                        .CurrentSnapshots(context, context.Set<AppliedValuationSnapshotEntity>().AsNoTracking())
                     join calculation in context.Set<AppliedValuationCalculationEntity>().AsNoTracking()
                         on snapshot.Id equals calculation.SnapshotId
                     join guide in context.CaseValuations.AsNoTracking()

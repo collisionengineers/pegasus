@@ -110,7 +110,7 @@ internal sealed class CaseEditMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Edits the Case facts staff edit on the Case page: claimant, claim, accident, VAT status, repairer (typed, or linked to a directory Repairer), claim source (a directory Claim source) and its contact for this Case, Principal and Claim source notes, due by, received date, whether the vehicle is in hire, vehicle identity and mileage (typed, cleared or picked from the figures pegasus_case_get lists), inspection and the Sign-off Engineer. Omit a value to leave it as it is; send an empty string to clear a text or date value, except the received date, which a Case always keeps. Needs the expected case version. Dates are yyyy-MM-dd. Every Case's inspection type is Image Based Assessment; inspectionAddress is Inspect at, a place or the words 'Image Based Assessment'. Assessment fields (outcome, roadworthiness, values, damage and the rest) are written with pegasus_assessment_update.")]
+    [Description("Edits the Case facts staff edit on the Case page: claimant, claim, accident, VAT status, repairer (typed, or linked to a directory Repairer), claim source (a directory Claim source) and its contact for this Case, Principal and Claim source notes, due by, received date, whether the vehicle is in hire, vehicle identity and mileage (typed, cleared or picked from the figures pegasus_case_get lists), inspection and the Sign-off Engineer. Omit a value to leave it as it is; send an empty string to clear a text or date value, except the received date, which a Case always keeps. One exception: changing or emptying a registration the Case already holds clears the vehicle details, valuations and Experian check, omitted values included, and needs clearVehicleData. Needs the expected case version. Dates are yyyy-MM-dd. Every Case's inspection type is Image Based Assessment; inspectionAddress is Inspect at, a place or the words 'Image Based Assessment'. Assessment fields (outcome, roadworthiness, values, damage and the rest) are written with pegasus_assessment_update.")]
     public async Task<CaseUpdateDetailsToolResult> UpdateDetailsAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
@@ -133,7 +133,7 @@ internal sealed class CaseEditMcpTools(
         [Description("Claim source contact name for this Case.")] string? claimSourceContactName = null,
         [Description("Claim source contact telephone for this Case.")] string? claimSourceContactTelephone = null,
         [Description("Claim source contact email for this Case.")] string? claimSourceContactEmail = null,
-        [Description("Vehicle registration.")] string? vehicleRegistration = null,
+        [Description("Vehicle registration. Changing the one the Case holds needs clearVehicleData.")] string? vehicleRegistration = null,
         [Description("Vehicle make.")] string? vehicleMake = null,
         [Description("Vehicle model.")] string? vehicleModel = null,
         [Description("Vehicle year.")] string? vehicleYear = null,
@@ -150,6 +150,7 @@ internal sealed class CaseEditMcpTools(
         [Description("The Sign-off Engineer's staff identifier, from pegasus_vocabulary_get signOffEngineers. Naming the engineer the Case already shows records nothing. The empty identifier 00000000-0000-0000-0000-000000000000 removes the recorded pick, so the default applies again.")] Guid? signOffEngineerId = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
         [Description(AutomationCaseWork.WorkDescription)] string? work = null,
+        [Description("True accepts that changing the vehicle registration clears the vehicle details, valuations and Experian check: make, model, year, type, VIN, body, transmission, engine, fuel, colour, tax and MOT expiry, the guide cards, the Engineer's Value, retail and trade, the valuation commentary and the Vehicle history text. A make, model or year sent in the same call is recorded as the new registration's, after the clearing; the other values listed are cleared and cannot be sent with the change. Required to change a registration the Case already holds.")] bool? clearVehicleData = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -293,6 +294,7 @@ internal sealed class CaseEditMcpTools(
                         }
 
                         CaseWorkspaceVehicle? vehicle = null;
+                        CaseOdometerUnit? sentUnit = null;
                         if (Any(vehicleRegistration, vehicleMake, vehicleModel, vehicleYear, vehicleMileageUnit)
                             || vehicleMileage is not null || clearsMileage || mileageSourceId is not null)
                         {
@@ -319,6 +321,7 @@ internal sealed class CaseEditMcpTools(
                                     ? parsed
                                     : throw new McpException("The mileage unit must be miles or km.");
                             }
+                            sentUnit = vehicleMileageUnit is null ? null : unit;
                             vehicle = new(
                                 Text(vehicleRegistration, Accepted(data.Vehicle.Registration)),
                                 Text(vehicleMake, Accepted(data.Vehicle.Make)),
@@ -349,19 +352,46 @@ internal sealed class CaseEditMcpTools(
                         {
                             throw new McpException("Name at least one value to change.");
                         }
-                        return await saveCaseWorkspace.ExecuteAsync(
-                            new(caseId, expectedVersion, context.Actor, key, reason, token)
-                            {
-                                Work = selector,
-                                Overview = overview,
-                                Inspection = inspection,
-                                Vehicle = vehicle,
-                                MileageTyped = vehicleMileage is not null || clearsMileage,
-                                MileageUnchangedSinceOpen = vehicleMileage is null && !clearsMileage && vehicleMileageUnit is null,
-                                MileageSourceId = mileageSourceId,
-                                Report = report,
-                            },
-                            cancellationToken);
+                        try
+                        {
+                            return await saveCaseWorkspace.ExecuteAsync(
+                                new(caseId, expectedVersion, context.Actor, key, reason, token)
+                                {
+                                    Work = selector,
+                                    Overview = overview,
+                                    Inspection = inspection,
+                                    Vehicle = vehicle,
+                                    MileageTyped = vehicleMileage is not null || clearsMileage,
+                                    MileageUnchangedSinceOpen = vehicleMileage is null && !clearsMileage && vehicleMileageUnit is null,
+                                    MileageSourceId = mileageSourceId,
+                                    MileageUnitSent = sentUnit,
+                                    Report = report,
+                                    ClearVehicleData = clearVehicleData is true,
+                                    // What the caller sent with a registration change is the
+                                    // new vehicle's and survives the clearing.
+                                    VehicleValuesSent =
+                                        (vehicleMake is null ? CaseVehicleValues.None : CaseVehicleValues.Make)
+                                        | (vehicleModel is null ? CaseVehicleValues.None : CaseVehicleValues.Model)
+                                        | (vehicleYear is null ? CaseVehicleValues.None : CaseVehicleValues.Year),
+                                    VehicleValuesFromCase =
+                                        (vehicleMake is null ? CaseVehicleValues.Make : CaseVehicleValues.None)
+                                        | (vehicleModel is null ? CaseVehicleValues.Model : CaseVehicleValues.None)
+                                        | (vehicleYear is null ? CaseVehicleValues.Year : CaseVehicleValues.None)
+                                        // The figure the caller did not type is the Case's or a
+                                        // picked line's, and the unit is always derived; what the
+                                        // caller sent is MileageUnitSent.
+                                        | (vehicleMileage is null && !clearsMileage
+                                            ? CaseVehicleValues.Odometer
+                                            : CaseVehicleValues.None)
+                                        | CaseVehicleValues.OdometerUnit,
+                                },
+                                cancellationToken);
+                        }
+                        catch (RegistrationChangeNotConfirmedException)
+                        {
+                            throw new McpException(
+                                "Changing the vehicle registration clears the vehicle details, valuations and Experian check: send clearVehicleData true to accept that.");
+                        }
                     },
                     cancellationToken);
                 return new CaseUpdateDetailsToolResult(

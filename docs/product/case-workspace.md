@@ -442,9 +442,17 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
   ([mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage)). A unit chosen with no
   mileage saves nothing but stays chosen; a typed mileage saves both, and a
   reload before then returns to Miles.
-- Lookup-only facts are read-only, and a save changing the registration
-  clears them
-  ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md)).
+- Lookup-only facts are read-only. **Look up DVLA & MOT** opens a dialog
+  comparing the Case with DVLA and DVSA, row by row, and changes nothing until
+  **Use selected**. A press looks up the registration typed in the box and waits
+  for that box's save; the dialog is answered in place, and without script by
+  `?dialog=vehicle-lookup`.
+- Leaving the registration cell with a changed value asks "Change the
+  registration?" before the save is sent: Change registration saves it and
+  clears the vehicle details, valuations and Experian check, Cancel puts the
+  saved registration back and stops anything that waited for it. Without script
+  the Save refuses the change and the page asks, by `?dialog=registration-change`
+  ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md#the-lookup-dialog)).
 - Damage's Incident narrative is read-only. A markers blocker jumps to the
   plan, an impacts blocker to the impact rows.
 - Get valuation fills its card in place. Clicking a card holding a retail

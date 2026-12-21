@@ -134,7 +134,7 @@
             @if (offersLookup)
             {
                 @* Absent, never disabled, without a registration to search on. *@
-                <form method="post" asp-page="/Cases/Vehicle" asp-route-id="@workflow.CaseId" asp-page-handler="RequestVehicleLookup" data-vehicle-lookup>
+                <form method="post" asp-page="/Cases/Vehicle" asp-route-id="@workflow.CaseId" asp-page-handler="RequestVehicleLookup" data-reads-registration data-vehicle-lookup>
                     <input type="hidden" name="id" value="@workflow.CaseId" />
                     <input type="hidden" name="expectedVersion" value="@workflow.Version" />
                     <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.Cases.CaseMutationPageModel.NewOperationKey()" />
@@ -158,7 +158,7 @@
                 <div class="@ValueClass(registration) mono">@Value(registration)</div>
                 @if (editFields)
                 {
-                    <input id="edit-registration" class="fi mono" name="vehicleRegistration" form="case-edit-form" maxlength="20" value="@registrationValue?.Value" />
+                    <input id="edit-registration" class="fi mono" name="vehicleRegistration" form="case-edit-form" maxlength="20" value="@(Model.OpenDialog == Pegasus.Web.Pages.Cases.DetailsModel.RegistrationChangeDialogKey ? Model.ProposedRegistration : registrationValue?.Value)" />
                 }
             </div>
             <div class="fc @Ro(editFields)" data-field="@CaseDataFieldNames.VehicleMake">
@@ -305,7 +305,7 @@
             @if (offersExperianCheck)
             {
                 @* The button sits in the heading; its form stands beside it, since a heading holds no form. *@
-                <form id="vehicle-experian-check" method="post" asp-page="/Cases/Vehicle" asp-route-id="@workflow.CaseId" asp-page-handler="RunExperianCheck" data-vehicle-experian-check>
+                <form id="vehicle-experian-check" method="post" asp-page="/Cases/Vehicle" asp-route-id="@workflow.CaseId" asp-page-handler="RunExperianCheck" data-reads-registration data-vehicle-experian-check>
                     <input type="hidden" name="id" value="@workflow.CaseId" />
                     <input type="hidden" name="expectedVersion" value="@workflow.Version" />
                     <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.Cases.CaseMutationPageModel.NewOperationKey()" />

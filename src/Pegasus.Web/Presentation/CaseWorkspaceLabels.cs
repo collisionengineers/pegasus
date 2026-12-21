@@ -844,6 +844,19 @@ public static class CaseWorkspaceLabels
 
         /// <summary>The Experian seam's control, in the design README's own words.</summary>
         public const string RunExperianCheck = "Run Experian check";
+        /// <summary>The dialog the lookup opens (operator, 21 December 2026).</summary>
+        public const string LookupDialogTitle = "DVLA and DVSA lookup";
+        public const string LookupOnTheCase = "On the Case";
+        public const string LookupAnswer = "DVLA and DVSA";
+        public const string LookupSelectAll = "Select all";
+        public const string LookupUseSelected = "Use selected";
+        public const string LookupMatches = "Matches";
+        public const string LookupAllMatch = "Every value is an exact DVLA and DVSA match.";
+        /// <summary>The question a changed registration asks before its save (operator, 21 December 2026).</summary>
+        public const string RegistrationChangeTitle = "Change the registration?";
+        public const string RegistrationChangeWarning =
+            "Changing the registration will clear the vehicle details, valuations and Experian check. Do you want to proceed?";
+        public const string RegistrationChangeButton = "Change registration";
 
         /// <summary>Run Experian check when Experian could not answer.</summary>
         public const string ExperianCheckUnavailable =

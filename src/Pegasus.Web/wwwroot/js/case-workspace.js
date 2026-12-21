@@ -624,13 +624,17 @@
         return saveState.phase === 'saving' || saveState.phase === 'recovering';
     }
     function queueBusy() {
-        return submitting || saving() || commitTimer !== null || commitPending || saveState.phase === 'gave-up';
+        return submitting || saving() || commitTimer !== null || commitPending || saveState.phase === 'gave-up'
+            || registrationAsked;
     }
     function clearCommitTimer() {
         if (commitTimer !== null) { window.clearTimeout(commitTimer); commitTimer = null; }
     }
     function endSaveSession(phase, lostLease) {
         saveState = { phase: phase };
+        clearedUnread = false;
+        unresolvedHeld = null;
+        holdStaleSections(false);
         clearCommitTimer();
         commitPending = false;
         catchUpWanted = false;
@@ -695,6 +699,8 @@
     }
     function settleQueue() {
         if (submitting || saving() || saveState.phase === 'stopped') { return; }
+        // The queue waits on the answer to the registration question.
+        if (registrationAsked) { return; }
         if (saveState.phase === 'gave-up') {
             // A queued send or fresh news from the heartbeat or edit watch
             // needs one read. Reaching the bound alone never starts one.
@@ -715,6 +721,108 @@
         var waiters = commitWaiters;
         commitWaiters = [];
         waiters.forEach(function (waiter) { if (waiter.abandon) { waiter.abandon(); } });
+    }
+    // ---- the registration and the DVLA and DVSA lookup ----------------------
+    // Saving a changed registration clears what described the previous vehicle,
+    // so the question is asked before the save is sent (operator,
+    // 21 December 2026). The box's default is the registration the Case holds.
+    var registrationAsked = false;
+    var registrationAccepted = null;
+    // A confirmed change is on its way to the server or landed and not yet read
+    // back: each section holding what the change clears is drawn as the Case
+    // now stands, whatever it holds unsent or has in flight, because what it
+    // holds is the previous vehicle's (the others keep what was typed). A valuation fetched for the previous vehicle that answers
+    // later is ignored: the Get valuation script, another function scope,
+    // reads the generation from the document element.
+    var clearedUnread = false;
+    // The registration a confirmed change was sent against, until the Case read
+    // back says whether it landed. A lost answer is neither a refusal nor a
+    // landing: the form holds the previous vehicle's values and the new
+    // registration, and the next read decides which of the two it is.
+    var unresolvedHeld = null;
+    // A section holding what the change cleared takes no typing from the moment
+    // the person has the page back until it is drawn afresh: what is typed there
+    // beside the previous vehicle's values would be discarded.
+    function holdStaleSections(on) {
+        Array.prototype.forEach.call(main.querySelectorAll('.record-section[id]'), function (section) {
+            if (on && staleSection(section)) {
+                section.setAttribute('inert', '');
+                section.setAttribute('data-registration-held', '');
+            } else if (!on && section.hasAttribute('data-registration-held')) {
+                section.removeAttribute('inert');
+                section.removeAttribute('data-registration-held');
+            }
+        });
+    }
+    function compactRegistration(value) { return (value || '').replace(/ /g, '').toUpperCase(); }
+    function registrationBox() {
+        var form = caseForm();
+        var box = form ? form.elements.namedItem('vehicleRegistration') : null;
+        return box && typeof box.defaultValue === 'string' ? box : null;
+    }
+    function changedRegistration() {
+        var box = registrationBox();
+        if (!box) { return null; }
+        var held = compactRegistration(box.defaultValue);
+        return held && held !== compactRegistration(box.value) ? box : null;
+    }
+    function registrationDialog() {
+        return document.querySelector('[data-dialog="case-registration-change-dialog"]');
+    }
+    // True when the save must wait for the answer.
+    function asksRegistration() {
+        var box = changedRegistration();
+        if (!box || compactRegistration(box.value) === registrationAccepted) { return false; }
+        var dialog = registrationDialog();
+        if (!dialog || typeof dialog.pegasusOpen !== 'function') { return false; }
+        if (!registrationAsked) {
+            registrationAsked = true;
+            dialog.querySelector('[data-registration-old]').textContent = box.defaultValue;
+            dialog.querySelector('[data-registration-new]').textContent = box.value.trim() || '\u2014';
+            dialog.pegasusOpen(box);
+        }
+        return true;
+    }
+    document.addEventListener('click', function (event) {
+        var yes = event.target.closest && event.target.closest('[data-registration-confirm]');
+        if (!yes || !registrationAsked) { return; }
+        event.preventDefault();
+        var box = registrationBox();
+        registrationAccepted = box ? compactRegistration(box.value) : null;
+        registrationAsked = false;
+        registrationDialog().pegasusClose();
+        commitNow(true);
+    });
+    // Cancel, Escape and the close cross: the box holds the saved registration
+    // again, nothing of the change is sent and what waited for it does not run.
+    document.addEventListener('pegasus:dialog-close', function (event) {
+        if (!registrationAsked || event.target !== registrationDialog()) { return; }
+        registrationAsked = false;
+        var box = registrationBox();
+        if (box) { box.value = box.defaultValue; }
+        abandonWaiters();
+        var form = caseForm();
+        if (commitPending || (form && Array.prototype.some.call(form.elements, unsentControl))) { commitNow(); }
+    });
+    // A dialog's Cancel is a link for the page without script; with script it
+    // only closes the dialog.
+    document.addEventListener('click', function (event) {
+        if (event.target.closest && event.target.closest('[data-case-dialogs] a[data-dialog-close]')) {
+            event.preventDefault();
+        }
+    }, true);
+    document.addEventListener('click', function (event) {
+        var all = event.target.closest && event.target.closest('[data-lookup-select-all]');
+        if (!all) { return; }
+        Array.prototype.forEach.call(all.closest('form').querySelectorAll('input[name="picks"]'),
+            function (box) { box.checked = true; });
+    });
+    // The lookup and the Experian check ask about the registration as its box
+    // now stands: the press waited for that box's save.
+    function readRegistration(form) {
+        var box = registrationBox();
+        var copy = form.elements.namedItem('registration');
+        if (box && copy) { copy.value = compactRegistration(box.value); }
     }
     // A choice that only says the value will be typed (Manual entry at
     // Inspect at, a Custom labour rate) is not a value. Nothing is saved
@@ -886,9 +994,20 @@
     }
     window.addEventListener('pagehide', function () {
         if (saveState.phase === 'stopped' || saveState.phase === 'read' || !needsLeavingSave()) { return; }
+        // Until the Case is read back the form still holds the previous
+        // vehicle's values, under the new registration's version: nothing is sent.
+        if (clearedUnread || unresolvedHeld !== null) { return; }
         var form = caseForm();
         if (form && typeof navigator.sendBeacon === 'function') {
             var body = new FormData(form);
+            // A registration change nobody accepted would refuse the whole
+            // save: the saved registration goes instead.
+            var changed = changedRegistration();
+            if (changed && compactRegistration(changed.value) === registrationAccepted) {
+                body.set('confirmRegistrationChange', 'true');
+            } else if (changed) {
+                body.set('vehicleRegistration', changed.defaultValue);
+            }
             var beaconKey = freshSaveKey();
             if (!beaconKey) { return; }
             body.set('operationKey', beaconKey);
@@ -1465,7 +1584,23 @@
     // valuation, busy on its own button) stays as it is too: drawn afresh,
     // the answer would fill a card no longer on the page. The catch up after
     // the next landed commit draws it once nothing is busy.
+    // A section holding anything the change cleared: the vehicle's make, model
+    // and year, a valuation card, or a field the server names. Sections that
+    // hold none keep what the person typed through recovery.
+    function staleSection(host) {
+        var named = document.querySelector('[data-registration-clears]');
+        var paths = named ? named.getAttribute('data-registration-clears').split(' ') : [];
+        return !!host.querySelector('[data-valuation-entry], [name="vehicleMake"], [name="vehicleModel"], [name="vehicleYear"]')
+            // Each path is a token of a field's own mark, or of a decision's
+            // (the Engineer's Value in Settlement), and a mark may hold several.
+            || paths.some(function (path) {
+                return path && !!host.querySelector('[data-field~="' + path + '"], [data-decision~="' + path + '"]');
+            });
+    }
     function holdsUnsent(host) {
+        // After a confirmed registration change what a section holds of the
+        // previous vehicle's is stale, unsent or in flight: it is drawn afresh.
+        if (clearedUnread && staleSection(host)) { return false; }
         return !!host.querySelector('[data-busy]')
             || Array.prototype.some.call(host.querySelectorAll('input, select, textarea'), unsentControl);
     }
@@ -2033,7 +2168,8 @@
                 if (document.contains(next)) { return; }
                 if (afterSave && next.hasAttribute('data-lazy')) { return; }
                 var current = document.getElementById(next.id);
-                if (options && options.preserveSections) { return; }
+                var forced = !!(options && options.forceSections) && !!current && staleSection(current);
+                if (options && options.preserveSections && !forced) { return; }
                 if (blockedEstimate && current && current.id === 'section-estimate') { return; }
                 if (!current || !main.contains(current) || holdsUnsent(current)) { return; }
                 var part = sectionPart(current);
@@ -2376,9 +2512,20 @@
         if (editing && pending.preparation) { recoverPreparations(pending, parsed); }
         catchUpWanted = false;
         redrawWanted = false;
+        // A change whose answer was lost landed when the Case now holds another
+        // registration than the one it was sent against.
+        var incomingRegistration = parsed.querySelector('[name="vehicleRegistration"]');
+        if (unresolvedHeld !== null && incomingRegistration
+            && compactRegistration(incomingRegistration.getAttribute('value')) !== unresolvedHeld) {
+            clearedUnread = true;
+        }
         if (!swap(html, null, null, {
-            catchUp: true, preserveSections: !pending.ack || commitPending || commitTimer !== null
+            catchUp: true, preserveSections: !pending.ack || commitPending || commitTimer !== null,
+            forceSections: clearedUnread
         })) { throw new Error('catch up'); }
+        clearedUnread = false;
+        unresolvedHeld = null;
+        holdStaleSections(false);
         refocus(focused);
         if (!editing) { return; } // swap entered read mode and abandoned the queue.
         saveState = { phase: 'idle' };
@@ -2423,6 +2570,7 @@
                         drawRefusal(pending);
                         return;
                     }
+                    if (pending.clears) { clearedUnread = true; }
                     showBlockedEstimate(pending);
                 } else {
                     applyAcknowledgement(pending);
@@ -2454,6 +2602,9 @@
     }
     function drawRefusal(pending) {
         saveState = { phase: 'idle' };
+        clearedUnread = false;
+        unresolvedHeld = null;
+        holdStaleSections(false);
         if (!swap(pending.refusalHtml, pending.command, pending.preferred)) {
             abandonWaiters();
             setCommitStatus('refused', 'The server could not confirm the action.');
@@ -2514,11 +2665,29 @@
         } : null;
         var isCommit = !!command && command.editor === 'case-edit-form'
             && record.getAttribute('data-case-editing') === 'true';
+        // An accepted change of registration clears values drawn in the record,
+        // so the record takes no typing until it is drawn again.
+        var clearing = null;
+        if (isCommit && changedRegistration()
+            && compactRegistration(registrationBox().value) === registrationAccepted) {
+            body.set('confirmRegistrationChange', 'true');
+            unresolvedHeld = compactRegistration(registrationBox().defaultValue);
+            registrationAccepted = null;
+            document.documentElement.setAttribute('data-valuation-epoch', String(
+                Number(document.documentElement.getAttribute('data-valuation-epoch') || 0) + 1));
+            clearing = main;
+            clearing.setAttribute('inert', '');
+            // The change clears every card: no card keeps the ask that priced
+            // it, or the next save would post an answer of the previous car.
+            Array.prototype.forEach.call(document.querySelectorAll('[data-valuation-priced-at]'), function (box) {
+                box.value = '';
+            });
+        }
         if (isCommit) {
             body.set('mileageScriptRan', 'true');
             clearCommitTimer();
             saveState = { phase: 'saving', command: command, token: body.get('__RequestVerificationToken'),
-                preferred: preferred, queuedOther: false, ack: null };
+                preferred: preferred, queuedOther: false, ack: null, clears: !!clearing };
             command.mileageRevision = mileageRevision;
             command.bank = body.has('saveUnroadworthyReason');
             setCommitStatus('saving');
@@ -2607,6 +2776,9 @@
                     throw new Error('The server could not confirm the action.');
                 }
                 saveState.ack = html;
+                // The change is known to have landed: until the Case is read
+                // back the sections it clears hold the previous vehicle's values.
+                if (saveState.clears) { clearedUnread = true; }
                 done = true;
                 return recoverSave(saveState, false);
             }
@@ -2627,6 +2799,8 @@
                 throw new Error('The server did not return the Case.');
             }
             if (isCommit && saveState.phase === 'saving') { saveState = { phase: 'idle' }; }
+            // The Case was drawn whole: the answer is known, whichever it was.
+            unresolvedHeld = null;
             done = true;
             if (pin) { pinLanded(pin); }
             if (editKey && editFocus) { focusControl(editKey, editFocus); }
@@ -2636,6 +2810,7 @@
             if (isCommit) {
                 if (error.unavailable) { endSaveSession('stopped'); return; }
                 if (!saveConflict && saveState.phase === 'saving') { return recoverSave(saveState, false); }
+                unresolvedHeld = null;
                 saveState = { phase: 'idle' };
                 abandonWaiters();
                 setCommitStatus('refused', error.message);
@@ -2647,6 +2822,8 @@
                 : error.message + ' Your last change is still on the page.';
             showActionError(failure);
         }).finally(function () {
+            if (clearing) { clearing.removeAttribute('inert'); }
+            if (clearedUnread || unresolvedHeld !== null) { holdStaleSections(true); }
             form.removeAttribute('aria-busy');
             holder(form, submitter).removeAttribute('data-inplace-submitting');
             // Every pin form shares one action, so a done tick would be drawn on
@@ -3232,6 +3409,7 @@
                 submitDocumentAction(next, button);
                 return;
             }
+            if (next.hasAttribute('data-reads-registration')) { readRegistration(next); }
             submitInPlace(next, button);
         }
         if (submitting) {
@@ -3250,7 +3428,10 @@
         // Every other post (an action, Done, a refresh) follows the change
         // not yet sent, so it reads the Case as the operator has it.
         if (isCommit && saveState.phase === 'gave-up') { commitNow(true); }
-        else if (isCommit) { proceed(); } else { busy(form, submitter); afterCommit(proceed, abandon); }
+        else if (isCommit) {
+            var editing = record.getAttribute('data-case-editing') === 'true';
+            if (form.getAttribute('id') !== 'case-edit-form' || !editing || !asksRegistration()) { proceed(); }
+        } else { busy(form, submitter); afterCommit(proceed, abandon); }
     });
     // A note's pin form drawn again may now ask the opposite: another person
     // pinned or unpinned the note meanwhile, or the card's form is gone and the
@@ -4996,6 +5177,7 @@
                 showNotice(notice, false);
                 if (window.pegasusBusy) { window.pegasusBusy.start(button); }
                 var done = false;
+                var epoch = document.documentElement.getAttribute('data-valuation-epoch');
                 fetch(url, {
                     method: 'POST',
                     body: body,
@@ -5004,6 +5186,8 @@
                 }).then(function (response) {
                     return response.json().catch(function () { return { status: 'refused' }; });
                 }).then(function (answer) {
+                    // Asked of the previous vehicle: nothing of it is drawn.
+                    if (epoch !== document.documentElement.getAttribute('data-valuation-epoch')) { return; }
                     if (answer && answer.status === 'ok') {
                         fill(card, '[data-valuation-retail]', answer.retail);
                         fill(card, '[data-valuation-trade]', answer.trade);
@@ -5029,7 +5213,7 @@
                     }
                     showNotice(notice, true, answer && answer.status === 'refused' ? answer.message : null);
                 }).catch(function () {
-                    showNotice(notice, true, null);
+                    if (epoch === document.documentElement.getAttribute('data-valuation-epoch')) { showNotice(notice, true, null); }
                 }).then(function () {
                     if (window.pegasusBusy) { window.pegasusBusy.end(button, { done: done }); }
                 });

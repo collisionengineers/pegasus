@@ -464,6 +464,55 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     /// <summary>
+    /// A confirmed registration change makes the values the cleared sections
+    /// hold the previous vehicle's: until the Case is read back each of those
+    /// sections is drawn afresh whatever it holds unsent or has in flight (the
+    /// others keep what was typed), a read that failed is forced the same way
+    /// when it is tried again, and a valuation fetched for the previous vehicle
+    /// that answers later draws nothing.
+    /// </summary>
+    [Fact]
+    public void AConfirmedRegistrationChangeRedrawsTheClearedSectionsAndIgnoresAnOldValuationAnswer()
+    {
+        var script = WorkspaceScript().ReplaceLineEndings("\n");
+
+        Assert.Contains("clears: !!clearing", script, StringComparison.Ordinal);
+        Assert.Contains("if (saveState.clears) { clearedUnread = true; }", script, StringComparison.Ordinal);
+        Assert.Contains("if (pending.clears) { clearedUnread = true; }", script, StringComparison.Ordinal);
+        Assert.Contains("saveState = { phase: phase };\n        clearedUnread = false;", script, StringComparison.Ordinal);
+        Assert.Contains("unresolvedHeld = null;\n        holdStaleSections(false);\n        clearCommitTimer();", script, StringComparison.Ordinal);
+        // The generation is shared through the document element: the Get valuation
+        // script is a separate function scope and cannot see a local variable.
+        Assert.DoesNotContain("valuationEpoch", script, StringComparison.Ordinal);
+        Assert.Contains("document.documentElement.setAttribute('data-valuation-epoch'", script, StringComparison.Ordinal);
+        // Only a section holding what the change cleared is drawn whatever it holds
+        // unsent; any other keeps what the person typed through recovery, and a
+        // leaving save sends nothing while the form holds the previous vehicle's values.
+        Assert.Contains("if (clearedUnread && staleSection(host)) { return false; }", script, StringComparison.Ordinal);
+        Assert.Contains("var forced = !!(options && options.forceSections) && !!current && staleSection(current);", script, StringComparison.Ordinal);
+        Assert.Contains("data-registration-clears", script, StringComparison.Ordinal);
+        // The Engineer's Value stands in Settlement under data-decision, and a field's
+        // mark may hold several paths: each is matched as a token in either attribute.
+        Assert.Contains("[data-field~=\"' + path + '\"], [data-decision~=\"' + path + '\"]", script, StringComparison.Ordinal);
+        Assert.Contains("if (clearedUnread || unresolvedHeld !== null) { return; }", script, StringComparison.Ordinal);
+        // A change whose answer and receipts were all lost is neither refused nor
+        // acknowledged: the registration the Case now holds, against the one it was
+        // sent against, says whether it landed, and until then the sections
+        // holding the previous vehicle's values take no typing.
+        Assert.Contains("unresolvedHeld = compactRegistration(registrationBox().defaultValue);", script, StringComparison.Ordinal);
+        Assert.Contains("!== unresolvedHeld) {\n            clearedUnread = true;", script, StringComparison.Ordinal);
+        Assert.Contains("if (clearedUnread || unresolvedHeld !== null) { holdStaleSections(true); }", script, StringComparison.Ordinal);
+        Assert.Contains("holdStaleSections(false);", script, StringComparison.Ordinal);
+        Assert.Contains("forceSections: clearedUnread", script, StringComparison.Ordinal);
+        Assert.Contains("clearedUnread = false;", script, StringComparison.Ordinal);
+        Assert.Contains(
+            "if (epoch !== document.documentElement.getAttribute('data-valuation-epoch')) { return; }",
+            script, StringComparison.Ordinal);
+        Assert.Contains(
+            "var epoch = document.documentElement.getAttribute('data-valuation-epoch');", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A section showing another's value follows a save (operator, 7 October 2026):
     /// a landed commit asks for a catch up, which runs once nothing waits on the
     /// queue, so Done or a link away reads nothing extra first. Files and Notes stay

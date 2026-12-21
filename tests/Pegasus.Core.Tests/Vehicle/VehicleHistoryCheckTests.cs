@@ -132,6 +132,24 @@ public sealed class VehicleHistoryCheckTests
             field.Value);
     }
 
+    /// <summary>
+    /// The registration as typed, in small letters and with a space, is the one the
+    /// Case holds with a space: the provider is asked for it as DVLA writes it.
+    /// </summary>
+    [Fact]
+    public async Task ATypedRegistrationEquivalentToTheSavedOneIsCheckedAsNormalised()
+    {
+        var store = new RecordingAssessmentStore();
+        var provider = new CapturingProvider(VehicleHistoryCheckResult.Found([]));
+        var check = new RunVehicleHistoryCheck([provider], new FixedCaseData("AB12 CDE"), new SaveAssessment(store));
+
+        var outcome = await check.ExecuteAsync(
+            new(Guid.NewGuid(), 7, Engineer, "op-typed", "lease-1", "ab12 cde"), default);
+
+        Assert.Equal(VehicleHistoryCheckOutcome.Recorded, outcome);
+        Assert.Equal("AB12CDE", Assert.Single(provider.Asked));
+    }
+
     [Fact]
     public async Task APlateChangeOnRecordIsRecordedWithTheVehicleHistory()
     {
@@ -412,6 +430,17 @@ public sealed class VehicleHistoryCheckTests
 
     private static RunVehicleHistoryCheckRequest Request() =>
         new(Guid.NewGuid(), 7, Engineer, "op-1", "lease-1", "AB12CDE");
+
+    private sealed class CapturingProvider(VehicleHistoryCheckResult result) : IVehicleHistoryCheckProvider
+    {
+        public List<string> Asked { get; } = [];
+
+        public Task<VehicleHistoryCheckResult> CheckAsync(string registration, CancellationToken cancellationToken)
+        {
+            Asked.Add(registration);
+            return Task.FromResult(result);
+        }
+    }
 
     private sealed class AnsweringProvider(VehicleHistoryCheckResult result) : IVehicleHistoryCheckProvider
     {

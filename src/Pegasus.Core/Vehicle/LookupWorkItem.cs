@@ -138,22 +138,13 @@ public sealed class ProcessQueuedVehicleLookup(
         {
             throw;
         }
-        catch (Exception exception) when (exception is IOException
-                                          or InvalidDataException
-                                          or OperationCanceledException
-                                          or TimeoutException
-                                          or UnauthorizedAccessException)
+        catch (Exception exception) when (IsDependencyFailure(exception))
         {
-            result = CreateFailure(
-                request.Registration,
-                nowUtc,
-                "lookup_dependency_failure",
-                retryable: true);
+            result = DependencyFailure(request.Registration, nowUtc);
         }
 
         var processedOutcome = VehicleLookupProcessedOutcome.Derive(result);
-        var shouldRetry = result.Outcome == VehicleLookupOutcome.Throttled
-            || result.Failure?.Retryable == true;
+        var shouldRetry = ShouldRetry(result);
         if (shouldRetry && workItem.AttemptCount < MaximumApplicationAttempts)
         {
             var retryDelay = RetryDelays[Math.Clamp(workItem.AttemptCount - 1, 0, RetryDelays.Length - 1)];
@@ -179,18 +170,28 @@ public sealed class ProcessQueuedVehicleLookup(
             return;
         }
 
-        var terminalState = shouldRetry || result.Outcome == VehicleLookupOutcome.Failed
-            ? VehicleLookupWorkState.Failed
-            : VehicleLookupWorkState.Completed;
         await workStore.RecordOutcomeAsync(
             workItem.Id,
             workItem.LeaseToken,
             processedOutcome,
-            terminalState,
+            SettledState(result),
             dueAtUtc: null,
             recordedAtUtc: nowUtc,
             cancellationToken);
     }
+
+    private static bool ShouldRetry(VehicleLookupResult result) =>
+        result.Outcome == VehicleLookupOutcome.Throttled
+        || result.Failure?.Retryable == true;
+
+    /// <summary>
+    /// The state a lookup that will not be asked again is left in: failed when
+    /// its answer is an error or one worth asking again, otherwise completed.
+    /// </summary>
+    internal static VehicleLookupWorkState SettledState(VehicleLookupResult result) =>
+        ShouldRetry(result) || result.Outcome == VehicleLookupOutcome.Failed
+            ? VehicleLookupWorkState.Failed
+            : VehicleLookupWorkState.Completed;
 
     private Task RecordTerminalFailureAsync(
         VehicleLookupWorkItem workItem,
@@ -206,6 +207,17 @@ public sealed class ProcessQueuedVehicleLookup(
             dueAtUtc: null,
             recordedAtUtc: nowUtc,
             cancellationToken);
+
+    /// <summary>A provider that cannot be reached or reads wrongly: an answer, not a crash.</summary>
+    internal static bool IsDependencyFailure(Exception exception) =>
+        exception is IOException
+            or InvalidDataException
+            or OperationCanceledException
+            or TimeoutException
+            or UnauthorizedAccessException;
+
+    internal static VehicleLookupResult DependencyFailure(string registration, DateTimeOffset nowUtc) =>
+        CreateFailure(registration, nowUtc, "lookup_dependency_failure", retryable: true);
 
     private static VehicleLookupResult CreateFailure(
         string registration,

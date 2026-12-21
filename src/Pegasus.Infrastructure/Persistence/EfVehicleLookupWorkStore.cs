@@ -209,42 +209,8 @@ internal sealed class EfVehicleLookupWorkStore(
 
         var result = outcome.Result;
         var observationId = Guid.NewGuid();
-        context.Set<VehicleLookupObservationEntity>().Add(new()
-        {
-            Id = observationId,
-            WorkItemId = workItemId,
-            AttemptNumber = work.AttemptCount,
-            Outcome = ToCode(result.Outcome),
-            Registration = result.Registration,
-            Provider = result.Provider,
-            ProviderVersion = result.ProviderVersion,
-            ResponseIdentity = result.ResponseIdentity,
-            RetrievedAtUtc = result.RetrievedAtUtc,
-            EffectiveAtUtc = result.EffectiveAtUtc,
-            SourceObservedAtUtc = result.SourceObservedAtUtc,
-            Make = result.Vehicle?.Make,
-            Model = result.Vehicle?.Model,
-            ManufactureYear = result.Vehicle?.ManufactureYear,
-            EngineCapacityCc = result.Vehicle?.EngineCapacityCc,
-            FuelType = result.Vehicle?.FuelType,
-            TypeApproval = result.Vehicle?.TypeApproval,
-            Wheelplan = result.Vehicle?.Wheelplan,
-            RevenueWeightKg = result.Vehicle?.RevenueWeightKg,
-            Colour = result.Vehicle?.Colour,
-            TaxDueDate = result.Vehicle?.TaxDueDate,
-            MotTestsJson = SerializeMotTests(result.MotTests),
-            MileageValue = outcome.Mileage?.Value,
-            MileageUnit = outcome.Mileage?.Unit.ToString(),
-            MileageObservedOn = outcome.Mileage?.ObservedOn,
-            MileageMethodKey = outcome.Mileage?.MethodKey,
-            MileageMethodVersion = outcome.Mileage?.MethodVersion,
-            MileageSupportingObservationCount = outcome.Mileage?.SupportingObservationCount,
-            MileageEstimateJson = estimateJson,
-            FailureCode = result.Failure?.Code,
-            FailureRetryable = result.Failure?.Retryable,
-            FailureRetryAfterTicks = result.Failure?.RetryAfter?.Ticks,
-            RecordedAtUtc = recordedAtUtc
-        });
+        context.Set<VehicleLookupObservationEntity>().Add(NewObservation(
+            observationId, workItemId, work.AttemptCount, outcome, estimateJson, recordedAtUtc));
 
         // Looked-up values fill the current work's empty fields when the answer
         // is for the registration that work now names.
@@ -422,6 +388,58 @@ internal sealed class EfVehicleLookupWorkStore(
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
+
+    /// <summary>One answer as its row, for a queued lookup and a pressed one alike.</summary>
+    internal static VehicleLookupObservationEntity NewObservation(
+        Guid observationId,
+        Guid workItemId,
+        int attemptNumber,
+        VehicleLookupProcessedOutcome outcome,
+        string? estimateJson,
+        DateTimeOffset recordedAtUtc)
+    {
+        var result = outcome.Result;
+        return new()
+        {
+            Id = observationId,
+            WorkItemId = workItemId,
+            AttemptNumber = attemptNumber,
+            Outcome = ToCode(result.Outcome),
+            Registration = result.Registration,
+            Provider = result.Provider,
+            ProviderVersion = result.ProviderVersion,
+            ResponseIdentity = result.ResponseIdentity,
+            RetrievedAtUtc = result.RetrievedAtUtc,
+            EffectiveAtUtc = result.EffectiveAtUtc,
+            SourceObservedAtUtc = result.SourceObservedAtUtc,
+            Make = result.Vehicle?.Make,
+            Model = result.Vehicle?.Model,
+            ManufactureYear = result.Vehicle?.ManufactureYear,
+            EngineCapacityCc = result.Vehicle?.EngineCapacityCc,
+            FuelType = result.Vehicle?.FuelType,
+            TypeApproval = result.Vehicle?.TypeApproval,
+            Wheelplan = result.Vehicle?.Wheelplan,
+            RevenueWeightKg = result.Vehicle?.RevenueWeightKg,
+            Colour = result.Vehicle?.Colour,
+            TaxDueDate = result.Vehicle?.TaxDueDate,
+            MotTestsJson = SerializeMotTests(result.MotTests),
+            MileageValue = outcome.Mileage?.Value,
+            MileageUnit = outcome.Mileage?.Unit.ToString(),
+            MileageObservedOn = outcome.Mileage?.ObservedOn,
+            MileageMethodKey = outcome.Mileage?.MethodKey,
+            MileageMethodVersion = outcome.Mileage?.MethodVersion,
+            MileageSupportingObservationCount = outcome.Mileage?.SupportingObservationCount,
+            MileageEstimateJson = estimateJson,
+            FailureCode = result.Failure?.Code,
+            FailureRetryable = result.Failure?.Retryable,
+            FailureRetryAfterTicks = result.Failure?.RetryAfter?.Ticks,
+            RecordedAtUtc = recordedAtUtc
+        };
+    }
+
+    /// <summary>The stored form of a fresh answer's mileage estimate.</summary>
+    internal static string? FreshEstimateJson(MotMileageEstimate? estimate) =>
+        SerializeEstimate(estimate, disposition: null, NoFillReasonOf(estimate));
 
     /// <summary>A Case-data fact a lookup replaced, as the Case held it before.</summary>
     private sealed record ReplacedFact(string FieldName, string Value, string SourceKind, string PolicyKey);
