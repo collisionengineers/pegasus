@@ -6,16 +6,42 @@ using Pegasus.Core.Workflow;
 namespace Pegasus.Core.Cases;
 
 /// <summary>
+/// Who raised, cancelled or acknowledged a Case alert, or pinned a note: the
+/// actor kind and subject, as the Case's history keeps them. A member of staff
+/// is a Staff actor whose subject is the account id in canonical form; the
+/// Automation Actor is its client. The kind is part of the identity, so a
+/// client whose id looks like a staff id is still not that person.
+/// </summary>
+public readonly record struct CaseActivityActor(ActorKind Kind, string SubjectId)
+{
+    public static CaseActivityActor Of(ActionActor actor)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        return new(actor.Kind, Canonical(actor.Kind, actor.SubjectId));
+    }
+
+    public static CaseActivityActor Staff(Guid staffId) => new(ActorKind.Staff, staffId.ToString("D"));
+
+    /// <summary>The staff account, for a Staff actor whose subject is one; otherwise null.</summary>
+    public Guid? StaffId =>
+        Kind == ActorKind.Staff && Guid.TryParse(SubjectId, out var id) && id != Guid.Empty ? id : null;
+
+    internal static string Canonical(ActorKind kind, string subjectId) =>
+        kind == ActorKind.Staff && Guid.TryParse(subjectId, out var id) ? id.ToString("D") : subjectId;
+}
+
+/// <summary>
 /// A Case alert: words raised on a Case that each member of staff, the raiser
 /// included, is shown until that person acknowledges them, or until anyone
-/// cancels the alert.
+/// cancels the alert. The Automation Actor raises, acknowledges and cancels
+/// alerts too; its acknowledgement is its own and never stands for a person's.
 /// </summary>
 public sealed record CaseAlert(
     Guid AlertId,
     string Text,
-    Guid RaisedByStaffId,
+    CaseActivityActor RaisedBy,
     DateTimeOffset RaisedAtUtc,
-    IReadOnlyList<Guid> AcknowledgedBy)
+    IReadOnlyList<CaseActivityActor> AcknowledgedBy)
 {
     public string RaisedByName { get; init; } = ActorDisplayNames.FormerStaff;
 }
@@ -26,7 +52,7 @@ public sealed record CaseAlertListing(
     int AcknowledgedByEnabledStaff,
     CaseAlertCancellation? Cancellation);
 
-public sealed record CaseAlertCancellation(Guid CancelledByStaffId, DateTimeOffset CancelledAtUtc)
+public sealed record CaseAlertCancellation(CaseActivityActor CancelledBy, DateTimeOffset CancelledAtUtc)
 {
     public string CancelledByName { get; init; } = ActorDisplayNames.FormerStaff;
 }
@@ -70,24 +96,21 @@ public interface ICaseAlertStore
     /// <summary>Raises the alert, or recognises a repeat of it, and answers the alert's identifier.</summary>
     Task<Guid> RaiseAsync(
         RaiseCaseAlertRequest request,
-        Guid staffId,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Records that this person has acknowledged the alert; a second acknowledgement, or one of
-    /// a cancelled alert, records nothing.
+    /// Records that this actor has acknowledged the alert; a second acknowledgement by the same
+    /// actor, or one of a cancelled alert, records nothing.
     /// </summary>
     Task AcknowledgeAsync(
         CaseAlertRequest request,
-        Guid staffId,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken);
 
     /// <summary>Cancels the alert for everyone; cancelling a cancelled alert records nothing.</summary>
     Task CancelAsync(
         CaseAlertRequest request,
-        Guid staffId,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken);
 
@@ -113,7 +136,7 @@ public sealed class SetCaseUrgency(ICaseUrgencyStore store, TimeProvider timePro
     public Task ExecuteAsync(SetCaseUrgencyRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        CaseAlertRequests.RequireStaff(request.Actor, request.CaseId, request.OperationKey);
+        CaseAlertRequests.RequireCasework(request.Actor, request.CaseId, request.OperationKey);
         return store.SetAsync(request with { OperationKey = request.OperationKey.Trim() },
             timeProvider.GetUtcNow(), cancellationToken);
     }
@@ -128,7 +151,7 @@ public sealed class RaiseCaseAlert(ICaseAlertStore store, TimeProvider timeProvi
     public Task<Guid> ExecuteAsync(RaiseCaseAlertRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var staffId = CaseAlertRequests.RequireStaff(request.Actor, request.CaseId, request.OperationKey);
+        CaseAlertRequests.RequireCasework(request.Actor, request.CaseId, request.OperationKey);
         var text = request.Text?.Trim();
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -142,7 +165,6 @@ public sealed class RaiseCaseAlert(ICaseAlertStore store, TimeProvider timeProvi
 
         return store.RaiseAsync(
             request with { Text = text, OperationKey = request.OperationKey.Trim() },
-            staffId,
             timeProvider.GetUtcNow(),
             cancellationToken);
     }
@@ -155,10 +177,9 @@ public sealed class AcknowledgeCaseAlert(ICaseAlertStore store, TimeProvider tim
     public Task ExecuteAsync(CaseAlertRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var staffId = CaseAlertRequests.RequireStaff(request.Actor, request.CaseId, request.OperationKey);
+        CaseAlertRequests.RequireCasework(request.Actor, request.CaseId, request.OperationKey);
         return store.AcknowledgeAsync(
             request with { OperationKey = request.OperationKey.Trim() },
-            staffId,
             timeProvider.GetUtcNow(),
             cancellationToken);
     }
@@ -171,10 +192,9 @@ public sealed class CancelCaseAlert(ICaseAlertStore store, TimeProvider timeProv
     public Task ExecuteAsync(CaseAlertRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var staffId = CaseAlertRequests.RequireStaff(request.Actor, request.CaseId, request.OperationKey);
+        CaseAlertRequests.RequireCasework(request.Actor, request.CaseId, request.OperationKey);
         return store.CancelAsync(
             request with { OperationKey = request.OperationKey.Trim() },
-            staffId,
             timeProvider.GetUtcNow(),
             cancellationToken);
     }
@@ -202,15 +222,15 @@ public sealed class GetCaseAlertsSection(
 
         var names = await ActorDisplayNames.ResolveStaffNamesAsync(
             staffAccounts,
-            list.Alerts.Select(item => item.Alert.RaisedByStaffId)
+            CaseAlertRequests.StaffIds(list.Alerts.Select(item => item.Alert.RaisedBy)
                 .Concat(list.Alerts.Where(item => item.Cancellation is not null)
-                    .Select(item => item.Cancellation!.CancelledByStaffId)),
+                    .Select(item => item.Cancellation!.CancelledBy))),
             cancellationToken);
         var named = list.Alerts.Select(item => item with
         {
-            Alert = item.Alert with { RaisedByName = CaseAlertRequests.Name(item.Alert.RaisedByStaffId, names) },
+            Alert = item.Alert with { RaisedByName = CaseAlertRequests.Name(item.Alert.RaisedBy, names) },
             Cancellation = item.Cancellation is { } cancellation
-                ? cancellation with { CancelledByName = CaseAlertRequests.Name(cancellation.CancelledByStaffId, names) }
+                ? cancellation with { CancelledByName = CaseAlertRequests.Name(cancellation.CancelledBy, names) }
                 : null
         }).ToArray();
         return new(
@@ -223,21 +243,26 @@ public sealed class GetCaseAlertsSection(
 
 internal static class CaseAlertRequests
 {
-    /// <summary>The member of staff acting: alerts and pins belong to people, so no other actor takes one.</summary>
-    public static Guid RequireStaff(ActionActor actor, Guid caseId, string operationKey)
+    /// <summary>
+    /// Urgency, alerts and pins are casework: the actors that hold casework (a member of staff
+    /// and the Automation Actor) take them, and the Principal and system actors do not.
+    /// </summary>
+    public static void RequireCasework(ActionActor actor, Guid caseId, string operationKey)
     {
         ArgumentNullException.ThrowIfNull(actor);
         StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
-        StaffAuthorization.Require(actor, StaffAccessRight.AccessStaffApplication);
         if (caseId == Guid.Empty)
         {
             throw new ArgumentException("A case identifier is required.", nameof(caseId));
         }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(operationKey);
-        return Guid.Parse(actor.SubjectId);
     }
 
-    public static string Name(Guid staffId, IReadOnlyDictionary<Guid, string> names) =>
-        ActorDisplayNames.Resolve(ActorKind.Staff, staffId.ToString("D"), names);
+    /// <summary>The staff accounts among <paramref name="actors"/>, whose names are read.</summary>
+    public static IEnumerable<Guid> StaffIds(IEnumerable<CaseActivityActor> actors) =>
+        actors.Select(actor => actor.StaffId).OfType<Guid>();
+
+    public static string Name(CaseActivityActor actor, IReadOnlyDictionary<Guid, string> names) =>
+        ActorDisplayNames.Resolve(actor.Kind, actor.SubjectId, names);
 }

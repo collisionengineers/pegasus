@@ -305,6 +305,34 @@ public sealed partial class CaseAlertsWebTests
         Assert.Contains("data-more=\"Show more\"", withPinHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("is-clamped", withPinHtml, StringComparison.Ordinal);
 
+        // The Automation Actor's alert and pinned note are named on the page, and
+        // its acknowledgement is not the reader's: the pop-up still opens for them.
+        Guid automationCaseId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var automation = ActionActor.Automation("c1-automation-client");
+            automationCaseId = (await scope.ServiceProvider.GetRequiredService<ICreateManualCase>().ExecuteAsync(
+                new(admin, "c1-automation-case-1", "QDOS", CaseType.Inspection,
+                    new(ClaimantName: "Joan Doe", ClaimNumber: "C1-3", VehicleRegistration: "EF56GHJ")),
+                CancellationToken.None)).CaseId;
+            var automationAlertId = await scope.ServiceProvider.GetRequiredService<RaiseCaseAlert>().ExecuteAsync(
+                new(automationCaseId, automation, "c1-automation-alert", "Check the claimant address"),
+                CancellationToken.None);
+            await scope.ServiceProvider.GetRequiredService<AcknowledgeCaseAlert>().ExecuteAsync(
+                new(automationCaseId, automationAlertId, automation, "c1-automation-ack"),
+                CancellationToken.None);
+            await scope.ServiceProvider.GetRequiredService<IAddCaseNote>().ExecuteAsync(
+                new(automationCaseId, automation, "c1-automation-note", "Images requested again") { Pin = true },
+                CancellationToken.None);
+        }
+
+        var automationHtml = await GetHtmlAsync(readerClient, $"/Cases/{automationCaseId:D}?section=notes");
+        Assert.Contains("data-popup-ack-alert=", automationHtml, StringComparison.Ordinal);
+        Assert.Contains("Raised by Automation ", automationHtml, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"pin-who\"><b>Automation</b>", automationHtml, StringComparison.Ordinal);
+        var automationAlerts = await GetHtmlAsync(readerClient, $"/Cases/{automationCaseId:D}?dialog=alerts");
+        Assert.Contains("<td class=\"muted\">Automation ", automationAlerts, StringComparison.Ordinal);
+
         // Closed Case: no pop-up, no Pin/Unpin, no Pin to sidebar checkbox.
         await using (var scope = factory.Services.CreateAsyncScope())
         {

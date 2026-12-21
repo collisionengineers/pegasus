@@ -277,7 +277,8 @@ internal sealed class CaseTaskEntity : IApplicationManagedConcurrencyToken
 }
 
 /// <summary>
-/// A Case alert. The staff ids are not foreign keys: a removed staff account
+/// A Case alert. Who raised and who cancelled it are an actor kind and subject, as on
+/// <see cref="CaseWorkflowEventEntity"/>, and not foreign keys: a removed staff account
 /// keeps the alerts it raised.
 /// </summary>
 internal sealed class CaseAlertEntity
@@ -285,17 +286,20 @@ internal sealed class CaseAlertEntity
     public Guid Id { get; set; }
     public Guid CaseId { get; set; }
     public required string Text { get; set; }
-    public Guid RaisedByStaffId { get; set; }
+    public required string RaisedByActorKind { get; set; }
+    public required string RaisedByActorSubjectId { get; set; }
     public DateTimeOffset RaisedAtUtc { get; set; }
-    public Guid? CancelledByStaffId { get; set; }
+    public string? CancelledByActorKind { get; set; }
+    public string? CancelledByActorSubjectId { get; set; }
     public DateTimeOffset? CancelledAtUtc { get; set; }
 }
 
-/// <summary>One member of staff's acknowledgement of one alert.</summary>
+/// <summary>One actor's acknowledgement of one alert: a member of staff's, or the Automation Actor's own.</summary>
 internal sealed class CaseAlertAcknowledgementEntity
 {
     public Guid AlertId { get; set; }
-    public Guid StaffId { get; set; }
+    public required string ActorKind { get; set; }
+    public required string ActorSubjectId { get; set; }
     public DateTimeOffset AcknowledgedAtUtc { get; set; }
 }
 
@@ -307,6 +311,7 @@ internal sealed class CaseNotePinEntity
 {
     public Guid NoteId { get; set; }
     public Guid CaseId { get; set; }
-    public Guid PinnedByStaffId { get; set; }
+    public required string PinnedByActorKind { get; set; }
+    public required string PinnedByActorSubjectId { get; set; }
     public DateTimeOffset PinnedAtUtc { get; set; }
 }
