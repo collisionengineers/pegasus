@@ -266,8 +266,8 @@ and other Case work.
   (open first, then Scheduled), with each task's id, version, state, assignee,
   When and the acts it offers, the Case version, the stages a task can wait for
   and the enabled staff an open or Scheduled task can be assigned to (`assigneeChoices`,
-  which the dialog reads while a task is offered Assign or a task names
-  an assignee;
+  which is empty when `canChange` is false, or when no task offers Assign and
+  no task names an assignee;
   `pegasus_vocabulary_get` staff lists the same people). `takesOverNextAction`
   is a task's own choice; `nextActionTaskId` is the open task set to take over
   that is the Case's step in the computed step's place, the oldest when

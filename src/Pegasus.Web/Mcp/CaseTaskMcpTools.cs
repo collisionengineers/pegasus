@@ -36,7 +36,7 @@ internal sealed record CaseTaskListToolResult(
     [property: Description("Whether the Tasks section offers its actions now. False for a Held, closed or archived Case and while a colleague is editing it.")] bool CanChange,
     [property: Description("The open task set to take over the Next action that is the Case's step in the computed step's place: the oldest when several are. Null on a Held Case, whose step stays the hold, on a closed or archived Case, and when no open task is set to take over.")] Guid? NextActionTaskId,
     IReadOnlyList<CaseTaskToolItem> Tasks,
-    [property: Description("The enabled staff an open or Scheduled task can be assigned to, as the Assign choice lists them. Read while a task is offered Assign or a task names an assignee; otherwise empty. The staff of pegasus_vocabulary_get are the same people.")] IReadOnlyList<CaseEngineerChoice> AssigneeChoices,
+    [property: Description("The enabled staff an open or Scheduled task can be assigned to, as the Assign choice lists them. Empty when canChange is false, or when no task offers Assign and no task names an assignee. The staff of pegasus_vocabulary_get are the same people.")] IReadOnlyList<CaseEngineerChoice> AssigneeChoices,
     [property: Description("The stages an add with when stage can wait for.")] IReadOnlyList<CaseTaskStageChoice> Stages,
     string TraceIdentifier);
 
