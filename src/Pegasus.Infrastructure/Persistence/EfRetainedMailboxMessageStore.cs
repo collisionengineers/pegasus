@@ -1168,6 +1168,18 @@ internal sealed class EfRetainedMailboxMessageStore(
             .Select(retained => retained.MailboxAddress)
             .Take(2)
             .ToListAsync(cancellationToken);
+        // The poll submits intake before it keeps the row, so a fast worker, or
+        // one after a failed retain, asks first: the token names the mailbox.
+        if (addresses.Count == 0
+            && PollApprovedInbox.ApprovedMailboxIdOf(externalReceiptToken) is { } approvedMailboxId)
+        {
+            return await context.ApprovedMailboxes
+                .AsNoTracking()
+                .Where(mailbox => mailbox.Id == approvedMailboxId)
+                .Select(mailbox => mailbox.Address)
+                .SingleOrDefaultAsync(cancellationToken);
+        }
+
         return addresses.Count switch
         {
             0 => null,
@@ -1223,7 +1235,10 @@ internal sealed class EfRetainedMailboxMessageStore(
                 item.FolderScope,
                 item.SourceSha256,
                 item.SenderAddress,
-                item.HasHtmlBody
+                item.HasHtmlBody,
+                item.MailboxId,
+                item.MailboxAddress,
+                item.ToAddressesJson
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (row is null)
@@ -1252,7 +1267,13 @@ internal sealed class EfRetainedMailboxMessageStore(
             string.IsNullOrWhiteSpace(row.SourceSha256) ? null : row.SourceSha256.Trim(),
             ParseFolderScope(row.FolderScope),
             isStaffForward,
-            row.HasHtmlBody);
+            row.HasHtmlBody)
+        {
+            IsStaffCopy = row.MailboxId != null
+                && row.FolderScope == ToCode(MailFolderScope.Inbox)
+                && PrincipalMailRoutePolicy.IsStaffCopy(
+                    row.SenderAddress, row.MailboxAddress, Deserialize(row.ToAddressesJson))
+        };
     }
 
     public async Task<IReadOnlyList<string>> ListPrincipalsAsync(CancellationToken cancellationToken)

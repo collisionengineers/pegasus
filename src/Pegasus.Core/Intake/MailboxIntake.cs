@@ -1120,6 +1120,20 @@ public sealed class PollApprovedInbox(
             ApprovedMailboxRouteScope.Outgoing,
             cancellationToken);
 
+    /// <summary>
+    /// The approved mailbox a polled message's receipt token names, as
+    /// <c>PrepareMessage</c> writes it, or null for a token of another shape.
+    /// </summary>
+    public static Guid? ApprovedMailboxIdOf(string externalReceiptToken)
+    {
+        ArgumentNullException.ThrowIfNull(externalReceiptToken);
+        return externalReceiptToken.StartsWith("36:", StringComparison.Ordinal)
+            && externalReceiptToken.Length > 39
+            && Guid.TryParseExact(externalReceiptToken.AsSpan(3, 36), "D", out var mailboxId)
+                ? mailboxId
+                : null;
+    }
+
     private static PreparedMessage PrepareMessage(
         ApprovedInboxPollLease lease,
         string actorCode,

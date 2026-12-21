@@ -2722,7 +2722,8 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         var forwarded = Message(
             "original-forwarded",
             senderAddress: "desk@collisionengineers.co.uk",
-            senderDisplayName: "Desk");
+            senderDisplayName: "Desk",
+            toAddresses: [MailboxAddress]);
         forwarded = forwarded with { Metadata = forwarded.Metadata with { HasHtmlBody = true } };
         await RetainAsync(database, forwarded);
         var sent = SentReply("original-sent", "Booked for Thursday.");
