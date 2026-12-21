@@ -27,7 +27,7 @@ public sealed class AutomationCaseActivityIngressTests
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var host = WithDesktopSignIn(factory);
         using var desktop = CreateConnector(host);
-        var (_, token) = await SignedInStaffAsync(host, desktop, "desktop-activity", StaffRole.Engineer);
+        var (staffId, token) = await SignedInStaffAsync(host, desktop, "desktop-activity", StaffRole.Engineer);
         var caseId = await SeedAcceptedCaseAsync(host);
         var rpc = 0;
 
@@ -248,7 +248,7 @@ public sealed class AutomationCaseActivityIngressTests
             if (archive)
             {
                 await database.ExecuteAsync(
-                    $"UPDATE CaseWorkflows SET ArchivedAtUtc = SYSDATETIMEOFFSET(), ArchivedByKind = N'Staff', ArchivedBySubjectId = N'staff', ArchivedByRolesJson = N'[]', ArchiveReason = N'Test archive' WHERE CaseId = '{caseId:D}'");
+                    $"UPDATE CaseWorkflows SET ArchivedAtUtc = SYSDATETIMEOFFSET(), ArchivedByKind = N'Staff', ArchivedBySubjectId = N'{staffId:D}', ArchivedByRolesJson = N'[]', ArchiveReason = N'Test archive' WHERE CaseId = '{caseId:D}'");
             }
 
             using (var read = await PostMcpAsync(desktop, token, ToolCallPayload(++rpc, "pegasus_case_activity_get", new { caseId })))
