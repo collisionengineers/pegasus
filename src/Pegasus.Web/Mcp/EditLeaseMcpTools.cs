@@ -123,8 +123,8 @@ internal sealed class EditLeaseMcpTools(
                     : await editScopes.ClaimAsync(
                         new(ScopeKind(kind), recordId, expectedVersion, context.Actor, normalizedKey)
                         {
-                            // A connector resumes the scope its person already holds, as it does a Case lease.
-                            TakeOver = takeOver || (context.Actor.ViaConnector
+                            // A connector or Pegasus Desktop resumes the scope its person already holds, as it does a Case lease.
+                            TakeOver = takeOver || (context.Actor.ThroughAssistant
                                 && await HoldsScopeAsync(ScopeKind(kind), recordId, context.Actor, cancellationToken))
                         },
                         cancellationToken);

@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Triage;
 using Pegasus.Core.Workflow;
 using Pegasus.Web.Mcp;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
@@ -490,6 +491,116 @@ public sealed class DesktopConnectorIngressTests
         // Resuming one's own lease is nobody's takeover.
         Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT COUNT(*) FROM CaseWorkflowEvents WHERE CaseId = '{caseId:D}' AND EventType = N'edit_lease_taken_over'"));
+    }
+
+    /// <summary>
+    /// A Triage Case's scope follows the same rule from Pegasus Desktop (operator, 21 December 2026):
+    /// the call is handed the scope the person holds, which is nobody's takeover, its writes leave
+    /// the scope standing, and the person's own page at the version it read before is refused as
+    /// changed. A begin on a held scope at a version newer than the record's is refused, while a
+    /// begin on a held Case resumes whatever version it sends.
+    /// </summary>
+    [Fact]
+    public async Task ADesktopResumesItsPersonsTriageScopeAndKeepsItAcrossWritesWhileOnlyACaseBeginIgnoresTheVersion()
+    {
+        using var factory = new IntakeWebApplicationFactory("Development", true);
+        using var host = WithDesktopSignIn(factory);
+        _ = await MailboxIntakeTestData.SubmitAndProcessAsync(host.Services, IntakeTestEvidence.CreateEmail(
+            "triage-request.eml",
+            "Triage Only Request\r\nClaimant Name: Triage Claimant\r\nClaim Number: TRIAGE-DESKTOP\r\nVehicle Registration: AB12 CDE"));
+        using var desktop = CreateConnector(host);
+        var (staffId, token) = await SignedInStaffAsync(host, desktop, "desktop-scope", StaffRole.User);
+        var person = ActionActor.Staff(staffId, [StaffRole.User]);
+
+        Guid triageId;
+        long version;
+        using (var listed = await PostMcpAsync(desktop, token, ToolCallPayload(1, "pegasus_triage_list", new { limit = 10 })))
+        {
+            var item = Assert.Single((await ReadStructuredContentAsync(listed)).GetProperty("items").EnumerateArray());
+            triageId = item.GetProperty("caseId").GetGuid();
+            version = item.GetProperty("version").GetInt64();
+        }
+
+        string personsToken;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var held = await scope.ServiceProvider.GetRequiredService<IEditScopeLeases>().ClaimAsync(
+                new(EditScopeKind.Triage, triageId, version, person, "browser-desktop-scope"),
+                CancellationToken.None);
+            personsToken = held.Token;
+        }
+
+        // A begin at a version newer than the record's is refused for a scope, held or not...
+        using (var future = await PostMcpAsync(desktop, token, ToolCallPayload(2, "pegasus_edit_begin", new
+        {
+            recordKind = "Triage",
+            recordId = triageId,
+            expectedVersion = version + 5,
+            operationKey = "mcp:desktop-scope-future"
+        })))
+        {
+            _ = await ReadErrorTextAsync(future);
+        }
+
+        // ...and at the version read, Desktop is handed the scope the person holds.
+        using (var begun = await PostMcpAsync(desktop, token, ToolCallPayload(3, "pegasus_edit_begin", new
+        {
+            recordKind = "Triage",
+            recordId = triageId,
+            expectedVersion = version,
+            operationKey = "mcp:desktop-scope-begin"
+        })))
+        {
+            Assert.Equal(
+                personsToken, (await ReadStructuredContentAsync(begun)).GetProperty("editLeaseToken").GetString());
+        }
+
+        var current = version;
+        foreach (var note in new[] { "First from Desktop.", "Second from Desktop." })
+        {
+            using var noted = await PostMcpAsync(desktop, token, ToolCallPayload(4, "pegasus_triage_note_add", new
+            {
+                caseId = triageId,
+                expectedVersion = current,
+                note,
+                editLeaseToken = personsToken,
+                operationKey = "mcp:" + Guid.NewGuid().ToString("N")
+            }));
+            current = (await ReadStructuredContentAsync(noted))
+                .GetProperty("detail").GetProperty("record").GetProperty("version").GetInt64();
+        }
+
+        Assert.True(current > version, "Desktop's notes must move the Triage version.");
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            await Assert.ThrowsAsync<TriageVersionConflictException>(() =>
+                scope.ServiceProvider.GetRequiredService<AddTriageNote>().ExecuteAsync(
+                    new(triageId, version, person, "browser-desktop-scope-stale", "From the version read before.")
+                    {
+                        EditLeaseToken = personsToken
+                    },
+                    CancellationToken.None));
+        }
+
+        var database = await factory.DatabaseAsync;
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM EditScopes WHERE ScopeKind = N'Triage' AND RecordId = '{triageId:D}' AND Holder IS NOT NULL"));
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM TriageHistory WHERE TriageCaseId = '{triageId:D}' AND EventType = N'edit_lease_taken_over'"));
+
+        // A begin on a Case the person holds resumes whatever version it sends.
+        var caseId = await SeedAcceptedCaseAsync(host);
+        string caseToken;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, 0, person, "browser-desktop-case"),
+                CancellationToken.None);
+            caseToken = lease.Token;
+        }
+
+        var resumed = await BeginEditAsync(desktop, token, caseId, 9999, rpcId: 5);
+        Assert.Equal(caseToken, resumed.LeaseToken);
     }
 
     /// <summary>

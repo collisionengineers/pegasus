@@ -366,8 +366,10 @@ there is none of is written as `null`, never left out.
   member of staff through a connector or signed in from Pegasus Desktop
   ([case-workspace](case-workspace.md); operator, 21 December 2026: "make desktop follow the
   connector lease rule"). A member of staff's lease is theirs: a
-  begin resumes the lease they hold whatever `expectedVersion` it sends (a fresh
-  claim at a version newer than the record's is refused), an end or a lapse ends their own window's
+  begin on a Case resumes the lease they hold whatever `expectedVersion` it sends
+  (a fresh claim at a version newer than the record's is refused); a begin on a
+  Triage Case or Vehicle images record resumes the scope they hold, and a version
+  newer than the record's is refused there as it is for a fresh claim; an end or a lapse ends their own window's
   edit too, and that window, when it read the record before the last write
   made under the lease, is refused as changed. Renew is a heartbeat with no version; a replayed begin
   returns the same token while the lease is live; an end on a released lease

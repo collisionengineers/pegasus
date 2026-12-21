@@ -806,13 +806,15 @@ Inspection, or a standalone Audit Case's first Audit.
 - Staff through a connector or signed in from Pegasus Desktop (operator,
   21 December 2026: "make desktop follow the connector lease rule"): the
   lease is its person's and follows the staff rules. A call resumes the
-  lease they hold, whatever version it sends, or claims a free Case for one
-  command, is refused while someone else holds it, and asking waits for the
-  colleague with no Take over anyway and no Automation takeover. A write
-  through either keeps the lease, so one token carries several, until it is
-  ended or lapses, which ends the person's own window's edit too. That
-  window, when it read the Case before the last such write, is refused as
-  changed and reloads; a write from the person's own page still ends the
+  lease they hold or claims a free Case for one command, and is refused
+  while someone else holds it; asking waits for the colleague with no Take
+  over anyway and no Automation takeover. A begin on a Case resumes the
+  lease whatever version it sends; a begin on a Triage Case or Vehicle
+  images record resumes the scope they hold with the version checked. A
+  write through either keeps the lease, so one token carries several, until
+  it is ended or lapses, which ends the person's own window's edit too.
+  That window, when it read the Case before the last such write, is refused
+  as changed and reloads; a write from the person's own page still ends the
   lease. A refused command leaves a resumed lease as it was. Stopping the
   automation client refuses the connector and leaves its person's leases
   alone; it leaves a Desktop sign-in's leases alone.
