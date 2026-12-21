@@ -11,6 +11,7 @@ using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Reports;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Web.Mcp;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
 
 namespace Pegasus.IntegrationTests;
@@ -69,14 +70,25 @@ public sealed class AutomationReportArtifactIngressTests
             firstOccurrence = await db.Set<DocumentOccurrenceEntity>().Where(item => item.VersionId == firstVersion).Select(item => item.Id).SingleAsync();
         }
         var documents = await RequestTokenAsync(client, "automation.documents");
+        CaseReportReadinessResult expectedReadiness;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var inputs = await scope.ServiceProvider.GetRequiredService<ICaseReportSnapshotSource>()
+                .GetAsync(caseId, ActionActor.Automation(ClientId), CaseWorkSelector.Primary, null, CancellationToken.None);
+            Assert.NotNull(inputs);
+            expectedReadiness = CaseReportReadiness.Evaluate(inputs.Readiness);
+            Assert.False(expectedReadiness.IsReady);
+            Assert.NotEmpty(expectedReadiness.Reasons);
+        }
         using (var listed = await PostMcpAsync(client, documents, ToolCallPayload(1, "pegasus_report_list", new { caseId, work = "inspection" })))
         {
             var result = await ReadStructuredContentAsync(listed);
             var generation = Assert.Single(result.GetProperty("generations").EnumerateArray());
             Assert.Equal(first, generation.GetProperty("generationId").GetGuid());
             Assert.Equal(1, generation.GetProperty("generationVersion").GetInt64());
-            Assert.True(result.TryGetProperty("readyToGenerate", out _));
-            Assert.True(result.TryGetProperty("notReadyReasons", out _));
+            Assert.Equal(expectedReadiness.IsReady, result.GetProperty("readyToGenerate").GetBoolean());
+            Assert.Contains(result.GetProperty("notReadyReasons").EnumerateArray(),
+                reason => reason.GetProperty("requirement").GetString() == expectedReadiness.Reasons[0].Requirement);
         }
         foreach (var (work, generation, artifact) in new[] { ("current", first, firstArtifact), ("inspection", second, secondArtifact) })
         {
@@ -91,6 +103,30 @@ public sealed class AutomationReportArtifactIngressTests
         using (var json = await ReadJsonRpcAsync(refused))
             Assert.Contains("The generated artifact is unavailable.", json.RootElement.ToString(), StringComparison.Ordinal);
         Assert.Equal(0, artifacts.Opens);
+        await using (var scope = host.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var large = await db.Set<DocumentVersionEntity>().SingleAsync(item => item.Id == firstVersion);
+            large.ContentLength = AutomationMcpErrors.MaximumDocumentBytes + 1L;
+            await db.SaveChangesAsync();
+        }
+        using (var large = await PostMcpAsync(client, documents, ToolCallPayload(22, "pegasus_report_artifact_download", new
+        {
+            caseId, work = "inspection", generationId = first, artifactId = firstArtifact
+        })))
+        {
+            var result = await ReadStructuredContentAsync(large);
+            Assert.False(result.GetProperty("contentIncluded").GetBoolean());
+            Assert.Equal($"/automation/documents/{firstOccurrence:D}/versions/{firstVersion:D}?caseId={caseId:D}", result.GetProperty("contentUrl").GetString());
+        }
+        Assert.Equal(0, artifacts.Opens);
+        await using (var scope = host.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var restored = await db.Set<DocumentVersionEntity>().SingleAsync(item => item.Id == firstVersion);
+            restored.ContentLength = RecordingArtifacts.Bytes.Length;
+            await db.SaveChangesAsync();
+        }
         using (var opened = await PostMcpAsync(client, documents, ToolCallPayload(3, "pegasus_report_artifact_download", new { caseId, work = "inspection", generationId = first, artifactId = firstArtifact })))
         {
             var result = await ReadStructuredContentAsync(opened);
@@ -112,16 +148,36 @@ public sealed class AutomationReportArtifactIngressTests
         {
             var pending = await db.Set<DocumentVersionEntity>().SingleAsync(item => item.Id == secondVersion);
             pending.CustodyStatus = DocumentCustodyStatus.Pending;
+            var pendingArtifact = await db.Set<GeneratedCaseArtifactEntity>().SingleAsync(item => item.Id == secondArtifact);
+            pendingArtifact.State = nameof(CaseReportArtifactStatus.Pending);
             await db.SaveChangesAsync();
         }
         using (var pending = await PostMcpAsync(client, documents, ToolCallPayload(4, "pegasus_report_artifact_download", new { caseId, generationId = second, artifactId = secondArtifact })))
         {
             var result = await ReadStructuredContentAsync(pending);
             Assert.Equal("BeingStored", result.GetProperty("filing").GetString());
-            Assert.False(result.GetProperty("contentIncluded").GetBoolean());
+            Assert.True(result.GetProperty("contentIncluded").GetBoolean());
             Assert.Equal(JsonValueKind.Null, result.GetProperty("contentUrl").ValueKind);
         }
-        Assert.Equal(1, artifacts.Opens);
+        Assert.Equal(2, artifacts.Opens);
+        await using (var scope = host.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var largePending = await db.Set<DocumentVersionEntity>().SingleAsync(item => item.Id == secondVersion);
+            largePending.ContentLength = AutomationMcpErrors.MaximumDocumentBytes + 1L;
+            await db.SaveChangesAsync();
+        }
+        using (var largePending = await PostMcpAsync(client, documents, ToolCallPayload(40, "pegasus_report_artifact_download", new
+        {
+            caseId, generationId = second, artifactId = secondArtifact
+        })))
+        {
+            var result = await ReadStructuredContentAsync(largePending);
+            Assert.False(result.GetProperty("contentIncluded").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("contentUrl").ValueKind);
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("notice").ValueKind);
+        }
+        Assert.Equal(2, artifacts.Opens);
         await using (var scope = host.Services.CreateAsyncScope())
         await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
             await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE CaseWorkflows SET State = {"ReportSent"} WHERE CaseId = {caseId}");

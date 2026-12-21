@@ -41,14 +41,14 @@ internal sealed class ReportArtifactMcpTools(
         Destructive = false,
         Idempotent = true,
         OpenWorld = false)]
-    [Description("Open a generated report document using the generation and document IDs from pegasus_report_list. A stored document can carry contentUrl; one being stored returns its filing state without original bytes.")]
+    [Description("Open a generated report document using the generation and document IDs from pegasus_report_list.")]
     public Task<CallToolResult> DownloadAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("The generationId from pegasus_report_list.")] Guid generationId,
         [Description("The artifactId from pegasus_report_list.")] Guid artifactId,
         [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         [Description("Byte budget for inline content; 0 selects 100 KiB, at most 10 MiB.")] int maxInlineBytes = 0,
-        [Description("For a PDF, the first page to return (1-based); omit to start at page 1.")] int? fromPage = null,
+        [Description("For a PDF only, the first page to return (1-based); omit to start at page 1.")] int? fromPage = null,
         CancellationToken cancellationToken = default) =>
         auditor.CallAsync("pegasus_report_artifact_download", AutomationMcpAuditor.Resource(caseId), async context =>
         {
@@ -65,36 +65,44 @@ internal sealed class ReportArtifactMcpTools(
                 ?? throw new McpException("The generation is not a report generation of this work.");
             var artifact = generation.Artifacts.FirstOrDefault(item => item.Id == artifactId)
                 ?? throw new McpException("The generated artifact is unavailable.");
-            var occurrence = artifact.VersionId is { } versionId
+            var file = artifact.VersionId is { } versionId
                 ? CaseFiles.Live(await documents.ListAsync(caseId, cancellationToken))
-                    .FirstOrDefault(file => file.Version.Id == versionId && file.Occurrence.DocumentId == artifact.DocumentId)?.Occurrence
+                    .FirstOrDefault(item => item.Version.Id == versionId && item.Occurrence.DocumentId == artifact.DocumentId)
                 : null;
-            var url = occurrence is not null && artifact.VersionId is { } confirmedVersion
-                ? $"/automation/documents/{occurrence.Id:D}/versions/{confirmedVersion:D}?caseId={caseId:D}"
+            var url = file is not null
+                ? DocumentMcpTools.ContentUrl(caseId, file.Occurrence.Id, file.Version.Id)
                 : null;
-            if (url is null)
-                return AutomationFileContent.ToResult([], new ReportArtifactDownloadToolResult(caseId, workName, generationId,
-                    artifactId, artifact.Filing.ToString(), artifact.FileName, artifact.MediaType, artifact.ContentLength,
-                    artifact.Sha256, false, null, null, context.TraceIdentifier));
-            await using var content = await artifacts.OpenAsync(context.Actor, caseId, generationId, artifactId, cancellationToken);
-            if (fromPage is not null && !AutomationFileContent.IsPdf(content.MediaType))
+            var fileName = file?.Version.FileName ?? artifact.FileName;
+            var mediaType = file?.Version.MediaType ?? artifact.MediaType;
+            var length = file?.Version.ContentLength ?? artifact.ContentLength;
+            var sha256 = file?.Version.Sha256 ?? artifact.Sha256;
+            ReportArtifactDownloadToolResult Metadata(bool included, string? notice) => new(caseId, workName, generationId,
+                artifactId, artifact.Filing.ToString(), fileName, mediaType, length, sha256, included, url, notice, context.TraceIdentifier);
+            if (mediaType is not null && fromPage is not null && !AutomationFileContent.IsPdf(mediaType))
                 throw new McpException("fromPage is only valid for a PDF.");
-            AutomationFileDelivery delivery;
-            if (AutomationFileContent.CanDeliverInline(content.MediaType, content.ContentLength, limit))
+            if (fileName is null || mediaType is null || length is null || sha256 is null
+                || (url is null && artifact.Filing != CaseReportArtifactFiling.BeingStored))
+                return AutomationFileContent.ToResult([], Metadata(false, null));
+            if (!AutomationFileContent.CanDeliverInline(mediaType, length.Value, limit))
             {
-                using var buffer = new MemoryStream();
-                await content.Content.CopyToAsync(buffer, cancellationToken);
-                delivery = await AutomationFileContent.DeliverAsync(images, pdfText, content.FileName, content.MediaType,
-                    content.ContentLength, content.Sha256, buffer.ToArray(), limit, url, cancellationToken, fromPage,
-                    renderScannedPages: true);
+                if (url is null) return AutomationFileContent.ToResult([], Metadata(false, null));
+                var notice = AutomationFileContent.InlineLimitNotice(length.Value, mediaType, limit);
+                return AutomationFileContent.ToResult(
+                    AutomationFileContent.Withheld(fileName, mediaType, length.Value, sha256, notice, url), Metadata(false, notice));
             }
-            else
-            {
-                delivery = AutomationFileContent.Withheld(content.FileName, content.MediaType, content.ContentLength,
-                    content.Sha256, AutomationFileContent.InlineLimitNotice(content.ContentLength, content.MediaType, limit), url);
-            }
-            return AutomationFileContent.ToResult(delivery, new ReportArtifactDownloadToolResult(caseId, workName, generationId,
-                artifactId, artifact.Filing.ToString(), content.FileName, content.MediaType, content.ContentLength, content.Sha256,
-                delivery.ContentIncluded, url, delivery.Notice, context.TraceIdentifier));
+            await using var content = await artifacts.OpenAsync(context.Actor, caseId, generationId, artifactId, cancellationToken);
+            using var buffer = new MemoryStream();
+            await content.Content.CopyToAsync(buffer, cancellationToken);
+            // The helper requires a nonempty no-URL step. Q36 supplies the eventual wording;
+            // until then its withheld result is discarded and never returned to a caller.
+            const string noUrlMarker = "__PEGASUS_Q36_NO_URL_STEP__";
+            var delivery = await AutomationFileContent.DeliverAsync(images, pdfText, content.FileName, content.MediaType,
+                content.ContentLength, content.Sha256, buffer.ToArray(), limit, url, cancellationToken, fromPage,
+                renderScannedPages: true, noContentUrlStep: noUrlMarker);
+            if (url is null && (!delivery.ContentIncluded
+                || delivery.Notice?.Contains(noUrlMarker, StringComparison.Ordinal) == true
+                || delivery.Blocks.OfType<TextContentBlock>().Any(block => block.Text.Contains(noUrlMarker, StringComparison.Ordinal))))
+                return AutomationFileContent.ToResult([], Metadata(false, null));
+            return AutomationFileContent.ToResult(delivery, Metadata(delivery.ContentIncluded, delivery.Notice));
         }, cancellationToken);
 }
