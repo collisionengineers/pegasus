@@ -49,6 +49,9 @@ public sealed class SourceTagLabelTests
         Assert.Equal(
             new OperatorLabels.SourceTagWord("Extracted", ""),
             OperatorLabels.SourceTag(Recorded(ActorKind.Automation, OriginalReportPrefillPolicy.RecorderId)));
+        Assert.Equal(
+            new OperatorLabels.SourceTagWord("Extracted", ""),
+            OperatorLabels.SourceTag(Recorded(ActorKind.Automation, InstructionReportDate.RecorderId)));
         // The agreed fee a new Case took from its Principal (5 October 2026).
         Assert.Equal(
             new OperatorLabels.SourceTagWord("Principal", ""),

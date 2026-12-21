@@ -361,7 +361,8 @@ are absent.
   even where the subject or file name disagree; staff correct a wrong one by
   hand. From "Vehicle Reg:" the registration is taken out and the vehicle
   description is MP's words either side of it joined with a comma ("Toyota
-  Prius Plus, Private Hire").
+  Prius Plus, Private Hire"). The letter's "Report:" date is the Case's
+  Report date, read at intake and tagged Extracted until staff change it.
 - **Northone Solicitors (NORTHONE).** The instruction is the e-mail's own body,
   known by the firm's name with its "Our Client:", "Accident Date:" and "Client
   Reg:" rows. The reference stands only in the subject. The address it asks for
