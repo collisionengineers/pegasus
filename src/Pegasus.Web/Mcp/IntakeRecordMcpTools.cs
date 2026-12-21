@@ -20,7 +20,7 @@ internal sealed record IntakeRecordNoteToolItem(
     Guid EntryId,
     string ActorKind,
     string ActorSubjectId,
-    [property: Description("Who wrote it, as the record resolves the name: a member of staff's username, Automation or System.")] string Actor,
+    [property: Description("Who wrote it, as the record resolves the name: a member of staff's username, Former staff when their account is gone, Unknown user when the writer cannot be recognised, Automation, System or Principal API.")] string Actor,
     DateTimeOffset OccurredAtUtc,
     string Note,
     bool ViaConnector,
@@ -151,8 +151,8 @@ internal sealed class IntakeRecordMcpTools(
         [Description(AutomationIntakeRecords.RecordIdDescription)] Guid recordId,
         [Description("The Notes page to read, 1-based; omit for the first.")] int? notesPage = null,
         [Description("The History page to read, 1-based; omit for the first.")] int? historyPage = null,
-        [Description("With beforeId: only messages sent before this time (the previous answer's chat.next.beforeUtc).")] DateTimeOffset? beforeUtc = null,
-        [Description("With beforeUtc: the previous answer's chat.next.beforeId.")] Guid? beforeId = null,
+        [Description("With beforeId: the previous answer's chat.next.beforeUtc; together they say where the page of earlier messages starts.")] DateTimeOffset? beforeUtc = null,
+        [Description("With beforeUtc: the previous answer's chat.next.beforeId; messages sent at the same time are told apart by it.")] Guid? beforeId = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
