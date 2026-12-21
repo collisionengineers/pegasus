@@ -252,7 +252,7 @@ internal sealed class TriageMcpTools(
         [Description(ReasonDescription)] string reason,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description(HeldLeaseDescription)] string? editLeaseToken = null,
-        [Description("The instruction Case's edit lease token from pegasus_edit_begin; omit it and the tool holds the Case lease for this one command.")] string? caseEditLeaseToken = null,
+        [Description("The instruction Case's edit lease token from pegasus_edit_begin; omit it and the tool runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or else holds that authority for this one command.")] string? caseEditLeaseToken = null,
         CancellationToken cancellationToken = default)
     {
         var parsedAction = ParseAction(action);
@@ -368,9 +368,8 @@ internal sealed class TriageMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "Triage identifier");
-                // What the request itself gets wrong is refused before any
-                // edit scope or lease is claimed, so a record someone else is
-                // editing never hides it behind a conflict.
+                // Run the act's argument check, when supplied, before claiming
+                // either authority so an edit conflict cannot hide its refusal.
                 if (validate is not null)
                 {
                     await validate(context.Actor, key);

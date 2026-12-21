@@ -597,10 +597,10 @@ internal sealed class MailMcpTools(
         [Description("The version last read of the Case caseId names: from pegasus_mail_link_destinations, or for unlink pegasus_mail_get's linkedCaseVersion.")] long expectedCaseVersion,
         [Description("Why, for the message's history (1 to 500 characters).")] string reason,
         [Description("Caller idempotency key, prefixed mcp:.")] string operationKey,
-        [Description("The edit lease token from pegasus_edit_begin of the Case caseId names; omit it and the tool holds the lease for this one command.")] string? caseEditLeaseToken = null,
+        [Description("The edit lease token from pegasus_edit_begin of the Case caseId names; omit it and the tool runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or else holds that authority for this one command.")] string? caseEditLeaseToken = null,
         [Description("link (the default), unlink or change.")] string? action = null,
         [Description("change only: the linked Case's version from pegasus_mail_get's linkedCaseVersion.")] long? linkedCaseVersion = null,
-        [Description("change only: the linked Case's edit lease token from pegasus_edit_begin; omit it and the tool holds that lease for this one command.")] string? linkedCaseEditLeaseToken = null,
+        [Description("change only: the linked Case's edit lease token from pegasus_edit_begin; omit it and the tool runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or else holds that authority for this one command.")] string? linkedCaseEditLeaseToken = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(

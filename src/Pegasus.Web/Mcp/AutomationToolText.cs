@@ -21,7 +21,8 @@ internal static class AutomationToolText
 
     public const string EditLeaseToken = "Edit lease token from pegasus_edit_begin. " + LeaseAcrossWrites + " Omit it and the tool runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or else claims the Case for that one command and releases it.";
 
-    // The Triage and Image Intake scopes: no own-lease resume is documented for them.
+    // A begin can resume the person's own Triage or Image Intake scope.
+    // A write without a token claims the scope for its one command.
     public const string TriageLeaseToken = "Edit lease token from pegasus_edit_begin. " + LeaseAcrossWrites + " Omit it and the tool claims the Triage lease for that one command and releases it.";
 
     public const string ImageIntakeLeaseToken = "Edit lease token from pegasus_edit_begin (recordKind ImageIntake). " + LeaseAcrossWrites + " Omit it and the tool claims the record's edit scope for that one command and releases it.";
