@@ -64,6 +64,7 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
             where part.RunKey == runKey
             join member in context.Set<WhatsAppBurstClaimMemberEntity>().AsNoTracking() on part.FirstMessageId equals member.FirstMessageId
             join message in context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking() on member.MessageId equals message.Id
+            where message.RevokedAtUtc == null
             select new { message.Id, message.PreClaimPlateOutcome, message.PreClaimPlateRegistration, message.PreClaimPlateConfidence })
             .ToArrayAsync(cancellationToken);
         var reads = new List<ImageIntakeGroupMemberRecognition>(rows.Length);

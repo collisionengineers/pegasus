@@ -32,6 +32,15 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var run = await new EfImageIntakeSourceReads(Factory(database)).ReadSplitRunAsync(WhatsAppBurstIntake.GroupToken(first), default);
         Assert.NotNull(run);
         Assert.Equal(new[] { "AB12CDE", "EF34GHI" }, run!.RunRecognitions!.Select(item => item.NormalizedRegistration).OrderBy(item => item));
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            var removed = await context.Set<RetainedWhatsAppMessageEntity>().SingleAsync(item => item.Id == second);
+            removed.RevokedAtUtc = At.AddMinutes(2);
+            await context.SaveChangesAsync();
+        }
+        run = await new EfImageIntakeSourceReads(Factory(database)).ReadSplitRunAsync(WhatsAppBurstIntake.GroupToken(first), default);
+        Assert.Equal("AB12CDE", Assert.Single(run!.RunRecognitions!).NormalizedRegistration);
     }
 
     [Fact]
