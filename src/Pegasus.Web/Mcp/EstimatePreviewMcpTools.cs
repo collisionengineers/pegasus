@@ -143,7 +143,7 @@ internal sealed class EstimatePreviewMcpTools(
                 const string noUrlStep = "Open it on the Case page.";
                 var delivery = AutomationFileContent.CanDeliverInline("application/pdf", file.Pdf.Length, limit)
                     ? await AutomationFileContent.DeliverWithoutUrlIfCompleteAsync(images, pdfText, file.SuggestedFileName, "application/pdf",
-                        file.Pdf.Length, file.Sha256, file.Pdf, limit, cancellationToken, fromPage)
+                        file.Pdf.Length, file.Sha256, file.Pdf, limit, fromPage, cancellationToken)
                     : AutomationFileContent.Withheld(file.SuggestedFileName, "application/pdf", file.Pdf.Length, file.Sha256, noUrlStep, null);
                 if (!delivery.ContentIncluded)
                     delivery = AutomationFileContent.Withheld(file.SuggestedFileName, "application/pdf", file.Pdf.Length, file.Sha256, noUrlStep, null);
