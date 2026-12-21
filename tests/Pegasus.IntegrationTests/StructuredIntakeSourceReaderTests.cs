@@ -65,7 +65,7 @@ public sealed class StructuredIntakeSourceReaderTests
     /// Operator, 12 October 2026: an image budget stops images only. Page one
     /// places an image whose declared samples exceed the pixel budget on their
     /// own; every page's text is still read, no later image is extracted, and
-    /// the read is incomplete with one limit issue.
+    /// the image stop is recorded with one limit issue while the text read completes.
     /// </summary>
     [Fact]
     public async Task APdfPixelBudgetTripKeepsTheTextOfEveryPage()
@@ -76,7 +76,8 @@ public sealed class StructuredIntakeSourceReaderTests
             BuildTwoPagePdfOverThePixelBudget("First page of the report", "Second page of the report")));
 
         Assert.Equal(IntakeSourceReadStatus.Readable, result.Status);
-        Assert.True(result.IsIncomplete);
+        Assert.False(result.IsIncomplete);
+        Assert.True(result.ImageBudgetStopped);
         var limit = Assert.Single(result.Issues, issue => issue.Code == "intake_limit_exceeded");
         Assert.Equal("uploaded report.pdf expands beyond the safe decoded-image pixel limit.", limit.Reason);
         Assert.Contains(result.Content, fragment =>
@@ -540,7 +541,8 @@ public sealed class StructuredIntakeSourceReaderTests
                     Jpeg2000Image(10_000, 9_950, new byte[64], "100 0 0 100 20 20")),
                 new PdfFixturePage(null, Jpeg2000Photograph(FullPage)))));
 
-        Assert.True(result.IsIncomplete);
+        Assert.False(result.IsIncomplete);
+        Assert.True(result.ImageBudgetStopped);
         var verdict = Assert.Single(result.Issues, issue => issue.Code == "scan-page-photograph");
         Assert.StartsWith(
             "uploaded report.pdf, page 2 is a full-page raster read as a photograph (near-white ",
