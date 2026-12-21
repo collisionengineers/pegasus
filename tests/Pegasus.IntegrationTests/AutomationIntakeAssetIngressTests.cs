@@ -3,8 +3,10 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Infrastructure.Persistence;
@@ -56,14 +58,17 @@ public sealed class AutomationIntakeAssetIngressTests
         var mailReceipt = IntakeWebDriver.ReceiptId(mailed);
 
         Guid itemId;
+        string itemReference;
         IntakeAssetRecord carAsset;
         IntakeAssetRecord pdfAsset;
         IntakeAssetRecord attachedPhotograph;
         await using (var scope = mcpFactory.Services.CreateAsyncScope())
         {
             var queries = scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>();
-            itemId = Assert.IsType<UnidentifiedItem>(await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>()
-                .GetByOriginAsync(UnidentifiedOrigin.Receipt(carReceipt), CancellationToken.None)).Id;
+            var item = Assert.IsType<UnidentifiedItem>(await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>()
+                .GetByOriginAsync(UnidentifiedOrigin.Receipt(carReceipt), CancellationToken.None));
+            itemId = item.Id;
+            itemReference = item.Reference;
             carAsset = IntakeFileIdentity.SourceAsset(
                 Assert.IsType<IntakeReceipt>(await queries.GetAsync(carReceipt, CancellationToken.None)))!;
             var files = Assert.IsType<IntakeReceipt>(await queries.GetAsync(mailReceipt, CancellationToken.None)).AssetRecords;
@@ -214,7 +219,8 @@ public sealed class AutomationIntakeAssetIngressTests
             _ = await ReadStructuredContentAsync(cleared);
         }
 
-        _ = await PreviewShapeAsync(client, token, 24, carReceipt, recordPhotograph, tileVersion: 0);
+        var afterClear = await PreviewShapeAsync(client, token, 24, carReceipt, recordPhotograph, tileVersion: 0);
+        Assert.Equal((whole.Width, whole.Height), (afterClear.Width, afterClear.Height));
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(25, "pegasus_pre_case_image_get", new
         {
             recordKind = "Unidentified",
@@ -300,6 +306,90 @@ public sealed class AutomationIntakeAssetIngressTests
         {
             Assert.Equal(HttpStatusCode.NotFound, elsewhere.StatusCode);
         }
+
+        // Once Register images has made the item a Vehicle images record, the
+        // same photograph is images[].assetId on pegasus_image_intake_get, and the
+        // tool takes that path too.
+        Guid imageIntakeId;
+        using (var registered = await PostMcpAsync(client, token, ToolCallPayload(30, "pegasus_unidentified_action", new
+        {
+            reference = itemReference,
+            action = "register_images",
+            reason = "The Actor read the registration from the photograph.",
+            vehicleRegistration = "ab12 cde",
+            operationKey = "mcp:received-file-register"
+        })))
+        {
+            imageIntakeId = (await ReadStructuredContentAsync(registered)).GetProperty("imageIntakeId").GetGuid();
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(31, "pegasus_image_intake_get", new { imageIntakeId })))
+        {
+            var image = Assert.Single((await ReadStructuredContentAsync(response)).GetProperty("images").EnumerateArray());
+            Assert.Equal(carAsset.Id, image.GetProperty("assetId").GetGuid());
+            Assert.Equal(carReceipt, image.GetProperty("receiptId").GetGuid());
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(32, "pegasus_received_file_download", new
+        {
+            receiptId = carReceipt,
+            assetId = carAsset.Id
+        })))
+        {
+            var (content, photo) = await ReadToolResultAsync(response);
+            Assert.False(photo.GetProperty("preview").GetBoolean());
+            Assert.Single(content.EnumerateArray(), block => block.GetProperty("type").GetString() == "image");
+        }
+    }
+
+    /// <summary>
+    /// A photograph whose preview did not render is served whole as its
+    /// original, read once: the result says no preview came, at tileVersion 0.
+    /// </summary>
+    [Fact]
+    public async Task APhotographWhosePreviewDidNotRenderIsServedWholeOnce()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var host = WithAutomationMcp(factory);
+        using var staff = IntakeWebDriver.CreateClient(host);
+        var car = MultiFormatFixture.Photograph(11);
+        var upload = await IntakeWebDriver.UploadAndProcessAsync(
+            host, staff, "car.jpg", "image/jpeg", car, Guid.NewGuid().ToString("N"));
+        var receiptId = IntakeWebDriver.ReceiptId(upload);
+        Guid assetId;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var queries = scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>();
+            assetId = IntakeFileIdentity.SourceAsset(
+                Assert.IsType<IntakeReceipt>(await queries.GetAsync(receiptId, CancellationToken.None)))!.Id;
+        }
+
+        var reads = new CountingDownload();
+        using var client = host.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<IRenderImageThumbnail>();
+            services.AddSingleton<IRenderImageThumbnail>(new NullThumbnailRenderer());
+            services.RemoveAll<IDownloadIntakeAsset>();
+            services.AddScoped<DownloadIntakeAsset>();
+            services.AddScoped<IDownloadIntakeAsset>(provider => reads.With(provider.GetRequiredService<DownloadIntakeAsset>()));
+        })).CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.IntakeScope);
+
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_received_file_download", new
+        {
+            receiptId,
+            assetId,
+            preview = true
+        }));
+        var (content, result) = await ReadToolResultAsync(response);
+        Assert.False(result.GetProperty("preview").GetBoolean());
+        Assert.Equal(0, result.GetProperty("tileVersion").GetInt64());
+        Assert.True(result.GetProperty("contentIncluded").GetBoolean());
+        var blocks = content.EnumerateArray().ToArray();
+        Assert.Contains("car.jpg", blocks[0].GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.Single(blocks, block => block.GetProperty("type").GetString() == "image");
+        Assert.Equal(1, reads.Count);
     }
 
     /// <summary>
@@ -387,6 +477,35 @@ public sealed class AutomationIntakeAssetIngressTests
         Assert.True(shape.Success, blocks[0].GetProperty("text").GetString());
         return (int.Parse(shape.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture),
             int.Parse(shape.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>A renderer that makes no tile, as an image it cannot decode gets none.</summary>
+    private sealed class NullThumbnailRenderer : IRenderImageThumbnail
+    {
+        public Task<byte[]?> RenderAsync(
+            ReadOnlyMemory<byte> content,
+            CaseAssetRotation rotation,
+            CaseAssetCrop crop,
+            CancellationToken cancellationToken) => Task.FromResult<byte[]?>(null);
+    }
+
+    /// <summary>The real read of a file's bytes, counted.</summary>
+    private sealed class CountingDownload
+    {
+        public int Count { get; private set; }
+
+        public IDownloadIntakeAsset With(IDownloadIntakeAsset inner) => new Counted(this, inner);
+
+        private sealed class Counted(CountingDownload owner, IDownloadIntakeAsset inner) : IDownloadIntakeAsset
+        {
+            public async Task<IntakeSourceDownload?> ExecuteAsync(
+                DownloadIntakeAssetQuery query,
+                CancellationToken cancellationToken = default)
+            {
+                owner.Count++;
+                return await inner.ExecuteAsync(query, cancellationToken);
+            }
+        }
     }
 
     private static async Task<string?> EtagAsync(HttpClient client, string token, string url)
