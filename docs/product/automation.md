@@ -258,9 +258,10 @@ and other Case work.
   told), and clears the mileage with `clearMileage` (a call also naming
   `vehicleMileage` is refused). A picked figure keeps its source unless
   `clearMileage` is set or a `vehicleMileage` sent with it differs from it in
-  figure or unit. Naming the line the mileage already stands on picks nothing, so
-  a unit sent with it changes the unit; a line no longer listed is refused as a
-  changed Case
+  figure or unit. The line the mileage already stands on picks nothing: its
+  identifier alone changes nothing, while a figure or unit sent with it is a
+  change of the caller's own; a line that can no longer be picked is refused as
+  a changed Case
   ([case-workspace](case-workspace.md#case-details)).
   Recent history carries the changed Case-data summary; it does not list every
   separately stored workflow value, such as the Sign-off Engineer pick.
