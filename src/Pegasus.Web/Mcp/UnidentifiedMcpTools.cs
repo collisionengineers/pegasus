@@ -154,16 +154,6 @@ internal sealed record UnidentifiedSourceToolItem(
     string SourceChannel,
     string SourceIdentity);
 
-/// <summary>
-/// What <c>pegasus_unidentified_resolve</c> records: Close with reason, the
-/// only resolution it takes. Linking the received file to a Case or Triage
-/// Case is <c>pegasus_unidentified_action</c> <c>link_case</c>.
-/// </summary>
-internal enum UnidentifiedMcpResolution
-{
-    Closed
-}
-
 [McpServerToolType]
 internal sealed class UnidentifiedMcpTools(
     IUploadImageReview imageFilings,
@@ -510,8 +500,11 @@ internal sealed class UnidentifiedMcpTools(
             {
                 // The one value: a caller still naming a removed destination
                 // is refused here, never closed.
-                _ = AutomationMcpErrors.ParseName<UnidentifiedMcpResolution>(
-                    targetKind, "The Unidentified resolution is not recognized: Closed.");
+                if (!string.Equals(targetKind?.Trim(), nameof(UnidentifiedResolutionTargetKind.Closed), StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new McpException("The Unidentified resolution is not recognized: Closed.");
+                }
+
                 var normalizedReference = RequireReference(reference);
                 var item = await store.GetByReferenceAsync(normalizedReference, cancellationToken)
                     ?? throw new McpException("The Unidentified reference was not found.");
