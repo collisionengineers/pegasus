@@ -165,9 +165,10 @@ public sealed class EfCaseWorkspaceStore(
             before with
             {
                 VehicleRegistration = after.VehicleRegistration,
-                VehicleMake = after.VehicleMake,
-                VehicleModel = after.VehicleModel,
-                VehicleYear = after.VehicleYear
+                // The change cleared them: what the call sent is a new value.
+                VehicleMake = null,
+                VehicleModel = null,
+                VehicleYear = null
             },
             after,
             Kept(beforeFields),
@@ -339,7 +340,13 @@ public sealed class EfCaseWorkspaceStore(
             {
                 throw new RegistrationChangeNotConfirmedException();
             }
-            data = data with { VehicleMake = null, VehicleModel = null, VehicleYear = null };
+            // What the call sent for the new vehicle stays; what the Case held does not.
+            data = data with
+            {
+                VehicleMake = request.VehicleValuesSent.HasFlag(CaseVehicleValues.Make) ? data.VehicleMake : null,
+                VehicleModel = request.VehicleValuesSent.HasFlag(CaseVehicleValues.Model) ? data.VehicleModel : null,
+                VehicleYear = request.VehicleValuesSent.HasFlag(CaseVehicleValues.Year) ? data.VehicleYear : null
+            };
         }
         // A pick takes the figure and unit from the picked row, never from the
         // posted box, unless the box was typed to another figure (Custom).
@@ -382,12 +389,14 @@ public sealed class EfCaseWorkspaceStore(
             || (data.VehicleMileage is not null && data.VehicleMileageUnit != beforeData.VehicleMileageUnit);
         if (data != beforeData || staffMileageEdited)
         {
-            CaseDataFieldWriter.ApplyEditableData(context, snapshot, data, request.Actor, now,
-                staffMileageEdited && mileagePick is null, mileagePick);
+            // The previous vehicle's identity goes first, so a make, model or
+            // year the call sent is written as the new vehicle's.
             if (registrationChanged)
             {
                 CaseDataFieldWriter.RemovePreviousVehicleIdentity(context, snapshot);
             }
+            CaseDataFieldWriter.ApplyEditableData(context, snapshot, data, request.Actor, now,
+                staffMileageEdited && mileagePick is null, mileagePick);
             if (staffMileageEdited)
             {
                 await WorkMileageLedger.RecordStaffActionAsync(context, snapshot, request.Actor, request.OperationKey, now,
@@ -1286,6 +1295,11 @@ public sealed class EfCaseWorkspaceStore(
         if (fromCase != CaseVehicleValues.None)
         {
             material += $"|vehicleValuesFromCase:{fromCase}";
+        }
+
+        if (request.VehicleValuesSent != CaseVehicleValues.None)
+        {
+            material += $"|vehicleValuesSent:{request.VehicleValuesSent}";
         }
 
         if (request.MileageSourceId is { } sourceId)

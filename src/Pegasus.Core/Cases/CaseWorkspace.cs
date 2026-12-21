@@ -435,6 +435,14 @@ public sealed record SaveCaseWorkspaceRequest(
     public CaseVehicleValues VehicleValuesFromCase { get; init; }
 
     /// <summary>
+    /// The make, model and year a connector sent with a registration change:
+    /// they are the new registration's, so the change's clearing leaves them.
+    /// A request that does not say so loses all three, as the Case page's
+    /// does, because it posts every box.
+    /// </summary>
+    public CaseVehicleValues VehicleValuesSent { get; init; }
+
+    /// <summary>
     /// The unit the caller sent with a connector's mileage, apart from the unit
     /// the save derives; compared when a request is repeated.
     /// </summary>
