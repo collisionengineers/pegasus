@@ -103,7 +103,19 @@ internal sealed record CaseGetDetailsToolItem(
     string? StorageLocation,
     DateOnly? InspectionDate,
     DateOnly? InspectionDeadline,
-    Guid? SignOffEngineerId);
+    Guid? SignOffEngineerId,
+    [property: Description("The day the Case was received, Europe/London; pegasus_case_update_details receivedDate changes it.")] DateOnly ReceivedDate,
+    [property: Description("Whether the claimant's vehicle is in hire: Yes, No or NotTold when it was never set; pegasus_case_update_details inHire sets it.")] string InHire);
+
+internal sealed record CaseMileageSourceToolItem(
+    [property: Description("The identifier pegasus_case_update_details mileageSourceId takes.")] Guid SourceId,
+    string Source,
+    string? FileName,
+    long Value,
+    string Unit,
+    string Qualifier,
+    bool FailedMotCheck,
+    [property: Description("The Case mileage came from this figure.")] bool Current);
 
 internal sealed record CaseGetToolResult(
     CaseSearchToolItem Summary,
@@ -120,6 +132,9 @@ internal sealed record CaseGetToolResult(
 {
     [Description("The current Case details accepted by pegasus_case_update_details.")]
     public required CaseGetDetailsToolItem Details { get; init; }
+
+    [Description("The figures kept for the Case's car that pegasus_case_update_details mileageSourceId can pick, as the Case page's Mileage source list offers them; null unless the caller holds the Case's edit lease.")]
+    public IReadOnlyList<CaseMileageSourceToolItem>? MileageSources { get; init; }
 
     [Description("What a standalone Audit works from: OriginalEngineerReport, or GarageAuthorisationAndInvoice, which waits for the garage's estimate, the Engineer's authorisation of the garage and the repairer's invoice and has no original report. Every other Case type reads OriginalEngineerReport.")]
     public string AuditWorkflow { get; init; } = nameof(AuditWorkflowKind.OriginalEngineerReport);
@@ -156,6 +171,7 @@ internal sealed class CaseMcpTools(
     SearchCasesByCursor searchCases,
     IGetCaseEditBasis getCaseEditBasis,
     INotReadyCaseQueries notReadyCases,
+    ICaseDataQueries caseDataQueries,
     IListCaseDocumentsByCursor listDocuments,
     IListCaseHistoryByCursor listHistory,
     Pegasus.Core.Identity.IStaffAccountQueries staffAccounts,
@@ -352,6 +368,22 @@ internal sealed class CaseMcpTools(
                 var repairerAddress = Accepted(data.Inspection.RepairerAddress);
                 var repairerLink = data.Workspace?.Repairer?.DirectoryOrganizationId;
                 var effectiveLimit = CursorPaging.NormalizeLimit(limit);
+                // The page lists these figures only in the edit session of the
+                // member of staff holding the Case's lease, so no one else reads them.
+                var mileageSources = header.Frame.ActiveEditLease is { } holding
+                    && CaseEditAuthority.IsHolder(holding.HolderKind, holding.Holder, context.Actor)
+                        ? (await caseDataQueries.GetMileageSourcesAsync(caseId, selector, cancellationToken))
+                            .Select(line => new CaseMileageSourceToolItem(
+                                line.CandidateId,
+                                line.Source.ToString(),
+                                line.FileName,
+                                line.Value,
+                                line.Unit.ToString(),
+                                line.Qualifier.ToString(),
+                                line.FailedMotCheck,
+                                line.Current))
+                            .ToArray()
+                        : null;
                 var documentPage = await listDocuments.ExecuteAsync(
                     new(context.Actor, caseId, documentCursor, effectiveLimit), cancellationToken);
                 var historyPage = await listHistory.ExecuteAsync(
@@ -443,7 +475,10 @@ internal sealed class CaseMcpTools(
                         Accepted(data.Inspection.StorageLocation),
                         Accepted(data.Inspection.InspectionDate),
                         Accepted(data.Inspection.Deadline),
-                        header.Workflow.SignOffEngineerId)
+                        header.Workflow.SignOffEngineerId,
+                        data.Instruction.ReceivedDate,
+                        CaseInHire.Of(data.Workspace?.InHire)),
+                    MileageSources = mileageSources
                 };
             },
             cancellationToken);

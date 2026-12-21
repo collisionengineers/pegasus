@@ -91,6 +91,70 @@ public sealed class AutomationCaseDetailsParityIngressTests
     }
 
     [Fact]
+    public async Task ReceivedDateInHireAndAClearedMileageRoundTripThroughTheCaseTools()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var lease = await BeginEditAsync(client, token, caseId, await GetWorkflowVersionAsync(mcpFactory, caseId), rpcId: 40);
+        var version = lease.CaseVersion;
+        var rpc = 41;
+
+        async Task UpdateAsync(string key, Dictionary<string, object?> fields)
+        {
+            fields["caseId"] = caseId;
+            fields["expectedVersion"] = version;
+            fields["editLeaseToken"] = lease.LeaseToken;
+            fields["operationKey"] = "mcp:" + key;
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpc++, "pegasus_case_update_details", fields));
+            version = (await ReadStructuredContentAsync(response)).GetProperty("caseVersion").GetInt64();
+        }
+        async Task<JsonElement> ReadAsync()
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpc++, "pegasus_case_get", new { caseId }));
+            return (await ReadStructuredContentAsync(response)).Clone();
+        }
+
+        await UpdateAsync("f1-set", new() { ["receivedDate"] = "2026-11-03", ["inHire"] = "Yes", ["vehicleMileage"] = 12000L });
+        var read = await ReadAsync();
+        var details = read.GetProperty("details");
+        Assert.Equal("2026-11-03", details.GetProperty("receivedDate").GetString());
+        Assert.Equal("Yes", details.GetProperty("inHire").GetString());
+        Assert.Equal(12000, details.GetProperty("vehicleMileage").GetInt64());
+        // The caller holds the lease, so the page's Mileage source list is read with it.
+        Assert.Equal(JsonValueKind.Array, read.GetProperty("mileageSources").ValueKind);
+
+        await UpdateAsync("f1-keep", new() { ["claimantName"] = "F1 fixture" });
+        details = (await ReadAsync()).GetProperty("details");
+        Assert.Equal("Yes", details.GetProperty("inHire").GetString());
+        Assert.Equal("2026-11-03", details.GetProperty("receivedDate").GetString());
+
+        await UpdateAsync("f1-empty", new() { ["receivedDate"] = "", ["inHire"] = "" });
+        details = (await ReadAsync()).GetProperty("details");
+        Assert.Equal("NotTold", details.GetProperty("inHire").GetString());
+        Assert.Equal("2026-11-03", details.GetProperty("receivedDate").GetString());
+
+        await UpdateAsync("f1-clear", new() { ["clearMileage"] = true });
+        details = (await ReadAsync()).GetProperty("details");
+        Assert.Equal(JsonValueKind.Null, details.GetProperty("vehicleMileage").ValueKind);
+
+        using var both = await PostMcpAsync(client, token, ToolCallPayload(rpc++, "pegasus_case_update_details",
+            new { caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
+                operationKey = "mcp:f1-both", vehicleMileage = 5L, clearMileage = true }));
+        Assert.Contains("Name a vehicleMileage or clearMileage, not both.", await ReadErrorTextAsync(both), StringComparison.Ordinal);
+        using var unknownHire = await PostMcpAsync(client, token, ToolCallPayload(rpc++, "pegasus_case_update_details",
+            new { caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
+                operationKey = "mcp:f1-hire-invalid", inHire = "maybe" }));
+        Assert.Contains("The value is invalid.", await ReadErrorTextAsync(unknownHire), StringComparison.Ordinal);
+        using var emptySource = await PostMcpAsync(client, token, ToolCallPayload(rpc++, "pegasus_case_update_details",
+            new { caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
+                operationKey = "mcp:f1-source-empty", mileageSourceId = Guid.Empty }));
+        Assert.Contains("A non-empty mileage source identifier is required.", await ReadErrorTextAsync(emptySource), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ALinkedRepairerIsListedFirstAndTheLinkTheCaseHoldsIsKeptAsHeld()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
