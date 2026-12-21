@@ -299,6 +299,71 @@ public sealed class WhatsAppPlateSplitTests
             group => Assert.Collection(group, item => Assert.Equal(1, item), item => Assert.Equal(3, item)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AReturnToTheAcceptedVehicleRejoinsAcrossTheUnsureAlbum(bool laterIsAlbum)
+    {
+        var run = Run(Seen(0, "WU19VRL", 0.89), Seen(30, "LX671WW", 0.72), Seen(105, "WU19VRL", 0.89));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "unsure" };
+        if (laterIsAlbum) run[2] = run[2] with { AlbumKey = "later" };
+        var chat = Guid.NewGuid();
+        var pictures = run.Select(item => new WhatsAppGroupingPicture(
+            item.MessageId, chat, "sender", item.AlbumKey, item.TimestampUtc)).ToArray();
+
+        Assert.Equal(3, Assert.Single(WhatsAppVehicleGrouping.Split(pictures, [])).Pictures.Count);
+        var sets = Cut(run);
+        Assert.Collection(sets,
+            group => Assert.Collection(group, item => Assert.Equal(0, item), item => Assert.Equal(2, item)),
+            group => Assert.Equal(1, Assert.Single(group)));
+        var member = new ImageIntakeGroupMemberRecognition(run[1].MessageId, true,
+            run[1].Read.Outcome, run[1].Read.Registration, run[1].Read.Confidence);
+        var routing = ImageIntakeGroupRoutingPolicy.Evaluate([member], 1);
+        Assert.Equal(ImageIntakeGroupRoutingDecision.RouteToUnidentified, routing.Decision);
+        Assert.Equal("group_no_accepted_vrm", routing.ReasonCode);
+    }
+
+    [Fact]
+    public void TheSeventyFiveSecondGapUsesTheLastPictureOfTheEarlierGroupedBurst()
+    {
+        var chat = Guid.NewGuid();
+        var first = new WhatsAppGroupingPicture(Guid.NewGuid(), chat, "sender", "first", At);
+        var unsure = new WhatsAppGroupingPicture(Guid.NewGuid(), chat, "sender", "unsure", At.AddSeconds(30));
+        var atLimit = new WhatsAppGroupingPicture(Guid.NewGuid(), chat, "sender", null, At.AddSeconds(105));
+        var beyondLimit = atLimit with { MessageId = Guid.NewGuid(), TimestampUtc = At.AddSeconds(106) };
+        WhatsAppGroupingPicture[] within = [first, unsure, atLimit];
+        WhatsAppGroupingPicture[] beyond = [first, unsure, beyondLimit];
+
+        Assert.Equal(3, Assert.Single(WhatsAppVehicleGrouping.Split(within, [])).Pictures.Count);
+        Assert.Equal(2, WhatsAppVehicleGrouping.Split(beyond, []).Count);
+    }
+
+    [Fact]
+    public void AReturnWithTheFullAcceptedPlateCanRejoinTheEarlierTruncatedPlate()
+    {
+        var run = Run(Seen(0, "WU19VR", 0.89), Seen(1, "LX671WW", 0.72), Seen(2, "WU19VRL", 0.89));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "unsure" };
+
+        Assert.Collection(Cut(run),
+            group => Assert.Collection(group, item => Assert.Equal(0, item), item => Assert.Equal(2, item)),
+            group => Assert.Equal(1, Assert.Single(group)));
+    }
+
+    [Fact]
+    public void ASeparatedUnsureAlbumDoesNotJoinTwoDistinctAcceptedVehicles()
+    {
+        var run = Run(Seen(0, "PK20YHR"), Seen(1, "ZZ55ZZZ", 0.72), Seen(10, "PK201YHR"));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "unsure" };
+
+        var sets = Cut(run);
+        Assert.Equal(3, sets.Length);
+        for (var index = 0; index < sets.Length; index++)
+            Assert.Equal(index, Assert.Single(sets[index]));
+    }
+
     [Fact]
     public void EqualTimestampsUseRowIdAsAStableTieBreak()
     {

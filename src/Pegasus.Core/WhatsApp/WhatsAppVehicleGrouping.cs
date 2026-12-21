@@ -229,44 +229,10 @@ public static class WhatsAppVehicleGrouping
             unit.Add(index);
         }
 
-        IReadOnlyList<IReadOnlyList<Guid>> CutLaterAlbums(IEnumerable<List<List<int>>> plateRuns, bool preserveWholeOrder = false)
-        {
-            var sets = new List<List<int>>();
-            foreach (var plateRun in plateRuns)
-            {
-                List<int>? open = null;
-                foreach (var unit in plateRun)
-                {
-                    var startsSet = open is null;
-                    if (open is not null && pictures[unit[0]].AlbumKey is not null)
-                    {
-                        var accepted = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(
-                            open.Select(index => members[index]), linkedRegistrations);
-                        var reads = unit.Select(index => pictures[index].Read)
-                            .Where(read => read.Outcome == VrmRecognitionOutcomeKind.Suggested && !string.IsNullOrEmpty(read.Registration))
-                            .Select(read => read.Registration!)
-                            .ToArray();
-                        var albumAccepted = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(
-                            unit.Select(index => members[index]), linkedRegistrations);
-                        startsSet = accepted is [var plate] && albumAccepted.Length == 0 && reads.Length > 0
-                            && !reads.Any(read => VrmRegistrationMatching.IsMatch(read, plate));
-                    }
-                    if (startsSet)
-                    {
-                        open = [];
-                        sets.Add(open);
-                    }
-                    open!.AddRange(unit);
-                }
-            }
-            return preserveWholeOrder && sets.Count == 1 ? Whole()
-                : [.. sets.Select(set => (IReadOnlyList<Guid>)set.Select(index => pictures[index].MessageId).ToArray())];
-        }
-
         var vehicles = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(members, linkedRegistrations);
-        if (vehicles.Length < 2)
+        if (vehicles.Length == 0)
         {
-            return CutLaterAlbums([units], preserveWholeOrder: true);
+            return Whole();
         }
 
         // The vehicle each picture shows: its own accepted plate, or the
@@ -309,23 +275,72 @@ public static class WhatsAppVehicleGrouping
         // An album is one unit of the plate cut, even if its pictures are
         // interleaved with another album. A conflicting album is its own run;
         // the existing group routing will send it to Unidentified.
-        var plateRuns = new List<List<List<int>>>();
-        List<List<int>>? current = null;
+        var sets = new List<List<int>>();
+        List<int>? current = null;
         string? previousVehicle = null;
+        int? returnSet = null;
+        string? returnPlate = null;
+        string? returnVehicle = null;
         foreach (var unit in units)
         {
             var unitVehicles = unit.Select(index => vehicleOf[index]).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
             var vehicle = unitVehicles.Length > 1 ? null : unitVehicles.FirstOrDefault() ?? assigned[unit[0]];
+            var album = pictures[unit[0]].AlbumKey is not null;
+            string[] albumAccepted = album
+                ? VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(unit.Select(index => members[index]), linkedRegistrations)
+                : [];
+
+            // Only an accepted read can return across a separated unsure album;
+            // a different accepted vehicle keeps the existing plate cut.
+            if (returnSet is { } earlier && returnPlate is { } earlierPlate
+                && unitVehicles is [var acceptedVehicle]
+                && string.Equals(vehicle, returnVehicle, StringComparison.Ordinal)
+                && (VrmRegistrationMatching.IsMatch(acceptedVehicle, earlierPlate)
+                    || VrmRegistrationMatching.IsMatch(earlierPlate, acceptedVehicle)))
+            {
+                current = sets[earlier];
+                current.AddRange(unit);
+                previousVehicle = vehicle;
+                returnSet = null;
+                returnPlate = null;
+                returnVehicle = null;
+                continue;
+            }
+            returnSet = null;
+            returnPlate = null;
+            returnVehicle = null;
+
             if (current is null || vehicle is null || !string.Equals(vehicle, previousVehicle, StringComparison.Ordinal))
             {
                 current = [];
-                plateRuns.Add(current);
+                sets.Add(current);
+                returnSet = null;
+                returnPlate = null;
             }
-            current.Add(unit);
+            else if (album && albumAccepted.Length == 0)
+            {
+                var accepted = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(
+                    current.Select(index => members[index]), linkedRegistrations);
+                var reads = unit.Select(index => pictures[index].Read)
+                    .Where(read => read.Outcome == VrmRecognitionOutcomeKind.Suggested && !string.IsNullOrEmpty(read.Registration))
+                    .Select(read => read.Registration!)
+                    .ToArray();
+                if (accepted is [var plate] && reads.Length > 0
+                    && !reads.Any(read => VrmRegistrationMatching.IsMatch(read, plate)))
+                {
+                    returnSet = sets.Count - 1;
+                    returnPlate = plate;
+                    returnVehicle = previousVehicle;
+                    current = [];
+                    sets.Add(current);
+                }
+            }
+            current.AddRange(unit);
             previousVehicle = vehicle;
         }
 
-        return CutLaterAlbums(plateRuns);
+        return sets.Count == 1 && vehicles.Length == 1 ? Whole()
+            : [.. sets.Select(set => (IReadOnlyList<Guid>)set.Select(index => pictures[index].MessageId).ToArray())];
     }
 
     /// <summary>
