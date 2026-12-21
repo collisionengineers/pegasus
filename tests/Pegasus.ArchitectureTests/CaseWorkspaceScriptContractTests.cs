@@ -464,6 +464,26 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     /// <summary>
+    /// A confirmed registration change makes every value the page holds the
+    /// previous vehicle's: until the Case is read back every section is drawn
+    /// afresh whatever it holds unsent or has in flight, a read that failed is
+    /// forced the same way when it is tried again, and a valuation fetched for
+    /// the previous vehicle that answers later draws nothing.
+    /// </summary>
+    [Fact]
+    public void AConfirmedRegistrationChangeRedrawsEverySectionAndIgnoresAnOldValuationAnswer()
+    {
+        var script = WorkspaceScript().ReplaceLineEndings("\n");
+
+        Assert.Contains("clearedUnread = true;\n            valuationEpoch += 1;", script, StringComparison.Ordinal);
+        Assert.Contains("if (clearedUnread) { return false; }", script, StringComparison.Ordinal);
+        Assert.Contains("forceSections: clearedUnread", script, StringComparison.Ordinal);
+        Assert.Contains("clearedUnread = false;", script, StringComparison.Ordinal);
+        Assert.Contains("if (epoch !== valuationEpoch) { return; }", script, StringComparison.Ordinal);
+        Assert.Contains("var epoch = valuationEpoch;", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A section showing another's value follows a save (operator, 7 October 2026):
     /// a landed commit asks for a catch up, which runs once nothing waits on the
     /// queue, so Done or a link away reads nothing extra first. Files and Notes stay

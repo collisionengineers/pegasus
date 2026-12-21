@@ -725,6 +725,13 @@
     // 21 December 2026). The box's default is the registration the Case holds.
     var registrationAsked = false;
     var registrationAccepted = null;
+    // A confirmed change is on its way to the server or landed and not yet read
+    // back: every section is drawn as the Case now stands, whatever it holds
+    // unsent or has in flight, because what it holds is the previous
+    // vehicle's. A valuation fetched for the previous vehicle that answers
+    // later is ignored.
+    var clearedUnread = false;
+    var valuationEpoch = 0;
     function compactRegistration(value) { return (value || '').replace(/ /g, '').toUpperCase(); }
     function registrationBox() {
         var form = caseForm();
@@ -1553,6 +1560,9 @@
     // the answer would fill a card no longer on the page. The catch up after
     // the next landed commit draws it once nothing is busy.
     function holdsUnsent(host) {
+        // After a confirmed registration change what a section holds is the
+        // previous vehicle's, unsent or in flight: it is drawn afresh.
+        if (clearedUnread) { return false; }
         return !!host.querySelector('[data-busy]')
             || Array.prototype.some.call(host.querySelectorAll('input, select, textarea'), unsentControl);
     }
@@ -2120,7 +2130,8 @@
                 if (document.contains(next)) { return; }
                 if (afterSave && next.hasAttribute('data-lazy')) { return; }
                 var current = document.getElementById(next.id);
-                if (options && options.preserveSections) { return; }
+                var forced = !!(options && options.forceSections);
+                if (options && options.preserveSections && !forced) { return; }
                 if (blockedEstimate && current && current.id === 'section-estimate') { return; }
                 if (!current || !main.contains(current) || holdsUnsent(current)) { return; }
                 var part = sectionPart(current);
@@ -2464,8 +2475,10 @@
         catchUpWanted = false;
         redrawWanted = false;
         if (!swap(html, null, null, {
-            catchUp: true, preserveSections: !pending.ack || commitPending || commitTimer !== null
+            catchUp: true, preserveSections: !pending.ack || commitPending || commitTimer !== null,
+            forceSections: clearedUnread
         })) { throw new Error('catch up'); }
+        clearedUnread = false;
         refocus(focused);
         if (!editing) { return; } // swap entered read mode and abandoned the queue.
         saveState = { phase: 'idle' };
@@ -2541,6 +2554,7 @@
     }
     function drawRefusal(pending) {
         saveState = { phase: 'idle' };
+        clearedUnread = false;
         if (!swap(pending.refusalHtml, pending.command, pending.preferred)) {
             abandonWaiters();
             setCommitStatus('refused', 'The server could not confirm the action.');
@@ -2608,6 +2622,8 @@
             && compactRegistration(registrationBox().value) === registrationAccepted) {
             body.set('confirmRegistrationChange', 'true');
             registrationAccepted = null;
+            clearedUnread = true;
+            valuationEpoch += 1;
             clearing = main;
             clearing.setAttribute('inert', '');
             // The change clears every card: no card keeps the ask that priced
@@ -5103,6 +5119,7 @@
                 showNotice(notice, false);
                 if (window.pegasusBusy) { window.pegasusBusy.start(button); }
                 var done = false;
+                var epoch = valuationEpoch;
                 fetch(url, {
                     method: 'POST',
                     body: body,
@@ -5111,6 +5128,8 @@
                 }).then(function (response) {
                     return response.json().catch(function () { return { status: 'refused' }; });
                 }).then(function (answer) {
+                    // Asked of the previous vehicle: nothing of it is drawn.
+                    if (epoch !== valuationEpoch) { return; }
                     if (answer && answer.status === 'ok') {
                         fill(card, '[data-valuation-retail]', answer.retail);
                         fill(card, '[data-valuation-trade]', answer.trade);
@@ -5136,7 +5155,7 @@
                     }
                     showNotice(notice, true, answer && answer.status === 'refused' ? answer.message : null);
                 }).catch(function () {
-                    showNotice(notice, true, null);
+                    if (epoch === valuationEpoch) { showNotice(notice, true, null); }
                 }).then(function () {
                     if (window.pegasusBusy) { window.pegasusBusy.end(button, { done: done }); }
                 });
