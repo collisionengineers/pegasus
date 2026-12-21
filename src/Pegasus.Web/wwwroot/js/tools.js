@@ -67,7 +67,8 @@
             }).catch(function () {
                 unavailable.hidden = false;
             }).then(function () {
-                busy.end(button);
+                // Ending the form, not only the button, lets it be pressed again.
+                busy.end(historyForm);
             });
         });
     }
