@@ -19,8 +19,8 @@ internal sealed record StandingPhotoLinkToolItem(
     [property: Description("Contact for a Principal, Claim Source or Repairer contact's link; Website for the one website link.")] string Kind,
     [property: Description("The contact the link belongs to; null for the website link.")] string? Contact,
     [property: Description("The link's slug: its address ends /s/{slug}.")] string Slug,
-    [property: Description("The link's address, to copy. Null where this deployment sets no public origin.")] string? Address,
-    [property: Description("The link's QR code as SVG markup, drawn from its address; null with no address.")] string? QrSvg,
+    [property: Description("The link's address, to copy.")] string Address,
+    [property: Description("The link's QR code as SVG markup, drawn from its address.")] string QrSvg,
     [property: Description("Whether the link starts photo links now: it is neither paused nor retired, and its contact is active.")] bool StartsCaptures,
     [property: Description("Whether an Administrator paused the link.")] bool Paused,
     [property: Description("Whether the contact it belongs to is active.")] bool ContactActive,
@@ -97,10 +97,12 @@ internal sealed class PhotoLinkPreviewMcpTools(
             "standing_photo_links",
             async context =>
             {
+                // Past the gate the origin is set: the surface is composed only with one.
                 _ = PhotoCaptureMcpTools.Composed(options, configuration, staffMailSend, getCaseHeader, senders, renderTemplate);
+                var settings = options!.Value;
                 var listed = await queries.ListStandingLinksAsync(cancellationToken);
                 return new StandingPhotoLinkListToolResult(
-                    [.. listed.Select(listing => Map(listing, options?.Value))],
+                    [.. listed.Select(listing => Map(listing, settings))],
                     listed.Count,
                     context.TraceIdentifier);
             },
@@ -225,17 +227,17 @@ internal sealed class PhotoLinkPreviewMcpTools(
     }
 
     /// <summary>One standing link as the directory shows it, with the address and QR code its page draws.</summary>
-    private static StandingPhotoLinkToolItem Map(StandingPhotoLinkListing listing, PhotoCaptureOptions? settings)
+    private static StandingPhotoLinkToolItem Map(StandingPhotoLinkListing listing, PhotoCaptureOptions settings)
     {
         var link = listing.Link;
-        var address = settings is { } ? PhotoLinkMail.StandingUrl(settings, link.Slug) : null;
+        var address = PhotoLinkMail.StandingUrl(settings, link.Slug);
         return new(
             link.Id,
             link.Kind.ToString(),
             link.OrganizationName,
             link.Slug,
             address,
-            address is null ? null : PhotoLinkQr.Svg(address),
+            PhotoLinkQr.Svg(address),
             link.StartsCaptures,
             link.PausedAtUtc is not null,
             link.ContactActive,

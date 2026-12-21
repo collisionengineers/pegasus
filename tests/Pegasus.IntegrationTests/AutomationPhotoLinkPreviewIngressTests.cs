@@ -1,4 +1,6 @@
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Text.Json;
@@ -202,6 +204,27 @@ public sealed class AutomationPhotoLinkPreviewIngressTests
         Assert.Empty(mail.Commands);
         Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT COUNT(*) FROM PhotoCaptures WHERE CaseId = '{caseId:D}'"));
+    }
+
+    [Fact]
+    public async Task WithTheFeatureOffBothToolsRefuseBeforeReading()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var off = WithAutomationMcp(factory).WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting(PhotoCaptureSurface.FeatureFlag, "false");
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?> { [PhotoCaptureSurface.PublicOriginKey] = null }));
+        });
+        using var client = off.CreateClient();
+        var token = await RequestTokenAsync(client, CasesAndSend);
+
+        // The page's address cannot be written without an origin, so nothing of the surface is composed.
+        foreach (var tool in new[] { "pegasus_standing_photo_link_list", "pegasus_photo_link_preview" })
+        {
+            using var refused = await PostMcpAsync(client, token, ToolCallPayload(1, tool, new { }));
+            Assert.Contains("Photo capture is unavailable in this runtime.", await RefusalAsync(refused), StringComparison.Ordinal);
+        }
     }
 
     /// <summary>
