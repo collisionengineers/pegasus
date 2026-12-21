@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using ModelContextProtocol;
 using Pegasus.Core.Address;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -24,6 +25,11 @@ namespace Pegasus.Web.Mcp;
 /// </summary>
 internal static class AutomationMcpErrors
 {
+    /// <summary>
+    /// The sentence a fault answers with: nothing of the fault crosses the boundary.
+    /// </summary>
+    public const string FaultSentence = "The automation action failed.";
+
     public const int MaximumDocumentBytes = Pegasus.Core.Documents.DocumentUploadLimits.MaximumContentBytes;
 
     public static async Task<TResult> ExecuteAsync<TResult>(
@@ -127,6 +133,7 @@ internal static class AutomationMcpErrors
             exception is ArgumentException
                 or InvalidOperationException
                 or InvalidDataException
+                or EstimateParseRejectedException
                 or PhotoCaptureRefusalException
                 or Pegasus.Core.Documents.RetainedVersionUnavailableException)
         {
@@ -136,9 +143,10 @@ internal static class AutomationMcpErrors
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception exception)
         {
-            throw new McpException("The automation action failed.");
+            // The caller reads the fixed sentence; the SDK logs the exception with its cause.
+            throw new AutomationFaultException(exception);
         }
     }
 
@@ -269,10 +277,17 @@ internal static class AutomationMcpErrors
 
     /// <summary>As <see cref="ParseName{TEnum}"/>, for a caller that refuses more than a non-name.</summary>
     public static bool TryParseName<TEnum>(string? value, out TEnum parsed)
-        where TEnum : struct, Enum =>
-        Enum.TryParse<TEnum>(value?.Trim(), ignoreCase: true, out parsed)
+        where TEnum : struct, Enum
+    {
+        parsed = default;
+        // One name only: Enum.TryParse reads "Held, Review" as the bitwise combination of both
+        // (which names ReportPreparation) and "Inspection, Audit" as Audit's flags, so a comma is refused.
+        return value is not null
+            && !value.Contains(',', StringComparison.Ordinal)
+            && Enum.TryParse<TEnum>(value.Trim(), ignoreCase: true, out parsed)
             && Enum.IsDefined(parsed)
             && !int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _);
+    }
 
     public static byte[] DecodeContent(string contentBase64, int maximumBytes, string description)
     {
@@ -331,3 +346,11 @@ internal static class AutomationMcpErrors
         return normalized;
     }
 }
+
+/// <summary>
+/// An unexpected failure inside a tool, as against a refusal the caller can act on. It reaches
+/// the caller as the same <see cref="McpException"/> sentence, and the call filter leaves it to the
+/// SDK to log at Error, which is what a fault is.
+/// </summary>
+internal sealed class AutomationFaultException(Exception cause)
+    : McpException(AutomationMcpErrors.FaultSentence, cause);

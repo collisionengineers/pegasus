@@ -53,7 +53,7 @@ internal sealed record VocabularyToolResult(
     IReadOnlyList<CodeMeaningItem> EstimateEvidenceLabels,
     IReadOnlyList<string> RepairerVatStatuses,
     IReadOnlyList<string> EstimateVatCategories,
-    IReadOnlyList<string> ValuationSources,
+    [property: Description("Every source a recorded valuation can carry, as pegasus_valuation_list reads it. It is not the list of inputs: pegasus_valuation_save takes the guides and ManualMarketResearch as cards, and pegasus_valuation_get fetches Glasses, Cazana, Brego, SuperCap or Cap.")] IReadOnlyList<string> ValuationSources,
     IReadOnlyList<ImageTagVocabularyItem> ImageTags,
     [property: Description("The enabled staff, by username: the identifiers pegasus_case_action assign_engineer, pegasus_triage_assign and pegasus_case_query assign accept.")] IReadOnlyList<StaffVocabularyItem> Staff,
     [property: Description("The eligible Sign-off Engineers, by printed name: the identifiers pegasus_case_update_details signOffEngineerId accepts.")] IReadOnlyList<SignOffEngineerVocabularyItem> SignOffEngineers,
@@ -378,7 +378,7 @@ internal sealed class CaseEditMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Returns the vocabularies the write tools accept: every assessment field path with its type, accepted codes, the format a structured value takes (assessment.impacts, the impacts; damage.impacts, the damage markers), staff label and whether pegasus_assessment_update may write it (for example Roadworthiness is assessment.legal_status and the outcome is assessment.outcome); the estimate line types and evidence labels with their meanings; repairer VAT statuses and VAT categories; valuation sources; the shared image tags pegasus_document_action applies; the enabled staff by username, whose identifiers the assign actions take; the eligible Sign-off Engineers by printed name; and the unroadworthy wordings bank.")]
+    [Description("Returns the vocabularies the write tools accept, except valuation sources, which are the read list: every assessment field path with its type, accepted codes, the format a structured value takes (assessment.impacts, the impacts; damage.impacts, the damage markers), staff label and whether pegasus_assessment_update may write it (for example Roadworthiness is assessment.legal_status and the outcome is assessment.outcome); the estimate line types and evidence labels with their meanings; repairer VAT statuses and VAT categories; every source a recorded valuation can carry, as pegasus_valuation_list reads it (a read list, not an input list: pegasus_valuation_save and pegasus_valuation_get name the sources they take); the shared image tags pegasus_document_action applies; the enabled staff by username, whose identifiers the assign actions take; the eligible Sign-off Engineers by printed name; and the unroadworthy wordings bank.")]
     public async Task<VocabularyToolResult> GetVocabularyAsync(CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(

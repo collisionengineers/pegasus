@@ -117,7 +117,7 @@ internal sealed class DocumentMcpTools(
                 var safeMediaType = AutomationMcpErrors.RequireMediaType(mediaType);
                 var parsedRole = AutomationMcpErrors.ParseName<DocumentSemanticRole>(
                     semanticRole,
-                    "The document semantic role is not recognized.");
+                    "The document semantic role is not recognized: OriginalSource, Instruction, Image, Correspondence, EngineerReport, AuditReport, CeEstimate, ExternalEstimate, RepairInvoice, ValuationEvidence or Other.");
                 if (expectedCaseVersion < 0)
                 {
                     throw new McpException("The expected case version cannot be negative.");
