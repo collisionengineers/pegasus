@@ -636,6 +636,44 @@ public sealed class AudatexEstimatePdfParserTests
                 : ("Total Paint/Material", paintMaterials, FixedRow: false),
             calculation: calculation);
 
+    [Fact]
+    public void AnAdditionalCostWithItsLastPenceDigitWrappedInTheMoneyColumnImports()
+    {
+        var result = Parse(AudatexEstimateFixture.Build(
+            calculationPaintMaterials: ("Paint Material Costs", "£50.00", FixedRow: true),
+            calculation: CalculationWithAdditionalCost(), splitSpecialistDigitOffset: 0));
+
+        Assert.Equal(110.00m, LinesOf(result, "extras").Sum(line => line.Price));
+        Assert.Equal(18.40m, Assert.Single(LinesOf(result, "additional")).Price);
+        Assert.Equal(128.40m, result.SourceTotals!.Specialist);
+        Assert.Equal(1096.20m, result.SourceTotals.Net);
+        Assert.Equal(219.24m, result.SourceTotals.Vat);
+        Assert.Equal(1315.44m, result.SourceTotals.Gross);
+    }
+
+    [Fact]
+    public void ASeparatedDigitOutsideTheMoneyColumnDoesNotCompleteAnAmount()
+    {
+        var pdf = AudatexEstimateFixture.Build(
+            calculationPaintMaterials: ("Paint Material Costs", "£50.00", FixedRow: true),
+            calculation: CalculationWithAdditionalCost(), splitSpecialistDigitOffset: 15);
+
+        var refusal = Assert.Throws<EstimateParseRejectedException>(() => Parse(pdf));
+        Assert.Equal("The estimate's Additional Costs row could not be read as an amount, so nothing was imported.", refusal.Message);
+    }
+
+    [Fact]
+    public void AWrappedDigitThatDoesNotReconcileRefusesTheImport()
+    {
+        var calculation = CalculationWithAdditionalCost() with { TotalAdditionalCosts = "£128.41" };
+        var pdf = AudatexEstimateFixture.Build(
+            calculationPaintMaterials: ("Paint Material Costs", "£50.00", FixedRow: true),
+            calculation: calculation, splitSpecialistDigitOffset: 0);
+
+        var refusal = Assert.Throws<EstimateParseRejectedException>(() => Parse(pdf));
+        Assert.Equal(PrintedTotalsDoNotReconcile, refusal.Message);
+    }
+
     /// <summary>
     /// #2772: a row of the Calculation block's Additional Costs list other
     /// than Cost of Specialist is one fixed Specialist line named as printed

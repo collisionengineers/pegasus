@@ -281,7 +281,9 @@ estimate.
   so the spec's Specialist figure equals `Total Additional Costs`; a row at
   zero adds no line. A row whose amount cannot be read, an item or total
   printed twice, or a VAT row whose "@ N %" cannot be read, refuses the
-  import.
+  import. When an indented amount wraps its final pence digit to the next
+  line in the same money column, the reader joins the digit before checking
+  the printed totals.
 - When the Calculation block prints `Grand Total Excl VAT`, the document must
   add up to it from what the lines carry: the Additional Costs rows to their
   total (a block that prints no rows has `Total Additional Costs` equal to
