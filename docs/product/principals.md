@@ -361,7 +361,8 @@ are absent.
   even where the subject or file name disagree; staff correct a wrong one by
   hand. From "Vehicle Reg:" the registration is taken out and the vehicle
   description is MP's words either side of it joined with a comma ("Toyota
-  Prius Plus, Private Hire").
+  Prius Plus, Private Hire"). The letter's "Report:" date is the Case's
+  Report date, read at intake and tagged Extracted until staff change it.
 - **Northone Solicitors (NORTHONE).** The instruction is the e-mail's own body,
   known by the firm's name with its "Our Client:", "Accident Date:" and "Client
   Reg:" rows. The reference stands only in the subject. The address it asks for
@@ -544,7 +545,8 @@ assessment is read from the one other attachment that is the original report:
 exactly one unnegated "repairable" or "total loss". When that report prints
 both, the third-party report extraction's printed outcome decides. With no
 single outcome no assessment is recorded from the mail. The assessment is a
-Case fact separate from the `a.` reference.
+Case fact separate from the `a.` reference. An Authority Note is not the
+original report and its terms do not state the Audit's report outcome.
 
 ### Match keys
 

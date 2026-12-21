@@ -90,6 +90,9 @@ public sealed class WorkerCompositionTests
             Assert.Equal(
                 "Pegasus.Infrastructure.Custody.EfDocumentThumbnailCandidates",
                 provider.GetRequiredService<Pegasus.Core.Documents.IListDocumentThumbnailCandidates>().GetType().FullName);
+            Assert.NotNull(scopedServices.GetRequiredService<PrepareReportPrintPictures>());
+            Assert.Equal("Pegasus.Infrastructure.Custody.EfReportPrintPictureCandidates",
+                provider.GetRequiredService<IListReportPrintPictureCandidates>().GetType().FullName);
             // The sweep reads each filed version once for whether it is an estimate.
             Assert.NotNull(scopedServices.GetRequiredService<Pegasus.Core.Assessment.RecogniseFiledEstimates>());
             Assert.Equal(
