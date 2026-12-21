@@ -1700,6 +1700,10 @@ public sealed record SearchCasesCursorQuery(
 public sealed class SearchCasesByCursor(ICaseQueryStore store, ICursorProtector protector)
 {
     private static readonly string[] TriageScopePart = ["triage"];
+    private static readonly string[] OpenQueryScopePart = ["open-query"];
+    private static readonly string[] NoOpenQueryScopePart = ["no-open-query"];
+    private static readonly string[] UnassignedScopePart = ["unassigned"];
+    private static readonly string[] UrgentScopePart = ["urgent"];
     private static readonly string[] NoScopePart = [];
 
     private readonly ICaseQueryStore _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -1738,6 +1742,10 @@ public sealed class SearchCasesByCursor(ICaseQueryStore store, ICursorProtector 
                 query.Order.ToString(),
                 // Triage Cases are part of the filter: a page that holds them continues only with them.
                 .. filters.IncludeTriage ? TriageScopePart : NoScopePart,
+                // So are the open-query mark, "or unassigned" and urgent-only: a cursor never continues another list.
+                .. filters.HasOpenQuery switch { true => OpenQueryScopePart, false => NoOpenQueryScopePart, _ => NoScopePart },
+                .. filters.Unassigned ? UnassignedScopePart : NoScopePart,
+                .. filters.UrgentOnly ? UrgentScopePart : NoScopePart,
             ]);
 
         DateTimeOffset? afterReceivedAtUtc = null;

@@ -23,7 +23,8 @@ internal sealed record CaseSearchToolItem(
     [property: Description("Whether the Case holds an open query (operator, 11 October 2026); such a Case reads as the Query stage.")] bool HasOpenQuery = false,
     [property: Description("Whether the Case is archived: it takes no WhatsApp link and no new work.")] bool Archived = false,
     [property: Description("Whether the row is a Triage Case: it has a Triage state (triageState) and no Case stage, and caseId is the id pegasus_triage_get takes as caseId.")] bool IsTriage = false,
-    [property: Description("A Triage Case's Triage state (Open, AwaitingInformation, FindingRecorded, Completed or Cancelled); null for every other Case.")] string? TriageState = null);
+    [property: Description("A Triage Case's Triage state (Open, AwaitingInformation, FindingRecorded, Completed or Cancelled); null for every other Case.")] string? TriageState = null,
+    [property: Description("Whether the Case is marked urgent.")] bool IsUrgent = false);
 
 internal sealed record CaseSearchToolResult(
     IReadOnlyList<CaseSearchToolItem> Items,
@@ -220,6 +221,15 @@ internal sealed class CaseMcpTools(
         [Description("Principal code filter.")] string? principal = null,
         [Description("Lifecycle state filter, one name: NotReady, Held, Review, ReportPreparation (With Engineer), ReportSent, PrincipalCancelled, CollisionEngineersRejected, CreatedInError or SourceEmailUnlinked. Triage Cases have no Case stage, so a state filter leaves them out.")] string? state = null,
         [Description("Also list Triage Cases (any Triage state), as the Cases page's Search does; needs the Received files grant. A cursor belongs to the filters it was returned for.")] bool includeTriage = false,
+        [Description("The Cases page's stage filter, one name: NotReady, Review, ReportPreparation (With Engineer), ReportSent (no open query), Query (any open Case with an open query), Held or Closed (every closed disposition). Not with state. A Triage Case has no stage, so it is left out.")] string? stage = null,
+        [Description("Only the Cases marked urgent.")] bool urgentOnly = false,
+        [Description("Only the Cases assigned to this Engineer, from pegasus_vocabulary_get staff; with unassigned, those and the Cases with none.")] Guid? engineerId = null,
+        [Description("Only the Cases with no Engineer assigned; with engineerId, that Engineer's too.")] bool unassigned = false,
+        [Description("Only the Cases received on this day, yyyy-MM-dd (UK time).")] string? receivedDate = null,
+        [Description("Only the Cases received on or after this day, yyyy-MM-dd (UK time).")] string? fromDate = null,
+        [Description("Only the Cases received on or before this day, yyyy-MM-dd (UK time).")] string? toDate = null,
+        [Description("The Search page's Origin box: the Case's origin, written exactly.")] string? origin = null,
+        [Description("The order: ReceivedDesc (the default), ReceivedAsc, ReferenceAsc, ReferenceDesc, RegistrationAsc, RegistrationDesc, ClaimantAsc, ClaimantDesc, PrincipalAsc or PrincipalDesc. A cursor belongs to the order it was returned for.")] string? sort = null,
         [Description(AutomationToolText.Cursor)] string? cursor = null,
         [Description(AutomationToolText.PageSize)] int? limit = null,
         CancellationToken cancellationToken = default)
@@ -234,6 +244,31 @@ internal sealed class CaseMcpTools(
                     : AutomationMcpErrors.ParseName<CaseLifecycleState>(
                         state,
                         "The lifecycle-state filter is not recognized: NotReady, Held, Review, ReportPreparation, ReportSent, PrincipalCancelled, CollisionEngineersRejected, CreatedInError or SourceEmailUnlinked.");
+
+                CaseStageFilterOption? stageOption = null;
+                if (!string.IsNullOrWhiteSpace(stage))
+                {
+                    if (stateFilter is not null)
+                    {
+                        throw new McpException("Give state or stage, not both.");
+                    }
+
+                    stageOption = CaseStageFilters.Find(stage)
+                        ?? throw new McpException("The stage filter is not recognized: NotReady, Review, ReportPreparation, ReportSent, Query, Held or Closed.");
+                }
+
+                const string DateRefusal = "receivedDate, fromDate and toDate are dates written yyyy-MM-dd.";
+                var parsedReceivedDate = AutomationMcpErrors.OptionalDate(receivedDate, DateRefusal);
+                var parsedFromDate = AutomationMcpErrors.OptionalDate(fromDate, DateRefusal);
+                var parsedToDate = AutomationMcpErrors.OptionalDate(toDate, DateRefusal);
+                const string SortRefusal = "The sort is not recognized: ReceivedDesc, ReceivedAsc, ReferenceAsc, ReferenceDesc, RegistrationAsc, RegistrationDesc, ClaimantAsc, ClaimantDesc, PrincipalAsc or PrincipalDesc.";
+                var order = string.IsNullOrWhiteSpace(sort)
+                    ? CaseSearchOrder.ReceivedDesc
+                    : AutomationMcpErrors.ParseName<CaseSearchOrder>(sort, SortRefusal);
+                if (order > CaseSearchOrder.PrincipalDesc)
+                {
+                    throw new McpException(SortRefusal);
+                }
 
                 var effectiveLimit = CursorPaging.NormalizeLimit(limit);
                 if (includeTriage && !context.Scopes.Contains(AutomationMcp.IntakeScope, StringComparer.Ordinal))
@@ -250,9 +285,20 @@ internal sealed class CaseMcpTools(
                             Claimant: claimant,
                             ClaimNumber: claimNumber,
                             Principal: principal,
-                            States: stateFilter is { } stateValue ? [stateValue] : null,
+                            States: stageOption is not null
+                                ? stageOption.States
+                                : stateFilter is { } stateValue ? [stateValue] : null,
+                            EngineerId: engineerId,
+                            ReceivedDate: parsedReceivedDate,
+                            FromDate: parsedFromDate,
+                            ToDate: parsedToDate,
+                            Origin: origin,
                             Query: query,
-                            IncludeTriage: includeTriage),
+                            IncludeTriage: includeTriage,
+                            HasOpenQuery: stageOption?.HasOpenQuery,
+                            Unassigned: unassigned,
+                            UrgentOnly: urgentOnly),
+                        order,
                         Cursor: cursor,
                         Limit: effectiveLimit),
                     cancellationToken);
@@ -425,5 +471,6 @@ internal sealed class CaseMcpTools(
         item.HasOpenQuery,
         item.Archived,
         item.CaseType == CaseType.Triage,
-        item.TriageState?.ToString());
+        item.TriageState?.ToString(),
+        item.IsUrgent);
 }

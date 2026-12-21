@@ -16,7 +16,8 @@
       "hasOpenQuery": false,
       "archived": false,
       "isTriage": false,
-      "triageState": null
+      "triageState": null,
+      "isUrgent": false
     }
   ],
   "nextCursor": null,
