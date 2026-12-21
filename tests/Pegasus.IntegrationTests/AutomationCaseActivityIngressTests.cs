@@ -247,8 +247,10 @@ public sealed class AutomationCaseActivityIngressTests
         {
             if (archive)
             {
+                // Archived by the signed-in member of staff with their one role, as the frame reads an archive.
+                var archivedByRoles = JsonSerializer.Serialize(new[] { StaffRole.Engineer });
                 await database.ExecuteAsync(
-                    $"UPDATE CaseWorkflows SET ArchivedAtUtc = SYSDATETIMEOFFSET(), ArchivedByKind = N'Staff', ArchivedBySubjectId = N'{staffId:D}', ArchivedByRolesJson = N'[]', ArchiveReason = N'Test archive' WHERE CaseId = '{caseId:D}'");
+                    $"UPDATE CaseWorkflows SET ArchivedAtUtc = SYSDATETIMEOFFSET(), ArchivedByKind = N'Staff', ArchivedBySubjectId = N'{staffId:D}', ArchivedByRolesJson = N'{archivedByRoles}', ArchiveReason = N'Test archive' WHERE CaseId = '{caseId:D}'");
             }
 
             using (var read = await PostMcpAsync(desktop, token, ToolCallPayload(++rpc, "pegasus_case_activity_get", new { caseId })))
