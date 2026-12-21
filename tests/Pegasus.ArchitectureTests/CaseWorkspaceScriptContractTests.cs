@@ -475,7 +475,11 @@ public sealed class CaseWorkspaceScriptContractTests
     {
         var script = WorkspaceScript().ReplaceLineEndings("\n");
 
-        Assert.Contains("clearedUnread = true;\n            valuationEpoch += 1;", script, StringComparison.Ordinal);
+        Assert.Contains("clears: !!clearing", script, StringComparison.Ordinal);
+        Assert.Contains("if (saveState.clears) { clearedUnread = true; }", script, StringComparison.Ordinal);
+        Assert.Contains("if (pending.clears) { clearedUnread = true; }", script, StringComparison.Ordinal);
+        Assert.Contains("saveState = { phase: phase };\n        clearedUnread = false;", script, StringComparison.Ordinal);
+        Assert.Contains("valuationEpoch += 1;", script, StringComparison.Ordinal);
         Assert.Contains("if (clearedUnread) { return false; }", script, StringComparison.Ordinal);
         Assert.Contains("forceSections: clearedUnread", script, StringComparison.Ordinal);
         Assert.Contains("clearedUnread = false;", script, StringComparison.Ordinal);

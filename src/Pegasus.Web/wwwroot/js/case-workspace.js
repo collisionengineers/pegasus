@@ -632,6 +632,7 @@
     }
     function endSaveSession(phase, lostLease) {
         saveState = { phase: phase };
+        clearedUnread = false;
         clearCommitTimer();
         commitPending = false;
         catchUpWanted = false;
@@ -2523,6 +2524,7 @@
                         drawRefusal(pending);
                         return;
                     }
+                    if (pending.clears) { clearedUnread = true; }
                     showBlockedEstimate(pending);
                 } else {
                     applyAcknowledgement(pending);
@@ -2622,7 +2624,6 @@
             && compactRegistration(registrationBox().value) === registrationAccepted) {
             body.set('confirmRegistrationChange', 'true');
             registrationAccepted = null;
-            clearedUnread = true;
             valuationEpoch += 1;
             clearing = main;
             clearing.setAttribute('inert', '');
@@ -2636,7 +2637,7 @@
             body.set('mileageScriptRan', 'true');
             clearCommitTimer();
             saveState = { phase: 'saving', command: command, token: body.get('__RequestVerificationToken'),
-                preferred: preferred, queuedOther: false, ack: null };
+                preferred: preferred, queuedOther: false, ack: null, clears: !!clearing };
             command.mileageRevision = mileageRevision;
             command.bank = body.has('saveUnroadworthyReason');
             setCommitStatus('saving');
@@ -2725,6 +2726,9 @@
                     throw new Error('The server could not confirm the action.');
                 }
                 saveState.ack = html;
+                // The change is known to have landed: until the Case is read
+                // back every section holds the previous vehicle's values.
+                if (saveState.clears) { clearedUnread = true; }
                 done = true;
                 return recoverSave(saveState, false);
             }
