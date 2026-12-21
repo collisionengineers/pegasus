@@ -158,10 +158,13 @@ public sealed partial class VehicleLookupGapFillTests
         await Assert.ThrowsAsync<AcceptedVehicleRegistrationConflictException>(() => press.ExecuteAsync(
             new(caseId, lease.Version, CorrectedRegistration, Staff, "ask-wrong-plate", lease.Token),
             CancellationToken.None));
-        await Assert.ThrowsAnyAsync<Exception>(() => press.ExecuteAsync(
+        var wrongLease = await Assert.ThrowsAnyAsync<Exception>(() => press.ExecuteAsync(
             new(caseId, lease.Version, FixtureRegistration, Staff, "ask-wrong-lease", "not-the-lease"),
             CancellationToken.None));
-        await Assert.ThrowsAnyAsync<Exception>(() => press.ExecuteAsync(
+        Assert.True(
+            wrongLease is CaseEditLeaseConflictException or CaseEditLeaseExpiredException,
+            wrongLease.GetType().Name);
+        await Assert.ThrowsAsync<CaseVersionConflictException>(() => press.ExecuteAsync(
             new(caseId, lease.Version + 7, FixtureRegistration, Staff, "ask-wrong-version", lease.Token),
             CancellationToken.None));
         Assert.Equal(0, adapter.Calls);

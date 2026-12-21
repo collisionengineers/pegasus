@@ -489,6 +489,9 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("if (clearedUnread && staleSection(host)) { return false; }", script, StringComparison.Ordinal);
         Assert.Contains("var forced = !!(options && options.forceSections) && !!current && staleSection(current);", script, StringComparison.Ordinal);
         Assert.Contains("data-registration-clears", script, StringComparison.Ordinal);
+        // The Engineer's Value stands in Settlement under data-decision, and a field's
+        // mark may hold several paths: each is matched as a token in either attribute.
+        Assert.Contains("[data-field~=\"' + path + '\"], [data-decision~=\"' + path + '\"]", script, StringComparison.Ordinal);
         Assert.Contains("if (clearedUnread) { return; }", script, StringComparison.Ordinal);
         Assert.Contains("forceSections: clearedUnread", script, StringComparison.Ordinal);
         Assert.Contains("clearedUnread = false;", script, StringComparison.Ordinal);

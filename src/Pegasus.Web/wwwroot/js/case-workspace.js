@@ -1570,7 +1570,11 @@
         var named = document.querySelector('[data-registration-clears]');
         var paths = named ? named.getAttribute('data-registration-clears').split(' ') : [];
         return !!host.querySelector('[data-valuation-entry], [name="vehicleMake"], [name="vehicleModel"], [name="vehicleYear"]')
-            || paths.some(function (path) { return path && !!host.querySelector('[data-field="' + path + '"]'); });
+            // Each path is a token of a field's own mark, or of a decision's
+            // (the Engineer's Value in Settlement), and a mark may hold several.
+            || paths.some(function (path) {
+                return path && !!host.querySelector('[data-field~="' + path + '"], [data-decision~="' + path + '"]');
+            });
     }
     function holdsUnsent(host) {
         // After a confirmed registration change what a section holds of the
