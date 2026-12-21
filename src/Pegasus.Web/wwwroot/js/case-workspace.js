@@ -973,6 +973,9 @@
     }
     window.addEventListener('pagehide', function () {
         if (saveState.phase === 'stopped' || saveState.phase === 'read' || !needsLeavingSave()) { return; }
+        // Until the Case is read back the form still holds the previous
+        // vehicle's values, under the new registration's version: nothing is sent.
+        if (clearedUnread) { return; }
         var form = caseForm();
         if (form && typeof navigator.sendBeacon === 'function') {
             var body = new FormData(form);
@@ -1560,10 +1563,19 @@
     // valuation, busy on its own button) stays as it is too: drawn afresh,
     // the answer would fill a card no longer on the page. The catch up after
     // the next landed commit draws it once nothing is busy.
+    // A section holding anything the change cleared: the vehicle's make, model
+    // and year, a valuation card, or a field the server names. Sections that
+    // hold none keep what the person typed through recovery.
+    function staleSection(host) {
+        var named = document.querySelector('[data-registration-clears]');
+        var paths = named ? named.getAttribute('data-registration-clears').split(' ') : [];
+        return !!host.querySelector('[data-valuation-entry], [name="vehicleMake"], [name="vehicleModel"], [name="vehicleYear"]')
+            || paths.some(function (path) { return path && !!host.querySelector('[data-field="' + path + '"]'); });
+    }
     function holdsUnsent(host) {
-        // After a confirmed registration change what a section holds is the
-        // previous vehicle's, unsent or in flight: it is drawn afresh.
-        if (clearedUnread) { return false; }
+        // After a confirmed registration change what a section holds of the
+        // previous vehicle's is stale, unsent or in flight: it is drawn afresh.
+        if (clearedUnread && staleSection(host)) { return false; }
         return !!host.querySelector('[data-busy]')
             || Array.prototype.some.call(host.querySelectorAll('input, select, textarea'), unsentControl);
     }
@@ -2131,7 +2143,7 @@
                 if (document.contains(next)) { return; }
                 if (afterSave && next.hasAttribute('data-lazy')) { return; }
                 var current = document.getElementById(next.id);
-                var forced = !!(options && options.forceSections);
+                var forced = !!(options && options.forceSections) && !!current && staleSection(current);
                 if (options && options.preserveSections && !forced) { return; }
                 if (blockedEstimate && current && current.id === 'section-estimate') { return; }
                 if (!current || !main.contains(current) || holdsUnsent(current)) { return; }

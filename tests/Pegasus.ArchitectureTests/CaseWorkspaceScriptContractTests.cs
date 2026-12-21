@@ -483,7 +483,13 @@ public sealed class CaseWorkspaceScriptContractTests
         // script is a separate function scope and cannot see a local variable.
         Assert.DoesNotContain("valuationEpoch", script, StringComparison.Ordinal);
         Assert.Contains("document.documentElement.setAttribute('data-valuation-epoch'", script, StringComparison.Ordinal);
-        Assert.Contains("if (clearedUnread) { return false; }", script, StringComparison.Ordinal);
+        // Only a section holding what the change cleared is drawn whatever it holds
+        // unsent; any other keeps what the person typed through recovery, and a
+        // leaving save sends nothing while the form holds the previous vehicle's values.
+        Assert.Contains("if (clearedUnread && staleSection(host)) { return false; }", script, StringComparison.Ordinal);
+        Assert.Contains("var forced = !!(options && options.forceSections) && !!current && staleSection(current);", script, StringComparison.Ordinal);
+        Assert.Contains("data-registration-clears", script, StringComparison.Ordinal);
+        Assert.Contains("if (clearedUnread) { return; }", script, StringComparison.Ordinal);
         Assert.Contains("forceSections: clearedUnread", script, StringComparison.Ordinal);
         Assert.Contains("clearedUnread = false;", script, StringComparison.Ordinal);
         Assert.Contains(

@@ -21,7 +21,7 @@
 
 @if (Model.CanEditCaseData)
 {
-    <div id="case-registration-change-dialog" class="dialog-backdrop" data-dialog="case-registration-change-dialog"@Html.Raw(asking ? " data-dialog-open-on-load=\"true\"" : " hidden")>
+    <div id="case-registration-change-dialog" class="dialog-backdrop" data-dialog="case-registration-change-dialog" data-registration-clears="@string.Join(' ', Pegasus.Core.Cases.CaseWorkspacePolicy.RegistrationChangeClears)"@Html.Raw(asking ? " data-dialog-open-on-load=\"true\"" : " hidden")>
         <section class="dialog dialog--compact" role="dialog" aria-modal="true" aria-labelledby="case-registration-change-title">
             <div class="dialog-head">
                 <h2 id="case-registration-change-title" tabindex="-1">@VehicleLabels.RegistrationChangeTitle</h2>
