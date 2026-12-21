@@ -296,8 +296,16 @@ public sealed class AutomationQueueIngressTests
             mcpFactory.Services,
             Route(MailRouteDisposition.NeedsSorting, null, "rowan.staff@collisionengineers.co.uk") with { EffectiveSender = null },
             []);
+        // No sender step ran for this one (an incomplete or limited read stores no route decision).
+        var noSenderStep = await StoreUnprofiledReceiptAsync(mcpFactory.Services, null, []);
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, "automation.intake");
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_intake_get", new { receiptId = noSenderStep.Id })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.True(IsAbsent(detail, "hasEffectiveSender"));
+        }
 
         long version;
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_intake_get", new { receiptId = fromThePrincipal.Id })))
@@ -533,7 +541,7 @@ public sealed class AutomationQueueIngressTests
     /// </summary>
     private static async Task<IntakeReceipt> StoreUnprofiledReceiptAsync(
         IServiceProvider services,
-        MailRouteEvaluationResult route,
+        MailRouteEvaluationResult? route,
         IReadOnlyList<IntakeEvidence> evidence,
         string? messageBody = null)
     {
@@ -562,7 +570,7 @@ public sealed class AutomationQueueIngressTests
                 null,
                 null,
                 MailRouteDecision: route,
-                MailClassificationDecision: MailClassificationResult.Classified(
+                MailClassificationDecision: route is null ? null : MailClassificationResult.Classified(
                     MailCategory.NewInstruction,
                     [],
                     "The sender asks for an inspection.",
