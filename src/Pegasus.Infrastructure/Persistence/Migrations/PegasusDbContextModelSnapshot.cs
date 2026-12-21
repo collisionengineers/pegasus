@@ -1183,7 +1183,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("ActorSubjectId")
                         .HasMaxLength(200)
-                        .HasColumnType("nvarchar(200)");
+                        .HasColumnType("nvarchar(200)")
+                        .UseCollation("Latin1_General_100_BIN2");
 
                     b.Property<DateTimeOffset>("AcknowledgedAtUtc")
                         .HasColumnType("datetimeoffset");

@@ -83,7 +83,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                 type: "nvarchar(200)",
                 maxLength: 200,
                 nullable: false,
-                defaultValue: "");
+                defaultValue: "",
+                collation: "Latin1_General_100_BIN2");
 
             // Carries every existing row across as the member of staff who acted. A staff subject is the
             // GUID in lower-case "D" form, as CaseActivityActor.Staff writes it; CONVERT gives upper case.
