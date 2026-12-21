@@ -338,6 +338,9 @@ public sealed class AutomationCaseTaskIngressTests
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AllScopes);
         var before = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        var engineerId = await AutomationCaseLifecycleIngressTests.SeedEngineerAsync(mcpFactory, "task-held-engineer");
+        Guid taskId;
+        long taskVersion;
 
         // A task added under a lease the Automation Actor held, before the Case was held.
         var (_, leaseToken) = await BeginEditAsync(client, token, caseId, before, 1);
@@ -346,8 +349,17 @@ public sealed class AutomationCaseTaskIngressTests
             caseId, expectedVersion = before, operationKey = "mcp:task-before-held", action = "add", description = "Added before the hold.", editLeaseToken = leaseToken
         })))
         {
-            Assert.Equal("Open", (await ReadStructuredContentAsync(added)).GetProperty("task").GetProperty("state").GetString());
+            var task = (await ReadStructuredContentAsync(added)).GetProperty("task");
+            Assert.Equal("Open", task.GetProperty("state").GetString());
+            taskId = task.GetProperty("taskId").GetGuid();
+            taskVersion = task.GetProperty("version").GetInt64();
         }
+        using (var assigned = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_case_task_action", new
+        {
+            caseId, expectedVersion = before + 1, operationKey = "mcp:task-assign-before-held", action = "assign",
+            taskId, expectedTaskVersion = taskVersion, assigneeId = engineerId, editLeaseToken = leaseToken
+        })))
+            _ = await ReadStructuredContentAsync(assigned);
 
         await using (var scope = mcpFactory.Services.CreateAsyncScope())
         {
@@ -372,7 +384,10 @@ public sealed class AutomationCaseTaskIngressTests
         {
             var list = await ReadStructuredContentAsync(listed);
             Assert.False(list.GetProperty("canChange").GetBoolean());
-            Assert.Single(list.GetProperty("tasks").EnumerateArray());
+            var task = Assert.Single(list.GetProperty("tasks").EnumerateArray());
+            Assert.Equal(engineerId, task.GetProperty("assigneeId").GetGuid());
+            Assert.Equal($"task-held-engineer-{engineerId:N}", task.GetProperty("assigneeName").GetString());
+            Assert.Empty(list.GetProperty("assigneeChoices").EnumerateArray());
         }
 
         using (var refused = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_case_task_action", new
@@ -391,7 +406,7 @@ public sealed class AutomationCaseTaskIngressTests
     }
 
     [Fact]
-    public async Task AScheduledTaskAloneIsListedWithoutAssigneeChoicesUntilItNamesAnAssignee()
+    public async Task AScheduledTaskAloneOffersAssigneeChoicesBeforeItNamesAnAssignee()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var mcpFactory = WithAutomationMcp(factory);
@@ -415,12 +430,15 @@ public sealed class AutomationCaseTaskIngressTests
             version++;
         }
 
-        // Core reads the staff list while an open task is offered Assign or a task names an assignee.
+        // A Scheduled task offers Assign even before it names an assignee.
         using (var listed = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_case_task_list", new { caseId })))
         {
             var list = await ReadStructuredContentAsync(listed);
-            Assert.Equal(scheduled, Assert.Single(list.GetProperty("tasks").EnumerateArray()).GetProperty("taskId").GetGuid());
-            Assert.Empty(list.GetProperty("assigneeChoices").EnumerateArray());
+            var task = Assert.Single(list.GetProperty("tasks").EnumerateArray());
+            Assert.Equal(scheduled, task.GetProperty("taskId").GetGuid());
+            Assert.True(task.GetProperty("canAssign").GetBoolean());
+            Assert.Contains(list.GetProperty("assigneeChoices").EnumerateArray(),
+                choice => choice.GetProperty("staffId").GetGuid() == engineerId);
         }
 
         using (var assigned = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_case_task_action", new

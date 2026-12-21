@@ -2722,7 +2722,8 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         var forwarded = Message(
             "original-forwarded",
             senderAddress: "desk@collisionengineers.co.uk",
-            senderDisplayName: "Desk");
+            senderDisplayName: "Desk",
+            toAddresses: [MailboxAddress]);
         forwarded = forwarded with { Metadata = forwarded.Metadata with { HasHtmlBody = true } };
         await RetainAsync(database, forwarded);
         var sent = SentReply("original-sent", "Booked for Thursday.");
@@ -3337,6 +3338,147 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         Assert.Equal("Desk", summary.SenderDisplayName);
     }
 
+    /// <summary>
+    /// #2920: a staff forward with no stored route decision reads one sender
+    /// whichever way it is asked for. The forwarded header block starts well
+    /// after the first 600 characters the list carries of each body, and the
+    /// single message read it from the whole body, so the two disagreed.
+    /// </summary>
+    [Fact]
+    public async Task AForwardWithNoRouteDecisionReadsTheSameOriginalSenderInTheListAndTheMessage()
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var message = Message(
+            "message-late-header",
+            senderAddress: "desk@collisionengineers.co.uk",
+            senderDisplayName: "Desk",
+            toAddresses: [MailboxAddress],
+            bodyPlainText: new string('x', 1500) + "\n\n"
+                + "From: Original <original@qdosassist.co.uk>\n"
+                + "Sent: 08 July 2031 09:10\n"
+                + "To: intake@collisionengineers.co.uk\n"
+                + "Subject: Instruction\n\n"
+                + "Please inspect AB12CDE on Thursday.");
+        await RetainAsync(database, message);
+
+        await using var scope = database.CreateAsyncScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IRetainedMailQueries>();
+        var listed = Assert.Single((await queries.ListAsync(
+            new(null, MailFolderScope.Inbox), 1, 25, CancellationToken.None)).Items);
+        var detail = Assert.IsType<RetainedMailDetail>(await queries.GetAsync(listed.Id, CancellationToken.None));
+
+        Assert.Equal("original@qdosassist.co.uk", detail.Summary.EffectiveSenderAddress);
+        Assert.Equal(detail.Summary.EffectiveSenderAddress, listed.EffectiveSenderAddress);
+    }
+
+    /// <summary>
+    /// Before intake has read it, the list and the message take the same
+    /// sender from the message's own recipients: the quoted sender of a
+    /// forward, and the staff sender of a copy.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "original@qdosassist.co.uk")]
+    [InlineData(false, "desk@collisionengineers.co.uk")]
+    public async Task AStaffMessageNotYetReadShowsOneSenderInTheListAndTheMessage(bool inTo, string expected)
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        await RetainAsync(database, Message(
+            "message-not-yet-read",
+            senderAddress: "desk@collisionengineers.co.uk",
+            senderDisplayName: "Desk",
+            bodyPlainText: "Noted.\n\n"
+                + "From: Original <original@qdosassist.co.uk>\n"
+                + "Sent: 08 July 2031 09:10\n"
+                + "To: intake@collisionengineers.co.uk\n"
+                + "Subject: Instruction\n\n"
+                + "Please inspect AB12CDE on Thursday.",
+            toAddresses: [inTo ? MailboxAddress : "handler@qdosassist.co.uk"]));
+
+        await using var scope = database.CreateAsyncScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IRetainedMailQueries>();
+        var listed = Assert.Single((await queries.ListAsync(
+            new(null, MailFolderScope.Inbox), 1, 25, CancellationToken.None)).Items);
+        var detail = Assert.IsType<RetainedMailDetail>(await queries.GetAsync(listed.Id, CancellationToken.None));
+
+        // A pending copy shows no proved original; a copy's own sender is what stands.
+        Assert.Equal(expected, listed.EffectiveSenderAddress ?? listed.SenderAddress);
+        Assert.Equal(listed.EffectiveSenderAddress, detail.Summary.EffectiveSenderAddress);
+    }
+
+    /// <summary>
+    /// A stored route decision is the whole answer, including "no one original
+    /// sender proved": a forward carrying two originals that the route left for
+    /// sorting reads no effective sender in the list and in the message, and the
+    /// provisional unwrap (which would take the first header) is for a message
+    /// with no decision yet.
+    /// </summary>
+    [Fact]
+    public async Task AForwardWhoseRouteProvedNoSenderIsNotUnwrappedProvisionally()
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var message = Message(
+            "message-two-originals",
+            senderAddress: "desk@collisionengineers.co.uk",
+            senderDisplayName: "Desk",
+            toAddresses: [MailboxAddress],
+            bodyPlainText:
+                "From: Robin Anderson <randerson@qdosassist.co.uk>\n"
+                + "Sent: 21 August 2026 11:18 PM\n"
+                + "To: Desk <desk@collisionengineers.co.uk>\n"
+                + "Subject: Engineer Triage\n\n"
+                + "Forwarding the below.\n\n"
+                + "From: Alex Bruce <abruce@qdosassist.co.uk>\n"
+                + "Sent: 20 August 2026 09:00\n"
+                + "To: Robin Anderson <randerson@qdosassist.co.uk>\n"
+                + "Subject: Engineer Triage\n\n"
+                + "Original request.");
+        await RetainAsync(database, message);
+        await database.StoreAsync(new(
+            SourceFileName: "message-two-originals.eml",
+            MediaType: "message/rfc822",
+            SourceLength: 1,
+            SourceHash: new string('C', 64),
+            SourceIdentity: new(IntakeSourceChannel.Mailbox, message.ExternalReceiptToken),
+            ReceivedAtUtc: ReceivedAtUtc,
+            ProcessedAtUtc: ReceivedAtUtc,
+            Actor: "system-worker:approved-inbox-poller",
+            Decision: IntakeDecision.NeedsSorting,
+            DecisionReason: "Fixture evaluation.",
+            Evidence: [],
+            Fields: [],
+            InstructionDraft: null,
+            MissingFields: [],
+            FailureCode: null,
+            FailureReason: null,
+            SourceReaderKey: "protocol_reader",
+            SourceReaderVersion: "1",
+            ExtractionPolicyKey: "protocol_policy",
+            ExtractionPolicyVersion: 1,
+            Assets: [],
+            MailRouteDecision: new(
+                MailRouteDisposition.NeedsSorting,
+                null,
+                [],
+                "Two matching forwarded senders remain ambiguous.",
+                "qdos_mail_route",
+                1,
+                [new("desk@collisionengineers.co.uk", "transport")],
+                [new("randerson@qdosassist.co.uk", "inline forward"), new("abruce@qdosassist.co.uk", "inline forward")],
+                null)));
+
+        await using var scope = database.CreateAsyncScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IRetainedMailQueries>();
+        var listed = Assert.Single((await queries.ListAsync(
+            new(null, MailFolderScope.Inbox), 1, 25, CancellationToken.None)).Items);
+        var detail = Assert.IsType<RetainedMailDetail>(await queries.GetAsync(listed.Id, CancellationToken.None));
+
+        Assert.Null(listed.EffectiveSenderAddress);
+        Assert.Null(detail.Summary.EffectiveSenderAddress);
+    }
+
     [Fact]
     public async Task TheMailboxListIsKeptUntilAMailSettingsSaveEvictsIt()
     {
@@ -3567,7 +3709,8 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         string? internetMessageIdentity = null,
         string mailboxId = MailboxId,
         string mailboxAddress = MailboxAddress,
-        string? bodyPlainText = "Please inspect the vehicle.") => new(
+        string? bodyPlainText = "Please inspect the vehicle.",
+        IReadOnlyList<string>? toAddresses = null) => new(
         TestMailboxId.From(mailboxId),
         mailboxAddress,
         immutableMessageId,
@@ -3582,7 +3725,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
             [],
             senderAddress,
             senderDisplayName,
-            ["intake@collisionengineers.co.uk"],
+            toAddresses ?? ["intake@collisionengineers.co.uk"],
             ["copied@collisionengineers.co.uk"],
             ["reply@example.invalid"],
             subject,

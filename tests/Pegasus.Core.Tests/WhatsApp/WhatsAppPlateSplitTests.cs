@@ -83,6 +83,58 @@ public sealed class WhatsAppPlateSplitTests
         Assert.Equal(2, confirmed.Count);
     }
 
+    [Fact]
+    public void AnAlbumOfTwentyFourWithTwoPlatesStaysWholeAndRoutesToUnidentified()
+    {
+        var pictures = Enumerable.Range(0, 24).Select(index => new WhatsAppPlatedPicture(
+            Guid.NewGuid(), At.AddSeconds(index / 8), index switch
+            {
+                0 => Read("AB12CDE", 0.95, VrmRecognitionOutcomeKind.Suggested),
+                11 or 16 or 20 => Read("EF34GHI", 0.84, VrmRecognitionOutcomeKind.Suggested),
+                _ => Read(null, null, VrmRecognitionOutcomeKind.NoReadableResult)
+            }) { AlbumKey = "album-1" }).ToArray();
+
+        var set = Assert.Single(WhatsAppVehicleGrouping.SplitByPlates(pictures, null));
+        Assert.Equal(pictures.Select(item => item.MessageId), set);
+        var members = pictures.Select(item => new ImageIntakeGroupMemberRecognition(
+            item.MessageId, true, item.Read.Outcome, item.Read.Registration, item.Read.Confidence)).ToArray();
+        var result = ImageIntakeGroupRoutingPolicy.Evaluate(members, members.Length);
+        Assert.Equal(ImageIntakeGroupRoutingDecision.RouteToUnidentified, result.Decision);
+        Assert.Equal("conflicting_vrms", result.ReasonCode);
+    }
+
+    [Fact]
+    public void TwoAlbumsForDifferentVehiclesAreSeparateEvenWhenInterleaved()
+    {
+        var run = Run(Seen(0, "AB12CDE"), Seen(0, "EF34GHI"), None(1), None(1));
+        run[0] = run[0] with { AlbumKey = "album-a" };
+        run[1] = run[1] with { AlbumKey = "album-b" };
+        run[2] = run[2] with { AlbumKey = "album-a" };
+        run[3] = run[3] with { AlbumKey = "album-b" };
+
+        Assert.Collection(Cut(run),
+            group => Assert.Collection(group, item => Assert.Equal(0, item), item => Assert.Equal(2, item)),
+            group => Assert.Collection(group, item => Assert.Equal(1, item), item => Assert.Equal(3, item)));
+    }
+
+    [Fact]
+    public void EqualTimestampsUseRowIdAsAStableTieBreak()
+    {
+        var chat = Guid.NewGuid();
+        var images = new[]
+        {
+            new WhatsAppGroupingPicture(Guid.NewGuid(), chat, "sender", "album", At) { RowId = 12 },
+            new WhatsAppGroupingPicture(Guid.NewGuid(), chat, "sender", "album", At) { RowId = 10 },
+            new WhatsAppGroupingPicture(Guid.NewGuid(), chat, "sender", "album", At) { RowId = 11 },
+        };
+        var ordered = WhatsAppVehicleGrouping.Order(images, item => item.TimestampUtc, item => item.RowId, item => item.MessageId).ToArray();
+        Assert.Collection(ordered,
+            item => Assert.Equal(10L, item.RowId),
+            item => Assert.Equal(11L, item.RowId),
+            item => Assert.Equal(12L, item.RowId));
+        Assert.Equal(ordered.Select(item => item.MessageId), Assert.Single(WhatsAppBurstIntake.SendGroups(images)).Select(item => item.MessageId));
+    }
+
     private static int[][] Cut(WhatsAppPlatedPicture[] run, IReadOnlyList<string>? linked = null)
     {
         var order = run.Select((picture, index) => (picture.MessageId, index)).ToDictionary(item => item.MessageId, item => item.index);

@@ -108,6 +108,14 @@ public sealed class CaseReportApprovalWebTests
 
         public List<(ActionActor Actor, Guid CaseId, Guid GenerationId, Guid ArtifactId)> Requests { get; } = [];
 
+        public Task<LogicalDocumentContent> OpenForDeliveryAsync(
+            ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task RecordDeliveredAsync(
+            ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<LogicalDocumentContent> OpenAsync(
             ActionActor actor,
             Guid caseId,

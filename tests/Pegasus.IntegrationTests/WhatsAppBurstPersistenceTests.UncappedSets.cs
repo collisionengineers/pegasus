@@ -9,6 +9,43 @@ namespace Pegasus.IntegrationTests;
 public sealed partial class WhatsAppBurstPersistenceTests
 {
     [Fact]
+    public async Task ASizeCutPartReadsTheStoredPlateResultsOfItsWholeRun()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var staging = new InMemoryStaging();
+        await ApplyAsync(database, Image("run-first", At), Image("run-second", At.AddSeconds(1)));
+        await EnableChatMediaAsync(database);
+        byte[] firstBytes = [0xFF, 0xD8, 0xFF, 71];
+        byte[] secondBytes = [0xFF, 0xD8, 0xFF, 72];
+        var firstKey = await StageContentAsync(database, staging, "default", "run-first", firstBytes, At);
+        var secondKey = await StageContentAsync(database, staging, "default", "run-second", secondBytes, At.AddSeconds(1));
+        var first = await MessageIdAsync(database, "run-first");
+        var second = await MessageIdAsync(database, "run-second");
+        var chat = await ChatIdAsync(database);
+        var store = StoreOf(database);
+        Assert.True(await store.RecordPlateReadAsync(first, PlateRead(firstKey, firstBytes, "AB12CDE"), default));
+        Assert.True(await store.RecordPlateReadAsync(second, PlateRead(secondKey, secondBytes, "EF34GHI"), default));
+        WhatsAppBurstClaim Part(Guid id, string key) => new(id, chat, WhatsAppBurstIntake.GroupToken(id), null, At,
+            [new(id, 0, WhatsAppBurstIntake.MemberToken(id, 0), At, key, "image/jpeg", "fixture.jpg")]) { RunKey = first };
+        Assert.NotNull(await store.ClaimAllAsync([Part(first, firstKey), Part(second, secondKey)], At.AddMinutes(1), default));
+
+        var run = await new EfImageIntakeSourceReads(Factory(database)).ReadSplitRunAsync(WhatsAppBurstIntake.GroupToken(first), default);
+        Assert.NotNull(run);
+        Assert.Collection(run!.RunRecognitions!.Select(item => item.NormalizedRegistration).OrderBy(item => item),
+            item => Assert.Equal("AB12CDE", item),
+            item => Assert.Equal("EF34GHI", item));
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            var removed = await context.Set<RetainedWhatsAppMessageEntity>().SingleAsync(item => item.Id == second);
+            removed.RevokedAtUtc = At.AddMinutes(2);
+            await context.SaveChangesAsync();
+        }
+        run = await new EfImageIntakeSourceReads(Factory(database)).ReadSplitRunAsync(WhatsAppBurstIntake.GroupToken(first), default);
+        Assert.Equal("AB12CDE", Assert.Single(run!.RunRecognitions!).NormalizedRegistration);
+    }
+
+    [Fact]
     public async Task AReadSmallerThanASetStillListsTheWholeSetOnceItsEndIsReached()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

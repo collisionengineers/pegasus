@@ -56,6 +56,7 @@ public static class AutomationMcp
     /// <summary>The original-bytes routes a download tool names as its <c>contentUrl</c>.</summary>
     public const string DocumentContentPath = "/automation/documents";
     public const string IntakeSourceContentPath = "/automation/intake-sources";
+    public const string IntakeAssetContentPath = "/automation/intake-assets";
 
     /// <summary>RFC 9728: the server's metadata document, which lists every scope.</summary>
     public const string ResourceMetadataPath = "/.well-known/oauth-protected-resource/mcp";
@@ -146,7 +147,7 @@ public static class AutomationMcp
 
     /// <summary>
     /// The bearer-only automation surface a program calls: the token and
-    /// revocation endpoints, the one server and the two content routes. The
+    /// revocation endpoints, the one server and the three content routes. The
     /// consent page at <see cref="AuthorizationEndpointPath"/> is a staff page
     /// and is not one.
     /// </summary>
@@ -155,7 +156,8 @@ public static class AutomationMcp
         || path.Equals(TokenEndpointPath, StringComparison.OrdinalIgnoreCase)
         || path.Equals(RevocationEndpointPath, StringComparison.OrdinalIgnoreCase)
         || path.StartsWithSegments(DocumentContentPath)
-        || path.StartsWithSegments(IntakeSourceContentPath);
+        || path.StartsWithSegments(IntakeSourceContentPath)
+        || path.StartsWithSegments(IntakeAssetContentPath);
 
     // The cross-tool rules docs/product/automation.md states, as the server's instructions restate
     // them: agent-facing copy the
@@ -171,7 +173,7 @@ public static class AutomationMcp
     private const string ExplicitLease =
         "pegasus_edit_begin, pegasus_edit_renew and pegasus_edit_end hold a record for multi-step work; "
         + "pegasus_edit_begin with takeOver asks the member of staff editing a Case to hand it over. "
-        + "A write from Pegasus Desktop ends the lease, so a token carries one write; archive ends it whoever archives.";
+        + "A write under the lease keeps it, so a token carries the whole piece of work; archive ends it whoever archives.";
     private const string NativeContent =
         "A download returns the file as content: an image as an image, a PDF as its page text, "
         + "a small text file as text, and anything else as metadata and an authenticated URL for "

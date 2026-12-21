@@ -20,7 +20,8 @@ public enum ServiceHealthArea
     Custody,
     Ai,
     Automation,
-    WhatsApp
+    WhatsApp,
+    VehicleLookup
 }
 
 public enum ServiceHealthState
@@ -84,6 +85,10 @@ public sealed record SentEvidencePollStatus(
 /// dispatching, dispatched or processing; the other two are the states that
 /// carry a recorded failure.
 /// </summary>
+/// <remarks>
+/// <paramref name="Failed"/> counts only failed files that have not since
+/// reached a Case (<see cref="IntakeLogPolicy.ReachedACase"/>).
+/// </remarks>
 public sealed record IntakeDispatchHealth(
     int Active,
     int RetryScheduled,
@@ -215,9 +220,18 @@ public static class ServiceHealthPolicy
         };
 
     /// <summary>
-    /// The Custody/external-work rows from the Operations projection: one row
-    /// per retryable failure carrying its retry identity, or a single row for
-    /// the queue when nothing has failed.
+    /// The service a failed external-work item uses (operator, 21 December
+    /// 2026): a vehicle lookup is not Box work.
+    /// </summary>
+    public static ServiceHealthArea ExternalWorkArea(string? externalKind) =>
+        externalKind == ExternalWorkKinds.VehicleLookup
+            ? ServiceHealthArea.VehicleLookup
+            : ServiceHealthArea.Custody;
+
+    /// <summary>
+    /// The external-work rows from the Operations projection: one row
+    /// per retryable failure naming its Case, or a single row for the queue
+    /// when nothing has failed.
     /// </summary>
     public static IReadOnlyList<ServiceHealthRow> ExternalWorkRows(
         IReadOnlyList<RequestOperationProjection> operations)
@@ -233,9 +247,12 @@ public static class ServiceHealthPolicy
         var failed = operations
             .Where(item => item.State == RequestOperationState.Failed && item.CanRetry)
             .OrderBy(item => item.LastActivityAtUtc)
-            .Select(item => new ServiceHealthRow(ServiceHealthArea.Custody,
+            .Select(item => new ServiceHealthRow(ExternalWorkArea(item.ExternalKind),
                 item.ExternalKind ?? ExternalWorkService, ServiceHealthState.Failed,
-                item.LastActivityAtUtc, ExternalWorkDependency(item.ExternalKind)))
+                item.LastActivityAtUtc, ExternalWorkDependency(item.ExternalKind))
+            {
+                CaseReference = item.CaseReference
+            })
             .ToList();
         if (failed.Count > 0 || holds.Count > 0)
         {

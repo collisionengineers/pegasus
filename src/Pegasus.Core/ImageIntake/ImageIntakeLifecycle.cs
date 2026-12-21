@@ -164,11 +164,18 @@ public static class ImageIntakeLifecycleRules
     /// </summary>
     public static void RequireTransitionable(ImageInitiatedCaseState current)
     {
-        if (current != ImageInitiatedCaseState.AwaitingInstruction)
+        if (!IsAwaitingInstruction(current))
         {
             throw new InvalidOperationException("A terminal Image-initiated Case cannot be changed.");
         }
     }
+
+    /// <summary>
+    /// Whether the record awaits its Case: the state in which it may change,
+    /// and in which its page offers Add note and photograph preparation.
+    /// </summary>
+    public static bool IsAwaitingInstruction(ImageInitiatedCaseState state) =>
+        state == ImageInitiatedCaseState.AwaitingInstruction;
 
     private static void RequireId(Guid value, string parameterName)
     {
@@ -307,6 +314,7 @@ public static class ImageIntakeLifecycleRules
         if (!IsImageOnlyMaterial(receipt)
             || receipt.CurrentCaseId is not null
             || ProcessIntake.IsTriageRequest(receipt)
+            || ProcessIntake.CarriesIncompleteRead(receipt)
             || receipt.Evidence.Any(item =>
                 item is
                 {
@@ -314,7 +322,6 @@ public static class ImageIntakeLifecycleRules
                     Finding: IntakeEvidenceFinding.Information,
                     Signal: IntakeEvidenceSignals.AmbiguousInstructionSelection
                         or IntakeEvidenceSignals.ConflictingInstructionSelection
-                        or IntakeEvidenceSignals.IncompleteRead
                 })
             || !IsSupportedImageEvidenceSource(receipt.MediaType))
         {

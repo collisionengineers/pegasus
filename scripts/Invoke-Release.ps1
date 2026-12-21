@@ -1177,6 +1177,15 @@ function Invoke-Migration {
         Glass__RepairProfileId = $values['GLASS_REPAIR_PROFILE_ID']
         Experian__BaseUri = $placeholder
         Experian__TokenUri = $placeholder
+        # The Web parses these at start; only the hosts it accepts are real.
+        Dvla__BaseUri = 'https://driver-vehicle-licensing.api.gov.uk/vehicle-enquiry/v1/'
+        Dvla__ApiKey = $placeholder
+        Dvsa__BaseUri = 'https://history.mot.api.gov.uk/v1/trade/vehicles/registration/'
+        Dvsa__TokenUri = 'https://migration-host-placeholder.invalid/token'
+        Dvsa__ClientId = $placeholder
+        Dvsa__ClientSecret = $placeholder
+        Dvsa__ApiKey = $placeholder
+        Dvsa__Scope = $placeholder
         GitHub__ProblemReports__Token = $placeholder
         GitHub__ProblemReports__Repository = $values['GITHUB_PROBLEM_REPORT_REPOSITORY']
     }

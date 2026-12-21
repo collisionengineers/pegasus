@@ -411,10 +411,18 @@ has no row.
 
 - Rows, in order: each approved mailbox's Inbox poll and Sent evidence poll
   (Microsoft Graph); Receiving dispatch (Worker); External work, one row per
-  retryable failed item named by its kind, or one row for the queue when
-  nothing has failed (Box or Worker); AI jobs; Automation clients; and,
-  only where WhatsApp readers are configured, one WhatsApp row per configured
-  reader (named by its configured id and last reported host machine name).
+  retryable failed item named by its kind and its Case, or one row for the
+  queue when nothing has failed (Box or Worker); AI jobs; Automation clients;
+  and, only where WhatsApp readers are configured, one WhatsApp row per
+  configured reader (named by its configured id and last reported host machine
+  name).
+- A failed vehicle lookup leaves the page once a later vehicle lookup on the
+  same Case has completed. Other failed items stay until they are resolved.
+- A failed item sits under the service it uses: a failed vehicle lookup's row
+  reads DVLA and DVSA, and Box work reads Box.
+- Receiving dispatch needs attention while a file whose processing failed has
+  not since reached a Case, judged as the Intake log judges Case created and
+  Added to Case, and while a retry is scheduled.
 - State reads **Working**, **Needs attention** or **No recorded activity**.
   A failed poll shows its reason; a completed poll older than the Inbox's
   stale threshold ([mailbox](mailbox.md)) needs attention; Send to AI

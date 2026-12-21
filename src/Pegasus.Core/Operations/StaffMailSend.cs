@@ -166,6 +166,20 @@ public sealed record StaffMailOperation(
     public IReadOnlyList<string>? AttachmentFileNames { get; init; }
 }
 
+/// <summary>
+/// Whether a send made for a record is still in flight, so the record's
+/// composer waits for it: neither Sent, Failed, Cancelled nor Unknown.
+/// </summary>
+public static class StaffMailOperations
+{
+    public static bool IsActive(StaffMailOperation? operation) =>
+        operation is not null
+            && operation.State is not StaffMailState.Sent
+                and not StaffMailState.Failed
+                and not StaffMailState.Cancelled
+                and not StaffMailState.Unknown;
+}
+
 public interface IStaffMailSend
 {
     Task<StaffMailOperation> SendAsync(StaffMailSendCommand command, CancellationToken cancellationToken);

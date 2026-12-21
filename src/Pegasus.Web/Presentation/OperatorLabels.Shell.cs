@@ -27,7 +27,25 @@ public static partial class OperatorLabels
         public const string Cases = "Cases";
         public const string PhotoCapture = "Photo capture";
         public const string Search = "Search";
+        public const string Tools = "Tools";
         public const string Administration = "Administration";
+    }
+
+    /// <summary>The Tools page's own words; its other words are the Case's.</summary>
+    public static class Tools
+    {
+        public const string PercentageCalculator = "Percentage calculator";
+        public const string EnterRegistration = "Enter a registration.";
+
+        /// <summary>The calculator's answer, in the Case's words.</summary>
+        public const string TargetRepairCost = CaseWorkspaceLabels.Frame.RepairCostIncVat;
+
+        public const string TargetRepairCostExVat = "Repair cost ex VAT";
+        public const string FreeLookup = "Free lookup";
+        public const string PaidLookup = "Paid lookup";
+
+        /// <summary>The Case calculator's word for no previous total loss.</summary>
+        public const string NoPreviousTotalLoss = "None";
     }
 
     /// <summary>The administration areas (§1.12) — one list.</summary>

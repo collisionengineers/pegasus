@@ -1013,7 +1013,8 @@ public sealed class ProcessQueuedIntake(
     IIntakeMutationStore? mutationStore = null,
     PhotoCapture.IPhotoCaptureStore? photoCaptures = null,
     Pegasus.Core.ImageIntake.IImageIntakeStore? imageIntakeStore = null,
-    IIntakeProcessingFailureLog? failureLog = null) : IProcessQueuedIntake
+    IIntakeProcessingFailureLog? failureLog = null,
+    IApprovedMailboxStore? approvedMailboxes = null) : IProcessQueuedIntake
 {
     private const string SystemActor = "system-worker:intake-processing";
 
@@ -1204,6 +1205,13 @@ public sealed class ProcessQueuedIntake(
                     ? (await submissionGroups.FindForMemberSourceAsync(
                         stagedReceipt.SourceIdentity, cancellationToken))?.DeclaredRegistration
                     : null;
+                // Which mailbox a message arrived in decides whether a staff
+                // message forwards anything.
+                var arrivedInMailbox = approvedMailboxes is not null
+                    && stagedReceipt.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
+                    ? await PollApprovedInbox.ArrivalMailboxAsync(
+                        approvedMailboxes, stagedReceipt.SourceIdentity.ExternalReceiptToken, cancellationToken)
+                    : null;
                 processed = await processIntake.ExecuteRetainedAsync(
                     new IntakeSource(
                         stagedReceipt.SourceFileName,
@@ -1215,7 +1223,8 @@ public sealed class ProcessQueuedIntake(
                         stagedReceipt.DeclaredCaseId,
                         stagedReceipt.DeclaredDocumentType)
                     {
-                        DeclaredRegistration = declaredRegistration
+                        DeclaredRegistration = declaredRegistration,
+                        ArrivedInMailbox = arrivedInMailbox
                     },
                     durableStorageKey,
                     workItem.IsReevaluation,
@@ -1810,6 +1819,13 @@ public sealed class ProcessQueuedIntake(
         IntakeEvaluationRevision evaluation,
         CancellationToken cancellationToken)
     {
+        // A source that broke a reader bound allocates nothing, a Triage Case
+        // included (intake.md): staff sort it.
+        if (ProcessIntake.CarriesIncompleteRead(receipt))
+        {
+            return TriageCreationOutcome.NotQualifying;
+        }
+
         var registration = receipt.InstructionDraft?.VehicleRegistration;
         var acceptedMatches = receipt.Evidence
             .Where(evidence => evidence.Finding == IntakeEvidenceFinding.AcceptedTriageMatch)
@@ -2179,6 +2195,20 @@ public sealed class LinkIntake(
         await NotifyAndPairAsync(request.CaseId, request.ReceiptId, request.Actor, cancellationToken);
         await ResolveUnidentifiedAsync(request.ReceiptId, cancellationToken);
         await HandFilingToWorkerAsync(request.ReceiptId, cancellationToken);
+    }
+
+    public async Task<bool> IsRecordedAsync(
+        LinkIntakeRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        IntakeCommandValidation.RequireStaffLinkMutation(
+            request.ReceiptId,
+            request.ExpectedIntakeVersion,
+            request.Actor,
+            request.OperationKey,
+            request.Reason);
+        return await store.IsLinkRecordedAsync(request, cancellationToken);
     }
 
     public async Task ExecuteGroupAsync(

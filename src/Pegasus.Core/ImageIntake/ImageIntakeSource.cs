@@ -174,4 +174,8 @@ public interface IImageIntakeSourceReads
 /// <paramref name="Unresolved"/> when a plate read of the run failed, so the
 /// vehicles are not known and the part goes to staff as the whole run would.
 /// </summary>
-public sealed record ImageIntakeSplitRun(string? InheritedPlate, bool Unresolved);
+public sealed record ImageIntakeSplitRun(string? InheritedPlate, bool Unresolved)
+{
+    /// <summary>Stored pre-claim reads of the whole run, when it was cut by size.</summary>
+    public IReadOnlyList<ImageIntakeGroupMemberRecognition>? RunRecognitions { get; init; }
+}

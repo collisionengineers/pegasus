@@ -71,9 +71,11 @@ internal sealed class TriageMcpTools(
     private const string LeaseDescription = HeldLeaseDescription + " An identical committed retry without a lease replays without claiming one and returns current Triage detail, not the original snapshot.";
 
     [McpServerTool(Name = "pegasus_triage_list", Title = "List Triage work", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Lists a bounded page of Triage records. Each item carries the Triage Case id, its t. reference, state and version.")]
+    [Description("Lists a bounded page of Triage records. Each item carries caseId (the Triage Case id), its t. reference, state and version; filter by state, list only those still being worked (activeOnly), or find one Triage Case by its exact t. reference, and pass an item's caseId as caseId to pegasus_triage_get.")]
     public async Task<TriageListToolResult> ListAsync(
         [Description("Optional state filter: Open, AwaitingInformation, FindingRecorded, Completed or Cancelled.")] string? state = null,
+        [Description("Only the Triage Cases still being worked (Open, AwaitingInformation, FindingRecorded), as the Cases page's Triage tab lists them; a Completed or Cancelled Triage Case is found without it. Not with state.")] bool activeOnly = false,
+        [Description("Optional exact Triage reference, as written on the Case (t. followed by the Case/PO). A cursor belongs to the state and reference it was returned for.")] string? reference = null,
         [Description(AutomationToolText.Cursor)] string? cursor = null,
         [Description(AutomationToolText.PageSize)] int? limit = null,
         CancellationToken cancellationToken = default)
@@ -83,10 +85,15 @@ internal sealed class TriageMcpTools(
             {
                 TriageState? parsedState = string.IsNullOrWhiteSpace(state)
                     ? null
-                    : AutomationMcpErrors.ParseName<TriageState>(state, "The Triage state is not recognized.");
+                    : AutomationMcpErrors.ParseName<TriageState>(state, "The Triage state is not recognized: Open, AwaitingInformation, FindingRecorded, Completed or Cancelled.");
+                if (activeOnly && parsedState is not null)
+                {
+                    throw new McpException("Give state or activeOnly, not both.");
+                }
+
                 var effectiveLimit = CursorPaging.NormalizeLimit(limit);
                 var result = await listTriage.ExecuteAsync(
-                    new(context.Actor, parsedState, cursor, effectiveLimit), cancellationToken);
+                    new(context.Actor, parsedState, cursor, effectiveLimit, reference, activeOnly), cancellationToken);
                 return new TriageListToolResult(
                     result.Items,
                     result.NextCursor,
@@ -235,7 +242,7 @@ internal sealed class TriageMcpTools(
             async (actor, key) => await findReplay.StateAsync(new(caseId, expectedVersion, actor, key, reason), TriageState.Open, cancellationToken) is not null);
 
     [McpServerTool(Name = "pegasus_triage_case_link", Title = "Link or unlink Triage and instruction Case", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Link joins the Triage to the instruction Case it belongs with; Unlink separates them. Both records change, so both versions are checked.")]
+    [Description("Link joins the Triage to the instruction Case it belongs with; Unlink separates them. Both records change, so both versions are checked. Linking closes an open Triage, Completed with a finding and Cancelled without, with a history reason naming the Case; a closed one stays as it is. Linking copies the Triage Case's current photographs, documents and correspondence onto the Case in document order, skipping content the Case holds, and fills the Case's empty roadworthiness and repair outcome cells once from a finding. An unlink undoes nothing; pegasus_triage_reopen is the way back.")]
     public Task<TriageDetailToolResult> CaseLinkAsync(
         [Description(TriageIdDescription)] Guid caseId,
         [Description("The instruction Case identifier.")] Guid instructionCaseId,
@@ -245,7 +252,7 @@ internal sealed class TriageMcpTools(
         [Description(ReasonDescription)] string reason,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description(HeldLeaseDescription)] string? editLeaseToken = null,
-        [Description("The instruction Case's edit lease token from pegasus_edit_begin; omit it and the tool holds the Case lease for this one command.")] string? caseEditLeaseToken = null,
+        [Description("The instruction Case's edit lease token from pegasus_edit_begin; omit it and the tool runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or else holds that authority for this one command.")] string? caseEditLeaseToken = null,
         CancellationToken cancellationToken = default)
     {
         var parsedAction = ParseAction(action);
@@ -269,7 +276,19 @@ internal sealed class TriageMcpTools(
                     return true;
                 },
                 cancellationToken),
-            cancellationToken);
+            cancellationToken,
+            validate: (actor, key) =>
+            {
+                // The refusals the claim would otherwise hide behind an edit
+                // conflict: the identifier's own sentence first, then Core's
+                // check of everything but the Case token, which the one-command
+                // edit obtains after this and Core still requires on execution.
+                AutomationMcpErrors.RequireId(instructionCaseId, "instruction Case identifier");
+                TriageLifecycleRules.ValidateCaseLinkArguments(new(
+                    caseId, instructionCaseId, expectedTriageVersion, expectedCaseVersion, actor, key, reason,
+                    string.Empty));
+                return Task.CompletedTask;
+            });
     }
 
     [McpServerTool(Name = "pegasus_triage_assign", Title = "Assign or unassign Triage", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
@@ -289,12 +308,21 @@ internal sealed class TriageMcpTools(
             {
                 if (parsedAction == TriageAssignAction.Unassign)
                 {
+                    await unassign.ExecuteAsync(new(caseId, expectedVersion, actor, key) { EditLeaseToken = token }, cancellationToken);
+                    return;
+                }
+
+                await assign.ExecuteAsync(new(caseId, expectedVersion, assigneeId!.Value, actor, key, string.Empty) { EditLeaseToken = token }, cancellationToken);
+            }, cancellationToken,
+            validate: async (actor, key) =>
+            {
+                if (parsedAction == TriageAssignAction.Unassign)
+                {
                     if (assigneeId is not null)
                     {
                         throw new McpException("Unassign takes no assigneeId.");
                     }
 
-                    await unassign.ExecuteAsync(new(caseId, expectedVersion, actor, key) { EditLeaseToken = token }, cancellationToken);
                     return;
                 }
 
@@ -307,8 +335,8 @@ internal sealed class TriageMcpTools(
                     throw new McpException("The assignee is not an enabled member of staff.");
                 }
 
-                await assign.ExecuteAsync(new(caseId, expectedVersion, staffId, actor, key, string.Empty) { EditLeaseToken = token }, cancellationToken);
-            }, cancellationToken);
+                TriageLifecycleRules.ValidateAssign(new(caseId, expectedVersion, staffId, actor, key, string.Empty));
+            });
     }
 
     [McpServerTool(Name = "pegasus_triage_note_add", Title = "Add Triage note", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
@@ -333,12 +361,20 @@ internal sealed class TriageMcpTools(
         string? editLeaseToken,
         Func<ActionActor, string, string, Task> action,
         CancellationToken cancellationToken,
-        Func<ActionActor, string, Task<bool>>? hasReplay = null)
+        Func<ActionActor, string, Task<bool>>? hasReplay = null,
+        Func<ActionActor, string, Task>? validate = null)
     {
         return await auditor.CallAsync(tool, AutomationMcpAuditor.Resource(caseId), operationKey,
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "Triage identifier");
+                // Run the act's argument check, when supplied, before claiming
+                // either authority so an edit conflict cannot hide its refusal.
+                if (validate is not null)
+                {
+                    await validate(context.Actor, key);
+                }
+
                 if (!string.IsNullOrWhiteSpace(editLeaseToken)
                     || hasReplay is null
                     || !await hasReplay(context.Actor, key))

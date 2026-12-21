@@ -14,17 +14,24 @@ internal static class AutomationToolText
 
     public const string OperationKey = "Caller idempotency key prefixed 'mcp:'.";
 
-    // What a lease does across a write, by who writes: docs/product/automation.md (Writes and
-    // leases) and docs/product/case-workspace.md (The Automation Actor, connectors and Pegasus
-    // Desktop). One sentence, shared by every description that speaks of it.
-    public const string LeaseAcrossWrites = "A write by the Automation Actor or through a connector keeps the lease (archive always ends it), so one token carries the whole piece of work until pegasus_edit_end or it lapses; a write from Pegasus Desktop ends the lease, so a token carries one write.";
+    // What a lease does across a write, the same for every caller: docs/product/automation.md
+    // (Writes and leases) and docs/product/case-workspace.md (The Automation Actor, connectors
+    // and Pegasus Desktop). One sentence, shared by every description that speaks of it.
+    public const string LeaseAcrossWrites = "A write under the lease keeps it (archive always ends it), so one token carries the whole piece of work until pegasus_edit_end or it lapses.";
 
     public const string EditLeaseToken = "Edit lease token from pegasus_edit_begin. " + LeaseAcrossWrites + " Omit it and the tool runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or else claims the Case for that one command and releases it.";
 
-    // The Triage and Image Intake scopes: no own-lease resume is documented for them.
+    // A begin can resume the person's own Triage or Image Intake scope.
+    // A write without a token claims the scope for its one command.
     public const string TriageLeaseToken = "Edit lease token from pegasus_edit_begin. " + LeaseAcrossWrites + " Omit it and the tool claims the Triage lease for that one command and releases it.";
 
     public const string ImageIntakeLeaseToken = "Edit lease token from pegasus_edit_begin (recordKind ImageIntake). " + LeaseAcrossWrites + " Omit it and the tool claims the record's edit scope for that one command and releases it.";
+
+    // Intake discovery (#2866): where a caller looking for Triage Cases, Unidentified items or
+    // Vehicle images finds them. The three lists sit under the Received files grant
+    // (docs/product/automation.md, scopes table; CONTEXT.md: Triage Case, Unidentified item,
+    // Vehicle images).
+    public const string ReceivedFilesDiscovery = "For Triage Cases use pegasus_triage_list and pegasus_triage_get, for Unidentified items pegasus_unidentified_list and pegasus_unidentified_get, and for Vehicle images waiting for an instruction pegasus_image_intake_list and pegasus_image_intake_get, all under the Received files grant.";
 
     public const string Cursor = "Opaque cursor returned by the previous page; omit for the first page.";
 

@@ -79,7 +79,7 @@ internal sealed class AutomationActorContext
         IReadOnlyList<string> scopes,
         string traceIdentifier) =>
         ForStaff(
-            ActionActor.Staff(staffId, [role]),
+            ActionActor.StaffFromDesktop(staffId, [role]),
             AutomationClientRegistry.DesktopAggregateType,
             scopes,
             traceIdentifier);
@@ -234,8 +234,8 @@ internal sealed class AutomationActorResolver(
     }
 
     /// <summary>
-    /// The gate itself. The two content routes, which are not tools, call it
-    /// with their endpoint's scope.
+    /// The gate itself. The content routes, which are not tools, call it with
+    /// their endpoint's scope.
     /// </summary>
     public async Task<AutomationActorContext> RequireScopeAsync(
         string requiredScope,

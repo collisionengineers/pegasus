@@ -521,7 +521,7 @@ public sealed class AutomationConnectorAuthorizationTests
         var (verifier, challenge) = Pkce();
 
         // Consent page: the Administrator sees the connector and the scopes.
-        using var consent = await browser.GetAsync(ConnectorAuthorizeUrl(challenge, "automation.cases automation.documents"));
+        using var consent = await browser.GetAsync(ConnectorAuthorizeUrl(challenge, "automation.assessment automation.cases automation.documents"));
         var html = await consent.Content.ReadAsStringAsync();
         Assert.True(consent.StatusCode == HttpStatusCode.OK, $"{(int)consent.StatusCode}: {html}");
         Assert.Contains("connector.example", html, StringComparison.Ordinal);
@@ -534,6 +534,7 @@ public sealed class AutomationConnectorAuthorizationTests
         // Each requested scope reads as its description alone (v41 S5), ticked.
         Assert.Contains($"<span>{AuthorizeModel.ScopeDescriptions[AutomationMcp.CasesScope]}</span>", html, StringComparison.Ordinal);
         Assert.Contains($"<span>{AuthorizeModel.ScopeDescriptions[AutomationMcp.DocumentsScope]}</span>", html, StringComparison.Ordinal);
+        Assert.Contains($"<span>{AuthorizeModel.ScopeDescriptions[AutomationMcp.AssessmentScope]}</span>", html, StringComparison.Ordinal);
         Assert.DoesNotContain(AuthorizeModel.ScopeDescriptions[AutomationMcp.IntakeScope], html, StringComparison.Ordinal);
 
         // Approve: OpenIddict redirects back to the exact registered URI with the code.
@@ -564,10 +565,11 @@ public sealed class AutomationConnectorAuthorizationTests
         var refreshToken = tokenJson.RootElement.GetProperty("refresh_token").GetString();
         Assert.False(string.IsNullOrEmpty(refreshToken));
 
-        // The token lists the tools of its two consented scopes and no other:
-        // the cases tools with the edit-lease tools, and the documents tools.
+        // The token lists the tools of its three consented scopes and no other.
         string[] expected =
         [
+            "pegasus_assessment_get",
+            "pegasus_assessment_update",
             "pegasus_case_action",
             "pegasus_case_activity_action",
             "pegasus_case_activity_get",
@@ -586,18 +588,31 @@ public sealed class AutomationConnectorAuthorizationTests
             "pegasus_edit_begin",
             "pegasus_edit_end",
             "pegasus_edit_renew",
+            "pegasus_estimate_act",
+            "pegasus_estimate_get",
+            "pegasus_estimate_import",
+            "pegasus_estimate_list",
+            "pegasus_estimate_preview",
+            "pegasus_estimate_save",
             "pegasus_image_preparation_get",
             "pegasus_image_prepare",
+            "pegasus_market_research_submit",
             "pegasus_photo_link_action",
             "pegasus_photo_link_get",
             "pegasus_photo_link_list",
             "pegasus_report_action",
+            "pegasus_report_artifact_download",
             "pegasus_report_list",
             "pegasus_report_wording_get",
             "pegasus_report_wording_save",
             "pegasus_session_get",
+            "pegasus_standing_photo_link_list",
             "pegasus_upload_begin",
             "pegasus_upload_part",
+            "pegasus_valuation_get",
+            "pegasus_valuation_list",
+            "pegasus_valuation_preview",
+            "pegasus_valuation_save",
             "pegasus_vocabulary_get",
             "pegasus_work_centre_dismiss",
             "pegasus_work_centre_list"
@@ -643,6 +658,7 @@ public sealed class AutomationConnectorAuthorizationTests
               AND AggregateId LIKE N'grant:%'
               AND Outcome = N'Succeeded'
               AND Reason LIKE N'Connector https://connector.example%automation.cases automation.documents%'
+              AND Reason LIKE N'%automation.assessment%'
             """));
     }
 
@@ -710,13 +726,14 @@ public sealed class AutomationConnectorAuthorizationTests
             var names = document.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
                 .Select(tool => tool.GetProperty("name").GetString())
                 .ToArray();
-            Assert.Equal(21, names.Length);
+            Assert.Equal(22, names.Length);
             Assert.Contains("pegasus_case_search", names);
             Assert.Contains("pegasus_work_centre_list", names);
             Assert.Contains("pegasus_case_task_list", names);
             Assert.Contains("pegasus_case_task_action", names);
             Assert.Contains("pegasus_case_activity_get", names);
             Assert.Contains("pegasus_case_activity_action", names);
+            Assert.Contains("pegasus_standing_photo_link_list", names);
             Assert.DoesNotContain("pegasus_mail_send", names);
             Assert.DoesNotContain("pegasus_report_send", names);
         }
@@ -1050,8 +1067,6 @@ public sealed class AutomationConnectorAuthorizationTests
         await DesktopSignInTestSupport.SignInAsync(browser, "connector-editor");
         var (connectorToken, _) = await ConnectorTokensAsync(
             browser, client, $"{AutomationMcp.CasesScope} {AutomationMcp.DocumentsScope}");
-        using var desktop = await DesktopSignInTestSupport.SignInFromDesktopAsync(browser, client);
-        var desktopToken = desktop.RootElement.GetProperty("access_token").GetString()!;
 
         string pageToken;
         await using (var scope = host.Services.CreateAsyncScope())
@@ -1085,11 +1100,17 @@ public sealed class AutomationConnectorAuthorizationTests
 
         var after = await GetWorkflowVersionAsync(host, caseId);
         Assert.True(after > begun.CaseVersion, "The connector's writes must move the Case version.");
-        using (var stale = await PostMcpAsync(client, desktopToken, ToolCallPayload(
-            3, "pegasus_document_add", AddDocument("person-stale", begun.CaseVersion))))
+        // The person's own window is a write from their page, which no assistant made.
+        await using (var scope = host.Services.CreateAsyncScope())
         {
-            Assert.Contains(
-                "the case changed since it was read", await ReadErrorTextAsync(stale), StringComparison.Ordinal);
+            await Assert.ThrowsAsync<CaseVersionConflictException>(() =>
+                scope.ServiceProvider.GetRequiredService<IAddCaseDocument>().ExecuteAsync(
+                    new AddCaseDocumentCommand(
+                        caseId, "person-stale.txt", "text/plain", "person-stale"u8.ToArray(),
+                        DocumentSemanticRole.Other, DocumentSource.StaffUpload, "browser-person-stale",
+                        ActionActor.Staff(staffId, [StaffRole.User]), "browser-person-stale-1",
+                        begun.CaseVersion, begun.LeaseToken),
+                    CancellationToken.None));
         }
         Assert.Equal(after, await GetWorkflowVersionAsync(host, caseId));
 

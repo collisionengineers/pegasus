@@ -223,8 +223,9 @@ public sealed class CaseSectionQueryValidationTests
     /// </summary>
     [Theory]
     [InlineData(CaseTaskState.Open, 1)]
+    [InlineData(CaseTaskState.Scheduled, 1)]
     [InlineData(CaseTaskState.Completed, 0)]
-    public async Task TheTasksSectionReadsTheEnabledStaffOnlyWhileATaskIsOpenOrAssigned(
+    public async Task TheTasksSectionReadsTheEnabledStaffOnlyWhileATaskOffersAssignOrIsAssigned(
         CaseTaskState state,
         int expectedReads)
     {

@@ -239,6 +239,7 @@ public sealed class ShutdownStatusWebTests
         {
             "/health/live", "/health/ready", "/health/warm", "/diagnostics/version",
             "/mcp", "/connect/token", "/connect/revoke", "/automation/documents/1", "/automation/intake-sources/1",
+            "/automation/intake-assets/1",
             "/api/principal/cases", "/api/whatsapp/messages",
             "/c/abc", "/s/slug", "/capture/capture.js", "/capture/api/v1/context",
             "/hooks/microsoft-graph/mail", "/maintenance/shutdown-status"

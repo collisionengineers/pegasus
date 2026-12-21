@@ -419,7 +419,7 @@ internal sealed class AiJobMcpTools(
             "Complete needs resultKind: Estimate, ProposedResolution or DraftReply.");
 
     private static AiJobKind ParseKind(string? kind) =>
-        AutomationMcpErrors.ParseName<AiJobKind>(kind, "The AI job kind is not recognized.");
+        AutomationMcpErrors.ParseName<AiJobKind>(kind, "The AI job kind is not recognized: Estimate, UnidentifiedResolution, QueryResponse, UnidentifiedQueuePass or MarketResearch.");
 
     private static DateOnly ParseGuideMonth(string value) =>
         AutomationMcpErrors.RequireMonth(value, "guideMonth must use yyyy-MM.");

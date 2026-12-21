@@ -388,8 +388,10 @@ filed by the Worker's minute step as one submission per burst, channel
   read is kept on the message; the group later records that same read
   instead of reading the picture again, so the roster and the group's
   identification agree. A read at or above 0.80 counts as usual, and an
-  unsure read can take the confirmed registration of the chat's linked
-  Cases as described below. Consecutive pictures of one vehicle are one
+  unsure read can take the confirmed registration of the chat's Cases linked
+  by staff or Automation as described below. The plate cut never divides an
+  album; one album with two accepted registrations goes to Unidentified.
+  Consecutive pictures of one vehicle are one
   burst; a different vehicle starts a new one, and a vehicle that appears
   again after another starts one of its own. A truncated read of a longer
   plate is the same vehicle. A picture with no plate goes with the nearest
@@ -444,11 +446,13 @@ filed by the Worker's minute step as one submission per burst, channel
   registration from its photographs.
   A read at or above 0.80 counts as usual. For a lower read of a photograph's
   largest plate, Pegasus checks the confirmed registrations of unarchived
-  Cases with a standing message link in that chat at identification. As
+  Cases with a standing message link made by staff or Automation in that chat
+  at identification. As
   for a photo link, the current work's confirmed value takes precedence
   over the instruction fact. A suggestion alone cannot confirm a plate.
-  A Triage Case supplies its own registration. Any link reason counts,
-  including a link on an earlier request for pictures.
+  A Triage Case supplies its own registration. A staff or Automation link
+  on an earlier request for pictures counts; a link Pegasus made itself (by a
+  merge, by filing a picture, or by automatic association) does not.
   The [usual match rules](vehicle-checks-and-valuations.md#number-plate-reading-vrm-recognition)
   apply. A Case can supply a missing character. It cannot replace a different
   one. If the matching Cases all have the same registration, that registration

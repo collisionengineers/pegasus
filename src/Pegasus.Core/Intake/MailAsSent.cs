@@ -13,8 +13,10 @@ public interface IRenderMailAsSent
     /// <summary>
     /// The formatted view of the e-mail in <paramref name="original"/> (its raw MIME), or null when the
     /// message it shows has no HTML part or the bytes cannot be read as a message. Never throws for bad input.
+    /// <paramref name="isStaffCopy"/> is a staff message only copied to the mailbox: its own message is
+    /// shown, never an e-mail it attaches.
     /// </summary>
-    MailAsSentRendering? Render(ReadOnlyMemory<byte> original, bool isStaffForward);
+    MailAsSentRendering? Render(ReadOnlyMemory<byte> original, bool isStaffForward, bool isStaffCopy);
 }
 
 public enum MailAsSentStatus { Available, NoFormatting, Unavailable }
@@ -24,7 +26,11 @@ public enum MailAsSentStatus { Available, NoFormatting, Unavailable }
 public sealed record MailAsSent(MailAsSentStatus Status, string? Html, string? Version);
 
 /// <summary>What the store knows of a kept message's original.</summary>
-public sealed record RetainedMailOriginal(Guid? IntakeReceiptId, string? SourceSha256, MailFolderScope Folder, bool IsStaffForward, bool? HasHtmlBody);
+public sealed record RetainedMailOriginal(Guid? IntakeReceiptId, string? SourceSha256, MailFolderScope Folder, bool IsStaffForward, bool? HasHtmlBody)
+{
+    /// <summary>A staff message only copied to the mailbox it arrived in.</summary>
+    public bool IsStaffCopy { get; init; }
+}
 
 /// <summary>
 /// One kept e-mail as it was sent: its original, read
@@ -62,7 +68,7 @@ public sealed class GetMailAsSent(IRetainedMailQueries queries, IDownloadIntakeS
             return Unavailable;
         }
 
-        var rendering = renderer.Render(kept.Content, original.IsStaffForward);
+        var rendering = renderer.Render(kept.Content, original.IsStaffForward, original.IsStaffCopy);
         return rendering is null
             ? NoFormatting
             : new MailAsSent(MailAsSentStatus.Available, rendering.Html, VersionOf(kept.Sha256, renderer.Version));

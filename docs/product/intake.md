@@ -79,7 +79,11 @@ Principal API, accepted or rejected on arrival, in
 [image-intake](image-intake.md). New case makes a Case with no receipt
 ([cases](cases.md)).
 
-**Staff forwards.** A staff forward is routed by its proved original sender:
+**Staff forwards.** A staff forward is a message from a Collision Engineers
+address whose own To holds the mailbox it arrived in. A staff message only
+copied to that mailbox is our own message: no original sender is read from a
+header quoted in it, and it is routed by its own sender. A staff forward is
+routed by its proved original sender:
 the forwarded-message header in its body names it, and an e-mail it also
 carried as an attachment is then just an attachment. With several outside senders in the body, an attached original decides instead. With no such header,
 the e-mail staff attached is the original. A malformed sender address, or a
@@ -775,6 +779,8 @@ disagree on a field.
   instruction letter is identified. Nothing is reported missing.
 - AX and ALS wrapped Name and Telephone values join contiguous lines only;
   the Report Due date is not read across lines.
+- A KBS instruction PDF is read across its pages: the closing line that ends
+  its body may print on a later page than "Dear Sirs".
 - KBS and YML "Our Client's Vehicle" labels accept straight, left and right
   single quotes. Other per-Principal reading is [principals](principals.md)'s.
 

@@ -49,6 +49,78 @@ public sealed class KbsInstructionExtractionPolicyTests
         Assert.Equal("Toyota", draft.VehicleMake);
     }
 
+    /// <summary>
+    /// A print with no letterhead that runs onto a second page before its
+    /// closing line (#2935): "knightsbridge" is only the e-mail address until
+    /// then. Each value keeps the page it is printed on.
+    /// </summary>
+    [Fact]
+    public void ALetterWithoutItsLetterheadIsReadWhenTheSignOffFallsOnTheNextPage()
+    {
+        var read = Pages(
+            ("letter.pdf", 1,
+                "E-Mail:\nprelit.team@knightsbridgesolicitors.co.uk\nOur Ref: -.900001\n21 December 2026\nDear Sirs,\n"
+                + "Our Client : Mr Test Person\nOur Client\u2019s Vehicle : TOYOTA\nRegistration : AB12CDE\n"
+                + "Date of Accident : 02/05/2026\nThe vehicle is currently located at: 1 Example Road, Testtown, ZZ1 1ZZ"),
+            ("letter.pdf", 2,
+                "Please contact the following number to arrange inspection: 07000 000 000\nYours faithfully\nKNIGHTSBRIDGE SOLICITORS"));
+
+        var selected = new InstructionExtractionPolicySelector([new KbsInstructionExtractionPolicy()])
+            .Select(read, InstructionDocumentSignature.InstructionRole);
+        Assert.Equal("KBS", selected.Policy?.PrincipalCode);
+
+        var result = Extract(read);
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+        Assert.Equal("Mr Test Person", draft.ClaimantName);
+        Assert.Equal("-.900001", draft.ClaimNumber);
+        Assert.Equal("AB12CDE", draft.VehicleRegistration);
+        Assert.Equal("TOYOTA", draft.VehicleMake);
+        Assert.Equal("2026-05-02", Date(draft.DateOfIncident));
+        Assert.Equal("1 Example Road, Testtown, ZZ1 1ZZ", draft.InspectionAddress);
+        Assert.Equal("07000 000 000", Field(result, "Inspection contact").SuggestedValue);
+        Assert.Equal(1, Assert.Single(Field(result, "Vehicle registration").Candidates).Locator?.Page);
+        Assert.Equal(2, Assert.Single(Field(result, "Inspection contact").Candidates).Locator?.Page);
+    }
+
+    [Theory]
+    [InlineData("KNIGHTSBRIDGE SOLICITORS")]
+    [InlineData("Our Ref: COVER\nKNIGHTSBRIDGE SOLICITORS")]
+    [InlineData("Dear Sirs,\nPlease find enclosed.\nKNIGHTSBRIDGE SOLICITORS")]
+    [InlineData("Dear Sirs,\nPlease find enclosed.")]
+    public void ACoverPageDoesNotHideOrRenameTheLetterBehindIt(string cover)
+    {
+        var result = Extract(Pages(
+            ("letter.pdf", 1, cover),
+            ("letter.pdf", 2,
+                "Our Ref: AA.900003\nDear Sirs,\nOur Client : Mr Test Person\nRegistration : AB12CDE\n"
+                + "Yours faithfully\nKNIGHTSBRIDGE SOLICITORS")));
+
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+        Assert.Equal("AA.900003", draft.ClaimNumber);
+        Assert.Equal("Mr Test Person", draft.ClaimantName);
+        Assert.Equal("AB12CDE", draft.VehicleRegistration);
+        Assert.Equal(2, Assert.Single(Field(result, "Vehicle registration").Candidates).Locator?.Page);
+        Assert.Equal(2, Assert.Single(Field(result, "Claim reference").Candidates).Locator?.Page);
+    }
+
+    [Fact]
+    public void AnotherDocumentsSignOffDoesNotCloseALetter()
+    {
+        var result = Extract(Pages(
+            ("letter.pdf", 1, "Our Ref: AA.900002\nDear Sirs,\nRegistration : AB12CDE\nYours faithfully"),
+            ("other.pdf", 1, "KNIGHTSBRIDGE SOLICITORS")));
+
+        Assert.Null(result.InstructionDraft?.VehicleRegistration);
+    }
+
+    private static IntakeSourceReadResult Pages(params (string Document, int Page, string Text)[] pages) => new(
+        IntakeSourceReadStatus.Readable,
+        [.. pages.Select(page => new IntakeContentFragment(IntakeEvidenceSource.PdfContent, $"{page.Document}, page {page.Page}", page.Text, IntakeSourceLocator.ForPage(page.Page)))],
+        [], [], RequiresOcr: false);
+
+    private static InstructionExtractionResult Extract(IntakeSourceReadResult read) => new KbsInstructionExtractionPolicy().Extract(
+        read, new(2026, 9, 6, 12, 0, 0, TimeSpan.Zero), new("KBS", KbsInstructionExtractionPolicy.DocumentProfileKeyValue, 1));
+
     private static InstructionExtractionResult Extract(string text) => new KbsInstructionExtractionPolicy().Extract(
         new(IntakeSourceReadStatus.Readable, [new(IntakeEvidenceSource.DocumentContent, "KBS instruction", text, IntakeSourceLocator.ForPage(1))], [], [], RequiresOcr: false),
         new(2026, 9, 6, 12, 0, 0, TimeSpan.Zero), new("KBS", KbsInstructionExtractionPolicy.DocumentProfileKeyValue, 1));

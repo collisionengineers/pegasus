@@ -384,17 +384,22 @@ send such pictures by hand with **Send to Vehicle images**.
 Where a reader has sent the files of a chat whose files are wanted, its
 received JPEG and PNG images go to Image Intake as bursts, described in
 [image-intake](image-intake.md#whatsapp-bursts), with channel *WhatsApp*.
-When a burst has no declared Case, a standing link on any message in the
-chat can confirm an unsure read of a photograph's largest plate. The read
+When a burst has no declared Case, a standing link made by staff or Automation
+on any message in the chat can confirm an unsure read of a photograph's largest plate. The read
 must match just one distinct confirmed registration among the linked,
 unarchived Cases. This identifies the vehicle without choosing a Case for
 filing or creating a message link.
-A set has no limit on its number of pictures: only the size of one submission
-(200 MB with its multipart overhead) cuts a set, in picture order, into
+A set has no limit on its number of pictures. With no typed registration or
+declared Case, plates may cut it between albums or individual pictures;
+the plate cut never splits an album. The size of one submission
+(200 MB with its multipart overhead) can also cut a set, in picture order, into
 several, each filed under the same typed registration or Case
 ([image-intake](image-intake.md#whatsapp-bursts)).
 A send for the file wait is one sender's pictures in a chat with no pause over
 two minutes, with an album kept together; filing sets stay as described above.
+Pictures with the same timestamp use the last reported reader row id as a
+stable tie-break, missing ids last, then message id. A row id is not a
+cross-reader picture order.
 A cached but unstaged file holds only its own filing set for up to an hour
 from the later of its message time and the first file arrival in its send; every
 unstaged file waits at least five minutes from retention. The send-wide 90-second

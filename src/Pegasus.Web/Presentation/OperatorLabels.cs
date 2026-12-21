@@ -228,23 +228,23 @@ public static partial class OperatorLabels
 
     /// <summary>
     /// The stages a Case can be filtered by, in workflow order: one per stage
-    /// word. Report sent is a Case with no open query; Query is any open Case
-    /// with one; Closed is every closed disposition.
+    /// word. The choices (and which states and open-query mark each finds) are
+    /// <see cref="CaseStageFilters"/>, which the Automation connector reads
+    /// too; this adds each choice's label.
     /// </summary>
     public static IReadOnlyList<CaseStageOption> CaseStageOptions { get; } =
-    [
-        new(nameof(CaseLifecycleState.NotReady), CaseStage(CaseLifecycleState.NotReady), [CaseLifecycleState.NotReady]),
-        new(nameof(CaseLifecycleState.Review), CaseStage(CaseLifecycleState.Review), [CaseLifecycleState.Review]),
-        new(nameof(CaseLifecycleState.ReportPreparation), CaseStage(CaseLifecycleState.ReportPreparation), [CaseLifecycleState.ReportPreparation]),
-        new(nameof(CaseLifecycleState.ReportSent), CaseStage(CaseLifecycleState.ReportSent), [CaseLifecycleState.ReportSent], HasOpenQuery: false),
-        new(
-            QueryStage,
-            QueryStage,
-            Enum.GetValues<CaseLifecycleState>().Where(state => !CaseLifecycleRules.IsTerminal(state)).ToArray(),
-            HasOpenQuery: true),
-        new(nameof(CaseLifecycleState.Held), CaseStage(CaseLifecycleState.Held), [CaseLifecycleState.Held]),
-        new(ClosedStage, ClosedStage, Enum.GetValues<CaseLifecycleState>().Where(CaseLifecycleRules.IsTerminal).ToArray())
-    ];
+        CaseStageFilters.Options
+            .Select(option => new CaseStageOption(
+                option.Key,
+                option.Key switch
+                {
+                    CaseStageFilters.QueryKey => QueryStage,
+                    CaseStageFilters.ClosedKey => ClosedStage,
+                    _ => CaseStage(option.States[0])
+                },
+                option.States,
+                option.HasOpenQuery))
+            .ToArray();
 
     /// <summary>The stage option a filter value names, or null for none or an unknown key.</summary>
     public static CaseStageOption? FindCaseStageOption(string? key) =>
@@ -773,6 +773,7 @@ public static partial class OperatorLabels
         ServiceHealthArea.Ai => "AI",
         ServiceHealthArea.Automation => "Automation",
         ServiceHealthArea.WhatsApp => "WhatsApp",
+        ServiceHealthArea.VehicleLookup => "DVLA and DVSA",
         _ => Humanise(area.ToString())
     };
 
@@ -806,9 +807,10 @@ public static partial class OperatorLabels
     /// ("Intake dispatch", "Automation ingress"); they are renamed here and
     /// only here. Everything else — mailbox addresses, "Sent evidence",
     /// "External work", "AI jobs" — is already the
-    /// operator's own word and passes through. Only a Custody row that names
-    /// an external-work kind code goes through <see cref="Humanise"/>; the row's
-    /// Area decides that, not the characters in the name.
+    /// operator's own word and passes through. Only an external-work row (Custody
+    /// or vehicle lookup) that names a kind code goes through
+    /// <see cref="Humanise"/>; the row's Area decides that, not the characters in
+    /// the name.
     /// </remarks>
     public static string ServiceHealthServiceName(ServiceHealthArea area, string? service) => service switch
     {
@@ -817,7 +819,7 @@ public static partial class OperatorLabels
         null or "" => "Unknown",
         ServiceHealthPolicy.ExternalWorkService => ServiceHealthPolicy.ExternalWorkService,
         ExternalWorkKinds.CaseFolderHold => CaseFolderFilingPaused,
-        _ => area == ServiceHealthArea.Custody ? Humanise(service) : service
+        _ => area is ServiceHealthArea.Custody or ServiceHealthArea.VehicleLookup ? Humanise(service) : service
     };
 
     /// <summary>

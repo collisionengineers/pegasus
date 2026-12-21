@@ -224,6 +224,50 @@ public sealed class EditScopeAuthorityTests
             Now.AddMinutes(1), Now));
     }
 
+    /// <summary>
+    /// A begin that asks to resume its own scope (a connector or Pegasus Desktop) is handed the live
+    /// scope its person holds, decided in the claim itself; it never takes a colleague's over, and
+    /// without it, or with an expired scope, the ordinary rules stand.
+    /// </summary>
+    [Fact]
+    public void AResumeOwnClaimResumesTheHoldersScopeAndNeverTakesAColleaguesOver()
+    {
+        var live = Now.AddMinutes(1);
+        Assert.Equal(
+            EditScopeClaim.Resume,
+            ResumeOwn(Holder, takeOver: false, ActorKind.Staff, Holder.SubjectId, live));
+        Assert.Equal(
+            EditScopeClaim.Resume,
+            ResumeOwn(Holder, takeOver: true, ActorKind.Staff, Holder.SubjectId, live));
+
+        // A colleague's live scope is refused without takeOver, exactly as an ordinary claim is,
+        // and taken over only when the caller itself asks.
+        Assert.Throws<EditScopeConflictException>(() =>
+            ResumeOwn(Holder, takeOver: false, ActorKind.Staff, Colleague.SubjectId, live));
+        Assert.Equal(
+            EditScopeClaim.TakeOver,
+            ResumeOwn(Holder, takeOver: true, ActorKind.Staff, Colleague.SubjectId, live));
+
+        // Not asked, the holder's own live scope still refuses a one-off claim.
+        Assert.Throws<EditScopeConflictException>(() => Claim(Holder, false, ActorKind.Staff, Holder.SubjectId, live));
+
+        // Free or lapsed, it is a new claim.
+        Assert.Equal(EditScopeClaim.New, ResumeOwn(Holder, false, null, null, null));
+        Assert.Equal(
+            EditScopeClaim.New,
+            ResumeOwn(Holder, false, ActorKind.Staff, Holder.SubjectId, Now.AddMinutes(-1)));
+    }
+
+    private static EditScopeClaim ResumeOwn(
+        ActionActor actor,
+        bool takeOver,
+        ActorKind? retainedHolderKind,
+        string? retainedHolder,
+        DateTimeOffset? expiresAtUtc) =>
+        EditScopeAuthority.RequireClaim(
+            EditScopeKind.Triage, RecordId, actor, takeOver, retainedHolderKind, retainedHolder, expiresAtUtc, Now,
+            request: null, resumeOwn: true);
+
     private static EditScopeClaim ClaimImage(
         ActionActor actor,
         ActorKind? retainedHolderKind,
