@@ -417,11 +417,13 @@ content is read. A download returns native MCP content:
   identity, size, media type, SHA-256 and an authenticated URL for the
   original bytes:
   `/automation/documents/{occurrence}/versions/{version}` (Documents scope,
-  resolved inside the Case it names) or
+  resolved inside the Case it names),
   `/automation/intake-sources/{receipt}` (Intake scope and the casework
-  right; no Case or receipt membership is rechecked). Both need the bearer
-  token, give the SHA-256 as ETag and support ranges. There are no public or
-  signed links and no fetching of arbitrary URLs.
+  right; no Case or receipt membership is rechecked) or
+  `/automation/intake-assets/{receipt}/{asset}` (Intake scope; the file's
+  recorded identity is read under the receipt named before any byte). All
+  three need the bearer token, give the SHA-256 as ETag and support ranges.
+  There are no public or signed links and no fetching of arbitrary URLs.
 
 **Large documents** are staged in parts.
 
@@ -1196,9 +1198,10 @@ corrected.
 
 `pegasus_pre_case_image_get` reads the photographs of either record that
 carry a retained asset, as its page shows them: the receipt each came from,
-the asset identifier `pegasus_pre_case_image_action` takes, and its recorded
-crop, rotation, tags and preparation version. `canPrepare` says whether crop
-and tag are offered, by Core's rule: while a Vehicle images record awaits its
+the asset identifier `pegasus_pre_case_image_action` and
+`pegasus_received_file_download` take, and its recorded crop, rotation, tags
+and preparation version. `canPrepare` says whether crop and tag are offered,
+by Core's rule: while a Vehicle images record awaits its
 Case, or an Unidentified item is open and still holds its photographs, which
 Register images hands to its Vehicle images record, and while that record
 holds the photographs a reopened item offers none; `tagOptions` then lists
@@ -1217,7 +1220,15 @@ photograph and the same change, is answered with the preparation as it
 stands, not with the answer first given, and nothing is written again: a crop
 retried after a clear reads the cleared preparation, a tag retried after it
 was taken off reads none, and a crop retried with another preparationVersion
-is still that repeat, the version being no part of the change. `crop` records a clockwise rotation and a crop rectangle as
+is still that repeat, the version being no part of the change.
+
+`pegasus_received_file_download` opens a received file as the other download
+tools deliver one ([Calling conventions](#calling-conventions)): the
+receipt's own source by `receiptId` alone, one retained file or photograph of
+that receipt by `assetId`, or, with `preview` true, the photograph's prepared
+preview, drawn with its crop and rotation as its record shows it. Its result
+names the preparation version the preview drew. A single file's `contentUrl`
+is the third original-bytes route, `/automation/intake-assets/{receipt}/{asset}`. `crop` records a clockwise rotation and a crop rectangle as
 fractions of the rotated image, either alone; `clear_crop` removes both, each
 under the photograph's preparation version; `tag` and `untag` put a tag on or
 take it off. On a fresh change a stale version is refused, and so is a merged

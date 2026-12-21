@@ -88,6 +88,43 @@ internal static class AutomationDocumentStreaming
     }
 
     /// <summary>
+    /// The original bytes of one retained file of a receipt, behind
+    /// <c>pegasus_received_file_download</c>'s <c>contentUrl</c>: the Intake
+    /// scope, the file's recorded identity read under the receipt named before
+    /// any byte, and the bytes checked against it, as the source route does.
+    /// </summary>
+    public static async Task<IResult> GetIntakeAssetAsync(
+        Guid receiptId,
+        Guid assetId,
+        AutomationActorResolver resolver,
+        IIntakeReceiptQueries receipts,
+        IDownloadIntakeAsset downloadAsset,
+        HttpContext httpContext,
+        CancellationToken cancellationToken)
+    {
+        var actor = await TryRequireScopeAsync(resolver, AutomationMcp.IntakeScope, cancellationToken);
+        if (actor is null) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        var asset = await receipts.GetAssetAsync(receiptId, assetId, cancellationToken);
+        if (asset is null) return Results.NotFound();
+
+        var download = await downloadAsset.ExecuteAsync(
+            new(receiptId, assetId, actor.Actor), cancellationToken);
+        if (download is null
+            || download.ContentLength != asset.ContentLength
+            || !string.Equals(download.Sha256, asset.ContentHash, StringComparison.OrdinalIgnoreCase))
+        {
+            return Results.NotFound();
+        }
+
+        httpContext.Response.Headers.ETag = $"\"{asset.ContentHash}\"";
+        return Results.Bytes(
+            download.Content,
+            asset.MediaType,
+            asset.FileName,
+            enableRangeProcessing: true);
+    }
+
+    /// <summary>
     /// The resolver refuses a stopped client, whose token is still valid, by
     /// throwing for the MCP transport to answer, and records the refusal. A
     /// plain HTTP route has no such answer, so it is a 403 here.

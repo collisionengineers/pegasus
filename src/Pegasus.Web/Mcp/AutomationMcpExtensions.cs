@@ -210,6 +210,7 @@ public static class AutomationMcpExtensions
             .WithTools<UploadGroupMcpTools>(ToolJson)
             .WithTools<IntakeRecordMcpTools>(ToolJson)
             .WithTools<PreCaseImageMcpTools>(ToolJson)
+            .WithTools<IntakeAssetMcpTools>(ToolJson)
             .WithTools<TriageMcpTools>(ToolJson)
             .WithTools<AiJobMcpTools>(ToolJson)
             .WithTools<MarketResearchMcpTools>(ToolJson)
@@ -241,7 +242,7 @@ public static class AutomationMcpExtensions
     /// credentials, authorization code, refresh), the revocation endpoint's
     /// rate limit, the one streamable-HTTP MCP
     /// endpoint at <c>/mcp</c>, whose GET and DELETE answer 405 because the
-    /// transport is stateless, and the two original-bytes routes the download
+    /// transport is stateless, and the original-bytes routes the download
     /// tools name as <c>contentUrl</c>. The staff consent page at
     /// <c>/authorize</c> is a Razor Page (staff cookie), not mapped here. A
     /// staff browser cookie is never accepted on <c>/mcp</c>: the endpoint
@@ -288,6 +289,11 @@ public static class AutomationMcpExtensions
         app.MapGet(
                 AutomationMcp.IntakeSourceContentPath + "/{receiptId:guid}",
                 AutomationDocumentStreaming.GetIntakeSourceAsync)
+            .RequireAuthorization(AutomationMcp.IntakeEndpointPolicy)
+            .RequireRateLimiting(AutomationMcp.RateLimitPolicy);
+        app.MapGet(
+                AutomationMcp.IntakeAssetContentPath + "/{receiptId:guid}/{assetId:guid}",
+                AutomationDocumentStreaming.GetIntakeAssetAsync)
             .RequireAuthorization(AutomationMcp.IntakeEndpointPolicy)
             .RequireRateLimiting(AutomationMcp.RateLimitPolicy);
     }
