@@ -542,6 +542,47 @@ public sealed class CaseViewsWebTests
         Assert.Single(createAudit.Requests);
     }
 
+    [Fact]
+    public async Task AReplacementKeepsTheSessionUsingTheTokenIssuedByCreateAudit()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation, SummaryCaseType = CaseType.InspectionAndAudit,
+            AssignedEngineerId = Guid.NewGuid()
+        };
+        var audit = new RecordingCreateAudit { IssuedToken = store.LeaseToken };
+        using var workspace = await EnterEditModeAsync(store, services => Substitute<ICreateAudit>(services, audit));
+        var claims = store.Claims.Count;
+        using var response = await workspace.Client.PostAsync($"/Cases/{store.CaseId:D}?handler=CreateAudit",
+            Form(workspace.AntiforgeryToken, ("id", store.CaseId.ToString("D")),
+                ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
+                ("operationKey", Guid.NewGuid().ToString("N")), ("editLeaseToken", store.LeaseToken)));
+        AssertPrg(response, store.CaseId, expectedQuery: string.Empty);
+        Assert.Equal(claims, store.Claims.Count);
+        Assert.True(Assert.Single(audit.Requests).ContinuesSession);
+        Assert.Contains(Frame.Editing, await workspace.GetWorkspaceAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AReplayedCreateAuditResumesTheCallersRetainedSession()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation, SummaryCaseType = CaseType.InspectionAndAudit,
+            AssignedEngineerId = Guid.NewGuid()
+        };
+        var audit = new RecordingCreateAudit { Replay = true };
+        using var workspace = await EnterEditModeAsync(store, services => Substitute<ICreateAudit>(services, audit));
+        var resumes = store.Resumes.Count;
+        using var response = await workspace.Client.PostAsync($"/Cases/{store.CaseId:D}?handler=CreateAudit",
+            Form(workspace.AntiforgeryToken, ("id", store.CaseId.ToString("D")),
+                ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
+                ("operationKey", Guid.NewGuid().ToString("N")), ("editLeaseToken", store.LeaseToken)));
+        AssertPrg(response, store.CaseId, expectedQuery: string.Empty);
+        Assert.Equal(resumes + 1, store.Resumes.Count);
+        Assert.Contains(Frame.Editing, await workspace.GetWorkspaceAsync(), StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// The Inspection report still to be sent after Create audit (operator,
     /// 1 October 2026): the Inspection view sends it on its own
@@ -2234,6 +2275,8 @@ public sealed class CaseViewsWebTests
         public List<CreateAuditRequest> Requests { get; } = [];
 
         public AuditRefusal? Refusal { get; set; }
+        public string? IssuedToken { get; init; }
+        public bool Replay { get; init; }
 
         public Task<CreateAuditResult> ExecuteAsync(CreateAuditRequest request, CancellationToken cancellationToken)
         {
@@ -2246,7 +2289,7 @@ public sealed class CaseViewsWebTests
                 new CaseIdentity(request.CaseId, "QDOS", 2031, 42, Reference),
                 Guid.NewGuid(),
                 AuditReference,
-                false));
+                Replay) { IssuedSessionToken = IssuedToken });
         }
     }
 

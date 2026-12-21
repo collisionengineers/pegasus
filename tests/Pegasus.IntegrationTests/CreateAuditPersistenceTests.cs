@@ -398,6 +398,37 @@ public sealed class CreateAuditPersistenceTests
         await Assert.ThrowsAsync<ReportSendNotReadyException>(() => sending);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheSendRecheckAcceptsAStoringReportOnlyWithItsVersionHash(bool hasHash)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var generationId = await SeedCourtReportAsync(harness, deliverable: true);
+        await using (var context = await harness.ContextAsync())
+        {
+            var artifact = await context.Set<GeneratedCaseArtifactEntity>().SingleAsync(item => item.GenerationId == generationId);
+            artifact.State = nameof(CaseReportArtifactStatus.Pending);
+            artifact.Sha256 = null;
+            var version = await context.Set<DocumentVersionEntity>().SingleAsync(item => item.Id == artifact.VersionId);
+            if (!hasHash) version.Sha256 = string.Empty;
+            await context.SaveChangesAsync();
+        }
+        var journal = new EfStaffMailSendStore(harness.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+        var command = new StaffMailSendCommand(harness.Actor, Guid.NewGuid(), 1, StaffMailPurpose.CaseReport,
+            generationId, 1, StaffMailComposeMode.New, null, [new("recipient@example.test", null)], [],
+            "Subject", "Body", [], "court-storing-send");
+        var send = await journal.PrepareAsync(command, new string('a', 64), DateTimeOffset.UtcNow, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, default);
+        Task<StaffMailOperation> Start() => journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null, default);
+        if (hasHash) Assert.Equal(StaffMailState.Sending, (await Start()).State);
+        else await Assert.ThrowsAsync<ReportSendNotReadyException>(Start);
+    }
+
     private static async Task<Guid> SeedCourtReportAsync(Harness harness, bool deliverable)
     {
         await using var context = await harness.ContextAsync();

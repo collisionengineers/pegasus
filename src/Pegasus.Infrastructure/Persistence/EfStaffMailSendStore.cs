@@ -378,8 +378,23 @@ internal sealed class EfStaffMailSendStore(
     private static async Task RequireCurrentReportAsync(
         PegasusDbContext db, Guid caseId, Guid generationId, CancellationToken cancellationToken)
     {
-        var generation = await EfCaseReportGenerationStore.LoadRecordAsync(db, caseId, generationId, cancellationToken);
-        if (generation is null || !CaseReportDeliveryPolicy.IsDeliverable(generation))
+        var generation = await db.Set<CaseReportGenerationEntity>().AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.Id == generationId)
+            .Select(item => new { item.State, item.SupersededById }).SingleOrDefaultAsync(cancellationToken);
+        var reports = await (from artifact in db.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
+            where artifact.GenerationId == generationId && artifact.Kind == nameof(CaseReportArtifactKind.AssessmentReport)
+            join version in db.Set<DocumentVersionEntity>().AsNoTracking() on artifact.VersionId equals version.Id into versions
+            from version in versions.DefaultIfEmpty()
+            select new { artifact.Id, artifact.State, artifact.VersionId, Sha256 = artifact.Sha256 ?? version.Sha256 })
+            .ToArrayAsync(cancellationToken);
+        if (generation is null || generation.SupersededById is not null
+            || generation.State == nameof(CaseReportGenerationState.Stale) || reports.Length != 1)
+            throw new ReportSendNotReadyException($"Case report generation '{generationId}' is unavailable.");
+        var row = reports[0];
+        var artifactRecord = new CaseReportArtifactRecord(row.Id, generationId, CaseReportArtifactKind.AssessmentReport,
+            Enum.Parse<CaseReportArtifactStatus>(row.State), string.Empty, null, row.VersionId, row.Sha256,
+            null, null, null, null, null, null, null);
+        if (!CaseReportDeliveryPolicy.IsDeliverable(artifactRecord))
             throw new ReportSendNotReadyException($"Case report generation '{generationId}' is unavailable.");
     }
 
