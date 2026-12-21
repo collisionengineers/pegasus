@@ -32,6 +32,7 @@ public sealed class AutomationSendPreparationIngressTests
     private const string Qdos = "QDOS";
 
     private static readonly ApprovedMailboxRouteScope[] Outgoing = [ApprovedMailboxRouteScope.Outgoing];
+    private static readonly string[] HandlerTo = ["handler@principal.example"];
 
     [Fact]
     public async Task InstructionMessageDetailsRequireMailForReportAndChaser()
@@ -192,8 +193,8 @@ public sealed class AutomationSendPreparationIngressTests
             Assert.Equal(nameof(CaseReportArtifactKind.AssessmentReport), document.GetProperty("kind").GetString());
             Assert.Equal("Stored", document.GetProperty("filing").GetString());
             Assert.True(document.GetProperty("sendable").GetBoolean());
-            Assert.Equal([nameof(CaseReportArtifactKind.ImagePack)], report.GetProperty("requiredCompanions").EnumerateArray().Select(kind => kind.GetString()).ToArray());
-            Assert.Equal([nameof(CaseReportArtifactKind.ImagePack)], report.GetProperty("missingCompanions").EnumerateArray().Select(kind => kind.GetString()).ToArray());
+            Assert.Equal(nameof(CaseReportArtifactKind.ImagePack), Assert.Single(report.GetProperty("requiredCompanions").EnumerateArray()).GetString());
+            Assert.Equal(nameof(CaseReportArtifactKind.ImagePack), Assert.Single(report.GetProperty("missingCompanions").EnumerateArray()).GetString());
             foreach (var list in new[] { "filedEstimates", "offeredFiles", "removed", "excluded", "warnings", "holds", "afterSendTasks" })
             {
                 _ = report.GetProperty(list).GetArrayLength();
@@ -558,7 +559,7 @@ public sealed class AutomationSendPreparationIngressTests
         using (var sent = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_mail_send", new
         {
             mode = "chaser", caseId, expectedVersion = version, operationKey = "mcp:send-prepare-chaser",
-            subject = "Images", body = "Please send the images.", to = new[] { "handler@principal.example" }, fromMailbox = Claims
+            subject = "Images", body = "Please send the images.", to = HandlerTo, fromMailbox = Claims
         })))
         {
             var operationId = (await ReadStructuredContentAsync(sent)).GetProperty("operationId").GetGuid();
