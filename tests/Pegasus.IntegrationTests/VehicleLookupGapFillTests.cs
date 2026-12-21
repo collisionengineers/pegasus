@@ -28,7 +28,7 @@ namespace Pegasus.IntegrationTests;
 /// rival mileages.
 /// </summary>
 [Trait("Category", "SqlServer")]
-public sealed class VehicleLookupGapFillTests
+public sealed partial class VehicleLookupGapFillTests
 {
     [Theory]
     [InlineData(false, false)]

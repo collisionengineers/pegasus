@@ -152,8 +152,7 @@ public sealed class ProcessQueuedVehicleLookup(
         }
 
         var processedOutcome = VehicleLookupProcessedOutcome.Derive(result);
-        var shouldRetry = result.Outcome == VehicleLookupOutcome.Throttled
-            || result.Failure?.Retryable == true;
+        var shouldRetry = ShouldRetry(result);
         if (shouldRetry && workItem.AttemptCount < MaximumApplicationAttempts)
         {
             var retryDelay = RetryDelays[Math.Clamp(workItem.AttemptCount - 1, 0, RetryDelays.Length - 1)];
@@ -179,18 +178,28 @@ public sealed class ProcessQueuedVehicleLookup(
             return;
         }
 
-        var terminalState = shouldRetry || result.Outcome == VehicleLookupOutcome.Failed
-            ? VehicleLookupWorkState.Failed
-            : VehicleLookupWorkState.Completed;
         await workStore.RecordOutcomeAsync(
             workItem.Id,
             workItem.LeaseToken,
             processedOutcome,
-            terminalState,
+            SettledState(result),
             dueAtUtc: null,
             recordedAtUtc: nowUtc,
             cancellationToken);
     }
+
+    private static bool ShouldRetry(VehicleLookupResult result) =>
+        result.Outcome == VehicleLookupOutcome.Throttled
+        || result.Failure?.Retryable == true;
+
+    /// <summary>
+    /// The state a lookup that will not be asked again is left in: failed when
+    /// its answer is an error or one worth asking again, otherwise completed.
+    /// </summary>
+    internal static VehicleLookupWorkState SettledState(VehicleLookupResult result) =>
+        ShouldRetry(result) || result.Outcome == VehicleLookupOutcome.Failed
+            ? VehicleLookupWorkState.Failed
+            : VehicleLookupWorkState.Completed;
 
     private Task RecordTerminalFailureAsync(
         VehicleLookupWorkItem workItem,

@@ -275,6 +275,7 @@ pegasus_web_runtime_role,G,INSERT,UnidentifiedHistory
 pegasus_web_runtime_role,G,INSERT,UnroadworthyReasons
 pegasus_web_runtime_role,G,INSERT,UserExternalCredentials
 pegasus_web_runtime_role,G,INSERT,ValuationPresets
+pegasus_web_runtime_role,G,INSERT,VehicleLookupObservations
 pegasus_web_runtime_role,G,INSERT,VehicleLookupRequests
 pegasus_web_runtime_role,G,INSERT,WhatsAppBridgeStates
 pegasus_web_runtime_role,G,INSERT,WhatsAppBurstClaimMembers
