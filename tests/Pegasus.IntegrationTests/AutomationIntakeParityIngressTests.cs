@@ -171,6 +171,19 @@ public sealed class AutomationIntakeParityIngressTests
                 .GetProperty("properties").TryGetProperty("editLeaseToken", out _));
             Assert.False(string.IsNullOrWhiteSpace(tools["pegasus_triage_cancel"].GetProperty("description").GetString()));
         }
+        using (var linkResponse = await PostMcpAsync(client, token, ToolsListPayload(11)))
+        {
+            using var linkDocument = await ReadJsonRpcAsync(linkResponse);
+            var linkDescription = linkDocument.RootElement
+                .GetProperty("result").GetProperty("tools").EnumerateArray()
+                .Single(tool => tool.GetProperty("name").GetString() == "pegasus_triage_case_link")
+                .GetProperty("description").GetString()!;
+            // What a link does is in the description: the closure, the copied files, the finding fill and the unlink.
+            Assert.Contains("Linking closes an open Triage", linkDescription, StringComparison.Ordinal);
+            Assert.Contains("copies the Triage Case's current photographs, documents and correspondence", linkDescription, StringComparison.Ordinal);
+            Assert.Contains("fills the Case's empty roadworthiness and repair outcome cells once", linkDescription, StringComparison.Ordinal);
+            Assert.Contains("An unlink undoes nothing", linkDescription, StringComparison.Ordinal);
+        }
         using var listResponse = await PostMcpAsync(client, token,
             ToolCallPayload(10, "pegasus_triage_list", new { limit = 10 }));
         var list = await ReadStructuredContentAsync(listResponse);
@@ -632,6 +645,8 @@ public sealed class AutomationIntakeParityIngressTests
             expectedTriageVersion = version,
             expectedCaseVersion = await GetWorkflowVersionAsync(mcpFactory, instructionCaseId),
             reason = "Same vehicle as the instruction.",
+            // A blank Case token means none was given: the tool holds the Case lease for this command.
+            caseEditLeaseToken = "  ",
             operationKey = "mcp:triage-case-link-first"
         });
         Assert.Equal(alreadyLinked ? null : instructionCaseId, LinkedCase(detail));
@@ -719,7 +734,8 @@ public sealed class AutomationIntakeParityIngressTests
             caseId = triageId, expectedVersion = version, action = "Assign", assigneeId = colleagueId,
             operationKey = "mcp:triage-before-claim-control"
         });
-        Assert.DoesNotContain("assigneeId", conflict, StringComparison.Ordinal);
+        Assert.Contains("is currently being edited by another actor.", conflict, StringComparison.Ordinal);
+        Assert.Contains(triageId.ToString("D"), conflict, StringComparison.Ordinal);
 
         Assert.Contains("Unassign takes no assigneeId.", await RefusalAsync(3, "pegasus_triage_assign", new
         {
@@ -740,6 +756,17 @@ public sealed class AutomationIntakeParityIngressTests
         {
             caseId = triageId, instructionCaseId = Guid.NewGuid(), action = "Link", expectedTriageVersion = version,
             expectedCaseVersion = 0, reason = " ", operationKey = "mcp:triage-before-claim-link"
+        }), StringComparison.Ordinal);
+        Assert.Contains("A non-empty instruction Case identifier is required.", await RefusalAsync(9, "pegasus_triage_case_link", new
+        {
+            caseId = triageId, instructionCaseId = Guid.Empty, action = "Link", expectedTriageVersion = version,
+            expectedCaseVersion = 0, reason = "Same vehicle.", operationKey = "mcp:triage-before-claim-empty-case"
+        }), StringComparison.Ordinal);
+        Assert.Contains("A finding to supersede is required.", await RefusalAsync(10, "pegasus_triage_record_finding", new
+        {
+            caseId = triageId, expectedVersion = version, reason = "Vehicle inspected.",
+            roadworthiness = "Roadworthy", supersedesFindingId = Guid.Empty,
+            operationKey = "mcp:triage-before-claim-empty-supersede"
         }), StringComparison.Ordinal);
         Assert.Contains("pollOutcomeId", await RefusalAsync(7, "pegasus_triage_response_evidence", new
         {

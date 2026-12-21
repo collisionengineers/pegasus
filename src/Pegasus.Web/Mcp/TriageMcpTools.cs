@@ -242,7 +242,7 @@ internal sealed class TriageMcpTools(
             async (actor, key) => await findReplay.StateAsync(new(caseId, expectedVersion, actor, key, reason), TriageState.Open, cancellationToken) is not null);
 
     [McpServerTool(Name = "pegasus_triage_case_link", Title = "Link or unlink Triage and instruction Case", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Link joins the Triage to the instruction Case it belongs with; Unlink separates them. Both records change, so both versions are checked.")]
+    [Description("Link joins the Triage to the instruction Case it belongs with; Unlink separates them. Both records change, so both versions are checked. Linking closes an open Triage, Completed with a finding and Cancelled without, with a history reason naming the Case; a closed one stays as it is. Linking copies the Triage Case's current photographs, documents and correspondence onto the Case in document order, skipping content the Case holds, and fills the Case's empty roadworthiness and repair outcome cells once from a finding. An unlink undoes nothing; pegasus_triage_reopen is the way back.")]
     public Task<TriageDetailToolResult> CaseLinkAsync(
         [Description(TriageIdDescription)] Guid caseId,
         [Description("The instruction Case identifier.")] Guid instructionCaseId,
@@ -279,11 +279,14 @@ internal sealed class TriageMcpTools(
             cancellationToken,
             validate: (actor, key) =>
             {
-                // Core's own check of the request; the Case token is claimed
-                // after it, so a stand-in only satisfies "a token is present".
-                TriageLifecycleRules.ValidateCaseLink(new(
+                // The refusals the claim would otherwise hide behind an edit
+                // conflict: the identifier's own sentence first, then Core's
+                // check of everything but the Case token, which the one-command
+                // edit obtains after this and Core still requires on execution.
+                AutomationMcpErrors.RequireId(instructionCaseId, "instruction Case identifier");
+                TriageLifecycleRules.ValidateCaseLinkArguments(new(
                     caseId, instructionCaseId, expectedTriageVersion, expectedCaseVersion, actor, key, reason,
-                    caseEditLeaseToken ?? "claimed-after-validation"));
+                    string.Empty));
                 return Task.CompletedTask;
             });
     }

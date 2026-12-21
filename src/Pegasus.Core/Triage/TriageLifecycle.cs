@@ -761,6 +761,21 @@ public static class TriageLifecycleRules
 
     public static void ValidateCaseLink(TriageCaseLinkRequest request)
     {
+        ValidateCaseLinkArguments(request);
+        RequireText(
+            request.CaseEditLeaseToken,
+            "An active case edit lease token is required.",
+            128,
+            nameof(request));
+    }
+
+    /// <summary>
+    /// Everything <see cref="ValidateCaseLink"/> checks except the Case edit
+    /// lease token, for a caller that obtains the token only after this check
+    /// (the Automation connector's one-command edit).
+    /// </summary>
+    public static void ValidateCaseLinkArguments(TriageCaseLinkRequest request)
+    {
         ArgumentNullException.ThrowIfNull(request);
         ValidateIdAndVersion(request.CaseId, request.ExpectedTriageVersion);
         if (request.InstructionCaseId == Guid.Empty)
@@ -779,11 +794,6 @@ public static class TriageLifecycleRules
         StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
         ValidateActorAndOperation(request.Actor, request.OperationKey);
         RequireText(request.Reason, "A reason is required.", 500, nameof(request));
-        RequireText(
-            request.CaseEditLeaseToken,
-            "An active case edit lease token is required.",
-            128,
-            nameof(request));
     }
 
     public static void RequireMutable(TriageRecord triage, string action)

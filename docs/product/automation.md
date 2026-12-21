@@ -305,6 +305,14 @@ and other Case work.
   opens in `pegasus_case_get`, which needs the Cases grant. A cursor belongs to the
   filters it was returned for (state or active, reference, Triage inclusion,
   registration) and is refused with any other.
+- `pegasus_triage_case_link` says what a link does, in the words of
+  [intake](intake.md#linking-to-the-instruction-case): it closes an open
+  Triage, copies the Triage Case's files onto the Case, fills the Case's
+  empty roadworthiness and repair outcome cells once from a finding, and an
+  unlink undoes nothing. The tool checks the request (identifier, versions,
+  reason) before it claims the Triage's edit scope or the Case's lease, so a
+  request that is wrong in itself is refused with its own sentence, not as an
+  edit conflict.
 - Logic a page and a tool share lives once in Core; the tools carry no
   duplicate output and no second route to the same act.
 - A value the Automation Actor records is the Case's value, shown with its
