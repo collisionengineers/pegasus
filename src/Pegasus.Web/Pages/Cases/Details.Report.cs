@@ -1150,9 +1150,16 @@ public sealed partial class DetailsModel
                     Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendAccepted;
                 break;
             case StaffMailState.Failed:
-                TempData["CaseError"] =
-                    Pegasus.Web.Presentation.OperatorLabels.StaffMail.RetainedVersionFailure(operation.FailureCode)
-                    ?? Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendFailed;
+                // A refusal the Mail pages have their own sentence for reads
+                // the same here; any other failure keeps the report's words.
+                TempData["CaseError"] = operation.FailureCode switch
+                {
+                    { } refused when refused is "staff_send_content_invalid" or "staff_send_authorization_lost"
+                        || refused.StartsWith("graph_rejected_", StringComparison.Ordinal)
+                        => Pegasus.Web.Presentation.OperatorLabels.StaffMail.Failure(refused),
+                    var other => Pegasus.Web.Presentation.OperatorLabels.StaffMail.RetainedVersionFailure(other)
+                        ?? Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendFailed
+                };
                 break;
             case StaffMailState.Unknown:
                 TempData["CaseError"] =

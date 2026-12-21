@@ -517,6 +517,40 @@ public sealed class StaffMailSendTests
         Assert.Single(logged);
     }
 
+    /// <summary>
+    /// A message too large for the mailbox is refused before any draft, with
+    /// the code staff and Automation read, and logged once with what it
+    /// carried and the mailbox's limit.
+    /// </summary>
+    [Fact]
+    public async Task AContentRefusalFailsBeforeTheDraftAndIsLoggedOnce()
+    {
+        var bytes = "report"u8.ToArray();
+        var attachment = new StaffMailAttachment(
+            Guid.NewGuid(), Guid.NewGuid(),
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)),
+            bytes.Length, "report.pdf", "application/pdf");
+        var command = Command(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User])) with { Attachments = [attachment] };
+        var fault = new InvalidDataException("The encoded message exceeds the approved mailbox message-size limit.");
+        var transport = new Transport { RejectSize = fault };
+        var logged = new List<(Guid ContextId, int Count, long Bytes, long? Limit, Exception Fault)>();
+        var send = new StaffMailSend(new Store(),
+            new Mailboxes(command.ApprovedMailboxId, command.ExpectedMailboxGeneration),
+            new Reader(bytes, attachment), transport, TimeProvider.System, new ExecutionLock(), NoJobs, NoConfirm,
+            contentRefusalLog: (refused, count, total, limit, exception) =>
+                logged.Add((refused.ContextId, count, total, limit, exception)));
+
+        var operation = await send.SendAsync(command, CancellationToken.None);
+
+        Assert.Equal(StaffMailState.Failed, operation.State);
+        Assert.Equal("staff_send_content_invalid", operation.FailureCode);
+        Assert.Equal(0, transport.CreateCount);
+        var entry = Assert.Single(logged);
+        Assert.Equal((command.ContextId, 1, (long)bytes.Length, (long?)25_000_000, (Exception)fault), entry);
+        Assert.Equal(operation, await send.SendAsync(command, CancellationToken.None));
+        Assert.Single(logged);
+    }
+
     /// <summary>An attachment that could not be added stops the send at Attach, still before it, and keeps the draft it made.</summary>
     [Fact]
     public async Task AnAttachmentFaultFailsAtAttachWithTheDraftKept()
@@ -1185,7 +1219,9 @@ public sealed class StaffMailSendTests
         public TaskCompletionSource ReleaseSend { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<byte[]> Attached { get; } = [];
         public List<string> AttachedNames { get; } = [];
-        public Task ValidateEncodedSizeAsync(ApprovedStaffSendMailbox mailbox, StaffMailOperation operation, StaffMailSendCommand command, IReadOnlyList<StaffMailAttachmentContent> attachments, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Exception? RejectSize { get; init; }
+        public Task ValidateEncodedSizeAsync(ApprovedStaffSendMailbox mailbox, StaffMailOperation operation, StaffMailSendCommand command, IReadOnlyList<StaffMailAttachmentContent> attachments, CancellationToken cancellationToken) =>
+            RejectSize is null ? Task.CompletedTask : Task.FromException(RejectSize);
         public Task<StaffMailDraftLookupResult> FindDraftAsync(ApprovedStaffSendMailbox mailbox, StaffMailOperation operation, CancellationToken cancellationToken)
         {
             FindCount++;

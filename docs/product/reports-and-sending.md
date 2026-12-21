@@ -723,6 +723,13 @@ Progress survives a restart without a second send.
   once at Error with the step.
 - A refusal at any step is Failed with its own code, as before. A fault in the
   send itself, or after it was started, is Unknown.
+- A refused report send gives its reason on the Case page in the Mail pages'
+  words, where they have them: for a message that could not be prepared, "The
+  message could not be prepared for sending. It may be larger than the mailbox
+  allows. Nothing was sent.", and likewise for a refusal by the mail service or
+  lost authorisation. A send refused for its content is logged once at Warning
+  with the operation, the generation or other context, the number of
+  attachments and their bytes, and the mailbox's limit.
 - Each preparation step (creating the draft, an attachment, an upload
   session) is tried up to three times, waiting a quarter then half a second,
   or the wait Microsoft asks for (Retry-After on a 429, 408 or server error)

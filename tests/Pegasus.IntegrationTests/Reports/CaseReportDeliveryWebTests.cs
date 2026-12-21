@@ -2700,16 +2700,21 @@ public sealed partial class AssessmentReportDraftWebTests
     /// same report can be sent again (operator, 6 October 2026).
     /// </summary>
     [Theory]
-    [InlineData(StaffMailState.Sent)]
-    [InlineData(StaffMailState.Submitted)]
-    [InlineData(StaffMailState.Unknown)]
-    [InlineData(StaffMailState.Failed)]
+    [InlineData(StaffMailState.Sent, null)]
+    [InlineData(StaffMailState.Submitted, null)]
+    [InlineData(StaffMailState.Unknown, null)]
+    [InlineData(StaffMailState.Failed, null)]
+    [InlineData(StaffMailState.Failed, "report_not_ready")]
+    [InlineData(StaffMailState.Failed, "staff_mail_pre_send_failed")]
+    [InlineData(StaffMailState.Failed, "staff_send_content_invalid")]
+    [InlineData(StaffMailState.Failed, "staff_send_authorization_lost")]
+    [InlineData(StaffMailState.Failed, "graph_rejected_403")]
     public async Task SendReportStatesTheTransportOutcomeAndOffersTheFormAgain(
-        StaffMailState returnedState)
+        StaffMailState returnedState, string? failureCode)
     {
         using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
         var caseId = Guid.NewGuid();
-        var send = new RecordingSendReport(returnedState);
+        var send = new RecordingSendReport(returnedState, failureCode);
         var generation = new FakeCurrentGeneration(caseId);
         var snapshots = new RecordingRepairSpecificationSnapshots();
         using var factory = Compose(
@@ -2750,10 +2755,17 @@ public sealed partial class AssessmentReportDraftWebTests
         {
             StaffMailState.Sent => Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendObservedSent,
             StaffMailState.Submitted => Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendAccepted,
-            StaffMailState.Failed => Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendFailed,
+            StaffMailState.Failed => failureCode switch
+            {
+                "staff_send_content_invalid" =>
+                    "The message could not be prepared for sending. It may be larger than the mailbox allows. Nothing was sent.",
+                "staff_send_authorization_lost" or "graph_rejected_403" =>
+                    Pegasus.Web.Presentation.OperatorLabels.StaffMail.Failure(failureCode),
+                _ => Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendFailed
+            },
             _ => Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.SendUnknown
         };
-        Assert.Contains(expectedMessage, reloaded, StringComparison.Ordinal);
+        Assert.Contains(expectedMessage, WebUtility.HtmlDecode(reloaded), StringComparison.Ordinal);
         if (returnedState != StaffMailState.Sent)
         {
             Assert.DoesNotContain(
@@ -3308,7 +3320,7 @@ public sealed partial class AssessmentReportDraftWebTests
             Task.FromResult<CaseReportFreezeInputs?>(null);
     }
 
-    private sealed class RecordingSendReport(StaffMailState state) : ISendCaseReport
+    private sealed class RecordingSendReport(StaffMailState state, string? failureCode = null) : ISendCaseReport
     {
         public List<SendCaseReportRequest> Requests { get; } = [];
 
@@ -3320,7 +3332,7 @@ public sealed partial class AssessmentReportDraftWebTests
             return Task.FromResult(new StaffMailOperation(
                 Guid.NewGuid(), state, null, 1, ReportFixtureAtUtc,
                 state == StaffMailState.Submitted ? ReportFixtureAtUtc : null,
-                null, null, Guid.NewGuid(), 1, new string('a', 64), null, null,
+                null, failureCode, Guid.NewGuid(), 1, new string('a', 64), null, null,
                 StaffMailPurpose.CaseReport, request.GenerationId,
                 request.ExpectedGenerationVersion, null));
         }
