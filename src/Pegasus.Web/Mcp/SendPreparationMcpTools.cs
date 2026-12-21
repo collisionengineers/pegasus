@@ -83,7 +83,7 @@ internal sealed record SendPrepareToolResult(
     [property: Description("The addresses the dialogue starts on: a report's plan or a chaser's Case addresses. A retained message's recipients require the Mail scope. Null when not offered or withheld; an empty list has no recipients.")] IReadOnlyList<SendRecipientToolItem>? To,
     [property: Description("The Cc the dialogue starts on. A retained message's recipients require the Mail scope. Null when not offered or withheld; an empty list has no recipients.")] IReadOnlyList<SendRecipientToolItem>? Cc,
     [property: Description("The subject the dialogue starts on. A retained message's subject requires the Mail scope. Null when withheld or unavailable.")] string? Subject,
-    [property: Description("The message the dialogue starts on, where the composer supplies one: the chaser's template. Null where the message is the caller's own words.")] string? Message,
+    [property: Description("The message the dialogue starts on, where the composer supplies one: the chaser or Triage outcome reply template. Null when no template is offered; the report's covering message is not included.")] string? Message,
     IReadOnlyList<SendAttachmentToolItem> Attachments,
     [property: Description("Whether the send takes To from the caller: required for chaser and forward, optional for triage_reply and report, never for reply or reply_all. A report uses its plan when both To and Cc are omitted.")] bool AcceptsTo,
     [property: Description("Whether the send takes Cc from the caller: chaser, forward, triage_reply and report; never reply or reply_all.")] bool AcceptsCc,
@@ -446,6 +446,12 @@ internal sealed class SendPreparationMcpTools(
             (await StaffMailAnswer.ForMessageAsync(detail, approvedMailboxes, cancellationToken)).Reply, triage.Record.CaseId, cancellationToken);
         var latest = await staffMailSend.GetLatestForOriginalAsync(actor, detail.Summary.Id, cancellationToken);
         var outcomeReplySent = TriageLifecycleRules.OutcomeReplySent(triage);
+        var offered = from.Count > 0 && !outcomeReplySent && !StaffMailOperations.IsActive(latest);
+        var findings = TriageOutcomeReply.ActiveFindings(triage.Findings);
+        var message = purpose == StaffMailPurpose.TriageOutcomeReply && offered
+            ? await renderTemplate.ExecuteAsync(actor, EmailTemplatePurpose.TriageOutcomeReply,
+                new TriageOutcomeReply(triage.Record.NormalizedVehicleRegistration, findings.Count == 1 ? findings[0] : null).Values(), cancellationToken)
+            : null;
         return new(
             from,
             mayReadMail ? [.. StaffMailReplyRecipients.TriageReply(detail).Select(recipient => new SendRecipientToolItem(recipient.Address, null))] : null,
@@ -453,7 +459,7 @@ internal sealed class SendPreparationMcpTools(
             mayReadMail
                 ? StaffMailReplySubject.For(detail.Summary.Subject, detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress)
                 : null,
-            null,
+            message,
             Attachments(await attachmentResolver.ListIntakeAsync(actor, origin.ReceiptId, cancellationToken)),
             true,
             true,
@@ -464,7 +470,7 @@ internal sealed class SendPreparationMcpTools(
             new SendTriageReplyToolResult(
                 purpose.ToString(),
                 outcomeReplySent,
-                from.Count > 0 && !outcomeReplySent && !StaffMailOperations.IsActive(latest),
+                offered,
                 latest?.Id,
                 latest is { } operation ? OperatorLabels.StaffMail.State(operation.State) : null),
             triage.Record.Version);

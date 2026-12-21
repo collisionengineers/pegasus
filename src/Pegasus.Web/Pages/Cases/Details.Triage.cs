@@ -948,10 +948,7 @@ public sealed partial class DetailsModel
             ? roster.FirstOrDefault(choice => choice.StaffId == assigneeId)?.DisplayName ?? "Assigned"
             : null;
 
-        view.ActiveFindings = triage.Findings
-            .Where(candidate => !triage.Findings.Any(
-                finding => finding.SupersedesFindingId == candidate.Id))
-            .ToArray();
+        view.ActiveFindings = TriageOutcomeReply.ActiveFindings(triage.Findings);
         if (triage.Record.LinkedInstructionCaseId is { } linkedCaseId)
         {
             var linkedCase = await ports.GetCaseHeader.ExecuteAsync(

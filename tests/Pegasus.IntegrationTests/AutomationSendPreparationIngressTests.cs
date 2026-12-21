@@ -9,6 +9,7 @@ using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Triage;
 using Pegasus.Infrastructure.Persistence;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
 using static Pegasus.IntegrationTests.DesktopSignInTestSupport;
@@ -408,6 +409,61 @@ public sealed class AutomationSendPreparationIngressTests
         }
 
         Assert.Empty(mail.Commands);
+    }
+
+    [Fact]
+    public async Task CompletedTriageOffersItsOutcomeTemplateOnlyWhileTheComposerIsAvailable()
+    {
+        const string graphId = "mcp-completed-triage";
+        const string address = "completed-triage@collisionengineers.example";
+        var mail = new RecordingStaffMailSend();
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithMailSend(factory, mail, Holding(graphId, address));
+        await using (var scope = host.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            await TestMailboxId.EnsureApprovedAsync(db, graphId, address, SeedUtcNow.AddDays(-1));
+            await db.SaveChangesAsync();
+        }
+        var triage = await QdosTriageIntegrationTests.SeedMailboxTriageAsync(host, mailboxAddress: address);
+        var findingId = Guid.NewGuid();
+        string registration;
+        await using (var scope = host.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var record = await db.Triage.SingleAsync(item => item.CaseId == triage.TriageCaseId);
+            record.State = nameof(TriageState.Completed);
+            registration = record.NormalizedVehicleRegistration;
+            db.TriageFindings.Add(new TriageFindingEntity
+            {
+                Id = findingId, TriageCaseId = triage.TriageCaseId, Roadworthiness = nameof(RoadworthinessFinding.Unroadworthy),
+                Assessment = nameof(AssessmentFinding.TotalLoss), Actor = "test", OperationKey = "test:triage-finding",
+                Reason = "Reviewed assessment", RecordedAtUtc = SeedUtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+        var finding = new TriageFinding(findingId, triage.TriageCaseId, RoadworthinessFinding.Unroadworthy,
+            AssessmentFinding.TotalLoss, null, "test", "test:triage-finding", "Reviewed assessment", SeedUtcNow);
+        var expected = EmailTemplates.Render(EmailTemplates.DefaultBody(EmailTemplatePurpose.TriageOutcomeReply),
+            new TriageOutcomeReply(registration, finding).Values());
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, SendingAndMail);
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_send_prepare", new { mode = "triage_reply", caseId = triage.TriageCaseId })))
+        {
+            var result = await ReadStructuredContentAsync(response);
+            Assert.Equal(expected, result.GetProperty("message").GetString());
+            Assert.True(result.GetProperty("triageReply").GetProperty("offered").GetBoolean());
+        }
+        mail.Seed(ActionActor.Automation(ClientId), new StaffMailOperation(
+            Guid.NewGuid(), StaffMailState.Sending, StaffMailAttemptStage.Send, 1, SeedUtcNow, SeedUtcNow, null, null,
+            TestMailboxId.From(graphId), 3, new string('A', 64), null, null,
+            StaffMailPurpose.TriageOutcomeReply, triage.TriageCaseId, 1, triage.RetainedMessageId));
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_send_prepare", new { mode = "triage_reply", caseId = triage.TriageCaseId })))
+        {
+            var result = await ReadStructuredContentAsync(response);
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("message").ValueKind);
+            Assert.False(result.GetProperty("triageReply").GetProperty("offered").GetBoolean());
+        }
     }
 
     [Fact]

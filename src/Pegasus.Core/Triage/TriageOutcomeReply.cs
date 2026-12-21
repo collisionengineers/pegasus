@@ -15,6 +15,9 @@ namespace Pegasus.Core.Triage;
 /// </remarks>
 public sealed record TriageOutcomeReply(string Registration, TriageFinding? Finding)
 {
+    public static IReadOnlyList<TriageFinding> ActiveFindings(IReadOnlyList<TriageFinding> findings) =>
+        [.. findings.Where(candidate => !findings.Any(finding => finding.SupersedesFindingId == candidate.Id))];
+
     /// <summary>The placeholder values this Triage supplies, by placeholder name.</summary>
     public IReadOnlyDictionary<string, string?> Values() =>
         new Dictionary<string, string?>(StringComparer.Ordinal)
