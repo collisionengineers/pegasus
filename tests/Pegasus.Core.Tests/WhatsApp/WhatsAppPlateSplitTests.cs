@@ -405,15 +405,15 @@ public sealed class WhatsAppPlateSplitTests
     }
 
     [Fact]
-    public void AnUnplatedLoosePictureFollowsTheNearestAcceptedReadAcrossAnUnsureAlbum()
+    public void AnUnplatedLoosePictureStaysWithTheUnsureAlbumBeforeTheReturn()
     {
         var run = Run(Seen(0, "WU19VRL", 0.89), Seen(10, "LX671WW", 0.72), None(20), Seen(30, "WU19VRL", 0.89));
         run[0] = run[0] with { AlbumKey = "first" };
         run[1] = run[1] with { AlbumKey = "unsure" };
 
         Assert.Collection(Cut(run),
-            group => Assert.Collection(group, item => Assert.Equal(0, item), item => Assert.Equal(2, item), item => Assert.Equal(3, item)),
-            group => Assert.Equal(1, Assert.Single(group)));
+            group => Assert.Collection(group, item => Assert.Equal(0, item), item => Assert.Equal(3, item)),
+            group => Assert.Collection(group, item => Assert.Equal(1, item), item => Assert.Equal(2, item)));
     }
 
     [Fact]

@@ -398,8 +398,8 @@ read, or with only unaccepted reads of which one matches, stays with the open
 set; a set without an accepted registration takes a later album. A later
 picture or album with an accepted read matching the earlier set rejoins it
 across the separated unsure album, before any other accepted vehicle; the
-unsure album stays separate. An unplated loose picture follows the nearest
-accepted read, with a tie going to the earlier one. The 75-second gap
+unsure album stays separate. Intervening unplated loose pictures and further
+unsure albums stay with the separated set. The 75-second gap
 is measured at initial grouping from the last picture in the sender's open
 burst, including the unsure album's last picture. The existing cut for accepted
 registrations and the 75-second rule for loose pictures stay.
