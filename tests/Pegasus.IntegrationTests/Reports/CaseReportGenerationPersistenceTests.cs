@@ -2307,6 +2307,41 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.False((await harness.ReadSourceAsync())!.Projection.FeeNoteBankDetails);
     }
 
+    [Fact]
+    public async Task RealSourceFreezesCourtPartsOnlyOnThePrimaryWithAnAudit()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var assessment = AssessmentReportDraftWebTests.FullAssessmentProjection(harness.CaseId) with { CaseVersion = 1 };
+        var fields = assessment.Fields.Select(field => field.Path == AssessmentVocabulary.Outcome
+            ? field with { Value = "total_loss" } : field).ToList();
+        fields.Add(new(AssessmentVocabulary.SalvageCategory, "S", ActorKind.Staff, "engineer", Harness.StartUtc));
+        fields.Add(new(AssessmentVocabulary.SalvageValue, "500.00", ActorKind.Staff, "engineer", Harness.StartUtc));
+        var workspace = AssessmentWorkspaceTestData.Create(assessment with { Fields = fields }) with
+        {
+            CurrentSpecification = AssessmentReportDraftWebTests.CurrentEstimate()
+        };
+        var real = await harness.StoreOverRealSourceAsync(new SqlStatementCounter(), new FakeGetAssessmentWorkspace(workspace));
+        var generate = harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness),
+            store: real.Store, content: real.Content);
+        var single = await generate.ExecuteAsync(harness.Request(operationKey: harness.Key("court-single")), default);
+        Assert.Equal(ReportCourtParts.None, single.Generation!.Snapshot.Report.OmittedCourtParts);
+
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var currentCase = await context.Cases.SingleAsync(item => item.Id == harness.CaseId);
+            currentCase.Type = CaseTypeCodes.InspectionAndAudit;
+            currentCase.AuditReference = CaseReferenceFormat.AuditReport(currentCase.Reference);
+            await context.SaveChangesAsync();
+        }
+        await GiveAuditAsync(harness.Factory, harness.CaseId, Harness.StartUtc);
+        var primary = await generate.ExecuteAsync(harness.Request(operationKey: harness.Key("court-primary"))
+            with { Work = CaseWorkSelector.Primary }, default);
+        var audit = await generate.ExecuteAsync(harness.Request(operationKey: harness.Key("court-audit")), default);
+        Assert.Equal((ReportCourtParts)7, primary.Generation!.Snapshot.Report.OmittedCourtParts);
+        Assert.Equal(ReportCourtParts.None, audit.Generation!.Snapshot.Report.OmittedCourtParts);
+        Assert.Equal(ReportCourtParts.None, single.Generation.Snapshot.Report.OmittedCourtParts);
+    }
+
     /// <summary>
     /// A generation freezes its Principal's fee note VAT number: a
     /// later change to the Principal does not alter a fee note already

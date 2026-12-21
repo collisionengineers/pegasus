@@ -34,13 +34,18 @@ public sealed partial class AssessmentReportRendererTests
         {
             OmittedCourtParts = ReportCourtParts.FaoTheCourt | ReportCourtParts.StatementPage | ReportCourtParts.AddendumFeeTerms
         };
-        var artifact = await new GenerateAssessmentReportDraft(renderer)
-            .ExecuteAsync(snapshot, CaseReportArtifactKind.AssessmentReport);
+        var draft = new GenerateAssessmentReportDraft(renderer);
+        var artifact = await draft.ExecuteAsync(snapshot, CaseReportArtifactKind.AssessmentReport);
+        var original = await draft.ExecuteAsync(snapshot with { OmittedCourtParts = ReportCourtParts.None },
+            CaseReportArtifactKind.AssessmentReport);
         var text = string.Join(" ", PageTexts(artifact.Pdf));
+        var originalText = string.Join(" ", PageTexts(original.Pdf));
+        Assert.Contains("FAO The Court", originalText, StringComparison.Ordinal);
+        Assert.Contains("Statement of Truth", originalText, StringComparison.Ordinal);
+        Assert.Contains("Yours faithfully,", originalText, StringComparison.Ordinal);
         Assert.DoesNotContain("FAO The Court", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Statement of Truth", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Yours faithfully,", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("Civil Procedure Rule 35.6", text, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -55,10 +60,18 @@ public sealed partial class AssessmentReportRendererTests
             ReportFor = ["FAO The Court"], TypedAddressee = true, ReportFaoTheCourt = false,
             OmittedCourtParts = ReportCourtParts.FaoTheCourt | ReportCourtParts.AddendumFeeTerms
         };
-        var artifact = await new GenerateAssessmentReportDraft(renderer).ExecuteAsync(snapshot, kind);
+        var draft = new GenerateAssessmentReportDraft(renderer);
+        var artifact = await draft.ExecuteAsync(snapshot, kind);
+        var original = await draft.ExecuteAsync(snapshot with { OmittedCourtParts = ReportCourtParts.None }, kind);
         var text = string.Join(" ", PageTexts(artifact.Pdf));
+        var originalText = string.Join(" ", PageTexts(original.Pdf));
+        Assert.Contains("FAO The Court", originalText, StringComparison.Ordinal);
         Assert.DoesNotContain("FAO The Court", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("Civil Procedure Rule 35.6", text, StringComparison.Ordinal);
+        if (kind == CaseReportArtifactKind.FeeNote)
+        {
+            Assert.Contains("Civil Procedure Rule 35.6", originalText, StringComparison.Ordinal);
+            Assert.DoesNotContain("Civil Procedure Rule 35.6", text, StringComparison.Ordinal);
+        }
     }
     /// <summary>
     /// The damage diagram (28 September 2026): each marker prints as the one

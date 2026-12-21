@@ -453,9 +453,10 @@ Net sums the rounded components; Gross is Net plus VAT.
 
 ## Inspection and Audit reports
 
-An Audit report uses the Inspection report's template, wording and layout.
-The primary report of a Case with an Audit follows the Principal's court-parts
-grid; its reference and provenance also differ ([cases](cases.md) owns references).
+An Audit report uses the Inspection report's template, wording and layout;
+its reference and provenance differ ([cases](cases.md) owns references).
+The primary report of a Case with its Audit follows the Principal's
+[court-parts grid](principals.md#court-parts-on-reports).
 
 - Each report belongs to one work and is generated, staled and sent on its
   own, with its own fee note (both embedded and separate, named from its
