@@ -124,8 +124,9 @@ owns the rule.
 
 ### Court parts on reports
 
-- Report generation has a grid of four outcomes and three parts: FAO The
-  Court, the statement of truth page and the addendum fee paragraph. Each
+- Report generation's **Court parts omitted** grid has four outcomes and
+  three parts: **FAO The Court**, **Statement of truth page** and
+  **Addendum fee paragraph**. Each
   box can be set independently. Every Principal starts with the three
   Total loss boxes selected. A successor keeps its predecessor's grid.
 - The setting is read when a report is frozen. It applies to the primary
