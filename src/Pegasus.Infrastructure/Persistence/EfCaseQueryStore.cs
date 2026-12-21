@@ -236,8 +236,10 @@ public sealed class EfCaseQueryStore(
     /// shares <see cref="SearchRows"/> with it so the two entry points can
     /// never read a different projection. The after-values are the decoded
     /// cursor's position, both null on the first page; text columns
-    /// keyset-compare with the two-argument <c>string.Compare</c>, which the
-    /// EF Core SQL Server provider translates to the column's own comparison.
+    /// keyset-compare with <c>string.CompareTo</c>, which the EF Core SQL Server
+    /// provider translates to the column's own comparison, as the ORDER BY
+    /// sorts; it does not translate the overloads taking a
+    /// <see cref="StringComparison"/>.
     /// A Case without a registration or claimant (null or empty) comes last
     /// in either direction, so a null <paramref name="afterSortText"/> with an
     /// identifier means the cursor stands among those Cases.
@@ -296,10 +298,10 @@ public sealed class EfCaseQueryStore(
             item.ReceivedAtUtc > afterReceivedAtUtc
             || (item.ReceivedAtUtc == afterReceivedAtUtc && item.CaseId > afterId)),
         CaseSearchOrder.ReferenceAsc => rows.Where(item =>
-            string.Compare(item.Reference, afterSortText) > 0
+            item.Reference.CompareTo(afterSortText) > 0
             || (item.Reference == afterSortText && item.CaseId > afterId)),
         CaseSearchOrder.ReferenceDesc => rows.Where(item =>
-            string.Compare(item.Reference, afterSortText) < 0
+            item.Reference.CompareTo(afterSortText) < 0
             || (item.Reference == afterSortText && item.CaseId < afterId)),
         // A Case without the value comes last either way: after a Case that
         // has one, every such Case follows; after one that has none, only the
@@ -307,28 +309,28 @@ public sealed class EfCaseQueryStore(
         CaseSearchOrder.RegistrationAsc => afterSortText is null
             ? rows.Where(item => (item.Registration == null || item.Registration == "") && item.CaseId > afterId)
             : rows.Where(item => item.Registration == null || item.Registration == ""
-                || string.Compare(item.Registration, afterSortText) > 0
+                || item.Registration.CompareTo(afterSortText) > 0
                 || (item.Registration == afterSortText && item.CaseId > afterId)),
         CaseSearchOrder.RegistrationDesc => afterSortText is null
             ? rows.Where(item => (item.Registration == null || item.Registration == "") && item.CaseId < afterId)
             : rows.Where(item => item.Registration == null || item.Registration == ""
-                || string.Compare(item.Registration, afterSortText) < 0
+                || item.Registration.CompareTo(afterSortText) < 0
                 || (item.Registration == afterSortText && item.CaseId < afterId)),
         CaseSearchOrder.ClaimantAsc => afterSortText is null
             ? rows.Where(item => (item.Claimant == null || item.Claimant == "") && item.CaseId > afterId)
             : rows.Where(item => item.Claimant == null || item.Claimant == ""
-                || string.Compare(item.Claimant, afterSortText) > 0
+                || item.Claimant.CompareTo(afterSortText) > 0
                 || (item.Claimant == afterSortText && item.CaseId > afterId)),
         CaseSearchOrder.ClaimantDesc => afterSortText is null
             ? rows.Where(item => (item.Claimant == null || item.Claimant == "") && item.CaseId < afterId)
             : rows.Where(item => item.Claimant == null || item.Claimant == ""
-                || string.Compare(item.Claimant, afterSortText) < 0
+                || item.Claimant.CompareTo(afterSortText) < 0
                 || (item.Claimant == afterSortText && item.CaseId < afterId)),
         CaseSearchOrder.PrincipalAsc => rows.Where(item =>
-            string.Compare(item.Principal, afterSortText) > 0
+            item.Principal.CompareTo(afterSortText) > 0
             || (item.Principal == afterSortText && item.CaseId > afterId)),
         CaseSearchOrder.PrincipalDesc => rows.Where(item =>
-            string.Compare(item.Principal, afterSortText) < 0
+            item.Principal.CompareTo(afterSortText) < 0
             || (item.Principal == afterSortText && item.CaseId < afterId)),
         _ => rows.Where(item =>
             item.ReceivedAtUtc < afterReceivedAtUtc
