@@ -58,6 +58,12 @@ internal sealed record EstimateDiscountsToolInput(
     [property: Description("Specialist discount as a fraction of one, 0 to 1.")] decimal Specialist = 0m,
     [property: Description("Overall discount as a fraction of one, 0 to 1.")] decimal Overall = 0m);
 
+internal sealed record EstimateSupplementaryToolInput(
+    [property: Description("Dismiss what the repair spec supplements.")] bool Dismiss = false,
+    [property: Description("The existing supplementary snapshot identifier from pegasus_estimate_get.")] Guid? OfSnapshotId = null,
+    [property: Description("The supplementary reason: estimate, dismantle, inspect or images.")] string? Reason = null,
+    [property: Description("Whether the report explains the supplementary change.")] bool? ExplainOnReport = null);
+
 internal sealed record EstimateTotalsToolItem(
     decimal Parts,
     decimal PanelLabour,
@@ -68,6 +74,12 @@ internal sealed record EstimateTotalsToolItem(
     decimal VatPercent,
     decimal Vat,
     decimal Gross);
+
+internal sealed record EstimateDetailsToolItem(
+    string Name, decimal? LabourRate, decimal? OtherCosts, decimal VatPercent,
+    string RepairerVatStatus, IReadOnlyList<string> VatCategories,
+    EstimateDiscountsToolInput Discounts, EstimateRateSnapshot? Rate, bool RegionalUplift,
+    decimal BaseLabourRate, decimal EffectiveLabourRate);
 
 internal sealed record EstimateToolItem(
     Guid EstimateId,
@@ -87,7 +99,11 @@ internal sealed record EstimateToolItem(
     IReadOnlyList<EstimateLineToolItem> Lines,
     EstimateTotalsToolItem Totals,
     string CreatedBy,
-    DateTimeOffset CreatedAtUtc);
+    DateTimeOffset CreatedAtUtc,
+    EstimateRateSnapshot? Rate,
+    RepairSpecificationSupplementary? Supplementary,
+    decimal BaseLabourRate,
+    decimal EffectiveLabourRate);
 
 internal sealed record EstimateSaveToolResult(
     Guid CaseId,
@@ -100,7 +116,12 @@ internal sealed record EstimateSnapshotToolItem(
     int Number,
     string Kind,
     DateTimeOffset CreatedAtUtc,
-    decimal Gross);
+    decimal Gross,
+    bool SentOnReport,
+    EstimateDetailsToolItem Details,
+    IReadOnlyList<EstimateLineToolItem> Lines,
+    EstimateTotalsToolItem Totals,
+    RepairSpecificationSupplementary? Supplementary);
 
 internal sealed record EstimateGetToolResult(
     Guid CaseId,
@@ -132,7 +153,8 @@ internal sealed record EstimateListToolResult(
     IReadOnlyList<EstimateListToolItem> Estimates,
     string? NextCursor,
     int Limit,
-    string CorrelationId);
+    string CorrelationId,
+    IReadOnlyList<LabourRateCard> RateCards);
 
 internal sealed record AssessmentCaseOwnedToolData(
     string? Registration,
@@ -202,6 +224,8 @@ internal sealed class AssessmentMcpTools(
     RestoreRepairSpecificationSnapshot restoreEstimateSnapshot,
     IRepairSpecificationSnapshotStore estimateSnapshots,
     ICaseWorkflowQueries workflowQueries,
+    LabourRateCardAdministration rateCards,
+    TimeProvider timeProvider,
     AutomationMcpAuditor auditor,
     OneCommandEdit leases,
     IImportRawEstimate importRawEstimate)
@@ -214,15 +238,15 @@ internal sealed class AssessmentMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Imports one already-retained estimate document (such as an Audatex PDF) as a repair spec through Pegasus's canonical named raw-estimate import; use pegasus_estimate_save instead when building a repair spec without an estimate document. The same Case version, parser route and replay rules as the Case UI apply. An automation import lands as a Draft; a staff member puts it in use with Use repair spec.")]
+    [Description("Imports one already-retained estimate document (such as an Audatex PDF) as a repair spec through Pegasus's canonical named raw-estimate import; use pegasus_estimate_save instead when building a repair spec without an estimate document. When pegasus_document_add returns custodyState Confirmed, pass occurrenceId, versionId as documentVersionId, and sha256. Take expectedVersion from pegasus_assessment_get.caseVersion and use a separate operationKey. The same Case version, parser route and replay rules as the Case UI apply. An automation import lands as a Draft; a staff member puts it in use with Use repair spec.")]
     public async Task<EstimateImportToolResult> ImportEstimateAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("The estimate's name on its tab (at most 100 characters).")] string name,
-        [Description("The retained document's occurrence identifier (from pegasus_case_get).")] Guid occurrenceId,
-        [Description("The retained document's exact version identifier.")] Guid documentVersionId,
-        [Description("The retained document's SHA-256, as pegasus_document_download reports it.")] string sha256,
+        [Description("The retained document's occurrenceId from pegasus_document_add.")] Guid occurrenceId,
+        [Description("The retained document's versionId from pegasus_document_add, passed as documentVersionId.")] Guid documentVersionId,
+        [Description("The retained document's SHA-256, as pegasus_document_add or pegasus_document_download reports it.")] string sha256,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
         [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
@@ -253,8 +277,8 @@ internal sealed class AssessmentMcpTools(
                         },
                         cancellationToken),
                     cancellationToken);
-                return new EstimateImportToolResult(
-                    caseId, imported.EstimateId, name.Trim(), key);
+                var stored = await FindEstimateAsync(caseId, selector, imported.EstimateId, cancellationToken);
+                return new EstimateImportToolResult(caseId, imported.EstimateId, stored.Details.Name, key);
             },
             cancellationToken);
     }
@@ -267,7 +291,7 @@ internal sealed class AssessmentMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Builds or edits a repair spec (estimate) on a case line by line, as the Case's Repair Spec editor does — use this when asked to add, write or price a repair spec with no estimate document. Creates a named estimate, which lands as an AI draft in Draft, or, with estimateId, edits any live estimate in place (the Current one included; its report goes stale). On an edit, send each kept line's lineId (pegasus_estimate_get) so it keeps its source evidence; header values you omit keep their recorded values. Only a staff member puts an estimate in use (Use repair spec). Citing the Estimate AI job the work fulfils (aiJobId) is optional. Needs the expected case version. Rates are per hour in pounds. VAT follows the repairer's VAT status: Registered charges VAT on everything, NotRegistered on parts and materials; an omitted status keeps the recorded choice, or records Registered when none is recorded or the recorded status is Unknown, and an explicit Unknown is refused; vatCategories overrides which categories carry VAT. Line types and evidence labels are listed by pegasus_vocabulary_get.")]
+    [Description("Builds or edits a repair spec (estimate) on a case line by line, as the Case's Repair Spec editor does — use this when asked to add, write or price a repair spec with no estimate document. Creates a named estimate, which lands as an AI draft in Draft, or, with estimateId, edits any live estimate in place (the Current one included; its report goes stale). On an edit, send each kept line's lineId (pegasus_estimate_get) so it keeps its source evidence; header values you omit keep their recorded values, except that changing the Custom labour rate turns off an omitted regional uplift. Use baseLabourRate from pegasus_estimate_get as the rate input; labourRate on that result is the effective rate. Only a staff member puts an estimate in use (Use repair spec). Citing the Estimate AI job the work fulfils (aiJobId) is optional. Needs the expected case version. Rates are per hour in pounds. VAT follows the repairer's VAT status: Registered charges VAT on everything, NotRegistered on parts and materials; an omitted status keeps the recorded choice, or records Registered when none is recorded or the recorded status is Unknown, and an explicit Unknown is refused; vatCategories overrides which categories carry VAT. Line types and evidence labels are listed by pegasus_vocabulary_get.")]
     public async Task<EstimateSaveToolResult> SaveEstimateAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
@@ -277,13 +301,16 @@ internal sealed class AssessmentMcpTools(
         [Description("The ordered estimate lines; the whole collection is replaced.")] IReadOnlyList<EstimateLineToolInput> lines,
         [Description("Existing estimate to edit; omit to create a new one.")] Guid? estimateId = null,
         [Description("The Estimate AI job this estimate fulfils, if any.")] Guid? aiJobId = null,
-        [Description("One hourly rate for both panel and paint labour.")] decimal? labourRate = null,
+        [Description("The hourly labour rate before regional uplift, for both panel and paint labour.")] decimal? labourRate = null,
+        [Description("The selected labour-rate card identifier from pegasus_estimate_list.rateCards[].id.")] Guid? rateCardId = null,
+        [Description("The selected labour-rate card version from pegasus_estimate_list.rateCards[].version.")] long? rateCardVersion = null,
         [Description("Other costs amount.")] decimal? otherCosts = null,
         [Description("VAT percentage, 0 to 100; defaults to 20.")] decimal? vatPercent = null,
         [Description("The repairer's VAT status: Registered or NotRegistered.")] string? repairerVatStatus = null,
         [Description("Override of which categories carry VAT: any of Labour, Parts, Materials, Specialist; an empty list charges none.")] IReadOnlyList<string>? vatCategories = null,
         [Description("Discounts by category, each a fraction of one (0.1 is 10%).")] EstimateDiscountsToolInput? discounts = null,
         [Description("Whether the regional labour uplift applies.")] bool? regionalUplift = null,
+        [Description("Changes or dismisses the spec's existing supplementary statement; omit to keep it.")] EstimateSupplementaryToolInput? supplementary = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
         [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
@@ -298,9 +325,14 @@ internal sealed class AssessmentMcpTools(
                 var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
                     getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 ArgumentNullException.ThrowIfNull(lines);
-                var status = ParseVatStatus(repairerVatStatus);
-                var categories = ParseVatCategories(vatCategories);
-
+                if (rateCardId is null && rateCardVersion is not null)
+                    throw new ArgumentException("Select a labour-rate card for the specified version.");
+                if (rateCardId is not null && rateCardVersion is null)
+                    throw new InvalidOperationException("The selected labour-rate card changed. Select a current card.");
+                if (supplementary is { Dismiss: true, OfSnapshotId: not null })
+                    throw new McpException("Dismiss cannot be combined with ofSnapshotId.");
+                if (supplementary is { Dismiss: false, OfSnapshotId: null })
+                    throw new McpException("A supplementary change needs ofSnapshotId.");
                 var saved = await leases.RunCaseAsync(
                     caseId,
                     expectedVersion,
@@ -312,9 +344,33 @@ internal sealed class AssessmentMcpTools(
                         var existing = estimateId is { } id
                             ? await FindEstimateAsync(caseId, selector, id, cancellationToken)
                             : null;
-                        var recorded = existing?.Details;
-                        var recordedVat = (recorded?.VatPolicy ?? EstimateVatPolicy.For(RepairerVatStatuses.Default))
-                            .Standing();
+                        var details = EditedDetails(existing?.Details, name, labourRate, otherCosts, vatPercent,
+                            repairerVatStatus, vatCategories, discounts, regionalUplift, rateCardId is not null);
+                        var mappedLines = lines.Select(MapLineInput).ToArray();
+                        var lineIds = existing is null && lines.All(line => line.LineId is null)
+                            ? null : lines.Select(line => line.LineId).ToArray();
+                        var supplement = existing?.Supplementary;
+                        if (supplementary is { Dismiss: true }) supplement = null;
+                        else if (supplementary is not null)
+                        {
+                            if (existing is null || supplement is null || supplementary.OfSnapshotId != supplement.OfSnapshotId)
+                                throw new McpException("ofSnapshotId must be the estimate's existing supplementary snapshot identifier.");
+                            if (rateCardId is { } selectedCard)
+                            {
+                                var card = (await rateCards.ListAsync(context.Actor, cancellationToken)).SingleOrDefault(item => item.Id == selectedCard);
+                                details = EstimatePolicy.SelectEditorRate(details, selectedCard, rateCardVersion, card);
+                            }
+                            var basis = await estimateSnapshots.GetAsync(caseId, existing.SpecificationId, supplement.OfSnapshotId, cancellationToken);
+                            if (basis is null) supplement = null;
+                            else
+                            {
+                                var reasonCode = supplementary.Reason ?? supplement.Reason;
+                                var proposed = EstimatePolicy.Edited(caseId, context.Actor, existing, details, mappedLines, lineIds, timeProvider.GetUtcNow(), context.EstimateRoute);
+                                var diff = RepairSpecificationComparison.Compare(basis.AsSpecification(), proposed);
+                                supplement = new(basis.Id, reasonCode, supplementary.ExplainOnReport ?? supplement.ExplainOnReport,
+                                    RepairSpecificationComparison.SupplementaryStatement(diff, reasonCode));
+                            }
+                        }
                         return await saveEstimate.ExecuteAsync(
                             new(
                                 caseId,
@@ -324,29 +380,16 @@ internal sealed class AssessmentMcpTools(
                                 reason,
                                 token,
                                 estimateId,
-                                new(
-                                    name,
-                                    labourRate ?? recorded?.LabourRate,
-                                    otherCosts ?? recorded?.OtherCosts,
-                                    vatPercent ?? recorded?.VatPercent ?? EstimatePolicy.DefaultVatPercent,
-                                    discounts is { } d
-                                        ? new(d.Parts, d.Materials, d.Specialist, d.Overall)
-                                        : recorded?.Discounts,
-                                    EstimateVatPolicy.Revised(
-                                        recordedVat,
-                                        status ?? recordedVat.RepairerStatus,
-                                        categories ?? recordedVat.Categories),
-                                    recorded?.Rate,
-                                    regionalUplift ?? recorded?.RegionalUplift ?? false),
-                                lines.Select(MapLineInput).ToArray(),
+                                details,
+                                mappedLines,
                                 new(context.EstimateRoute, null, null, null),
                                 aiJobId,
-                                existing is null && lines.All(line => line.LineId is null)
-                                    ? null
-                                    : lines.Select(line => line.LineId).ToArray())
+                                lineIds)
                             {
                                 Work = selector,
-                                Supplementary = existing?.Supplementary,
+                                SelectedRateCardId = rateCardId,
+                                SelectedRateCardVersion = rateCardVersion,
+                                Supplementary = supplement,
                             },
                             cancellationToken);
                     },
@@ -370,7 +413,7 @@ internal sealed class AssessmentMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Returns one estimate in full: its header (rate, VAT treatment, discounts, uplift), every line with its lineId and evidence, its totals, and the snapshots it can be restored to.")]
+    [Description("Returns one Repair spec in full: its header (rate, VAT treatment, discounts, uplift), every line with its lineId and evidence, its totals, and the snapshots it can be restored to.")]
     public async Task<EstimateGetToolResult> GetEstimateAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("The estimate identifier (pegasus_estimate_list).")] Guid estimateId,
@@ -387,14 +430,15 @@ internal sealed class AssessmentMcpTools(
                     getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 AutomationMcpErrors.RequireId(estimateId, "estimate identifier");
                 var estimate = await FindEstimateAsync(caseId, selector, estimateId, cancellationToken);
-                var snapshots = await estimateSnapshots.ListSummariesAsync(caseId, estimateId, cancellationToken);
+                var snapshots = await estimateSnapshots.ListAsync(caseId, estimateId, cancellationToken);
                 return new EstimateGetToolResult(
                     caseId,
                     MapEstimate(estimate),
                     snapshots
                         .Select(snapshot => new EstimateSnapshotToolItem(
                             snapshot.Id, snapshot.Number, snapshot.Kind.ToString(),
-                            snapshot.CreatedAtUtc, snapshot.Gross))
+                            snapshot.CreatedAtUtc, snapshot.Gross, snapshot.SentOnReport, MapDetails(snapshot.Details),
+                            snapshot.Lines.Select(MapLine).ToArray(), MapTotals(EstimateTotals.Compute(snapshot.AsSpecification())), snapshot.Supplementary))
                         .ToArray(),
                     context.TraceIdentifier);
             },
@@ -496,7 +540,7 @@ internal sealed class AssessmentMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists a bounded page of estimate headers on a case in version order with state, source route and Current status.")]
+    [Description("Lists a bounded page of Repair spec headers on a case in version order with state, source route and Current status. Returns rateCards with their id and version for pegasus_estimate_save and pegasus_estimate_preview.")]
     public async Task<EstimateListToolResult> ListEstimatesAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.Cursor)] string? cursor = null,
@@ -524,7 +568,8 @@ internal sealed class AssessmentMcpTools(
                     estimates.Items.Select(MapEstimateList).ToArray(),
                     estimates.NextCursor,
                     effectiveLimit,
-                    context.TraceIdentifier);
+                    context.TraceIdentifier,
+                    await rateCards.ListAsync(context.Actor, cancellationToken));
             },
             cancellationToken);
     }
@@ -735,7 +780,7 @@ internal sealed class AssessmentMcpTools(
         field.RecordedBy,
         field.RecordedAtUtc);
 
-    private static EstimateLineToolItem MapLine(CaseEstimateLineRecord line) => new(
+    internal static EstimateLineToolItem MapLine(CaseEstimateLineRecord line) => new(
         line.Id,
         line.Position,
         line.Type,
@@ -754,7 +799,35 @@ internal sealed class AssessmentMcpTools(
         line.Materials,
         line.AmendedBy);
 
-    private static EstimateLineInput MapLineInput(EstimateLineToolInput line) => new(
+    internal static EstimateDetailsToolItem MapDetails(EstimateDetails details) => new(
+        details.Name, details.LabourRate, details.OtherCosts, details.VatPercent,
+        details.VatPolicy.RepairerStatus.ToString(), VatCategoryNames(details.VatPolicy.Categories),
+        new(details.AppliedDiscounts.Parts, details.AppliedDiscounts.Materials,
+            details.AppliedDiscounts.Specialist, details.AppliedDiscounts.Overall),
+        details.Rate, details.RegionalUplift, details.BaseHourlyRate, details.HourlyRate);
+
+    internal static EstimateTotalsToolItem MapTotals(EstimateTotals totals) => new(
+        totals.Printed.Parts, totals.Printed.PanelLabour, totals.Printed.PaintLabour,
+        totals.Printed.Materials, totals.Printed.Specialist, totals.Printed.Net,
+        totals.VatPercent, totals.Printed.Vat, totals.Printed.Gross);
+
+    internal static EstimateDetails EditedDetails(
+        EstimateDetails? recorded, string name, decimal? labourRate, decimal? otherCosts, decimal? vatPercent,
+        string? repairerVatStatus, IReadOnlyList<string>? vatCategories, EstimateDiscountsToolInput? discounts,
+        bool? regionalUplift, bool selectingRateCard)
+    {
+        var status = ParseVatStatus(repairerVatStatus);
+        var categories = ParseVatCategories(vatCategories);
+        var vat = (recorded?.VatPolicy ?? EstimateVatPolicy.For(RepairerVatStatuses.Default)).Standing();
+        return new(name, labourRate ?? recorded?.LabourRate, otherCosts ?? recorded?.OtherCosts,
+            vatPercent ?? recorded?.VatPercent ?? EstimatePolicy.DefaultVatPercent,
+            discounts is { } d ? new(d.Parts, d.Materials, d.Specialist, d.Overall) : recorded?.Discounts,
+            EstimateVatPolicy.Revised(vat, status ?? vat.RepairerStatus, categories ?? vat.Categories),
+            recorded?.Rate, regionalUplift ?? (labourRate is { } custom && !selectingRateCard
+                && recorded is not null && custom != recorded.BaseHourlyRate ? false : recorded?.RegionalUplift ?? false));
+    }
+
+    internal static EstimateLineInput MapLineInput(EstimateLineToolInput line) => new(
         line.Type,
         line.GuideCode,
         line.Description,
@@ -801,7 +874,11 @@ internal sealed class AssessmentMcpTools(
                 totals.Printed.Vat,
                 totals.Printed.Gross),
             estimate.CreatedBy,
-            estimate.CreatedAtUtc);
+            estimate.CreatedAtUtc,
+            details.Rate,
+            estimate.Supplementary,
+            details.BaseHourlyRate,
+            details.HourlyRate);
     }
 
     private static EstimateListToolItem MapEstimateList(CaseEstimatePageItem estimate) => new(

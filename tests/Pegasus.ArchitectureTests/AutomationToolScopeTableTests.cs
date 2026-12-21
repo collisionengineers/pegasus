@@ -113,7 +113,8 @@ public sealed partial class AutomationToolScopeTableTests
         Assert.Contains("pegasus_upload_group_action", intakeTools);
         Assert.Contains("pegasus_unidentified_action", intakeTools);
         var assessmentTools = Listed(AutomationMcp.AssessmentScope);
-        Assert.Equal(11, assessmentTools.Length);
+        Assert.Equal(12, assessmentTools.Length);
+        Assert.Contains("pegasus_estimate_preview", assessmentTools);
         Assert.Contains("pegasus_market_research_submit", assessmentTools);
         // The Automation's own Glass's sessions are their own scope, so a
         // grant can hold casework without acting in Glass's.

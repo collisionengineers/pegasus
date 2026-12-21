@@ -137,6 +137,10 @@ internal static class AutomationToolScopes
             "pegasus_glass_catalogue_search",
             "pegasus_glass_position_act"
         ]),
+        (AutomationMcp.AssessmentScope,
+        [
+            "pegasus_estimate_preview"
+        ]),
         (AutomationMcp.WhatsAppScope,
         [
             "pegasus_whatsapp_status",

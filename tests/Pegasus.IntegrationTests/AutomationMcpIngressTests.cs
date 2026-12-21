@@ -52,6 +52,7 @@ public sealed class AutomationMcpIngressTests
         "pegasus_estimate_get",
         "pegasus_estimate_import",
         "pegasus_estimate_list",
+        "pegasus_estimate_preview",
         "pegasus_estimate_save",
         "pegasus_glass_catalogue_search",
         "pegasus_glass_position_act",
@@ -246,7 +247,7 @@ public sealed class AutomationMcpIngressTests
         [
             "pegasus_assessment_get", "pegasus_assessment_update", "pegasus_case_get", "pegasus_case_update_details",
             "pegasus_estimate_act", "pegasus_estimate_get", "pegasus_estimate_import", "pegasus_estimate_list",
-            "pegasus_estimate_save", "pegasus_image_prepare", "pegasus_report_action", "pegasus_report_list",
+            "pegasus_estimate_save", "pegasus_estimate_preview", "pegasus_image_prepare", "pegasus_report_action", "pegasus_report_list",
             "pegasus_report_send", "pegasus_report_wording_get", "pegasus_report_wording_save",
             "pegasus_valuation_get", "pegasus_valuation_list", "pegasus_valuation_save"
         ];

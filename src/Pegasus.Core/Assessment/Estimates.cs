@@ -785,11 +785,12 @@ public static class EstimatePolicy
         EstimateDetails details,
         IReadOnlyList<EstimateLineInput> lines,
         IReadOnlyList<Guid?>? existingLineIds,
-        DateTimeOffset at)
+        DateTimeOffset at,
+        RepairSpecificationSourceRoute route = RepairSpecificationSourceRoute.Manual)
     {
         var edit = ValidateContent(new SaveEstimateRequest(
             caseId, 0, actor, string.Empty, string.Empty, string.Empty, saved?.SpecificationId, details, lines,
-            new(RepairSpecificationSourceRoute.Manual, null, null, null), ExistingLineIds: existingLineIds));
+            new(route, null, null, null), ExistingLineIds: existingLineIds));
         var recorded = ApplyEditorEvidence(edit, saved, at);
         return Provisional(caseId, saved, recorded.Details, recorded.Lines, at);
     }
@@ -838,6 +839,19 @@ public static class EstimatePolicy
                 ? card
                 : null,
         };
+    }
+
+    /// <summary>Resolve an editor's selected card for an unsaved calculation; persistence stamps its evidence on save.</summary>
+    public static EstimateDetails SelectEditorRate(EstimateDetails details, Guid? cardId, long? cardVersion, LabourRateCard? card)
+    {
+        if (cardId is null)
+        {
+            if (cardVersion is not null) throw new ArgumentException("Select a labour-rate card for the specified version.");
+            return details;
+        }
+        if (card is null || card.Id != cardId || card.Version != cardVersion)
+            throw new InvalidOperationException("The selected labour-rate card changed. Select a current card.");
+        return details with { LabourRate = card.HourlyRate };
     }
 
     /// <summary>

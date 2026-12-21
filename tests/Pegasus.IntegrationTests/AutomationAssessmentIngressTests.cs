@@ -83,10 +83,10 @@ public sealed class AutomationAssessmentIngressTests
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AllScopes);
         var lease = await BeginEditAsync(client, token, caseId, 0, rpcId: 80);
-        object Arguments(long version, string leaseToken, Guid occurrence, string sha, string key) => new
+        object Arguments(long version, string leaseToken, Guid occurrence, string sha, string key, string name = "Glass's 1") => new
         {
             caseId, expectedVersion = version, editLeaseToken = leaseToken, operationKey = key,
-            name = "Glass's 1", occurrenceId = occurrence, documentVersionId = versionId, sha256 = sha
+            name, occurrenceId = occurrence, documentVersionId = versionId, sha256 = sha
         };
         using (var wrongScope = await PostMcpAsync(client, await RequestTokenAsync(client, "automation.cases"),
             ToolCallPayload(81, "pegasus_estimate_import", Arguments(0, lease.LeaseToken, occurrenceId, hash, "mcp:wrong-scope"))))
@@ -154,14 +154,23 @@ public sealed class AutomationAssessmentIngressTests
         Assert.Equal(0, content.Reads);
         Guid importedId;
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(83, "pegasus_estimate_import",
-            Arguments(1, lease.LeaseToken, occurrenceId, hash, "mcp:canonical-import"))))
+            Arguments(1, lease.LeaseToken, occurrenceId, hash, "mcp:canonical-import", ""))))
         {
-            importedId = (await ReadStructuredContentAsync(response)).GetProperty("estimateId").GetGuid();
+            var result = await ReadStructuredContentAsync(response);
+            importedId = result.GetProperty("estimateId").GetGuid();
+            Assert.Equal("Glass's 1", result.GetProperty("name").GetString());
         }
         Assert.Equal(1, content.Reads);
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(85, "pegasus_estimate_import",
-            Arguments(2, lease.LeaseToken, occurrenceId, hash, "mcp:canonical-import-replay"))))
-            Assert.Equal(importedId, (await ReadStructuredContentAsync(response)).GetProperty("estimateId").GetGuid());
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(85, "pegasus_estimate_import", new
+        {
+            caseId, expectedVersion = 2, editLeaseToken = lease.LeaseToken, occurrenceId,
+            documentVersionId = versionId, sha256 = hash, name = "Another name", operationKey = "mcp:canonical-import-replay"
+        })))
+        {
+            var replay = await ReadStructuredContentAsync(response);
+            Assert.Equal(importedId, replay.GetProperty("estimateId").GetGuid());
+            Assert.Equal("Glass's 1", replay.GetProperty("name").GetString());
+        }
         Assert.Equal(1, content.Reads);
         await using var readScope = mcpFactory.Services.CreateAsyncScope();
         var store = readScope.ServiceProvider.GetRequiredService<IRepairSpecificationStore>();
@@ -246,6 +255,8 @@ public sealed class AutomationAssessmentIngressTests
             {
                 services.RemoveAll<IImportRawEstimate>();
                 services.AddSingleton<IImportRawEstimate>(importer);
+                services.RemoveAll<IListCaseEstimates>();
+                services.AddSingleton<IListCaseEstimates>(new ImportedEstimateListing());
             }));
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AutomationMcp.AssessmentScope);
@@ -1596,6 +1607,17 @@ public sealed class AutomationAssessmentIngressTests
 
         public Task<EstimateImportCheck> CheckAsync(ImportRawEstimateRequest request, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+    }
+
+    private sealed class ImportedEstimateListing : IListCaseEstimates
+    {
+        public Task<IReadOnlyList<RepairSpecificationVersion>> ExecuteAsync(
+            Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<RepairSpecificationVersion>>([
+                new(CapturingEstimateImporter.EstimateId, caseId, 1, RepairSpecificationState.Draft,
+                    new(RepairSpecificationSourceRoute.AudatexPdf, null, null, null), [], "fixture",
+                    DateTimeOffset.UtcNow, new EstimateDetails("Audatex 1", null, null, 20m))
+            ]);
     }
 
     /// <summary>

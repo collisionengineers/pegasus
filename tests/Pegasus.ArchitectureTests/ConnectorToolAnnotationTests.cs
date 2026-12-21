@@ -33,6 +33,7 @@ public sealed partial class ConnectorToolAnnotationTests
         "pegasus_document_download_batch",
         "pegasus_estimate_get",
         "pegasus_estimate_list",
+        "pegasus_estimate_preview",
         "pegasus_glass_catalogue_search",
         "pegasus_glass_session_get",
         "pegasus_image_intake_get",
