@@ -301,14 +301,22 @@ public static class WhatsAppVehicleGrouping
                 returnVehicle = null;
                 continue;
             }
-            returnSet = null;
-            returnVehicle = null;
+            if (returnSet is { } nearest && unitVehicles.Length == 0 && !album
+                && string.Equals(vehicle, returnVehicle, StringComparison.Ordinal))
+            {
+                nearest.AddRange(unit);
+                continue;
+            }
+            if (unitVehicles.Length > 0)
+            {
+                returnSet = null;
+                returnVehicle = null;
+            }
 
             if (current is null || vehicle is null || !string.Equals(vehicle, previousVehicle, StringComparison.Ordinal))
             {
                 current = [];
                 sets.Add(current);
-                returnSet = null;
             }
             else if (album && albumAccepted.Length == 0)
             {

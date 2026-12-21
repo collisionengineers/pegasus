@@ -395,9 +395,11 @@ the plate cut never splits an album. A later album whose plate reads are all
 unaccepted starts a set of its own when the open set has one accepted
 registration and none of the album's reads matches it. An album without a plate
 read, or with only unaccepted reads of which one matches, stays with the open
-set; a set without an accepted registration takes a later album. If the next
-picture or album has an accepted read matching the earlier set, it rejoins that
-set across the separated unsure album, which stays separate. The 75-second gap
+set; a set without an accepted registration takes a later album. A later
+picture or album with an accepted read matching the earlier set rejoins it
+across the separated unsure album, before any other accepted vehicle; the
+unsure album stays separate. An unplated loose picture follows the nearest
+accepted read, with a tie going to the earlier one. The 75-second gap
 is measured at initial grouping from the last picture in the sender's open
 burst, including the unsure album's last picture. The existing cut for accepted
 registrations and the 75-second rule for loose pictures stay.

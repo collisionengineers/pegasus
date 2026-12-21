@@ -396,9 +396,11 @@ filed by the Worker's minute step as one submission per burst, channel
   reads matches it under the existing registration match rule. An album with
   no plate reads, or with only unaccepted reads of which one matches, stays
   with the open set. An open set without an accepted registration takes a
-  later album. When the next picture or album has an accepted read matching
-  the earlier set, it rejoins that set across the separated unsure album;
-  the unsure album stays separate. The 75-second gap is measured at the
+  later album. A later picture or album whose accepted read matches the earlier
+  set rejoins that set across the separated unsure album, before any other
+  accepted vehicle; the unsure album stays separate. An unplated loose picture
+  follows the nearest accepted read, with a tie going to the earlier one. The
+  75-second gap is measured at the
   initial grouping from the last picture of the sender's open burst, including
   the unsure album's last picture. The existing cut for accepted registrations
   and the 75-second rule for loose pictures stay.

@@ -391,6 +391,45 @@ public sealed class WhatsAppPlateSplitTests
     }
 
     [Fact]
+    public void ALaterReturnRejoinsAcrossTwoUnsureAlbums()
+    {
+        var run = Run(Seen(0, "WU19VRL", 0.89), Seen(10, "LX671WW", 0.72),
+            Seen(20, "LX671WC", 0.55), Seen(30, "WU19VRL", 0.89));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "unsure-one" };
+        run[2] = run[2] with { AlbumKey = "unsure-two" };
+
+        Assert.Collection(Cut(run),
+            group => Assert.Collection(group, item => Assert.Equal(0, item), item => Assert.Equal(3, item)),
+            group => Assert.Collection(group, item => Assert.Equal(1, item), item => Assert.Equal(2, item)));
+    }
+
+    [Fact]
+    public void AnUnplatedLoosePictureFollowsTheNearestAcceptedReadAcrossAnUnsureAlbum()
+    {
+        var run = Run(Seen(0, "WU19VRL", 0.89), Seen(10, "LX671WW", 0.72), None(20), Seen(30, "WU19VRL", 0.89));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "unsure" };
+
+        Assert.Collection(Cut(run),
+            group => Assert.Collection(group, item => Assert.Equal(0, item), item => Assert.Equal(2, item), item => Assert.Equal(3, item)),
+            group => Assert.Equal(1, Assert.Single(group)));
+    }
+
+    [Fact]
+    public void AnAcceptedDifferentVehicleEndsTheReturnToTheEarlierSet()
+    {
+        var run = Run(Seen(0, "AB12CDE"), Seen(1, "ZZ55ZZZ", 0.72), Seen(10, "EF34GHI"), Seen(20, "AB12CDE"));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "unsure" };
+
+        var sets = Cut(run);
+        Assert.Equal(4, sets.Length);
+        for (var index = 0; index < sets.Length; index++)
+            Assert.Equal(index, Assert.Single(sets[index]));
+    }
+
+    [Fact]
     public void ASeparatedUnsureAlbumDoesNotJoinTwoDistinctAcceptedVehicles()
     {
         var run = Run(Seen(0, "PK20YHR"), Seen(1, "ZZ55ZZZ", 0.72), Seen(10, "PK201YHR"));
