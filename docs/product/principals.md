@@ -544,7 +544,8 @@ assessment is read from the one other attachment that is the original report:
 exactly one unnegated "repairable" or "total loss". When that report prints
 both, the third-party report extraction's printed outcome decides. With no
 single outcome no assessment is recorded from the mail. The assessment is a
-Case fact separate from the `a.` reference.
+Case fact separate from the `a.` reference. An Authority Note is not the
+original report and its terms do not state the Audit's report outcome.
 
 ### Match keys
 

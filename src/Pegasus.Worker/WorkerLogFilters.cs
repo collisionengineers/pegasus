@@ -16,12 +16,21 @@ public static class WorkerLogFilters
     public const string EntityFrameworkCommandCategory = "Microsoft.EntityFrameworkCore.Database.Command";
 
     /// <summary>
-    /// Drops the Entity Framework command lines from Application Insights. The rule names
-    /// the provider on purpose: the Application Insights provider already carries its own
-    /// Warning rule, and a rule that names a provider beats one that does not.
+    /// The category whose Error line (<c>SaveChangesFailed</c>) Entity Framework writes with the
+    /// exception as soon as a save fails, before the caller can catch it. A store that retries a
+    /// lost race (<c>StoreConcurrencyRetry</c>) would otherwise leave an exception in
+    /// Application Insights, and the exceptions alert, for a race it handled. A failure no
+    /// retry absorbs still ends the invocation, which records its exception.
+    /// </summary>
+    public const string EntityFrameworkUpdateCategory = "Microsoft.EntityFrameworkCore.Update";
+
+    /// <summary>
+    /// Drops the Entity Framework command and save-failure lines from Application Insights. The
+    /// rules name the provider on purpose: the Application Insights provider already carries its
+    /// own Warning rule, and a rule that names a provider beats one that does not.
     /// </summary>
     public static ILoggingBuilder ApplyWorkerLogFilters(this ILoggingBuilder logging) =>
-        logging.AddFilter<ApplicationInsightsLoggerProvider>(
-            EntityFrameworkCommandCategory,
-            LogLevel.None);
+        logging
+            .AddFilter<ApplicationInsightsLoggerProvider>(EntityFrameworkCommandCategory, LogLevel.None)
+            .AddFilter<ApplicationInsightsLoggerProvider>(EntityFrameworkUpdateCategory, LogLevel.None);
 }
