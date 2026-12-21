@@ -267,6 +267,12 @@ and other Case work.
   document, with the same figure and unit, counts as that line; any other line
   that can no longer be picked is refused as a changed Case
   ([case-workspace](case-workspace.md#case-details)).
+  Changing or emptying a registration the Case already holds is refused unless
+  the call sends `clearVehicleData`, which accepts that the vehicle details,
+  valuations and Experian check are cleared, as the Case page's question does
+  ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md#registration-changes));
+  a value sent for any of them in the same call is not recorded. A Case's first
+  registration needs no flag.
   Recent history carries the changed Case-data summary; it does not list every
   separately stored workflow value, such as the Sign-off Engineer pick.
 - `pegasus_case_query` opens a logged query (`open`: `channel`, required
