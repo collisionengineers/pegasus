@@ -276,8 +276,11 @@ and other Case work.
   `caseQuery` of two characters or more finds). The call takes the Case's edit
   lease token or holds the lease for that one command; the same key repeating a
   recorded link answers it again without a lease, and its filing steps stay with
-  the Worker. `pegasus_unidentified_resolve`
-  with a destination only records it: it links and files nothing.
+  the Worker. `pegasus_unidentified_resolve` is **Close with reason** and
+  nothing else (`targetKind` `Closed`): the destinations that only recorded an
+  outcome, an existing Case, a Triage Case, a Vehicle images record or an
+  external reference, are not offered, as the Unidentified page offers none.
+  A caller that names one is refused.
 - `pegasus_case_search` and `pegasus_case_get` say where Triage Cases, Unidentified items
   and Vehicle images waiting for an instruction are found: their lists and getters,
   all under the Received files grant, and each list says which getter opens its items.
