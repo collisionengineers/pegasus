@@ -96,13 +96,18 @@ public sealed class AutomationCaseDetailsParityIngressTests
     /// protector and SQL, in each registration and claimant order, reads every
     /// Case once, in the order the unpaged answer gives, the Cases without the
     /// value last (two of them, and two with equal values, so the tie-break and
-    /// the missing group's own continuation are both walked).
+    /// the missing group's own continuation are both walked). The reference and
+    /// Principal orders are drained too, so every text predicate runs in SQL.
     /// </summary>
     [Theory]
     [InlineData("RegistrationAsc")]
     [InlineData("RegistrationDesc")]
     [InlineData("ClaimantAsc")]
     [InlineData("ClaimantDesc")]
+    [InlineData("ReferenceAsc")]
+    [InlineData("ReferenceDesc")]
+    [InlineData("PrincipalAsc")]
+    [InlineData("PrincipalDesc")]
     public async Task CaseSearchDrainedOneAtATimeReadsEveryCaseOnceWithTheOnesLackingTheValueLast(string sort)
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
@@ -151,6 +156,12 @@ public sealed class AutomationCaseDetailsParityIngressTests
 
         Assert.Equal(drained.Distinct().Count(), drained.Count);
         Assert.Equal(unpaged, drained.Where(seeded.Contains).ToArray());
+        // Every Case has a reference and a Principal, so only the other two orders have Cases to put last.
+        if (!sort.StartsWith("Registration", StringComparison.Ordinal) && !sort.StartsWith("Claimant", StringComparison.Ordinal))
+        {
+            return;
+        }
+
         var seededInOrder = drained.Where(seeded.Contains).ToArray();
         Assert.Equal(new[] { noneOne, noneTwo }.Order(), seededInOrder[^2..].Order());
         // The two equal Cases come together, and the other value is after them going up and before them going down.
