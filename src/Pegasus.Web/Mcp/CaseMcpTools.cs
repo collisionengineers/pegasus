@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json.Serialization;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Pegasus.Core;
@@ -24,7 +25,7 @@ internal sealed record CaseSearchToolItem(
     [property: Description("Whether the Case is archived: it takes no WhatsApp link and no new work.")] bool Archived = false,
     [property: Description("Whether the row is a Triage Case: it has a Triage state (triageState) and no Case stage, and caseId is the id pegasus_triage_get takes as caseId.")] bool IsTriage = false,
     [property: Description("A Triage Case's Triage state (Open, AwaitingInformation, FindingRecorded, Completed or Cancelled); null for every other Case.")] string? TriageState = null,
-    [property: Description("Whether the Case is marked urgent.")] bool IsUrgent = false);
+    [property: Description("Whether the Case is marked urgent. Search rows carry it; pegasus_case_get's summary does not."), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? IsUrgent = null);
 
 internal sealed record CaseSearchToolResult(
     IReadOnlyList<CaseSearchToolItem> Items,
@@ -385,7 +386,9 @@ internal sealed class CaseMcpTools(
                         entry.AfterVersion))
                     .ToArray();
                 return new CaseGetToolResult(
-                    Map(header.Summary),
+                    // The header read does not vouch for the urgency mark, and an
+                    // unread mark must not read as an unmarked Case.
+                    Map(header.Summary) with { IsUrgent = null },
                     header.Workflow.Version,
                     claimSource is null
                         ? null
