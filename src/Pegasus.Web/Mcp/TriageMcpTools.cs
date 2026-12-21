@@ -242,7 +242,7 @@ internal sealed class TriageMcpTools(
             async (actor, key) => await findReplay.StateAsync(new(caseId, expectedVersion, actor, key, reason), TriageState.Open, cancellationToken) is not null);
 
     [McpServerTool(Name = "pegasus_triage_case_link", Title = "Link or unlink Triage and instruction Case", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Link joins the Triage to the instruction Case it belongs with; Unlink separates them. Both records change, so both versions are checked.")]
+    [Description("Link joins the Triage to the instruction Case it belongs with; Unlink separates them. Both records change, so both versions are checked. Linking closes an open Triage, Completed with a finding and Cancelled without, with a history reason naming the Case; a closed one stays as it is. Linking copies the Triage Case's current photographs, documents and correspondence onto the Case in document order, skipping content the Case holds, and fills the Case's empty roadworthiness and repair outcome cells once from a finding. An unlink undoes nothing; pegasus_triage_reopen is the way back.")]
     public Task<TriageDetailToolResult> CaseLinkAsync(
         [Description(TriageIdDescription)] Guid caseId,
         [Description("The instruction Case identifier.")] Guid instructionCaseId,
@@ -276,7 +276,19 @@ internal sealed class TriageMcpTools(
                     return true;
                 },
                 cancellationToken),
-            cancellationToken);
+            cancellationToken,
+            validate: (actor, key) =>
+            {
+                // The refusals the claim would otherwise hide behind an edit
+                // conflict: the identifier's own sentence first, then Core's
+                // check of everything but the Case token, which the one-command
+                // edit obtains after this and Core still requires on execution.
+                AutomationMcpErrors.RequireId(instructionCaseId, "instruction Case identifier");
+                TriageLifecycleRules.ValidateCaseLinkArguments(new(
+                    caseId, instructionCaseId, expectedTriageVersion, expectedCaseVersion, actor, key, reason,
+                    string.Empty));
+                return Task.CompletedTask;
+            });
     }
 
     [McpServerTool(Name = "pegasus_triage_assign", Title = "Assign or unassign Triage", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
@@ -296,12 +308,21 @@ internal sealed class TriageMcpTools(
             {
                 if (parsedAction == TriageAssignAction.Unassign)
                 {
+                    await unassign.ExecuteAsync(new(caseId, expectedVersion, actor, key) { EditLeaseToken = token }, cancellationToken);
+                    return;
+                }
+
+                await assign.ExecuteAsync(new(caseId, expectedVersion, assigneeId!.Value, actor, key, string.Empty) { EditLeaseToken = token }, cancellationToken);
+            }, cancellationToken,
+            validate: async (actor, key) =>
+            {
+                if (parsedAction == TriageAssignAction.Unassign)
+                {
                     if (assigneeId is not null)
                     {
                         throw new McpException("Unassign takes no assigneeId.");
                     }
 
-                    await unassign.ExecuteAsync(new(caseId, expectedVersion, actor, key) { EditLeaseToken = token }, cancellationToken);
                     return;
                 }
 
@@ -314,8 +335,8 @@ internal sealed class TriageMcpTools(
                     throw new McpException("The assignee is not an enabled member of staff.");
                 }
 
-                await assign.ExecuteAsync(new(caseId, expectedVersion, staffId, actor, key, string.Empty) { EditLeaseToken = token }, cancellationToken);
-            }, cancellationToken);
+                TriageLifecycleRules.ValidateAssign(new(caseId, expectedVersion, staffId, actor, key, string.Empty));
+            });
     }
 
     [McpServerTool(Name = "pegasus_triage_note_add", Title = "Add Triage note", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
@@ -340,12 +361,21 @@ internal sealed class TriageMcpTools(
         string? editLeaseToken,
         Func<ActionActor, string, string, Task> action,
         CancellationToken cancellationToken,
-        Func<ActionActor, string, Task<bool>>? hasReplay = null)
+        Func<ActionActor, string, Task<bool>>? hasReplay = null,
+        Func<ActionActor, string, Task>? validate = null)
     {
         return await auditor.CallAsync(tool, AutomationMcpAuditor.Resource(caseId), operationKey,
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "Triage identifier");
+                // What the request itself gets wrong is refused before any
+                // edit scope or lease is claimed, so a record someone else is
+                // editing never hides it behind a conflict.
+                if (validate is not null)
+                {
+                    await validate(context.Actor, key);
+                }
+
                 if (!string.IsNullOrWhiteSpace(editLeaseToken)
                     || hasReplay is null
                     || !await hasReplay(context.Actor, key))
