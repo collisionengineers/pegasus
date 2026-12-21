@@ -101,11 +101,11 @@ internal sealed class PhotoLinkPreviewMcpTools(
                 // Past the gate the origin is set: the surface is composed only with one.
                 _ = PhotoCaptureMcpTools.Composed(options, configuration, staffMailSend, getCaseHeader, senders, renderTemplate);
                 var settings = options!.Value;
-                var wanted = standingLinkId is { } id && id != Guid.Empty ? id : (Guid?)null;
                 var listed = await queries.ListStandingLinksAsync(cancellationToken);
+                // Only an omitted id lists the directory: an id that names no link lists none.
                 var items = listed
-                    .Where(listing => wanted is null || listing.Link.Id == wanted)
-                    .Select(listing => Map(listing, settings, withQr: wanted is not null))
+                    .Where(listing => standingLinkId is null || listing.Link.Id == standingLinkId)
+                    .Select(listing => Map(listing, settings, withQr: standingLinkId is not null))
                     .ToArray();
                 return new StandingPhotoLinkListToolResult(items, items.Length, context.TraceIdentifier);
             },

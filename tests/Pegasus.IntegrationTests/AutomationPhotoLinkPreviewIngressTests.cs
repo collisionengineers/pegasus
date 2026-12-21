@@ -12,6 +12,7 @@ using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
 using Pegasus.Web.Pages.PhotoCapture;
 using Pegasus.Web.PhotoCapture;
+using Pegasus.Web.Presentation;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
 using Labels = Pegasus.Web.Presentation.OperatorLabels.PhotoCapture;
 
@@ -94,12 +95,19 @@ public sealed class AutomationPhotoLinkPreviewIngressTests
             Assert.Equal(1, result.GetProperty("totalCount").GetInt32());
             var link = Assert.Single(result.GetProperty("items").EnumerateArray());
             Assert.Equal(website.Id, link.GetProperty("standingLinkId").GetGuid());
-            Assert.StartsWith("<svg", link.GetProperty("qrSvg").GetString(), StringComparison.Ordinal);
+            Assert.Equal(
+                PhotoLinkUrls.StandingUrl(origin, "private-customers"),
+                link.GetProperty("address").GetString());
+            Assert.Equal(
+                PhotoLinkQr.Svg(PhotoLinkUrls.StandingUrl(origin, "private-customers")),
+                link.GetProperty("qrSvg").GetString());
         }
 
-        // A link that is not there lists nothing.
-        using (var none = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_standing_photo_link_list", new { standingLinkId = Guid.NewGuid() })))
+        // An id that names no link lists nothing, the empty id too: only omission lists the directory.
+        var call = 3;
+        foreach (var unknown in new[] { Guid.NewGuid(), Guid.Empty })
         {
+            using var none = await PostMcpAsync(client, token, ToolCallPayload(call++, "pegasus_standing_photo_link_list", new { standingLinkId = unknown }));
             var result = await ReadStructuredContentAsync(none);
             Assert.Equal(0, result.GetProperty("totalCount").GetInt32());
             Assert.Empty(result.GetProperty("items").EnumerateArray());
@@ -108,7 +116,7 @@ public sealed class AutomationPhotoLinkPreviewIngressTests
         _ = await links.SetPausedAsync(contact.Id, contact.Version, true, new(Administrator, "standing:pause", At.AddMinutes(2)), CancellationToken.None);
 
         // A paused link starts no photo link; it stays listed.
-        using (var listed = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_standing_photo_link_list", new { })))
+        using (var listed = await PostMcpAsync(client, token, ToolCallPayload(call++, "pegasus_standing_photo_link_list", new { })))
         {
             var first = (await ReadStructuredContentAsync(listed)).GetProperty("items").EnumerateArray().First();
             Assert.Equal(contact.Id, first.GetProperty("standingLinkId").GetGuid());
@@ -118,7 +126,7 @@ public sealed class AutomationPhotoLinkPreviewIngressTests
 
         // A grant without Cases does not reach the directory.
         var mailOnly = await RequestTokenAsync(client, "automation.mail");
-        using (var refused = await PostMcpAsync(client, mailOnly, ToolCallPayload(5, "pegasus_standing_photo_link_list", new { })))
+        using (var refused = await PostMcpAsync(client, mailOnly, ToolCallPayload(call++, "pegasus_standing_photo_link_list", new { })))
         {
             await AssertScopeDeniedAsync(refused, CasesOnly);
         }
