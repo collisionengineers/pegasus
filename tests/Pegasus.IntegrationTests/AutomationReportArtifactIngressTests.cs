@@ -10,6 +10,7 @@ using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Reports;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Infrastructure.Intake;
 using Pegasus.Web.Mcp;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
 
@@ -22,14 +23,17 @@ public sealed class AutomationReportArtifactIngressTests
     public async Task SelectedWorkOwnsTheArtifactAndStoredBytesUseTheExistingDocumentsUrl()
     {
         var artifacts = new RecordingArtifacts();
+        var pdfReader = new TogglePdfReader();
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var host = WithAutomationMcp(factory).WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
-            services.RemoveAll<IGeneratedCaseArtifactDeliveryStore>();
-            services.AddScoped<IGeneratedCaseArtifactDeliveryStore>(provider =>
+            services.RemoveAll<IGeneratedCaseArtifactStore>();
+            services.AddScoped<IGeneratedCaseArtifactStore>(provider =>
                 new TrackingArtifacts(provider.GetRequiredService<EfCaseReportGenerationStore>(), artifacts));
             services.RemoveAll<IReadLogicalDocumentVersion>();
             services.AddSingleton<IReadLogicalDocumentVersion>(artifacts);
+            services.RemoveAll<IExtractPdfPageText>();
+            services.AddSingleton<IExtractPdfPageText>(pdfReader);
         }));
         using var client = host.CreateClient();
         var all = await RequestTokenAsync(client, AllScopes);
@@ -216,6 +220,30 @@ public sealed class AutomationReportArtifactIngressTests
         Assert.Equal(6, artifacts.Opens);
         Assert.Equal(3, artifacts.Records);
         Assert.Equal(2, await DownloadHistoryCountAsync(host, caseId));
+        pdfReader.Mode = 1;
+        using (var unreadableScan = await PostMcpAsync(client, documents, ToolCallPayload(391, "pegasus_report_artifact_download", new
+        {
+            caseId, work = "inspection", generationId = first, artifactId = firstArtifact
+        })))
+        {
+            var result = await ReadStructuredContentAsync(unreadableScan);
+            Assert.False(result.GetProperty("contentIncluded").GetBoolean());
+        }
+        Assert.Equal(3, artifacts.Records);
+        Assert.Equal(2, await DownloadHistoryCountAsync(host, caseId));
+        pdfReader.Mode = 2;
+        using (var partialPending = await PostMcpAsync(client, documents, ToolCallPayload(392, "pegasus_report_artifact_download", new
+        {
+            caseId, generationId = second, artifactId = secondArtifact
+        })))
+        {
+            var result = await ReadStructuredContentAsync(partialPending);
+            Assert.False(result.GetProperty("contentIncluded").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("notice").ValueKind);
+        }
+        Assert.Equal(3, artifacts.Records);
+        Assert.Equal(2, await DownloadHistoryCountAsync(host, caseId));
+        pdfReader.Mode = 0;
         await using (var scope = host.Services.CreateAsyncScope())
         await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
         {
@@ -233,7 +261,7 @@ public sealed class AutomationReportArtifactIngressTests
             Assert.Equal(JsonValueKind.Null, result.GetProperty("contentUrl").ValueKind);
             Assert.Equal(JsonValueKind.Null, result.GetProperty("notice").ValueKind);
         }
-        Assert.Equal(6, artifacts.Opens);
+        Assert.Equal(8, artifacts.Opens);
         Assert.Equal(3, artifacts.Records);
         await using (var scope = host.Services.CreateAsyncScope())
         await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
@@ -253,8 +281,11 @@ public sealed class AutomationReportArtifactIngressTests
             && item.EventType == CaseReportPresentationEvents.ArtifactDownloaded);
     }
 
-    private sealed class TrackingArtifacts(EfCaseReportGenerationStore store, RecordingArtifacts counts) : IGeneratedCaseArtifactDeliveryStore
+    private sealed class TrackingArtifacts(EfCaseReportGenerationStore store, RecordingArtifacts counts) : IGeneratedCaseArtifactStore
     {
+        public Task<LogicalDocumentContent> OpenAsync(ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken) =>
+            store.OpenAsync(actor, caseId, generationId, artifactId, cancellationToken);
+
         public async Task<LogicalDocumentContent> OpenForDeliveryAsync(ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken)
         {
             counts.Opens++;
@@ -270,12 +301,32 @@ public sealed class AutomationReportArtifactIngressTests
 
     private sealed class RecordingArtifacts : IReadLogicalDocumentVersion
     {
-        public static readonly byte[] Bytes = IntakeTestEvidence.CreateMultiPagePdf("First report page", "Second report page");
+        public static readonly byte[] Bytes = IntakeTestEvidence.CreateMultiPagePdf("First report page " + new string('A', 100), "Second report page " + new string('B', 100));
         public int Opens { get; set; }
         public int Records { get; set; }
 
         public Task<LogicalDocumentContent> OpenAsync(ReadLogicalDocumentVersionRequest request, CancellationToken cancellationToken) =>
             Task.FromResult(new LogicalDocumentContent(new MemoryStream(Bytes), request.DocumentId, request.VersionId,
                 request.IntakeAssetId, Convert.ToHexStringLower(SHA256.HashData(Bytes)), Bytes.Length, "report.pdf", "application/pdf"));
+    }
+
+    private sealed class TogglePdfReader : IExtractPdfPageText
+    {
+        private readonly PdfPigPageTextExtractor inner = new();
+        public int Mode { get; set; }
+
+        public Task<PdfTextExtraction?> ExtractAsync(ReadOnlyMemory<byte> content, int maximumCharacters,
+            CancellationToken cancellationToken, Func<string, bool>? stopAfterPage = null, int fromPage = 1) =>
+            Mode switch
+            {
+                1 => Task.FromResult<PdfTextExtraction?>(new(1, [new(1, "", true, false)])),
+                2 => Task.FromResult<PdfTextExtraction?>(new(2, [new(1, "Readable report page", false, false), new(2, "", false, true)])),
+                _ => inner.ExtractAsync(content, maximumCharacters, cancellationToken, stopAfterPage, fromPage)
+            };
+
+        public Task<ReadOnlyMemory<byte>?> RenderPageAsync(ReadOnlyMemory<byte> content, int pageNumber,
+            int longestEdge, CancellationToken cancellationToken) =>
+            Mode == 0 ? inner.RenderPageAsync(content, pageNumber, longestEdge, cancellationToken)
+                : Task.FromResult<ReadOnlyMemory<byte>?>(null);
     }
 }

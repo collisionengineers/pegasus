@@ -98,7 +98,8 @@ internal static class AutomationFileContent
         int? fromPage = null,
         bool renderScannedPages = false,
         string? noContentUrlStep = null,
-        bool noUrlWithoutNotice = false)
+        bool noUrlWithoutNotice = false,
+        bool requirePageContent = false)
     {
         var summary = Summary(fileName, mediaType, contentLength, sha256);
         var original = Original.Of(contentUrl, noContentUrlStep, noUrlWithoutNotice);
@@ -161,7 +162,8 @@ internal static class AutomationFileContent
                     firstPage,
                     inlineLimit,
                     original,
-                    cancellationToken);
+                    cancellationToken,
+                    requirePageContent);
             }
 
             return PageText(
@@ -199,7 +201,7 @@ internal static class AutomationFileContent
     {
         var delivery = await DeliverAsync(images, pdfText, fileName, mediaType, contentLength, sha256,
             content, inlineLimit, null, cancellationToken, fromPage, renderScannedPages: true,
-            noUrlWithoutNotice: true);
+            noUrlWithoutNotice: true, requirePageContent: true);
         return delivery.ContentIncluded && delivery.Notice is null ? delivery : new(false, null, []);
     }
 
@@ -261,7 +263,8 @@ internal static class AutomationFileContent
         int fromPage,
         int inlineLimit,
         Original original,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool requirePageContent)
     {
         var headerTail = PdfHeaderTail(
             extracted.PageCount,
@@ -374,6 +377,16 @@ internal static class AutomationFileContent
                     nextPage = page.Number;
                     break;
                 }
+            }
+
+            // For a report download, a heading alone is not a delivered page.
+            // Ordinary document downloads retain their existing text fallback.
+            if (requirePageContent && string.IsNullOrWhiteSpace(page.Text))
+            {
+                if (!hasDeliveredPage)
+                    return original.Step is null ? new(false, null, []) : Withheld(summary, UnreadablePdf + original.Step, original.Url);
+                nextPage = page.Number;
+                break;
             }
 
             if (charged + textBytes + reservedNoticeBytes > inlineLimit)

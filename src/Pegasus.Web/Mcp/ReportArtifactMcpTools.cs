@@ -28,7 +28,7 @@ internal sealed class ReportArtifactMcpTools(
     IGetCaseHeader getCaseHeader,
     CaseReportActs reportActs,
     ICaseReportGenerationStore reportGenerations,
-    IGeneratedCaseArtifactDeliveryStore artifacts,
+    IGeneratedCaseArtifactStore artifacts,
     ICaseDocumentQueries documents,
     IRenderImageForDelivery images,
     IExtractPdfPageText pdfText,
@@ -98,7 +98,7 @@ internal sealed class ReportArtifactMcpTools(
                     content.ContentLength, content.Sha256, buffer.ToArray(), limit, cancellationToken, fromPage)
                 : await AutomationFileContent.DeliverAsync(images, pdfText, content.FileName, content.MediaType,
                     content.ContentLength, content.Sha256, buffer.ToArray(), limit, url, cancellationToken, fromPage,
-                    renderScannedPages: true);
+                    renderScannedPages: true, requirePageContent: true);
             if (delivery.ContentIncluded)
                 await artifacts.RecordDeliveredAsync(context.Actor, caseId, generationId, artifactId, cancellationToken);
             return AutomationFileContent.ToResult(delivery, Metadata(delivery.ContentIncluded, delivery.Notice));

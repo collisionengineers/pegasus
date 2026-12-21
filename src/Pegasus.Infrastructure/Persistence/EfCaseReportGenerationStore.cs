@@ -38,7 +38,7 @@ public sealed class EfCaseReportGenerationStore(
     ICaseReportSnapshotSource snapshotSource,
     IReadLogicalDocumentVersion documentReader,
     TimeProvider timeProvider)
-    : ICaseReportGenerationStore, IGeneratedCaseArtifactStore, IGeneratedCaseArtifactDeliveryStore,
+    : ICaseReportGenerationStore, IGeneratedCaseArtifactStore,
       IEstimateDocumentPresentationStore
 {
     internal const string PolicyVersion = "case_report_generation/v1";

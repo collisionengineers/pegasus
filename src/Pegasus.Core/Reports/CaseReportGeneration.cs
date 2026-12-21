@@ -551,11 +551,8 @@ public interface IGeneratedCaseArtifactStore
     Task<LogicalDocumentContent> OpenAsync(
         ActionActor actor, Guid caseId, Guid generationId, Guid artifactId,
         CancellationToken cancellationToken);
-}
 
-/// <summary>Opens report content for a tool which records a download only after it can return content.</summary>
-public interface IGeneratedCaseArtifactDeliveryStore
-{
+    /// <summary>Opens content without recording a download; the caller records only content it returns.</summary>
     Task<LogicalDocumentContent> OpenForDeliveryAsync(
         ActionActor actor, Guid caseId, Guid generationId, Guid artifactId, CancellationToken cancellationToken);
 
