@@ -681,7 +681,7 @@ public sealed class AutomationSendPreparationIngressTests
             new
             {
                 mode = "chaser", caseId, expectedVersion = 0, subject = "Images", body = "Please send the images.",
-                operationKey = "mcp:triage-as-instruction", to = new[] { "handler@principal.example" }, fromMailbox = address
+                operationKey = "mcp:triage-as-instruction", to = HandlerTo, fromMailbox = address
             },
             triageCaseRefusal);
         await RefusedAsync("pegasus_send_prepare", new { mode = "chaser", caseId = Guid.NewGuid() }, "The case was not found.");
@@ -728,7 +728,7 @@ public sealed class AutomationSendPreparationIngressTests
         using (var sent = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_mail_send", new
         {
             mode = "chaser", caseId = older, expectedVersion = version, subject = "Images", body = "Please send the images.",
-            operationKey = "mcp:contained-reference", to = new[] { "handler@principal.example" }, fromMailbox = Claims
+            operationKey = "mcp:contained-reference", to = HandlerTo, fromMailbox = Claims
         })))
         {
             _ = await ReadStructuredContentAsync(sent);
