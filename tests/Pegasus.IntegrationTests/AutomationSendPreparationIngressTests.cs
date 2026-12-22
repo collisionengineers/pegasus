@@ -639,6 +639,104 @@ public sealed class AutomationSendPreparationIngressTests
     }
 
     /// <summary>An Outgoing mailbox that can send, at the address given.</summary>
+    /// <summary>
+    /// Only a Triage Case is told to use triage_reply (#2990), and triage_reply
+    /// is refused for a cancelled Triage and for one opened from no e-mail.
+    /// </summary>
+    [Fact]
+    public async Task ATriageCaseIsRefusedWhatATriageDoesNotSend()
+    {
+        const string graphId = "mcp-send-prepare-triage-refusals";
+        const string address = "triage-refusals@collisionengineers.example";
+        const string triageCaseRefusal = "a Triage Case is answered with triage_reply.";
+        var mail = new RecordingStaffMailSend();
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithMailSend(factory, mail, Holding(graphId, address));
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await using var context = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            await TestMailboxId.EnsureApprovedAsync(context, graphId, address, SeedUtcNow.AddDays(-1));
+            await context.SaveChangesAsync();
+        }
+
+        var triage = await QdosTriageIntegrationTests.SeedMailboxTriageAsync(mcpFactory, mailboxAddress: address);
+        var caseId = triage.TriageCaseId;
+        var messageId = triage.RetainedMessageId;
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, Sending);
+        var rpc = 0;
+
+        async Task RefusedAsync(string tool, object arguments, string refusal)
+        {
+            using var refused = await PostMcpAsync(client, token, ToolCallPayload(++rpc, tool, arguments));
+            Assert.Contains(refusal, await RefusalAsync(refused), StringComparison.Ordinal);
+        }
+
+        await RefusedAsync("pegasus_send_prepare", new { mode = "chaser", caseId }, triageCaseRefusal);
+        await RefusedAsync("pegasus_send_prepare", new { mode = "reply", caseId, messageId }, triageCaseRefusal);
+        await RefusedAsync("pegasus_send_prepare", new { mode = "reply_all", caseId, messageId }, triageCaseRefusal);
+        await RefusedAsync("pegasus_send_prepare", new { mode = "forward", caseId, messageId }, triageCaseRefusal);
+        await RefusedAsync(
+            "pegasus_mail_send",
+            new
+            {
+                mode = "chaser", caseId, expectedVersion = 0, subject = "Images", body = "Please send the images.",
+                operationKey = "mcp:triage-as-instruction", to = "handler@principal.example", fromMailbox = address
+            },
+            triageCaseRefusal);
+        await RefusedAsync("pegasus_send_prepare", new { mode = "chaser", caseId = Guid.NewGuid() }, "The case was not found.");
+
+        var database = await factory.DatabaseAsync;
+        await database.ExecuteAsync($"UPDATE Triage SET State = N'cancelled' WHERE CaseId = '{caseId:D}'");
+        await RefusedAsync("pegasus_send_prepare", new { mode = "triage_reply", caseId }, "A cancelled Triage takes no reply.");
+        await database.ExecuteAsync(
+            "UPDATE Triage SET OriginReceiptId = NULL, SourceChannel = NULL, ExternalReceiptToken = NULL, "
+            + $"SourceHash = NULL, EvaluationRevisionId = NULL WHERE CaseId = '{caseId:D}'");
+        await RefusedAsync("pegasus_send_prepare", new { mode = "triage_reply", caseId }, "this Triage has none.");
+
+        Assert.Empty(mail.Commands);
+    }
+
+    /// <summary>
+    /// A Case whose reference newer ones contain is an instruction Case like any
+    /// other (#2990).
+    /// </summary>
+    [Fact]
+    public async Task ACaseWhoseReferenceNewerOnesContainIsPreparedAndSent()
+    {
+        var mail = new RecordingStaffMailSend();
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithMailSend(factory, mail);
+        var older = await SeedAcceptedCaseAsync(mcpFactory);
+        var newer = await SeedAcceptedCaseAsync(mcpFactory);
+        var newest = await SeedAcceptedCaseAsync(mcpFactory);
+        var database = await factory.DatabaseAsync;
+        foreach (var (caseId, suffix) in new[] { (newer, 1), (newest, 2) })
+        {
+            await database.ExecuteAsync(
+                $"UPDATE Cases SET Reference = CONCAT((SELECT Reference FROM Cases WHERE Id = '{older:D}'), '{suffix}') "
+                + $"WHERE Id = '{caseId:D}'");
+        }
+        var version = await GetWorkflowVersionAsync(mcpFactory, older);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, Sending);
+
+        using (var prepared = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_send_prepare", new { mode = "chaser", caseId = older })))
+        {
+            Assert.Equal(older, (await ReadStructuredContentAsync(prepared)).GetProperty("caseId").GetGuid());
+        }
+        using (var sent = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_mail_send", new
+        {
+            mode = "chaser", caseId = older, expectedVersion = version, subject = "Images", body = "Please send the images.",
+            operationKey = "mcp:contained-reference", to = "handler@principal.example", fromMailbox = Claims
+        })))
+        {
+            _ = await ReadStructuredContentAsync(sent);
+        }
+
+        Assert.Equal(older, Assert.Single(mail.Commands).ContextId);
+    }
+
     private static ApprovedMailbox Mailbox(string address) => new(
         Guid.NewGuid(), address, Outgoing, "graph-mailbox", "inbox", "sent-items",
         IdentityIsBound: true, ActivatedAtUtc: SeedUtcNow, Version: 1, Generation: 3);
