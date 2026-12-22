@@ -468,7 +468,7 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy(
         StaffSignInRateLimitPolicy,
         context => RateLimitPartition.GetFixedWindowLimiter(
-            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            ClientPartition.Key(context),
             _ => new FixedWindowRateLimiterOptions
             {
                 AutoReplenishment = true,
