@@ -269,8 +269,8 @@ public sealed class OperationsPersistenceTests
         Assert.True(initial > 0);
         Assert.Equal(initial, withTwenty);
         Assert.Equal(withTwenty, counter.Count);
-        var countRead = Assert.Single(counter.Reads.Where(read =>
-            read.CommandText.Contains("[IntakeReceipts]", StringComparison.Ordinal)));
+        var countRead = Assert.Single(counter.Reads, read =>
+            read.CommandText.Contains("[IntakeReceipts]", StringComparison.Ordinal));
         Assert.Equal(1, countRead.Rows);
     }
 
