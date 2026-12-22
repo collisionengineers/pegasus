@@ -1,0 +1,247 @@
+@page "/WhatsApp/Overview"
+@model Pegasus.Web.Pages.WhatsApp.OverviewModel
+@using Pegasus.Core.WhatsApp
+@using Wa = Pegasus.Web.Presentation.OperatorLabels.WhatsApp
+@{
+    ViewData["Title"] = Wa.Title;
+    var waiting = Model.Waiting;
+    var activity = Model.Activity;
+    var suggestedRoute = new WhatsAppRowRoute(WhatsAppChatScope.SuggestedLinks, FromOverview: true);
+    var needsRoute = new WhatsAppRowRoute(WhatsAppChatScope.NeedsCase, FromOverview: true);
+}
+
+@section Styles {
+    <link rel="stylesheet" href="~/css/work-centre.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/whatsapp.css" asp-append-version="true" />
+}
+
+@functions {
+    private void NotLoaded()
+    {
+        <div class="notice notice--warning" role="status">
+            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+            <span>@Wa.MessagesNotLoaded</span>
+        </div>
+    }
+
+    private void Empty(string words)
+    {
+        <div class="wa-empty">
+            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-message-square")" /></svg>
+            <p>@words</p>
+        </div>
+    }
+}
+
+<div class="wa-overview">
+    <div class="page-header">
+        <div class="page-title">
+            <h1>@Wa.Title</h1>
+        </div>
+        <div class="page-actions">
+            <div class="wa-header-meta" data-wa-freshness>
+                <span class="status @Wa.HealthTone(Model.BridgeState, Model.NowUtc)">@Wa.HealthSummary(Model.BridgeState, Model.NowUtc)</span>
+            </div>
+            <a class="btn" asp-page="/WhatsApp/Index" data-wa-all-chats>
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-message-square")" /></svg>
+                <span>@Wa.Scope(WhatsAppChatScope.All)</span>
+            </a>
+            <partial name="Shared/_RefreshButton" />
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Model.StatusMessage))
+    {
+        <div class="notice notice--success mb-2 wa-notice-bar" role="status">
+            <span class="wa-notice-body">
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-check")" /></svg>
+                <span>@Model.StatusMessage</span>
+            </span>
+        </div>
+    }
+    @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+    {
+        <div class="notice notice--danger mb-2 wa-notice-bar" role="alert">
+            <span class="wa-notice-body">
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+                <span>@Model.ErrorMessage</span>
+            </span>
+        </div>
+    }
+
+    @if (activity is { HasChats: false })
+    {
+        <section class="panel">
+            @{ Empty(Wa.NoChatsYet); }
+        </section>
+    }
+    else
+    {
+        <div class="wc-stats-grid">
+            <section class="panel wc-stat-card" aria-labelledby="wa-waiting-title" data-section="waiting">
+                <div class="wc-stat-head"><h2 id="wa-waiting-title">@Wa.Waiting</h2></div>
+                @if (waiting is null)
+                {
+                    NotLoaded();
+                }
+                else
+                {
+                    <nav class="wc-queues" aria-labelledby="wa-waiting-title">
+                        <a class="wc-queue-cell wc-tone--amber" data-value="suggested" asp-page="/WhatsApp/Index" asp-route-scope="@WhatsAppChatScope.SuggestedLinks">
+                            <span class="wc-queue-label">@Wa.Scope(WhatsAppChatScope.SuggestedLinks)</span>
+                            <strong class="wc-queue-val">@waiting.SuggestedLinks.Total</strong>
+                        </a>
+                        <a class="wc-queue-cell wc-tone--navy" data-value="needs" asp-page="/WhatsApp/Index" asp-route-scope="@WhatsAppChatScope.NeedsCase">
+                            <span class="wc-queue-label">@Wa.Scope(WhatsAppChatScope.NeedsCase)</span>
+                            <strong class="wc-queue-val">@waiting.NeedsCase.Total</strong>
+                        </a>
+                        <a class="wc-queue-cell wc-tone--neutral" data-value="unread" asp-page="/WhatsApp/Index" asp-route-scope="@WhatsAppChatScope.Unread">
+                            <span class="wc-queue-label">@Wa.Scope(WhatsAppChatScope.Unread)</span>
+                            <strong class="wc-queue-val">@waiting.UnreadChats</strong>
+                        </a>
+                    </nav>
+                }
+            </section>
+            <section class="panel wc-stat-card" aria-labelledby="wa-activity-title" data-section="activity">
+                <div class="wc-stat-head"><h2 id="wa-activity-title">@Wa.Activity</h2><span class="meta">@Wa.ActivityPeriods</span></div>
+                @if (activity is null)
+                {
+                    NotLoaded();
+                }
+                else
+                {
+                    <div class="wc-activity-grid">
+                        <div class="wc-act-cell" data-figure="pictures">
+                            <span class="wc-act-label">@Wa.PicturesReceived</span>
+                            <strong class="wc-act-today">@activity.PicturesReceived.Today</strong>
+                            <small class="wc-act-week">@Wa.LastSevenDays(activity.PicturesReceived.Period)</small>
+                        </div>
+                        <div class="wc-act-cell" data-figure="linked">
+                            <span class="wc-act-label">@Wa.MessagesLinkedToCases</span>
+                            <strong class="wc-act-today">@activity.MessagesLinked.Today</strong>
+                            <small class="wc-act-week">@Wa.LastSevenDays(activity.MessagesLinked.Period)</small>
+                        </div>
+                    </div>
+                }
+            </section>
+        </div>
+
+        <div class="wa-overview-lists">
+            <section class="panel wa-overview-list" aria-labelledby="wa-suggested-title" data-list="suggested">
+                <div class="panel-head"><h2 id="wa-suggested-title">@Wa.Scope(WhatsAppChatScope.SuggestedLinks)</h2></div>
+                @if (waiting is null)
+                {
+                    <div class="panel-body">
+                        @{ NotLoaded(); }
+                    </div>
+                }
+                else if (waiting.SuggestedLinks.Links.Count == 0)
+                {
+                    Empty(Wa.NoSuggestedLinks);
+                }
+                else
+                {
+                    <div>
+                        @foreach (var link in waiting.SuggestedLinks.Links)
+                        {
+                            <partial name="Shared/_WhatsAppSuggestedRow" model="@(new WhatsAppSuggestedRowView(link, suggestedRoute))" />
+                        }
+                    </div>
+                    <div class="wa-chat-pager">
+                        <a class="wc-stat-link" asp-page="/WhatsApp/Index" asp-route-scope="@WhatsAppChatScope.SuggestedLinks">@Wa.ShowingSuggestedLinksRange(0, waiting.SuggestedLinks.Links.Count, waiting.SuggestedLinks.Total)</a>
+                    </div>
+                }
+            </section>
+            <section class="panel wa-overview-list" aria-labelledby="wa-needs-title" data-list="needs">
+                <div class="panel-head"><h2 id="wa-needs-title">@Wa.Scope(WhatsAppChatScope.NeedsCase)</h2></div>
+                @if (waiting is null)
+                {
+                    <div class="panel-body">
+                        @{ NotLoaded(); }
+                    </div>
+                }
+                else if (waiting.NeedsCase.Chats.Count == 0)
+                {
+                    Empty(Wa.NoChatsNeedACase);
+                }
+                else
+                {
+                    <div>
+                        @foreach (var chat in waiting.NeedsCase.Chats)
+                        {
+                            <partial name="Shared/_WhatsAppChatRow" model="@(new WhatsAppChatRowView(chat, needsRoute, Model.NowUtc))" />
+                        }
+                    </div>
+                    <div class="wa-chat-pager">
+                        <a class="wc-stat-link" asp-page="/WhatsApp/Index" asp-route-scope="@WhatsAppChatScope.NeedsCase">@Wa.ShowingChatsRange(0, waiting.NeedsCase.Chats.Count, waiting.NeedsCase.Total)</a>
+                    </div>
+                }
+            </section>
+        </div>
+
+        <section class="panel" aria-labelledby="wa-pictures-title" data-list="pictures">
+            <div class="panel-head"><h2 id="wa-pictures-title">@Wa.PicturesReceived</h2></div>
+            @if (activity is null)
+            {
+                <div class="panel-body">
+                    @{ NotLoaded(); }
+                </div>
+            }
+            else if (activity.LatestPictures.Count == 0)
+            {
+                Empty(Wa.NoPicturesReceived);
+            }
+            else
+            {
+                <div class="panel-body">
+                    <ul class="gallery">
+                        @foreach (var set in activity.LatestPictures)
+                        {
+                            <li><partial name="Shared/_WhatsAppPictureTile" model="@(new WhatsAppPictureTileView(set, Model.NowUtc))" /></li>
+                        }
+                    </ul>
+                </div>
+            }
+        </section>
+
+        <section class="panel" aria-labelledby="wa-linked-title" data-list="linked">
+            <div class="panel-head"><h2 id="wa-linked-title">@Wa.MessagesLinkedToCases</h2></div>
+            @if (activity is null)
+            {
+                <div class="panel-body">
+                    @{ NotLoaded(); }
+                </div>
+            }
+            else if (activity.LatestLinked.Count == 0)
+            {
+                Empty(Wa.NoMessagesLinked);
+            }
+            else
+            {
+                <table class="table table--compact wa-overview-linked">
+                    <thead>
+                        <tr>
+                            <th scope="col">@Wa.Linked</th>
+                            <th scope="col">@Wa.Chat</th>
+                            <th scope="col">@Wa.LatestMessage</th>
+                            <th scope="col" class="wa-col-count">@Wa.Messages</th>
+                            <th scope="col" class="wa-col-case">@Wa.Case</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var linked in activity.LatestLinked)
+                        {
+                            <tr data-linked="@linked.Latest.MessageId">
+                                <td class="tabular">@Wa.ChatListTime(linked.LinkedAtUtc, Model.NowUtc)</td>
+                                <td>@linked.Latest.ChatName</td>
+                                <td><a asp-page="/WhatsApp/Index" asp-route-chatId="@linked.Latest.ChatId" asp-route-messageId="@linked.Latest.MessageId">@Pegasus.Web.Pages.WhatsApp.OverviewModel.LatestWords(linked)</a></td>
+                                <td class="tabular">@linked.Messages</td>
+                                <td><span class="wa-case-chip"><a asp-page="/Cases/Details" asp-route-id="@linked.CaseId" asp-route-section="files">@linked.CaseReference</a></span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+    }
+</div>

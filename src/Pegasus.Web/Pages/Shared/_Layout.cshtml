@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 @inject Microsoft.Extensions.Configuration.IConfiguration Configuration
 @inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment Environment
+@inject Pegasus.Web.WhatsApp.WhatsAppBridgeSettings WhatsAppBridge
 @{
     // A capability that is not composed in this deployment is absent, never a
     // disabled nav span: a permanently inert item says the product is broken
@@ -68,6 +69,13 @@
                         <span>@OperatorLabels.Nav.Inbox</span>
                     </a>
                 }
+                @if (WhatsAppBridge.IsConfigured)
+                {
+                    <a class="nav-link" asp-page="/WhatsApp/Overview" aria-current="@CurrentWhen("/WhatsApp")" data-nav-whatsapp>
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-message-square")" /></svg>
+                        <span>@OperatorLabels.Nav.WhatsApp</span>
+                    </a>
+                }
                 @if (inboxEnabled)
                 {
                     <a class="nav-link" asp-page="/Upload" aria-current="@CurrentWhen("/Upload")">
@@ -97,7 +105,7 @@
                 @if (isAdministrator)
                 {
                     <div class="nav-label">@OperatorLabels.Nav.Manage</div>
-                    <a class="nav-link" asp-page="/Administration/Index" aria-current="@CurrentWhen("/Administration", "/WhatsApp")">
+                    <a class="nav-link" asp-page="/Administration/Index" aria-current="@CurrentWhen("/Administration")">
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-settings")" /></svg>
                         <span>@OperatorLabels.Nav.Administration</span>
                     </a>

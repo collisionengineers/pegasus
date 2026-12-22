@@ -1,5 +1,6 @@
 /* Work Centre (v32 A, "Even ledger", over v30 B): page-specific rules composed
-   on the shared shell tokens. Linked from Pages/Index.cshtml only. */
+   on the shared shell tokens. Linked from Pages/Index.cshtml, and from
+   Pages/WhatsApp/Overview.cshtml for the wc-stat, wc-queue and wc-act cards. */
 
 .work-centre .page-header { margin-bottom: 18px; align-items: center; }
 .work-centre .page-header h1 { font-size: 25px; letter-spacing: -.035em; font-weight: 650; }

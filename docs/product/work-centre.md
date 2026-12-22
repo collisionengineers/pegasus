@@ -45,6 +45,7 @@ Search and the command palette are how staff get back to a record.
 | --- | --- | --- |
 | Work Centre | `/` | always |
 | Inbox | `/Inbox` | where mail intake is composed (production, or a local run with local intake on) |
+| WhatsApp | `/WhatsApp/Overview` | where a [WhatsApp](whatsapp.md) reader is configured |
 | Upload | `/Upload` | as Inbox |
 | Cases | `/Cases` | always |
 | Photo capture | `/PhotoCapture` | while the `Features:PhotoCapture` switch is on |
@@ -52,11 +53,11 @@ Search and the command palette are how staff get back to a record.
 | Tools | `/Tools` | always; [Tools page](vehicle-checks-and-valuations.md#tools-page) |
 | Administration | `/Administration` | Administrators only, under its own Manage heading |
 
-- The first seven sit under a Work heading, in the order above.
+- The first eight sit under a Work heading, in the order above.
 - No rail item carries a count, Photo capture included.
 - The current route is marked by more than colour. The Unidentified and
   Vehicle images record pages mark Cases; the Send a photo link page marks
-  Photo capture; `/WhatsApp` marks Administration.
+  Photo capture; the WhatsApp chat view marks WhatsApp.
 - A capability a deployment does not compose is absent, never drawn
   disabled.
 - The rail foot holds **Collapse** (folds the rail to icons; remembered per
@@ -136,10 +137,10 @@ shows on that Case page ([case-workspace](case-workspace.md)).
 ### Command palette and keys
 
 The command palette (Ctrl K) lists the pages the person may reach, Work
-Centre, Inbox and Upload where composed, Cases, Photo capture where
-composed, Search, Tools and, for Administrators, Administration, filtered as
-they type, and always offers "Search Cases for {text}", which opens Search with
-the typed text. Arrow keys move the selection and Enter follows it.
+Centre, Inbox where composed, WhatsApp where a reader is configured, Upload
+where composed, Cases, Photo capture where composed, Search, Tools and, for
+Administrators, Administration, filtered as they type, and always offers
+"Search Cases for {text}", which opens Search with the typed text. Arrow keys move the selection and Enter follows it.
 
 | Key | Action |
 | --- | --- |
