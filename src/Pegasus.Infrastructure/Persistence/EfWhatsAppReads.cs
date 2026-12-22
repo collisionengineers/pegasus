@@ -394,9 +394,9 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
             todayStartUtc,
             cancellationToken);
 
-        // The newest pictures the listed sets could hold between them. Only
-        // where more than that arrived in sets sent side by side can the
-        // oldest listed set lack its first pictures.
+        // The newest pictures the listed sets could hold between them. An
+        // unbroken run longer than one set is cut from the oldest picture read,
+        // here as in the chat view, which cuts it from the oldest on its page.
         var pictureSets = picturesReceived.Period == 0
             ? []
             : SetsOf(await SetHeadsAsync(

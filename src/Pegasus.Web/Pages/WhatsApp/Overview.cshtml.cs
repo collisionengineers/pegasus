@@ -133,7 +133,7 @@ public sealed partial class OverviewModel(
             return null;
         }
 
-        return picture.Cases.Count > 0 && picture.Cases.All(chip => chip.IsFiledOnCase)
+        return picture.Cases.Any(chip => chip.IsFiledOnCase)
             ? OperatorLabels.WhatsApp.FiledInImages
             : OperatorLabels.WhatsApp.ReadyToFile;
     }
