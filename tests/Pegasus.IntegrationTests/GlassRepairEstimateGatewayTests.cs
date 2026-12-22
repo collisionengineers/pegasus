@@ -1853,6 +1853,39 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(calls, harness.Mva.Requests.Count);
     }
 
+    /// <summary>
+    /// The background retry of a return whose Audit was undone: when due, it
+    /// asks Glass's nothing and keeps nothing, and the wait ends at its limit.
+    /// </summary>
+    [Fact]
+    public async Task ADueRetryForAnUndoneAuditDoesNothingAndItsWaitStillEnds()
+    {
+        var harness = Harness.Create();
+        var session = await harness.LaunchAsync();
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, "<div>not ready</div>"));
+        var waiting = await harness.CompleteAsync(session);
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, waiting.State);
+        harness.CaseAuthority.WorkUndone =
+            new GlassRepairEstimateRefusalException(GlassRepairEstimateSessionPolicy.ResumeRefused);
+        harness.Clock.Offset = TimeSpan.FromMinutes(5);
+        var calls = harness.Mva.Requests.Count;
+
+        var step = await harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
+            StartUtc, harness.Engineer, CancellationToken.None);
+
+        Assert.Equal(GlassRepairEstimateContinuation.None, step.Continuation);
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, step.Session.State);
+        Assert.Equal(waiting.Version, step.Session.Version);
+
+        harness.Clock.Offset = TimeSpan.FromHours(2);
+        var stopped = await harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
+            StartUtc, harness.Engineer, CancellationToken.None);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, stopped.Session.State);
+        Assert.Equal(calls, harness.Mva.Requests.Count);
+        Assert.Empty(harness.Import.Requests);
+    }
+
     [Theory]
     [InlineData("ZZ99 ZZZ", null, GlassFailure.IdentityRegistration)]
     [InlineData("AB12 CDE", "123 Miles", GlassFailure.IdentityMileage)]

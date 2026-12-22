@@ -75,7 +75,9 @@ A Glass's session made while an Audit stood belongs to that Audit. Once the
 Audit is undone ([cases](cases.md#undo-audit)) the session imports nothing and
 its return is not reopened: a resume, a vehicle choice or the connector's
 finish is refused with "The Glass's session was not resumed. Retry the
-operation." It stays with its owner to close.
+operation." Pegasus stops retrying a return that was waiting for Glass's, and
+its wait ends at the usual two hours. The session stays with its owner to
+close.
 
 ### What a spec holds
 
