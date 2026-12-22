@@ -554,8 +554,11 @@ stage, a filed invoice, an initial send, submission awaiting Sent or a
 withdrawn mark cannot meet that test.
 
 On an Inspection the **Third party insurer** the instruction named is read
-first, from the primary work. Hastings refuses with "Audit not produced —
-Hastings rule (no audit on any Case).", whatever the Claim Source allows.
+first, from the primary work, with that insurer's current **Audit reports**
+setting ([administration](administration.md#workflow-configuration)). Where
+it withholds the Audit it refuses, whatever the Claim Source allows: Hastings
+starts on "Audit not produced — Hastings rule (no audit on any Case).". Where
+it does not, the Claim Source's own setting decides.
 
 The primary work's Claim Source sets **Audit reports**
 ([contacts-and-access](contacts-and-access.md)). Read the current setting

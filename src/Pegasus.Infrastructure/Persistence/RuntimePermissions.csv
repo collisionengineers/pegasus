@@ -101,6 +101,7 @@ pegasus_web_runtime_role,D,DELETE,SentEmailEvidence
 pegasus_web_runtime_role,D,DELETE,StaffMailSendOperations
 pegasus_web_runtime_role,D,DELETE,StandaloneAuditEvidence
 pegasus_web_runtime_role,D,DELETE,StandingPhotoLinks
+pegasus_web_runtime_role,D,DELETE,ThirdPartyInsurers
 pegasus_web_runtime_role,D,DELETE,Triage
 pegasus_web_runtime_role,D,DELETE,TriageFindings
 pegasus_web_runtime_role,D,DELETE,TriageHistory
@@ -424,6 +425,7 @@ pegasus_web_runtime_role,G,SELECT,StaffNotifications
 pegasus_web_runtime_role,G,SELECT,StandaloneAuditEvidence
 pegasus_web_runtime_role,G,SELECT,StandingPhotoLinkAddresses
 pegasus_web_runtime_role,G,SELECT,StandingPhotoLinks
+pegasus_web_runtime_role,G,SELECT,ThirdPartyInsurers
 pegasus_web_runtime_role,G,SELECT,Triage
 pegasus_web_runtime_role,G,SELECT,TriageFindings
 pegasus_web_runtime_role,G,SELECT,TriageHistory
@@ -524,6 +526,7 @@ pegasus_web_runtime_role,G,UPDATE,StaffMailSendOperations
 pegasus_web_runtime_role,G,UPDATE,StaffNotifications
 pegasus_web_runtime_role,G,UPDATE,StandingPhotoLinkAddresses
 pegasus_web_runtime_role,G,UPDATE,StandingPhotoLinks
+pegasus_web_runtime_role,G,UPDATE,ThirdPartyInsurers
 pegasus_web_runtime_role,G,UPDATE,Triage
 pegasus_web_runtime_role,G,UPDATE,UnidentifiedItems
 pegasus_web_runtime_role,G,UPDATE,UnroadworthyReasons
@@ -652,6 +655,7 @@ pegasus_worker_runtime_role,D,DELETE,StaffMailSendOperations
 pegasus_worker_runtime_role,D,DELETE,StandaloneAuditEvidence
 pegasus_worker_runtime_role,D,DELETE,StandingPhotoLinkAddresses
 pegasus_worker_runtime_role,D,DELETE,StandingPhotoLinks
+pegasus_worker_runtime_role,D,DELETE,ThirdPartyInsurers
 pegasus_worker_runtime_role,D,DELETE,Triage
 pegasus_worker_runtime_role,D,DELETE,TriageFindings
 pegasus_worker_runtime_role,D,DELETE,TriageHistory
@@ -871,6 +875,7 @@ pegasus_worker_runtime_role,G,SELECT,StaffMailSendOperations
 pegasus_worker_runtime_role,G,SELECT,StaffNotifications
 pegasus_worker_runtime_role,G,SELECT,StandaloneAuditEvidence
 pegasus_worker_runtime_role,G,SELECT,StandingPhotoLinks
+pegasus_worker_runtime_role,G,SELECT,ThirdPartyInsurers
 pegasus_worker_runtime_role,G,SELECT,Triage
 pegasus_worker_runtime_role,G,SELECT,TriageFindings
 pegasus_worker_runtime_role,G,SELECT,TriageHistory

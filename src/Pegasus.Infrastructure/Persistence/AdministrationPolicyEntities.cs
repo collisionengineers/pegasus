@@ -47,6 +47,14 @@ internal sealed class WorkflowProfileEntity
     public string StandaloneAuditPrompt { get; set; } = CreateAuditPrompts.Never;
 }
 
+/// <summary>One recognised third party insurer (see <see cref="Pegasus.Core.Cases.ThirdPartyInsurers"/>) and its Audit reports setting.</summary>
+internal sealed class ThirdPartyInsurerEntity
+{
+    public required string Name { get; set; }
+    public required string AuditReports { get; set; }
+    public int Version { get; set; }
+}
+
 internal sealed class ApprovedMailboxEntity
 {
     public Guid Id { get; set; }

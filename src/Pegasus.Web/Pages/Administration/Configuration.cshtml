@@ -1,5 +1,6 @@
 @page
 @model Pegasus.Web.Pages.Administration.ConfigurationModel
+@using Pegasus.Core.Lifecycle
 @using Pegasus.Core.Workflow
 @using Labels = Pegasus.Web.Presentation.OperatorLabels.WorkflowConfiguration
 @{
@@ -117,6 +118,41 @@
                         <label class="choice"><input type="checkbox" name="CaseReferenceSuffix" value="true" checked="@Model.CaseReferenceSuffix" /> <span>@Labels.AddPToNewCasePo</span></label>
                     </div>
                 </form>
+            </section>
+
+            @* Each insurer Pegasus recognises and whether an Inspection that names it may have an Audit. *@
+            <section class="panel" aria-labelledby="workflow-insurers-title">
+                <div class="panel-head"><h2 id="workflow-insurers-title">@Labels.ThirdPartyInsurer</h2></div>
+                <div class="table-wrap no-border"><table class="table table--compact preset-table">
+                    <caption class="sr-only">@Labels.ThirdPartyInsurer</caption>
+                    <thead><tr><th scope="col">@Labels.ProfileName</th><th scope="col">@Labels.AuditReports</th><th scope="col" class="preset-actions"><span class="sr-only">@Labels.Actions</span></th></tr></thead>
+                    <tbody>
+                    @foreach (var insurer in Model.Insurers)
+                    {
+                        var insurerFormId = $"insurer-save-{insurer.Insurer}";
+                        var insurerSetting = ClaimSourceAuditReportsPolicy.ToCode(insurer.Setting);
+                        <tr data-third-party-insurer="@insurer.Insurer">
+                            <td>@insurer.Insurer</td>
+                            <td>
+                                <select name="auditReports" form="@insurerFormId" aria-label="@($"{insurer.Insurer}: {Labels.AuditReports}")">
+                                    @foreach (var code in new[] { ClaimSourceAuditReportsPolicy.AllowCode, ClaimSourceAuditReportsPolicy.NotOnTotalLossCode, ClaimSourceAuditReportsPolicy.NeverCode })
+                                    {
+                                        <option value="@code" selected="@(code == insurerSetting)">@OperatorLabels.Contacts.AuditReports(code)</option>
+                                    }
+                                </select>
+                            </td>
+                            <td class="preset-actions">
+                                <form id="@insurerFormId" method="post" asp-page-handler="SaveInsurer">
+                                    <input type="hidden" name="insurer" value="@insurer.Insurer" />
+                                    <input type="hidden" name="insurerVersion" value="@insurer.Version" />
+                                    <input type="hidden" name="insurerOperationKey" value="@Pegasus.Web.Pages.Administration.ConfigurationModel.NewOperationKey()" />
+                                    <button type="submit" class="btn btn--small btn--primary" data-busy-label="@OperatorLabels.Busy.Saving">@Labels.Save</button>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table></div>
             </section>
 
             <section class="panel workflow-panels__wide" aria-labelledby="workflow-targets-title">

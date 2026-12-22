@@ -92,6 +92,8 @@ public static partial class OperatorLabels
         public const string Never = "Never";
         public const string RequiredBeforeReview = "Required before Review";
         public const string CasePo = "Case/PO";
+        public const string ThirdPartyInsurer = CaseWorkspaceLabels.Frame.ThirdPartyInsurer;
+        public const string AuditReports = Contacts.AuditReportsField;
         public const string ChasingAndDueTargets = "Chasing and due targets";
         public const string WhatsApp = "WhatsApp";
         public const string LabourRateCards = "Labour-rate cards";

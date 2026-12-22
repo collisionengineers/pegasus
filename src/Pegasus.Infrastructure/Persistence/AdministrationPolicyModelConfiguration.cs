@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Lifecycle;
 using Pegasus.Core.PhotoCapture;
 using Pegasus.Core.Workflow;
 
@@ -101,6 +103,27 @@ internal static class AdministrationPolicyModelConfiguration
                 RequireIncidentDate = true,
                 RequireInspectionAddress = true,
                 RequireImages = true
+            });
+        });
+
+        // A row for each insurer Core recognises; the page changes a setting and adds no insurer.
+        builder.Entity<ThirdPartyInsurerEntity>(entity =>
+        {
+            entity.ToTable("ThirdPartyInsurers", table =>
+            {
+                table.HasCheckConstraint("CK_ThirdPartyInsurers_Version", "[Version] > 0");
+                table.HasCheckConstraint("CK_ThirdPartyInsurers_AuditReports",
+                    "[AuditReports] IN (N'allow', N'total_loss', N'never')");
+            });
+            entity.HasKey(item => item.Name);
+            entity.Property(item => item.Name).HasMaxLength(100);
+            entity.Property(item => item.AuditReports).HasMaxLength(20).IsRequired();
+            entity.Property(item => item.Version).IsConcurrencyToken();
+            entity.HasData(new ThirdPartyInsurerEntity
+            {
+                Name = ThirdPartyInsurers.Hastings,
+                AuditReports = ClaimSourceAuditReportsPolicy.NeverCode,
+                Version = 1
             });
         });
 

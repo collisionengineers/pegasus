@@ -642,8 +642,9 @@ facts are fixed for particular Principals:
   from it.
 - **QDOS.** Right Choice Insurance Brokers, a Claim Source linked to QDOS,
   produces no Audit report on a Total loss. Hastings, read from QDOS
-  instructions into the read-only Third party insurer, produces no Audit
-  report on any Inspection ([cases](cases.md#create-audit)).
+  instructions into the read-only Third party insurer, starts on no Audit
+  report on any Inspection ([cases](cases.md#create-audit)); an Administrator
+  sets it on Workflow configuration.
 - **RJS.** Two Cc rules: "Claim Source is Claim Specialists", which copies
   accounts@claimsspecialists.co.uk, and "Claim Source is Accident
   Specialists", where that Claim Source exists; "Luton" is not a condition. Staff set

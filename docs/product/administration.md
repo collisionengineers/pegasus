@@ -214,6 +214,7 @@ settings changed. Reload the page before trying again.").
 | --- | --- | --- |
 | Workflow profiles | Requirements before Review and when Next action offers Create audit, on an Inspection and on a standalone Audit | [cases](cases.md#readiness-not-ready-to-review) |
 | Case/PO | **Add -p to new Case/PO**, on by default | [cases](cases.md) |
+| Third party insurer | **Audit reports** for each insurer Pegasus recognises | [cases](cases.md#create-audit) |
 | Chasing and due targets | Chase interval, 1 to 365 days (default 7); due targets, 0 to 365 days: Unidentified (0, due by the midnight after receipt), Triage (1), Held decision (7), Review (1), AI draft (1) | [cases](cases.md), [work-centre](work-centre.md) |
 | WhatsApp (only where WhatsApp is configured) | WhatsApp retention, 1 to 14 days (default 14): how long messages not linked to a Case are kept. **Automatic image intake**, a tick box (ticked by default): whether the files of chats linked to a contact are collected and their photographs go to Image Intake | [whatsapp](whatsapp.md#retention) |
 | Labour-rate cards | The hourly rate of the two fixed cards, Standard and Prestige/Aluminium | [estimates](estimates.md) |
@@ -243,6 +244,13 @@ settings changed. Reload the page before trying again.").
 - A changed profile stands alone: editing the Default changes the Principals
   that use it and no other profile. It reaches their waiting Cases on the
   Worker's next run ([cases](cases.md#readiness-not-ready-to-review)).
+- **Third party insurer** lists every insurer Pegasus recognises in an
+  instruction, each with **Audit reports**, a Claim Source's three choices
+  (Allow audit reports, Do not produce an audit on Total loss, Do not produce
+  an audit report), and its own Save. Hastings, the one recognised, starts on
+  Do not produce an audit report. The setting covers every Inspection that
+  names the insurer, and a change reaches existing ones at their next read.
+  Staff add no insurer here. An unchanged save writes no history.
 - Days are whole calendar days. A missing or out-of-range value is refused
   with the setting's range ("Chase interval must be between 1 and 365
   days.") and nothing is saved.

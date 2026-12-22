@@ -377,7 +377,7 @@ insurer's name (Hastings is the one recognised) and the source tag of the
 instruction it came from. An insurer not recognised, or none, leaves it empty.
 Staff neither type nor change it, in or out of an edit session, and no tool
 writes it; `pegasus_case_get` reads it ([automation](automation.md)).
-On an Inspection, Create audit reads it: Hastings withholds the Audit
+On an Inspection, Create audit reads that insurer's Audit reports setting
 ([cases](cases.md#create-audit)). No report prints it.
 
 ### Original report

@@ -69,7 +69,8 @@ public enum AuditRefusal
 /// <summary>
 /// What a Claim Source's record says about Audit reports on the Cases that name
 /// it. An Administrator sets it on the Claim Source; <see cref="Allow"/> is the
-/// setting of every Claim Source until one is changed.
+/// setting of every Claim Source until one is changed. A recognised insurer has
+/// the same choices (<see cref="InsurerAuditReports"/>).
 /// </summary>
 public enum ClaimSourceAuditReports
 {
@@ -106,18 +107,12 @@ public static class ClaimSourceAuditReportsPolicy
 }
 
 /// <summary>
-/// The audit limit that applies to an instructed Case: either the
-/// third-party insurer's rule or the Claim Source the Case names, that Claim
-/// Source's setting and whether the primary CE outcome is a total loss.
+/// The audit limit that applies to an instructed Case: the name of the third
+/// party insurer or Claim Source it comes from, that one's Audit reports
+/// setting and whether the primary CE outcome is a total loss.
 /// </summary>
 public sealed record CaseAuditLimit(string ClaimSourceName, ClaimSourceAuditReports Setting, bool TotalLoss)
 {
-    /// <summary>The Hastings rule for an exact recognised third-party insurer value, or null for another value.</summary>
-    public static CaseAuditLimit? ForThirdPartyInsurer(string? insurer) =>
-        string.Equals(insurer, ThirdPartyInsurers.Hastings, StringComparison.Ordinal)
-            ? new(ThirdPartyInsurers.Hastings, ClaimSourceAuditReports.Never, TotalLoss: false)
-            : null;
-
     /// <summary>Whether the rule withholds the Audit from this Case.</summary>
     public bool Withholds => Setting switch
     {

@@ -68,6 +68,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<WorkflowConfigurationEntity> WorkflowConfigurations =>
         Set<WorkflowConfigurationEntity>();
     internal DbSet<WorkflowProfileEntity> WorkflowProfiles => Set<WorkflowProfileEntity>();
+    internal DbSet<ThirdPartyInsurerEntity> ThirdPartyInsurers => Set<ThirdPartyInsurerEntity>();
     internal DbSet<ApprovedMailboxEntity> ApprovedMailboxes =>
         Set<ApprovedMailboxEntity>();
     internal DbSet<ApprovedMailboxSubscriptionEntity> ApprovedMailboxSubscriptions =>

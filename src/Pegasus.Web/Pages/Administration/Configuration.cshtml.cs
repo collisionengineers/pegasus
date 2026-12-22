@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Workflow;
 using Pegasus.Web.WhatsApp;
 using Labels = Pegasus.Web.Presentation.OperatorLabels.WorkflowConfiguration;
@@ -19,7 +20,8 @@ namespace Pegasus.Web.Pages.Administration;
 /// after another Administrator's is still refused. Send a photo link's
 /// settings are on Administration › Photo links and are kept as stored.
 /// Workflow profiles lists the requirements and prompts. Each row is a
-/// record of its own, saved under its own version.
+/// record of its own, saved under its own version, as is each recognised
+/// insurer's Audit reports setting.
 /// </summary>
 [Authorize(Policy = StaffRoleNames.Administrator)]
 public sealed class ConfigurationModel(
@@ -28,6 +30,7 @@ public sealed class ConfigurationModel(
     ListWorkflowProfiles listWorkflowProfiles,
     SaveWorkflowProfile saveWorkflowProfile,
     RemoveWorkflowProfile removeWorkflowProfile,
+    InsurerAuditReportsAdministration insurerAuditReports,
     LabourRateCardAdministration rateCards,
     ICaseReferenceSuffixControl caseReferenceSuffix,
     WhatsAppBridgeSettings whatsApp) : AdministrationPageModel
@@ -107,6 +110,9 @@ public sealed class ConfigurationModel(
 
     public CaseWorkflowConfiguration Configuration { get; private set; } = null!;
     public IReadOnlyList<LabourRateCard> RateCards { get; private set; } = [];
+
+    /// <summary>Every insurer Core recognises, with its Audit reports setting as stored.</summary>
+    public IReadOnlyList<InsurerAuditReports> Insurers { get; private set; } = [];
 
     /// <summary>Whether this deployment takes WhatsApp, and so shows its settings.</summary>
     public bool WhatsAppConfigured => whatsApp.IsConfigured;
@@ -273,6 +279,50 @@ public sealed class ConfigurationModel(
         {
             // The page offers neither a new name for the Default nor its removal.
             return BadRequest();
+        }
+
+        await LoadAsync(actor, cancellationToken);
+        DrawStored();
+        return Page();
+    }
+
+    /// <summary>Saves one recognised insurer's Audit reports setting.</summary>
+    public async Task<IActionResult> OnPostSaveInsurerAsync(
+        string? insurer,
+        string? auditReports,
+        int? insurerVersion,
+        string? insurerOperationKey,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor)) return Forbid();
+        // The page always posts these, each one readable.
+        if (insurer is null
+            || !ThirdPartyInsurers.Recognised.Contains(insurer)
+            || !ClaimSourceAuditReportsPolicy.IsKnown(auditReports)
+            || insurerVersion is not >= 1
+            || !IsOperationKeyValid(insurerOperationKey))
+        {
+            return BadRequest();
+        }
+
+        ModelState.Remove(nameof(WorkflowOperationKey));
+        try
+        {
+            await insurerAuditReports.SaveAsync(
+                new(
+                    insurer, ClaimSourceAuditReportsPolicy.Parse(auditReports!), insurerVersion.Value, actor,
+                    insurerOperationKey!),
+                cancellationToken);
+            TempData["Confirmation"] = Labels.Saved;
+            return RedirectToPage();
+        }
+        catch (WorkflowConfigurationVersionConflictException)
+        {
+            ModelState.AddModelError(string.Empty, Labels.Changed);
+        }
+        catch (WorkflowConfigurationOperationConflictException)
+        {
+            ModelState.AddModelError(string.Empty, Labels.FormUsed);
         }
 
         await LoadAsync(actor, cancellationToken);
@@ -475,11 +525,13 @@ public sealed class ConfigurationModel(
         var cards = rateCards.ListAsync(actor, cancellationToken);
         var suffix = caseReferenceSuffix.ReadAsync(cancellationToken);
         var profiles = listWorkflowProfiles.ExecuteAsync(actor, cancellationToken);
-        await Task.WhenAll(configuration, cards, suffix, profiles);
+        var insurers = insurerAuditReports.ListAsync(actor, cancellationToken);
+        await Task.WhenAll(configuration, cards, suffix, profiles, insurers);
         Configuration = await configuration;
         RateCards = await cards;
         CaseReferenceSuffixStored = await suffix;
         Profiles = await profiles;
+        Insurers = await insurers;
     }
 
     /// <summary>Every panel's values as stored, with a fresh version and operation key.</summary>

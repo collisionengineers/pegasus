@@ -15,10 +15,10 @@ internal static class EfCaseAuditLimit
     private const string TotalLossOutcome = "total_loss";
 
     /// <summary>
-    /// The rule for the third-party insurer an Inspection's
-    /// <paramref name="workId"/> records, or for the Claim Source any Case's
-    /// names, or null when neither withholds Audit reports. CE's outcome is
-    /// read only when the Claim Source setting turns on it.
+    /// The rule of the third-party insurer an Inspection's
+    /// <paramref name="workId"/> records where it withholds the Audit, else of
+    /// the Claim Source any Case's names, or null when that one allows every
+    /// Audit. CE's outcome is read only when a setting turns on it.
     /// </summary>
     public static async Task<CaseAuditLimit?> ReadAsync(
         PegasusDbContext context, Guid workId, CancellationToken cancellationToken)
@@ -49,10 +49,17 @@ internal static class EfCaseAuditLimit
         string? claimSource,
         CancellationToken cancellationToken)
     {
-        if (caseType == CaseType.Inspection
-            && CaseAuditLimit.ForThirdPartyInsurer(thirdPartyInsurer) is { } insurerLimit)
+        if (caseType == CaseType.Inspection && thirdPartyInsurer is not null)
         {
-            return insurerLimit;
+            var setting = await context.ThirdPartyInsurers.AsNoTracking()
+                .Where(item => item.Name == thirdPartyInsurer)
+                .Select(item => item.AuditReports)
+                .SingleAsync(cancellationToken);
+            if (await LimitAsync(context, workId, thirdPartyInsurer, setting, cancellationToken)
+                is { Withholds: true } insurerLimit)
+            {
+                return insurerLimit;
+            }
         }
         if (!Guid.TryParse(claimSource, out var claimSourceId))
         {
@@ -63,12 +70,20 @@ internal static class EfCaseAuditLimit
             .Where(item => item.Id == claimSourceId && item.Role == "claim_source")
             .Select(item => new { item.Name, item.AuditReports })
             .FirstOrDefaultAsync(cancellationToken);
-        if (source is null || source.AuditReports == ClaimSourceAuditReportsPolicy.AllowCode)
+        return source is null
+            ? null
+            : await LimitAsync(context, workId, source.Name, source.AuditReports, cancellationToken);
+    }
+
+    private static async Task<CaseAuditLimit?> LimitAsync(
+        PegasusDbContext context, Guid workId, string name, string auditReports, CancellationToken cancellationToken)
+    {
+        var setting = ClaimSourceAuditReportsPolicy.Parse(auditReports);
+        if (setting == ClaimSourceAuditReports.Allow)
         {
             return null;
         }
 
-        var setting = ClaimSourceAuditReportsPolicy.Parse(source.AuditReports);
         var totalLoss = setting == ClaimSourceAuditReports.NotOnTotalLoss
             && await context.CaseAssessmentFields.AsNoTracking()
                 .AnyAsync(
@@ -76,6 +91,6 @@ internal static class EfCaseAuditLimit
                         && field.FieldPath == AssessmentVocabulary.Outcome
                         && field.Value == TotalLossOutcome,
                     cancellationToken);
-        return new(source.Name, setting, totalLoss);
+        return new(name, setting, totalLoss);
     }
 }

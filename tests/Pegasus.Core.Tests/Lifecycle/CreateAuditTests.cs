@@ -341,21 +341,14 @@ public sealed class CreateAuditTests
     }
 
     [Fact]
-    public void ForThirdPartyInsurerReturnsHastingsNeverLimitAndIgnoresOtherValues()
+    public void AnInsurersLimitIsNamedInTheNoticeAndRefusedAfterTheCasesOwnReasons()
     {
-        var limit = CaseAuditLimit.ForThirdPartyInsurer(ThirdPartyInsurers.Hastings);
+        var limit = new CaseAuditLimit(ThirdPartyInsurers.Hastings, ClaimSourceAuditReports.Never, TotalLoss: false);
 
-        Assert.Equal(
-            new CaseAuditLimit(ThirdPartyInsurers.Hastings, ClaimSourceAuditReports.Never, TotalLoss: false),
-            limit);
-        Assert.True(limit!.Withholds);
+        Assert.True(limit.Withholds);
         Assert.Equal(
             "Audit not produced — Hastings rule (no audit on any Case).",
             limit.Notice);
-        Assert.Null(CaseAuditLimit.ForThirdPartyInsurer(null));
-        Assert.Null(CaseAuditLimit.ForThirdPartyInsurer(string.Empty));
-        Assert.Null(CaseAuditLimit.ForThirdPartyInsurer("Advantage Insurance Company LTD"));
-        Assert.Null(CaseAuditLimit.ForThirdPartyInsurer("Hastings Direct"));
 
         Assert.Equal(
             AuditRefusal.ClaimSourceLimit,

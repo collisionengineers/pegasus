@@ -695,6 +695,37 @@ public sealed class CreateAuditPersistenceTests
         await withClaimSource.AssertNoAuditAsync();
     }
 
+    /// <summary>
+    /// The insurer's setting is read live. Where it does not withhold the
+    /// Audit, the Claim Source's own setting still decides.
+    /// </summary>
+    [Fact]
+    public async Task AnInsurersSettingIsReadLiveAndLeavesTheClaimSourceItsOwn()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.AddThirdPartyInsurerAsync(ThirdPartyInsurers.Hastings);
+        await harness.AddAssessmentFieldsAsync((AssessmentVocabulary.Outcome, "total_loss"));
+
+        await SetAsync(ClaimSourceAuditReportsPolicy.NotOnTotalLossCode);
+        Assert.Equal(
+            "Audit not produced — Hastings rule (no audit on Total loss).", (await ReadLimitAsync(harness))?.Notice);
+
+        await SetAsync(ClaimSourceAuditReportsPolicy.AllowCode);
+        Assert.Null(await ReadLimitAsync(harness));
+
+        await harness.NameClaimSourceAsync("Alder Direct", ClaimSourceAuditReportsPolicy.NeverCode);
+        Assert.Equal(
+            "Audit not produced — Alder Direct rule (no audit on any Case).", (await ReadLimitAsync(harness))?.Notice);
+
+        await SetAsync(ClaimSourceAuditReportsPolicy.NotOnTotalLossCode);
+        await harness.ExecuteSqlAsync(
+            $"UPDATE CaseAssessmentFields SET Value = N'repairable' WHERE WorkId = '{harness.CaseId:D}' AND FieldPath = N'{AssessmentVocabulary.Outcome}'");
+        Assert.Equal("Alder Direct", (await ReadLimitAsync(harness))?.ClaimSourceName);
+
+        Task SetAsync(string code) => harness.ExecuteSqlAsync(
+            $"UPDATE ThirdPartyInsurers SET AuditReports = N'{code}' WHERE Name = N'{ThirdPartyInsurers.Hastings}'");
+    }
+
     /// <summary>The insurer's rule is an Inspection's; a standalone Audit answers to its Claim Source alone.</summary>
     [Fact]
     public async Task AThirdPartyInsurerOfHastingsLeavesAStandaloneAuditToItsClaimSource()

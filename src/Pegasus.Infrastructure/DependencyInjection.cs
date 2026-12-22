@@ -531,6 +531,8 @@ public static class DependencyInjection
         services.AddScoped<ListWorkflowProfiles>();
         services.AddScoped<SaveWorkflowProfile>();
         services.AddScoped<RemoveWorkflowProfile>();
+        services.AddScoped<IInsurerAuditReportsStore, EfInsurerAuditReportsStore>();
+        services.AddScoped<InsurerAuditReportsAdministration>();
         services.AddScoped<ILabourRateCardStore, EfLabourRateCardStore>();
         services.AddScoped<LabourRateCardAdministration>();
         services.AddScoped<EfEditScopeStore>();
