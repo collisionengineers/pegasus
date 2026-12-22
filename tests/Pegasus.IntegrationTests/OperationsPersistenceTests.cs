@@ -208,6 +208,7 @@ public sealed class OperationsPersistenceTests
         var retried = Guid.NewGuid();
         var allocated = Guid.NewGuid();
         var laterFailure = Guid.NewGuid();
+        var accepted = Guid.NewGuid();
         await using (var context = await database.CreateContextAsync())
         {
             SeedFailedReceipt(context, onCase, "failed");
@@ -215,6 +216,13 @@ public sealed class OperationsPersistenceTests
             SeedFailedReceipt(context, retried, "retry_scheduled");
             SeedFailedReceipt(context, allocated, "failed");
             SeedFailedReceipt(context, laterFailure, "failed");
+            SeedFailedReceipt(context, accepted, "failed");
+            context.CaseIntakeLinks.Add(new CaseIntakeLinkEntity
+            {
+                IntakeReceiptId = accepted, CaseId = ids.CaseId, CustodyWorkId = ids.RetryableFailureId,
+                LinkedAtUtc = FixedUtcNow, ActorKind = "Staff", ActorSubjectId = "operations-staff",
+                ActorRolesJson = "[]", Reason = "Accepted", OperationKey = $"operations-accept:{Guid.NewGuid():N}"
+            });
             context.IntakeManualAssociations.AddRange(
                 Association(onCase, ids.CaseId, active: true),
                 Association(unlinked, ids.CaseId, active: false));
