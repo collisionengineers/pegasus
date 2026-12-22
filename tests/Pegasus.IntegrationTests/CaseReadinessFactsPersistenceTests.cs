@@ -21,7 +21,15 @@ public sealed class CaseReadinessFactsPersistenceTests
     public async Task BothReadersAndTheFilterAgreeAsTheCasesDataChanges()
     {
         await using var harness = await CaseDataHarness.CreateAsync();
-        // The fixture's instruction states no make, model or incident date.
+        // An instruction that stated no make, model or incident date.
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.CaseDataFields.Where(field => field.WorkId == harness.CaseId
+                && (field.FieldName == CaseDataFieldNames.VehicleMake
+                    || field.FieldName == CaseDataFieldNames.VehicleModel
+                    || field.FieldName == CaseDataFieldNames.IncidentDate))
+                .ExecuteDeleteAsync();
+        }
         Assert.Empty(await MissingAsync(harness));
 
         await ChangeAsync(harness, (_, snapshot) => snapshot.Work.Case.InstructionComplete = false);

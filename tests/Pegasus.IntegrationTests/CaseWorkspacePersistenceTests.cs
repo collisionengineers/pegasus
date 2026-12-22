@@ -1110,6 +1110,8 @@ public sealed partial class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase 
         await using var harness = await Harness.CreateAsync(database);
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
+            await context.CaseDataFields.Where(field => field.WorkId == harness.CaseId
+                && field.FieldName == CaseDataFieldNames.IncidentDate).ExecuteDeleteAsync();
             var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
                 .SingleAsync(item => item.WorkId == harness.CaseId);
             CaseReadinessTestData.Set(snapshot, CaseDataFieldNames.VehicleMake, CaseDataCodes.Fact, "Ford");

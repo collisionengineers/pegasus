@@ -127,7 +127,7 @@ public sealed class TriageQueuesWebTests
         Assert.DoesNotContain("Receive the instruction", search, StringComparison.Ordinal);
 
         const string everyInstructionItem =
-            "Claimant name, claim reference, vehicle registration, vehicle make, vehicle model, vehicle mileage, incident date";
+            "Claimant name, claim reference, vehicle registration, vehicle mileage, incident date";
         Assert.Equal($"{everyInstructionItem} and inspection address", MissingOf(instructionOnly));
         Assert.Equal("Images", MissingOf(imagesOnly));
         Assert.Equal($"{everyInstructionItem}, inspection address and images", MissingOf(bothMissing));

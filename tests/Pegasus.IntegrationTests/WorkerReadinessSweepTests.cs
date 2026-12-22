@@ -232,6 +232,8 @@ public sealed class WorkerReadinessSweepTests
                 snapshot.Work.Case.ImagesComplete = false;
                 CaseReadinessTestData.Set(
                     snapshot, CaseDataFieldNames.VehicleMileage, CaseDataCodes.Confirmed, "41200");
+                CaseReadinessTestData.Set(snapshot, CaseDataFieldNames.VehicleMake, CaseDataCodes.Fact, "Ford");
+                CaseReadinessTestData.Set(snapshot, CaseDataFieldNames.VehicleModel, CaseDataCodes.Fact, "Focus");
             });
         }
 

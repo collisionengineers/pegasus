@@ -1629,7 +1629,7 @@ public sealed class AutomationCaseLifecycleIngressTests
             expectedCaseVersion = version, operationKey = "mcp:add-retired", contentBase64 = "JVBERi0="
         })))
         {
-            Assert.Contains("The document semantic role is not recognized.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            Assert.Contains("The document semantic role is not recognized:", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
         foreach (var (rpcId, arguments, refusal) in new (int, object, string)[]

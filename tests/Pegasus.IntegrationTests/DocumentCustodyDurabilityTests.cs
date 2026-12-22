@@ -3120,13 +3120,16 @@ public sealed partial class DocumentCustodyDurabilityTests
             var first = await SeedCurrentDocumentAsync(database, caseId, 1, "repairable.pdf");
             await MarkReportAsync(database, caseId, first, Read(ConnexusReading));
             await MarkReportAsync(database, caseId, later, Read(LairdReading));
+            await using var db = await database.CreateContextAsync();
+            // The outcomes are read only for a Case that can have an Audit, which needs its Engineer.
+            await db.CaseWorkflows.Where(item => item.CaseId == caseId).ExecuteUpdateAsync(
+                set => set.SetProperty(item => item.AssignedEngineerId, Guid.NewGuid()));
             await using var scope = database.CreateAsyncScope();
             var queries = scope.ServiceProvider.GetRequiredService<ICaseQueryStore>();
             var initial = await FrameAsync();
             Assert.Equal(CreateAuditPrompt.Always, initial.CreateAuditPrompt);
-            Assert.True(Suggest(initial));
+            Assert.True(AuditPolicy.TakesAuditStep(initial));
 
-            await using var db = await database.CreateContextAsync();
             var profile = await db.Cases.Where(item => item.Id == caseId)
                 .Select(item => item.Principal.WorkflowProfile).SingleAsync();
             profile.CreateAuditPrompt = CreateAuditPrompts.OnTotalLoss;
@@ -3136,23 +3139,19 @@ public sealed partial class DocumentCustodyDurabilityTests
             Assert.Equal(initial.Workflow.State, changed.Workflow.State);
             Assert.Equal(initial.Workflow.Version, changed.Workflow.Version);
             Assert.Equal("repairable", changed.PrimaryOriginalReportOutcome);
-            Assert.False(Suggest(changed));
+            Assert.False(AuditPolicy.TakesAuditStep(changed));
 
             await RemoveReportAsync(database, caseId, first);
             var promoted = await FrameAsync();
             Assert.Equal("total_loss", promoted.PrimaryOriginalReportOutcome);
-            Assert.True(Suggest(promoted));
+            Assert.True(AuditPolicy.TakesAuditStep(promoted));
             profile.CreateAuditPrompt = CreateAuditPrompts.Never;
             profile.Version++;
             await db.SaveChangesAsync();
-            Assert.False(Suggest(await FrameAsync()));
+            Assert.False(AuditPolicy.TakesAuditStep(await FrameAsync()));
 
             async Task<CaseSectionFrame> FrameAsync() =>
                 Assert.IsType<CaseSectionFrame>(await queries.GetSectionFrameAsync(caseId, default));
-
-            // Isolate the prompt from the unassigned fixture's Actions refusal.
-            static bool Suggest(CaseSectionFrame frame) => AuditPolicy.TakesAuditStep(
-                frame with { Workflow = frame.Workflow with { AssignedEngineerId = Guid.NewGuid() } });
         });
 
     /// <summary>

@@ -1659,7 +1659,7 @@ public sealed class CasesIndexWebTests
 
         var queue = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=not_ready&selected={id:D}");
         Assert.Matches(CurrentWork("Vehicle make missing"), queue);
-        Assert.Contains("Vehicle make and vehicle model and images", queue, StringComparison.Ordinal);
+        Assert.Contains("Vehicle make, vehicle model and images", queue, StringComparison.Ordinal);
         var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{id:D}");
         Assert.Contains(AsideStep("Vehicle make missing"), html, StringComparison.Ordinal);
         Assert.DoesNotContain(AsideStep("Vehicle model missing"), html, StringComparison.Ordinal);

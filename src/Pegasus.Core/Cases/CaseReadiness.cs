@@ -104,7 +104,7 @@ public sealed record CaseReadinessEvaluation(
 
     /// <summary>
     /// Everything missing as one line, as every list names it: "Vehicle
-    /// mileage, date of incident and images". Null when nothing is missing.
+    /// mileage, incident date and images". Null when nothing is missing.
     /// </summary>
     public string? MissingText
     {
