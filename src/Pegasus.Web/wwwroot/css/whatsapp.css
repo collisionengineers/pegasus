@@ -311,8 +311,7 @@
   justify-content: flex-end;
   margin-left: auto;
 }
-.wa-suggest-conflict,
-.wa-suggest-pending {
+.wa-suggest-conflict {
   color: var(--amber);
   font-size: 12px;
   flex: none;

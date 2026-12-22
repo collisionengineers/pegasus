@@ -169,12 +169,13 @@ of three states: *Suggested*, *Confirmed* or *Dismissed*.
   suggested for a chat already confirmed to another contact of its type. A
   suggestion never makes or changes a contact, and a suggestion alone makes
   no chat's files wanted. At most 500 suggestions are recorded an hour.
-- **Confirm, Dismiss and Unlink** are for Administrators only. Confirm makes
+- **Confirm, Dismiss and Unlink** are for every member of staff, and not for
+  the Automation Actor. Confirm makes
   a suggested, dismissed or new link confirmed; a chat may be confirmed to
   one contact of each type at most, and a link to an inactive contact is
   refused. Dismiss turns a suggestion down.
   Unlink ends a confirmed link; it becomes dismissed. A dismissed pair is
-  never suggested again; an Administrator can confirm it later. Each
+  never suggested again; a member of staff can confirm it later. Each
   decision names who made it and when, goes to history, and is safe to send
   twice with the same operation key. A decision made from an out-of-date
   view is refused.
@@ -802,11 +803,11 @@ from the contact of the chats its messages stand linked from.
   chats already confirmed to another contact type), ordered strongest
   evidence first (phone, shared group members, verified business name or chat
   name, then audit), showing the chat's name and type, the suggested contact
-  and role, and its evidence sentence. Administrators get **Confirm** and **Dismiss** on each
-  row (the same decision as the **Manage** menu and the contact's own page),
-  or *Unlink existing {role} first.* with **Dismiss** and no **Confirm** where
-  that contact type is already confirmed to the chat; Engineers see *Pending
-  Administrator confirmation* and no decision controls. When no suggestions match, the view
+  and role, and its evidence sentence. Every member of staff gets **Confirm**
+  and **Dismiss** on each row (the same decision as the **Manage** menu and
+  the contact's own page), or *Unlink existing {role} first.* with **Dismiss**
+  and no **Confirm** where that contact type is already confirmed to the
+  chat. When no suggestions match, the view
   reads *No suggested links.* with no footer; otherwise the footer counts
   suggested links (*Showing 1–1 of 1 suggested link* for one match,
   *Showing {from}–{to} of {total} suggested links* for more than one). The thread pane shows the
@@ -814,11 +815,12 @@ from the contact of the chats its messages stand linked from.
   without the relationship note), its group description when present, a
   **Select** toggle revealing the bulk bar (**Link to Case**, **File to
   Case**, **No Case needed**, **Pre-Pegasus**, **Send to Vehicle images**
-  and **Clear**, available to all casework staff), and an Administrator-only
-  **Manage** menu holding linked-contact actions (**Edit note**, **Unlink**,
-  **Add contact link** / **Link to contact**), suggested-contact decisions
-  (**Confirm** omitted where that role is already linked, **Dismiss**), and
-  per-chat **File collection** override (*Follow setting*, *On*, or *Off*).
+  and **Clear**, available to all casework staff), and a **Manage** menu for
+  every member of staff holding linked-contact actions (**Edit note**,
+  **Unlink**, **Add contact link** / **Link to contact**), suggested-contact
+  decisions (**Confirm** omitted where that role is already linked,
+  **Dismiss**), and, for Administrators only, the per-chat **File
+  collection** override (*Follow setting*, *On*, or *Off*).
   Messages group by day and sender run (one sender's messages no more than
   ten minutes apart) with Collision Engineers' office
   account labelled **Collision Engineers** (and colleagues' own numbers
