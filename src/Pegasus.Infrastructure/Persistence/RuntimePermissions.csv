@@ -106,6 +106,7 @@ pegasus_web_runtime_role,D,DELETE,TriageFindings
 pegasus_web_runtime_role,D,DELETE,TriageHistory
 pegasus_web_runtime_role,D,DELETE,UnidentifiedHistory
 pegasus_web_runtime_role,D,DELETE,ValuationPresets
+pegasus_web_runtime_role,D,DELETE,VehicleHistoryCheckAnswers
 pegasus_web_runtime_role,D,DELETE,VehicleLookupObservations
 pegasus_web_runtime_role,D,DELETE,VehicleLookupRequests
 pegasus_web_runtime_role,D,DELETE,WhatsAppBridgeStates
