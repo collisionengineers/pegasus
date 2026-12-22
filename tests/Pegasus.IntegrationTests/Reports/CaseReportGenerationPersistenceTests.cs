@@ -2307,6 +2307,100 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.False((await harness.ReadSourceAsync())!.Projection.FeeNoteBankDetails);
     }
 
+    [Theory]
+    [InlineData("success")]
+    [InlineData("dispatch")]
+    [InlineData("render")]
+    public async Task CreateAuditReplacesAnUnsentReportWithTheRealGenerator(string failure)
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var currentCase = await context.Cases.Include(item => item.Principal)
+                .SingleAsync(item => item.Id == harness.CaseId);
+            currentCase.Type = CaseTypeCodes.InspectionAndAudit;
+            currentCase.Principal.CourtPartsOmissions = 7;
+            context.CaseDataSnapshots.Add(new CaseDataSnapshotEntity
+            {
+                WorkId = harness.CaseId, OriginReceivedAtUtc = Harness.StartUtc,
+                CompletenessPolicyKey = "test", CompletenessPolicyVersion = 1, AcceptedAtUtc = Harness.StartUtc
+            });
+            await context.SaveChangesAsync();
+        }
+        var assessment = AssessmentReportDraftWebTests.FullAssessmentProjection(harness.CaseId) with { CaseVersion = 1 };
+        var fields = assessment.Fields.Select(field => field.Path == AssessmentVocabulary.Outcome
+            ? field with { Value = "total_loss" } : field).ToList();
+        fields.Add(new(AssessmentVocabulary.SalvageCategory, "S", ActorKind.Staff, "engineer", Harness.StartUtc));
+        fields.Add(new(AssessmentVocabulary.SalvageValue, "500.00", ActorKind.Staff, "engineer", Harness.StartUtc));
+        var workspace = AssessmentWorkspaceTestData.Create(assessment with { Fields = fields }) with
+        {
+            CurrentSpecification = AssessmentReportDraftWebTests.CurrentEstimate()
+        };
+        var real = await harness.StoreOverRealSourceAsync(new SqlStatementCounter(),
+            new VersionedAuditWorkspace(harness.Factory, workspace));
+        var renderer = new RecordingRenderer(harness);
+        var generate = harness.Generate(new RecordingCustody(harness), renderer,
+            store: real.Store, content: real.Content);
+        var old = await generate.ExecuteAsync(harness.Request(operationKey: harness.Key("audit-old-report")), default);
+        Assert.Equal(CaseReportGenerationOutcome.Generated, old.Outcome);
+        var replacementGenerator = failure == "render"
+            ? harness.Generate(new RecordingCustody(harness), new RefusingRenderer(), store: real.Store, content: real.Content)
+            : generate;
+        var acts = failure == "dispatch"
+            ? new CaseReportActs(new UnusedAssessmentAccess(), new FailingAuditDispatchFacts(), Harness.Clock, replacementGenerator)
+            : ActsFor(replacementGenerator);
+        var createAudit = new CreateAudit(new EfCreateAuditStore(harness.Factory, Harness.Clock),
+            new NoopAuditPublisher(), acts);
+        var request = new CreateAuditRequest(harness.CaseId, 1, harness.StaffActor,
+            harness.Key("audit-replace"), harness.Lease.Token, RendersReplacement: true);
+        var created = await createAudit.ExecuteAsync(request, default);
+        Assert.Equal(AuditPrimaryReportIntent.Replace, created.Intent);
+        Assert.Equal(failure == "render" ? AuditPrimaryReportObservation.Failed : AuditPrimaryReportObservation.Made, created.Observed);
+        if (failure == "dispatch") Assert.IsType<IOException>(created.PressFailure);
+        if (failure == "render")
+        {
+            var failed = Assert.Single(created.ReplacementDocuments, document => document.Kind == CaseReportArtifactKind.AssessmentReport);
+            Assert.NotNull(failed.GenerationId);
+            Assert.Equal(CaseReportArtifactFiling.NotProduced, failed.Filing);
+            Assert.IsType<InvalidOperationException>(failed.Failure);
+        }
+        var renderedCount = renderer.Kinds.Count;
+        var replay = await createAudit.ExecuteAsync(request, default);
+        Assert.True(replay.IsReplay);
+        Assert.Equal(failure == "render" ? AuditPrimaryReportObservation.NotMade : AuditPrimaryReportObservation.Made, replay.Observed);
+        Assert.Equal(renderedCount, renderer.Kinds.Count);
+        await using var read = await harness.Factory.CreateDbContextAsync();
+        Assert.Equal(nameof(CaseReportGenerationState.Stale), (await read.Set<CaseReportGenerationEntity>()
+            .SingleAsync(item => item.Id == old.Generation!.Id)).State);
+        var artifact = await read.Set<GeneratedCaseArtifactEntity>().SingleAsync(item =>
+            item.OperationKey == AuditReplacementKeys.For(created.AuditWorkId, CaseReportArtifactKind.AssessmentReport));
+        var replacement = await real.Store.GetAsync(harness.StaffActor, harness.CaseId, artifact.GenerationId, default);
+        Assert.Equal((ReportCourtParts)7, replacement!.Snapshot.Report.OmittedCourtParts);
+    }
+
+    private sealed class NoopAuditPublisher : ICommittedExternalWorkPublisher
+    {
+        public Task PublishAsync(Guid workItemId, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class FailingAuditDispatchFacts : IReportRecipientSuggestionQueries
+    {
+        public Task<ReportDispatchFacts?> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
+            throw new IOException("The fixture's dispatch read failed.");
+    }
+
+    private sealed class VersionedAuditWorkspace(IDbContextFactory<PegasusDbContext> factory, AssessmentWorkspace workspace)
+        : IGetAssessmentWorkspace
+    {
+        public async Task<AssessmentWorkspace?> ExecuteAsync(GetAssessmentWorkspaceQuery query, CancellationToken cancellationToken = default)
+        {
+            await using var context = await factory.CreateDbContextAsync(cancellationToken);
+            var version = await context.CaseWorkflows.Where(item => item.CaseId == query.CaseId)
+                .Select(item => item.Version).SingleAsync(cancellationToken);
+            return workspace with { Header = workspace.Header with { Version = version } };
+        }
+    }
+
     [Fact]
     public async Task RealSourceFreezesCourtPartsOnlyOnThePrimaryWithAnAudit()
     {

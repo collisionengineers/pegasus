@@ -37,7 +37,8 @@ public sealed record CaseNextActionStep(
     string? Notice = null,
     string? HoldReason = null,
     CaseOpenTask? TakeoverTask = null,
-    IReadOnlyList<ValuationSource>? ValuationsToAskAgain = null);
+    IReadOnlyList<ValuationSource>? ValuationsToAskAgain = null,
+    bool OffersCreateAudit = false);
 
 /// <summary>
 /// The one Next action of a Case: the Case page's aside states it and the
@@ -110,7 +111,8 @@ public static class CaseNextAction
         bool nextReportIsInitial = false,
         CaseOpenTask? takeoverTask = null,
         IReadOnlyList<ValuationSource>? valuationsToAskAgain = null,
-        bool takesAuditStep = false)
+        bool takesAuditStep = false,
+        bool primaryCourtPartsChange = false)
     {
         var step = StepOf(
             workflow,
@@ -126,6 +128,11 @@ public static class CaseNextAction
             nextReportIsInitial,
             takeoverTask,
             takesAuditStep);
+        if (step is { Blocker: null, SectionKey: "report" }
+            && step.Label == CaseWorkspaceLabels.ReportDelivery.Generate(nextReportIsInitial)
+            && primaryCourtPartsChange && works is { HasAudit: false }
+            && AuditPolicy.Refusal(caseType, workflow, works, auditLimit) is null)
+            step = step with { OffersCreateAudit = true };
         return step is not null && valuationsToAskAgain is { Count: > 0 }
             ? step with { ValuationsToAskAgain = valuationsToAskAgain }
             : step;

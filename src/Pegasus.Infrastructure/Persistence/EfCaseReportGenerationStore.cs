@@ -1145,7 +1145,7 @@ public sealed class EfCaseReportGenerationStore(
         return [];
     }
 
-    private static void MarkGenerationStale(
+    internal static void MarkGenerationStale(
         PegasusDbContext context,
         Guid caseId,
         CaseReportGenerationEntity generation,
@@ -1602,7 +1602,7 @@ public sealed class EfCaseReportGenerationStore(
         await LoadRecordAsync(context, caseId, generationId, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The case report generation is unavailable.");
 
-    private static async Task<CaseReportGenerationRecord?> LoadRecordAsync(
+    internal static async Task<CaseReportGenerationRecord?> LoadRecordAsync(
         PegasusDbContext context, Guid caseId, Guid generationId, CancellationToken cancellationToken)
     {
         var generation = await context.Set<CaseReportGenerationEntity>()

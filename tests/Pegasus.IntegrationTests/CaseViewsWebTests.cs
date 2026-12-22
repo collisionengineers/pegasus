@@ -542,6 +542,65 @@ public sealed class CaseViewsWebTests
         Assert.Single(createAudit.Requests);
     }
 
+    [Fact]
+    public async Task AReplacementKeepsTheSessionUsingTheTokenIssuedByCreateAudit()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation, SummaryCaseType = CaseType.InspectionAndAudit,
+            AssignedEngineerId = Guid.NewGuid()
+        };
+        var audit = new RecordingCreateAudit { IssuedToken = store.LeaseToken };
+        using var workspace = await EnterEditModeAsync(store, services => Substitute<ICreateAudit>(services, audit));
+        var claims = store.Claims.Count;
+        using var response = await workspace.Client.PostAsync($"/Cases/{store.CaseId:D}?handler=CreateAudit",
+            Form(workspace.AntiforgeryToken, ("id", store.CaseId.ToString("D")),
+                ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
+                ("operationKey", Guid.NewGuid().ToString("N")), ("editLeaseToken", store.LeaseToken)));
+        AssertPrg(response, store.CaseId, expectedQuery: string.Empty);
+        Assert.Equal(claims, store.Claims.Count);
+        Assert.True(Assert.Single(audit.Requests).ContinuesSession);
+        Assert.Contains(Frame.Editing, await workspace.GetWorkspaceAsync(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AChangedReplacementConfirmationUsesTheExistingReloadMessage(bool namedReport)
+    {
+        var store = SentCase(Guid.NewGuid());
+        var audit = new RecordingCreateAudit { Conflict = true };
+        using var workspace = await EnterEditModeAsync(store, services => Substitute<ICreateAudit>(services, audit));
+        using var response = await workspace.Client.PostAsync($"/Cases/{store.CaseId:D}?handler=CreateAudit",
+            Form(workspace.AntiforgeryToken, ("id", store.CaseId.ToString("D")),
+                ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
+                ("operationKey", Guid.NewGuid().ToString("N")), ("editLeaseToken", store.LeaseToken),
+                ("confirmedReplacement", namedReport ? Guid.NewGuid().ToString("D") : string.Empty)));
+        AssertPrg(response, store.CaseId, expectedQuery: string.Empty);
+        Assert.Contains("The case action was not applied because the case changed, edit mode was lost, or the action is not permitted.",
+            WebUtility.HtmlDecode(await workspace.GetWorkspaceAsync()), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AReplayedCreateAuditKeepsTheCallersRetainedSessionWithoutResuming()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation, SummaryCaseType = CaseType.InspectionAndAudit,
+            AssignedEngineerId = Guid.NewGuid()
+        };
+        var audit = new RecordingCreateAudit { Replay = true, RetainedToken = store.LeaseToken };
+        using var workspace = await EnterEditModeAsync(store, services => Substitute<ICreateAudit>(services, audit));
+        var resumes = store.Resumes.Count;
+        using var response = await workspace.Client.PostAsync($"/Cases/{store.CaseId:D}?handler=CreateAudit",
+            Form(workspace.AntiforgeryToken, ("id", store.CaseId.ToString("D")),
+                ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
+                ("operationKey", Guid.NewGuid().ToString("N")), ("editLeaseToken", store.LeaseToken)));
+        AssertPrg(response, store.CaseId, expectedQuery: string.Empty);
+        Assert.Equal(resumes, store.Resumes.Count);
+        Assert.Contains(Frame.Editing, await workspace.GetWorkspaceAsync(), StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// The Inspection report still to be sent after Create audit (operator,
     /// 1 October 2026): the Inspection view sends it on its own
@@ -1161,6 +1220,58 @@ public sealed class CaseViewsWebTests
         Assert.DoesNotContain("data-open-on-arrival=\"true\"", later, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GenerateFromTheInspectionViewRetriesTheAuditReplacementKeys(bool failedCompanion)
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation, SummaryCaseType = CaseType.InspectionAndAudit,
+            AssignedEngineerId = Guid.NewGuid()
+        };
+        store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
+        var reports = new ReportsPerWork(store.CaseId);
+        var generation = reports.Inspection!;
+        var auditId = Guid.NewGuid();
+        var reportKey = AuditReplacementKeys.For(auditId, CaseReportArtifactKind.AssessmentReport);
+        var feeKey = AuditReplacementKeys.For(auditId, CaseReportArtifactKind.FeeNote);
+        var report = generation.Artifacts[0] with { OperationKey = reportKey };
+        if (!failedCompanion)
+            report = report with { Status = CaseReportArtifactStatus.Failed, VersionId = null, Sha256 = null };
+        var fee = report with { Id = Guid.NewGuid(), Kind = CaseReportArtifactKind.FeeNote,
+            Status = CaseReportArtifactStatus.Failed, OperationKey = feeKey, VersionId = null, Sha256 = null };
+        reports.Inspection = generation with { Artifacts = failedCompanion ? [report, fee] : [report] };
+        var generator = new RecordingReportCommands();
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            Substitute<IGetCaseHeader>(services, store);
+            Substitute<ICaseReportGenerationStore>(services, reports);
+            Substitute<IGenerateCaseReport>(services, generator);
+            Substitute<ICaseReportSnapshotSource>(services,
+                new AssessmentReportDraftWebTests.FakeProjectionSource(AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
+        }, keepDatabase: true);
+        var caseId = store.CaseId.ToString("D");
+        var html = await GetHtmlAsync(workspace.Client, $"/Cases/{caseId}?section=report&view=inspection");
+        var form = Regex.Match(html, "<form[^>]*id=\"case-generate-report-form\"[\\s\\S]*?</form>").Value;
+        Assert.NotEmpty(form);
+        static string Input(string content, string name) =>
+            Regex.Match(content, $"name=\"{name}\" value=\"([^\"]+)\"").Groups[1].Value;
+        var postedReportKey = Input(form, "operationKey");
+        var postedFeeKey = Input(form, "feeNoteOperationKey");
+        Assert.Equal(reportKey, postedReportKey);
+        if (failedCompanion) Assert.Equal(feeKey, postedFeeKey);
+        using var response = await workspace.Client.PostAsync($"/Cases/{caseId}?handler=GenerateReport&section=report",
+            Form(workspace.AntiforgeryToken, ("id", caseId), ("operationKey", postedReportKey),
+                ("feeNoteOperationKey", postedFeeKey), ("editLeaseToken", store.LeaseToken),
+                ("expectedCaseVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)), ("view", "inspection")));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var request = Assert.IsType<GenerateCaseReportRequest>(Assert.Single(generator.Calls));
+        Assert.Equal(CaseWorkSelector.Primary, request.Work);
+        Assert.Equal(reportKey, request.OperationKey);
+        if (failedCompanion) Assert.Equal(feeKey, request.FeeNoteOperationKey);
+    }
+
     /// <summary>
     /// While the Inspection report is not ready, the Inspection view's Next
     /// action is that report's own first blocker and its Report not ready
@@ -1568,6 +1679,108 @@ public sealed class CaseViewsWebTests
         Assert.NotNull(garageStep);
         Assert.False(garageStep.OpensCreateAudit);
         Assert.Equal(CaseWorkspaceLabels.ReportDelivery.SendReport, garageStep.Label);
+    }
+
+    [Fact]
+    public void GenerateOffersCreateAuditOnlyWhenTheGridChangesItAndTheAuditIsAllowed()
+    {
+        var caseId = Guid.NewGuid();
+        var works = new CaseWorkSet(new CaseWork(caseId, caseId, CaseWorkKind.Primary, InspectionSentAtUtc), null);
+        var workflow = new CaseWorkflowRecord(caseId, new CaseIdentity(caseId, "QDOS", 2031, 1, "QDOS31001"),
+            CaseLifecycleState.ReportPreparation, Guid.NewGuid(), null, null, null, null, null, null, 1)
+        { CaseType = CaseType.InspectionAndAudit };
+        CaseNextActionStep? Step(CaseWorkflowRecord current, CaseType type, CaseWorkSet set,
+            bool changes, CaseAuditLimit? limit = null) => CaseNextAction.Of(
+                current, type, set, null, [], _ => null, null, false,
+                auditLimit: limit, primaryCourtPartsChange: changes);
+
+        Assert.True(Step(workflow, CaseType.InspectionAndAudit, works, true)!.OffersCreateAudit);
+        Assert.False(Step(workflow, CaseType.InspectionAndAudit, works, false)!.OffersCreateAudit);
+        Assert.False(Step(workflow, CaseType.InspectionAndAudit, works, true,
+            new CaseAuditLimit("Hastings", ClaimSourceAuditReports.Never, true))!.OffersCreateAudit);
+        var auditWorkflow = workflow with { CaseType = CaseType.Audit, AuditWorkflow = AuditWorkflowKind.OriginalEngineerReport };
+        Assert.True(Step(auditWorkflow, CaseType.Audit, works, true)!.OffersCreateAudit);
+        Assert.False(Step(auditWorkflow with { AuditWorkflow = AuditWorkflowKind.GarageAuthorisationAndInvoice },
+            CaseType.Audit, works, true)!.OffersCreateAudit);
+        Assert.False(Step(workflow, CaseType.InspectionAndAudit, works with
+        { Audit = new CaseWork(Guid.NewGuid(), caseId, CaseWorkKind.Audit, InspectionSentAtUtc) }, true)!.OffersCreateAudit);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GenerateDrawsTheEarlyAuditControlWhenTheGridChangesThePrimary(bool colleague)
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation, SummaryCaseType = CaseType.InspectionAndAudit,
+            AssignedEngineerId = Guid.NewGuid(), PrimaryCourtPartsChange = true,
+            LeaseHolder = colleague ? Guid.NewGuid().ToString("D") : null
+        };
+        store.Works = new(new CaseWork(store.CaseId, store.CaseId, CaseWorkKind.Primary, InspectionSentAtUtc), null);
+        var reports = new ReportsPerWork(store.CaseId) { Audit = null };
+        using var host = new ReadingHost(store, services =>
+        {
+            Substitute<ICaseReportGenerationStore>(services, reports);
+            Substitute<ICaseReportSnapshotSource>(services,
+                new AssessmentReportDraftWebTests.FakeProjectionSource(AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
+        });
+        var next = NextAction(await host.ReadAsync($"/Cases/{store.CaseId:D}"));
+        Assert.Contains("data-next-create-audit", next, StringComparison.Ordinal);
+        Assert.Contains("data-section-jump=\"report\"", next, StringComparison.Ordinal);
+        if (colleague) Assert.Contains("disabled", next, StringComparison.Ordinal);
+        else Assert.Contains("data-dialog-open=\"case-create-audit-dialog\"", next, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheCreateAuditDialogNamesOnlyAnUnsentReplacement(bool anySend)
+    {
+        var grid = CourtPartsOmissions.Starting with { Repairable = ReportCourtParts.StatementPage };
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation, SummaryCaseType = CaseType.InspectionAndAudit,
+            AssignedEngineerId = Guid.NewGuid(), PrimaryCourtPartsOmissions = grid, AcceptWorkspaceSaves = true
+        };
+        store.Works = new(new CaseWork(store.CaseId, store.CaseId, CaseWorkKind.Primary, InspectionSentAtUtc), null);
+        var reports = new ReportsPerWork(store.CaseId)
+        {
+            Audit = ReportsPerWork.Generation(store.CaseId, Reference, CaseWorkKind.Primary)
+        };
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            Substitute<ISaveCaseWorkspace>(services, store);
+            Substitute<ICaseReportGenerationStore>(services, reports);
+            Substitute<ICaseReportSendHistoryQueries>(services, new SendsPerWork { AnySent = anySend });
+            Substitute<ICaseReportSnapshotSource>(services,
+                new AssessmentReportDraftWebTests.FakeProjectionSource(AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
+        }, keepDatabase: true);
+        void AssertDialog(string html)
+        {
+            var confirmed = $"name=\"confirmedReplacement\" value=\"{reports.Audit!.Id:D}\"";
+            if (anySend)
+            {
+                Assert.DoesNotContain(Frame.CreateAuditReplacesReport, html, StringComparison.Ordinal);
+                Assert.DoesNotContain(confirmed, html, StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.Contains(Frame.CreateAuditReplacesReport, html, StringComparison.Ordinal);
+                Assert.Contains(confirmed, html, StringComparison.Ordinal);
+            }
+        }
+        AssertDialog(await workspace.GetWorkspaceAsync());
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{store.CaseId:D}?handler=Save")
+        {
+            Content = workspace.MutationForm(Guid.NewGuid().ToString("N"), "Claim corrected",
+                ("claimantName", "Updated claimant"), ("section", "claim"))
+        };
+        request.Headers.Add("X-Requested-With", "fetch");
+        request.Headers.Accept.ParseAdd("text/html");
+        using var response = await workspace.Client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        AssertDialog(await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
@@ -2051,11 +2264,12 @@ public sealed class CaseViewsWebTests
         public int Inspection { get; set; }
 
         public int Audit { get; set; }
+        public bool AnySent { get; set; }
 
         public Task<CaseReportSendHistory> GetAsync(
             Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
             Task.FromResult(new CaseReportSendHistory(
-                0, null, work == CaseWorkSelector.Primary ? Inspection : Audit));
+                0, null, work == CaseWorkSelector.Primary ? Inspection : Audit) { AnySend = AnySent });
     }
 
     internal sealed class ReportsPerWork(Guid caseId) : ICaseReportGenerationStore
@@ -2149,9 +2363,14 @@ public sealed class CaseViewsWebTests
         public List<CreateAuditRequest> Requests { get; } = [];
 
         public AuditRefusal? Refusal { get; set; }
+        public string? IssuedToken { get; init; }
+        public string? RetainedToken { get; init; }
+        public bool Replay { get; init; }
+        public bool Conflict { get; init; }
 
         public Task<CreateAuditResult> ExecuteAsync(CreateAuditRequest request, CancellationToken cancellationToken)
         {
+            if (Conflict) throw new CaseVersionConflictException(request.CaseId, request.ExpectedVersion, request.ExpectedVersion);
             if (Refusal is { } refusal)
             {
                 throw new AuditCreationException(request.CaseId, refusal);
@@ -2161,7 +2380,7 @@ public sealed class CaseViewsWebTests
                 new CaseIdentity(request.CaseId, "QDOS", 2031, 42, Reference),
                 Guid.NewGuid(),
                 AuditReference,
-                false));
+                Replay) { IssuedSessionToken = IssuedToken, RetainedSessionToken = RetainedToken });
         }
     }
 

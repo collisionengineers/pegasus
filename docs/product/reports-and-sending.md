@@ -303,9 +303,10 @@ report's success; the Automation call fails.
   switches, report date, wording, fee, VAT number, whether the fee note
   prints bank details, source documents and each
   image's order, rotation and crop.
-- **Staleness.** A generation goes stale only when an accepted report fact,
-  its source evidence or its signatory changes; notes, no-op saves and
-  recipient edits do not. A signatory change that lands while the press or
+- **Staleness.** A generation goes stale when an accepted report fact,
+  its source evidence or its signatory changes, or when Create audit changes
+  the court parts of an unsent primary report ([cases](cases.md#create-audit));
+  notes, no-op saves and recipient edits do not. A signatory change that lands while the press or
   the Worker is confirming the report waits for that confirmation to
   commit and then stales the generation; a confirmation never writes over a
   stale generation. A stale generation cannot be sent or given a
@@ -708,6 +709,11 @@ rejection e-mail.
 - **Photo link e-mail**: see [photo-capture](photo-capture.md).
 
 ## Send operations
+
+The transition into Sending takes the Case workflow lock and rechecks each
+carried report generation is current and deliverable. Create audit takes the
+same lock: it either sees the send in progress and leaves the first report
+alone, or stales the report first and the send is refused before transport.
 
 Each send is one durable operation keyed by sender, mailbox and operation
 key with a server payload hash; a reused key with another payload fails.

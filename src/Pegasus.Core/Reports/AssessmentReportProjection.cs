@@ -268,7 +268,7 @@ public static class AssessmentReportProjection
             StoragePerDay: ParseMoney(Field(fields, AssessmentVocabulary.SettlementStoragePerDay)),
             OmitFeeNoteBankDetails: !input.FeeNoteBankDetails,
             OmittedCourtParts: input.IsPrimaryOfAuditedCase
-                ? (input.CourtPartsOmissions ?? CourtPartsOmissions.Starting).For(reportOutcome)
+                ? input.CourtPartsOmissions?.For(reportOutcome) ?? ReportCourtParts.None
                 : ReportCourtParts.None);
 
         return new(snapshot, []);

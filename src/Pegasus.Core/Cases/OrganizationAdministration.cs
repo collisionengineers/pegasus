@@ -374,7 +374,7 @@ public static class OrganizationAdministrationPolicy
         RequireDefined(principalInvoice, nameof(principalInvoice));
         var invoiceVat = PrincipalInvoicePolicy.NormalizeVatNumber(invoiceVatNumber);
         var invoiceTerms = PrincipalInvoicePolicy.NormalizePaymentTerms(invoicePaymentTerms);
-        var omissions = courtPartsOmissions ?? global::Pegasus.Core.Cases.CourtPartsOmissions.Starting;
+        var omissions = courtPartsOmissions ?? current.CourtPartsOmissions;
         _ = omissions.ToStorage();
         var changed = current.ReportImages != reportImages
             || current.ReportNames != names
