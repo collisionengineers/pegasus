@@ -338,12 +338,9 @@ public sealed class ImageIntakeWebTests
         Assert.Equal(threeLinks, counter.CountContaining("[WhatsAppChatContactLinks]"));
     }
 
-    /// <summary>
-    /// A multi-file upload no registration was read from, registered as one
-    /// Vehicle images record from its Unidentified item through the staff page.
-    /// </summary>
-    private static async Task<Guid> RegisterGroupAsync(
-        WebApplicationFactory<Program> factory, HttpClient client, int imageCount, string registration)
+    /// <summary>A multi-file upload no registration was read from: its Unidentified item.</summary>
+    private static async Task<Guid> UploadUnreadGroupAsync(
+        WebApplicationFactory<Program> factory, HttpClient client, int imageCount)
     {
         var form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
         var upload = await IntakeWebDriver.PostUploadManyAsync(
@@ -354,18 +351,24 @@ public sealed class ImageIntakeWebTests
         Assert.Equal(HttpStatusCode.Redirect, upload.StatusCode);
         var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
         await IntakeWebDriver.ProcessQueuedAsync(factory, upload);
-        Guid unidentifiedId;
-        await using (var scope = factory.Services.CreateAsyncScope())
-        {
-            await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
-            var item = await scope.ServiceProvider
-                .GetRequiredService<Pegasus.Core.Intake.Unidentified.IUnidentifiedStore>()
-                .GetByOriginAsync(
-                    Pegasus.Core.Intake.Unidentified.UnidentifiedOrigin.SubmissionGroup(groupId),
-                    CancellationToken.None);
-            unidentifiedId = Assert.IsType<Pegasus.Core.Intake.Unidentified.UnidentifiedItem>(item).Id;
-        }
+        await using var scope = factory.Services.CreateAsyncScope();
+        await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
+        var item = await scope.ServiceProvider
+            .GetRequiredService<Pegasus.Core.Intake.Unidentified.IUnidentifiedStore>()
+            .GetByOriginAsync(
+                Pegasus.Core.Intake.Unidentified.UnidentifiedOrigin.SubmissionGroup(groupId),
+                CancellationToken.None);
+        return Assert.IsType<Pegasus.Core.Intake.Unidentified.UnidentifiedItem>(item).Id;
+    }
 
+    /// <summary>
+    /// A multi-file upload no registration was read from, registered as one
+    /// Vehicle images record from its Unidentified item through the staff page.
+    /// </summary>
+    private static async Task<Guid> RegisterGroupAsync(
+        WebApplicationFactory<Program> factory, HttpClient client, int imageCount, string registration)
+    {
+        var unidentifiedId = await UploadUnreadGroupAsync(factory, client, imageCount);
         var fields = new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = await IntakeWebDriver.GetAntiforgeryTokenAsync(client),
@@ -432,6 +435,53 @@ public sealed class ImageIntakeWebTests
             await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{recordId:D}"), StringComparison.Ordinal);
         Assert.Contains("Images split from AB12CDE-01. Another car.",
             await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{made.Id:D}"), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The Unidentified page offers a tick on every picture of an open group
+    /// item. The ticked one becomes a Vehicle images record and the item stays
+    /// open with the rest; at least one picture must stay.
+    /// </summary>
+    [Fact]
+    public async Task StaffSplitATickedPictureOffAnUnidentifiedItem()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var itemId = await UploadUnreadGroupAsync(factory, client, 2);
+        var path = $"/Unidentified/{itemId:D}";
+        var before = await IntakeWebDriver.GetHtmlAsync(client, path);
+        var ticks = Regex.Matches(before, "<input type=\"checkbox\" class=\"gallery-tick\"[^>]*value=\"(?<id>[^\"]+)\" form=\"split-images-form\"");
+        Assert.Equal(2, ticks.Count);
+        Assert.Contains("data-dialog-open=\"split-images-dialog\"", before, StringComparison.Ordinal);
+        Assert.Contains("id=\"split-images-form\"", before, StringComparison.Ordinal);
+
+        async Task SplitAsync(string operationKey, params string[] receiptIds)
+        {
+            using var response = await client.PostAsync(
+                $"{path}?handler=SplitImages",
+                new FormUrlEncodedContent([
+                    new("__RequestVerificationToken", await IntakeWebDriver.GetAntiforgeryTokenAsync(client)),
+                    new("operationKey", operationKey),
+                    new("vehicleRegistration", "xy34 zzz"),
+                    new("reason", "Another car."),
+                    .. receiptIds.Select(id => new KeyValuePair<string, string>("receiptIds", id))
+                ]));
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        }
+
+        await SplitAsync("split-item-all", [.. ticks.Select(tick => tick.Groups["id"].Value)]);
+        Assert.Contains("At least one image must stay on the record.",
+            await IntakeWebDriver.GetHtmlAsync(client, path), StringComparison.Ordinal);
+        await SplitAsync("split-item-one", ticks[1].Groups["id"].Value);
+
+        var after = await IntakeWebDriver.GetHtmlAsync(client, path);
+        Assert.Contains("Registered as vehicle images XY34ZZZ-01.", after, StringComparison.Ordinal);
+        Assert.Contains("Images split to XY34ZZZ-01. Another car.", after, StringComparison.Ordinal);
+        Assert.Contains("handler=RegisterImages", after, StringComparison.Ordinal);
+        await using var scope = factory.Services.CreateAsyncScope();
+        Assert.Single(await scope.ServiceProvider.GetRequiredService<IImageIntakeQueries>()
+            .SearchByRegistrationAsync("XY34ZZZ", CancellationToken.None));
     }
 
     /// <summary>

@@ -221,6 +221,15 @@ public sealed partial class EfImageIntakeStore
             throw NotSplittable();
         }
 
+        // Every association with a Case moves its receipt's version on, so no
+        // picture that stays or leaves can gain a Case before the split commits.
+        var roster = JsonSerializer.Serialize(ids);
+        await context.Database.ExecuteSqlAsync(
+            $"""
+            SELECT 1 FROM [IntakeReceipts] WITH (UPDLOCK, HOLDLOCK, FORCESEEK)
+            WHERE [Id] IN (SELECT [Id] FROM OPENJSON({roster}) WITH ([Id] uniqueidentifier '$'))
+            """,
+            cancellationToken);
         var receipts = await context.IntakeReceipts
             .Include(row => row.InstructionDraft)
             .Include(row => row.Assets)
