@@ -20,9 +20,9 @@ public static class MailBodyPresentation
     public static Presented Present(string bodyPlainText)
     {
         ArgumentNullException.ThrowIfNull(bodyPlainText);
-        var (headerLines, body) = StaffForwardBodyCleaner.SplitForwardedHeader(bodyPlainText);
-        body = StaffForwardBodyCleaner.TrimPrincipalFooter(body);
-        body = StaffForwardBodyCleaner.WithoutImagePlaceholderLines(body);
+        var (headerLines, body) = MailBodyText.SplitForwardedHeader(bodyPlainText);
+        body = MailBodyText.TrimPrincipalFooter(body);
+        body = MailBodyText.WithoutImagePlaceholderLines(body);
 
         var paragraphs = new List<IReadOnlyList<string>>();
         var lines = new List<string>();

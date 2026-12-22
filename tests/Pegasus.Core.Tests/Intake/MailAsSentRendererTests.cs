@@ -36,14 +36,14 @@ public sealed class MailAsSentRendererTests
             Body = new TextPart("plain") { Text = "Only text." }
         };
 
-        Assert.Null(Renderer.Render(Bytes(message), isStaffForward: false, isStaffCopy: false));
+        Assert.Null(Renderer.Render(Bytes(message)));
     }
 
     [Fact]
     public void UnreadableBytesHaveNoRendering()
     {
-        Assert.Null(Renderer.Render(ReadOnlyMemory<byte>.Empty, isStaffForward: false, isStaffCopy: false));
-        Assert.Null(Renderer.Render(Encoding.ASCII.GetBytes("\0\u0001\u0002 not a message"), isStaffForward: false, isStaffCopy: false));
+        Assert.Null(Renderer.Render(ReadOnlyMemory<byte>.Empty));
+        Assert.Null(Renderer.Render(Encoding.ASCII.GetBytes("\0\u0001\u0002 not a message")));
     }
 
     [Fact]
@@ -285,71 +285,18 @@ public sealed class MailAsSentRendererTests
     }
 
     [Fact]
-    public void InlineStaffForwardShowsOnlyTheForwardedMessage()
-    {
-        var message = HtmlMessage(
-            "<div><p>Please see below. Forwarder preamble</p><p>CE signature</p></div>"
-            + "<hr style=\"display:inline-block;width:98%\">"
-            + "<div id=\"divRplyFwdMsg\" dir=\"ltr\"><font><b>From:</b> Principal Sender<br>"
-            + "<b>Sent:</b> 1 November 2026 10:00<br><b>To:</b> Desk<br><b>Subject:</b> New instruction</font>"
-            + "<div>&nbsp;</div></div>"
-            + "<div><p>Forwarded instruction words</p></div>"
-            + "<hr style=\"display:inline-block;width:98%\">"
-            + "<div id=\"divRplyFwdMsg\" dir=\"ltr\"><font><b>From:</b> Older Sender<br>"
-            + "<b>Sent:</b> 31 October 2026 09:00<br><b>To:</b> Principal<br><b>Subject:</b> Older</font>"
-            + "<div>&nbsp;</div></div>"
-            + "<div><p>Older quoted message</p></div>");
-        message.Subject = "FW: New instruction";
-
-        var html = RenderMessage(message, isStaffForward: true);
-
-        Assert.Contains("<div><p>Forwarded instruction words</p></div>", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("Forwarder preamble", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("CE signature", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("Principal Sender", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("Older quoted message", html, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void AttachedOriginalStaffForwardShowsTheAttachedMessage()
+    public void AttachedOriginalForwardShowsTheAttachedMessage()
     {
         var message = ForwardWithAttachedOriginal(new TextPart("html")
         {
             Text = "<p>Attached original words</p><div class=\"gmail_quote\">Older attached quote</div>"
         });
 
-        var html = RenderMessage(message, isStaffForward: true);
+        var html = RenderMessage(message);
 
         Assert.Contains("Attached original words", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Forwarder wrapper words", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Older attached quote", html, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void AStaffCopyShowsItsOwnMessageNotTheEmailItAttaches()
-    {
-        const string arrivalMailbox = "instructions@collisionengineers.co.uk";
-        var message = ForwardWithAttachedOriginal(new TextPart("html") { Text = "<p>Attached original words</p>" });
-        message.From.Clear();
-        message.From.Add(new MailboxAddress("Desk", "desk@collisionengineers.co.uk"));
-        message.To.Add(new MailboxAddress("Principal", "principal@example.invalid"));
-        message.Cc.Add(new MailboxAddress("Instructions", arrivalMailbox));
-
-        var copy = Renderer.Render(Bytes(message), isStaffForward: false, isStaffCopy: true);
-
-        Assert.Contains("Forwarder wrapper words", copy!.Html, StringComparison.Ordinal);
-        Assert.DoesNotContain("Attached original words", copy.Html, StringComparison.Ordinal);
-        Assert.Contains(
-            "Forwarder wrapper words",
-            LocalEmailDisplayReader.Read(message, arrivedInMailbox: arrivalMailbox).Body,
-            StringComparison.Ordinal);
-
-        // The same e-mail with the mailbox in its To is a forward.
-        message.To.Add(new MailboxAddress("Instructions", arrivalMailbox));
-        Assert.Contains(
-            "Attached original words",
-            LocalEmailDisplayReader.Read(message, arrivedInMailbox: arrivalMailbox).Body,
-            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -372,9 +319,9 @@ public sealed class MailAsSentRendererTests
 
     private static string Render(string body) => RenderMessage(HtmlMessage(body));
 
-    private static string RenderMessage(MimeMessage message, bool isStaffForward = false)
+    private static string RenderMessage(MimeMessage message)
     {
-        var rendering = Renderer.Render(Bytes(message), isStaffForward, isStaffCopy: false);
+        var rendering = Renderer.Render(Bytes(message));
         Assert.NotNull(rendering);
         return rendering.Html;
     }
@@ -392,7 +339,7 @@ public sealed class MailAsSentRendererTests
         return message;
     }
 
-    /// <summary>A staff forward whose HTML wrapper carries the original as an attached message.</summary>
+    /// <summary>A forward whose HTML wrapper carries the original as an attached message.</summary>
     private static MimeMessage ForwardWithAttachedOriginal(MimeEntity originalBody)
     {
         var original = new MimeMessage { Subject = "Claim", Body = originalBody };

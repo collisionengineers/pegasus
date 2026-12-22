@@ -210,56 +210,6 @@ public sealed class QdosIntakeWebTests
         Assert.DoesNotContain("Open receipt", html, StringComparison.Ordinal);
     }
 
-    [GenuineQdosCorpusFact(ForwardedEmailHash)]
-    [Trait("Category", "Corpus")]
-    public async Task StaffForwardedEmailUsesEstablishedSenderAndPersistsDraft()
-    {
-        using var factory = new IntakeWebApplicationFactory();
-        using var client = IntakeWebDriver.CreateClient(factory);
-
-        var receipt = await ReceiveAndProcessMailboxAsync(
-            factory,
-            GenuineQdosCorpus.Read(ForwardedEmailHash));
-        var caseId = Assert.IsType<Guid>(receipt.CurrentCaseId);
-        var caseReference = Assert.IsType<string>(receipt.CurrentCaseReference);
-        using var review = await client.GetAsync($"/Cases/{caseId:D}");
-        review.EnsureSuccessStatusCode();
-        var html = await review.Content.ReadAsStringAsync();
-
-        Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
-        var draft = Assert.IsType<InstructionDraft>(receipt.InstructionDraft);
-        Assert.Equal(ForwardedEmailHash, receipt.SourceHash);
-        Assert.Contains(receipt.Evidence, item =>
-            item.Source == IntakeEvidenceSource.Sender
-            && item.Strength == IntakeEvidenceStrength.Strong
-            && item.Finding == IntakeEvidenceFinding.SupportsPrincipal
-            && item.Signal == "established-principal");
-        Assert.DoesNotContain(receipt.Fields, field => field.Name == "Instruction date");
-        Assert.Equal("QDOS", draft.SuggestedPrincipalCode);
-
-        var route = Assert.IsType<MailRouteEvaluationResult>(receipt.MailRouteDecision);
-        Assert.Equal(MailRouteDisposition.Accepted, route.Disposition);
-        Assert.Equal(PrincipalMailRoutePolicy.Key, route.PolicyKey);
-        Assert.Equal(PrincipalMailRoutePolicy.Version, route.PolicyVersion);
-        var selectedRoute = Assert.IsType<MailRouteSelection>(route.SelectedRoute);
-        Assert.Equal("QDOS", selectedRoute.RouteOwnerCode);
-        Assert.Equal(MailRouteKind.DirectPrincipal, selectedRoute.Kind);
-        Assert.Equal("QDOS", selectedRoute.PrincipalCode);
-        Assert.Contains(route.Predicates, predicate =>
-            predicate.Key == "forward.staff-transport" && predicate.Matched);
-        Assert.Contains(route.Predicates, predicate =>
-            predicate.Key == "forward.original-exactly-one" && predicate.Matched);
-        Assert.Contains(route.Predicates, predicate =>
-            predicate.Key == "forward.original-external" && predicate.Matched);
-        Assert.Contains(route.Predicates, predicate =>
-            predicate.Key == "direct.principal-identity" && predicate.Matched);
-
-        Assert.False(string.IsNullOrWhiteSpace(caseReference));
-        // The Case record states its reference in the v26 ribbon heading.
-        Assert.Contains($"<h1 class=\"ribbon-value\">{caseReference}</h1>", html, StringComparison.Ordinal);
-        Assert.Contains(caseReference, html, StringComparison.Ordinal);
-    }
-
     [Fact]
     public async Task InterleavedClientDetailsReachTheAcceptedCaseWithProvenanceAndReceivedDateDueBy()
     {

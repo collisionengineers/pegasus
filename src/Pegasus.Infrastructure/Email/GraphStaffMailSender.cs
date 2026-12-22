@@ -117,8 +117,7 @@ internal sealed class GraphStaffMailSender(
         CancellationToken cancellationToken,
         StaffMailMayRetry? mayRetry = null)
     {
-        // A reply from another mailbox than the one holding the original (a
-        // staff forward answered from the mailbox that forwarded it) has no
+        // A reply from another mailbox than the one holding the original has no
         // copy to reply in there, so it is a new message.
         var path = command.ComposeMode switch
         {

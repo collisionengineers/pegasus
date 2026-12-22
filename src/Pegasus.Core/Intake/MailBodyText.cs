@@ -3,11 +3,9 @@ using System.Text.RegularExpressions;
 namespace Pegasus.Core.Intake;
 
 /// <summary>
-/// Presentation policy for a Collision Engineers staff forward: the retained
-/// inbox body should focus on the Principal's original message, not the
-/// forwarder's wrapper. It strips leaked inline-image content-id tokens and, for
-/// a staff forward, drops the forwarder preamble and signature that sit above the
-/// quoted original, keeping the Principal's original from the forwarded header on.
+/// Presentation policy for a retained message body: it strips leaked
+/// inline-image content-id tokens, finds the header block of a forwarded or
+/// quoted message and the text above it, and cuts the Principal's footer.
 /// </summary>
 /// <remarks>
 /// A pure text policy: it takes already-decoded text and never touches MIME.
@@ -17,34 +15,22 @@ namespace Pegasus.Core.Intake;
 /// the same compiled pattern; each keeps its own rule about what a match
 /// proves.
 /// </remarks>
-public static partial class StaffForwardBodyCleaner
+public static partial class MailBodyText
 {
     /// <summary>
-    /// The shape of a forwarded message's own header block. The single owner:
-    /// intake's source reader matches route evidence with it, and this class
-    /// finds the display boundary with it. It was written out twice, in two
-    /// projects, held equal only by a comment — which is how a header carrying
-    /// a Cc line came to be unreadable in both at once.
+    /// The shape of a forwarded or quoted message's own header block. The
+    /// single owner: this class finds the display boundary with it, and the
+    /// quoted-mail splitter and the as-sent renderer read it too. It was once
+    /// written out twice, in two projects, held equal only by a comment —
+    /// which is how a header carrying a Cc line came to be unreadable in both
+    /// at once.
     /// </summary>
     public static Regex ForwardedHeaderPattern => ForwardedHeaderRegex();
 
-    public static string Clean(string body, bool isStaffForward)
+    public static string Clean(string body)
     {
         ArgumentNullException.ThrowIfNull(body);
-        var text = CidTokenRegex().Replace(body, string.Empty);
-        if (isStaffForward)
-        {
-            var boundary = ForwardedHeaderRegex().Match(text);
-            if (boundary.Success && boundary.Index > 0)
-            {
-                // Everything above the first forwarded header is the CE
-                // forwarder's own preamble and signature; keep the Principal's
-                // original from the header line onward.
-                text = text[boundary.Index..].TrimStart('\r', '\n', ' ', '\t');
-            }
-        }
-
-        text = text
+        var text = CidTokenRegex().Replace(body, string.Empty)
             .Replace("\r\n", "\n", StringComparison.Ordinal)
             .Replace("\r", "\n", StringComparison.Ordinal);
         return BlankRunRegex().Replace(text, "\n\n").Trim();
@@ -75,117 +61,14 @@ public static partial class StaffForwardBodyCleaner
     /// The fresh text of a message body: what its sender wrote, without the
     /// history quoted beneath it. The text above the first forwarded header
     /// block is fresh, and a body with no block, or one that begins with it,
-    /// is fresh as a whole. For a staff forward the Principal's forwarded
-    /// original is the message, so the fresh text is that original, after its
-    /// header block and up to any older message quoted beneath it; give that
-    /// body already cleaned.
+    /// is fresh as a whole.
     /// </summary>
-    public static string FreshBody(string body, bool isStaffForward)
+    public static string FreshBody(string body)
     {
         ArgumentNullException.ThrowIfNull(body);
-        if (isStaffForward)
-        {
-            var original = SplitForwardedHeader(body).Body;
-            var older = ForwardedHeaderRegex().Match(original);
-            return older.Success ? original[..older.Index] : original;
-        }
-
         var quoted = ForwardedHeaderRegex().Match(body);
         return quoted.Success && quoted.Index > 0 ? body[..quoted.Index] : body;
     }
-
-    /// <summary>
-    /// The subject without the leading "FW:" and "Fwd:" prefixes a staff
-    /// forward added, in any case and however many there are; any "Re:" after
-    /// them stays. One pass over the text.
-    /// </summary>
-    public static string WithoutForwardPrefixes(string? subject)
-    {
-        var value = subject?.Trim() ?? string.Empty;
-        var start = 0;
-        while (true)
-        {
-            while (start < value.Length && char.IsWhiteSpace(value[start]))
-            {
-                start++;
-            }
-
-            if (StartsWithAt(value, start, "FW:"))
-            {
-                start += 3;
-            }
-            else if (StartsWithAt(value, start, "Fwd:"))
-            {
-                start += 4;
-            }
-            else
-            {
-                return value[start..];
-            }
-        }
-
-        static bool StartsWithAt(string text, int index, string prefix) =>
-            text.Length - index >= prefix.Length
-            && string.Compare(text, index, prefix, 0, prefix.Length, StringComparison.OrdinalIgnoreCase) == 0;
-    }
-
-    /// <summary>
-    /// The original sender named by a forwarded body's own header block —
-    /// the address on its "From:" line. Read straight from the retained
-    /// body so the operator surface can name the real sender from the first
-    /// paint, instead of showing the forwarding desk until intake
-    /// processing writes the authoritative route decision.
-    /// Fails closed: a body with no forwarded header, or a From: line
-    /// carrying no address or more than one, yields null rather than a guess.
-    /// </summary>
-    public static string? ForwardedSenderAddress(string body)
-    {
-        ArgumentNullException.ThrowIfNull(body);
-        var boundary = ForwardedHeaderRegex().Match(body);
-        if (!boundary.Success)
-        {
-            return null;
-        }
-
-        var addresses = HeaderAddresses(boundary.Groups["from"].Value);
-        return addresses.Count == 1 ? addresses[0] : null;
-    }
-
-    /// <summary>
-    /// The addresses on a forwarded body's own "To:" and "Cc:" lines: who the
-    /// original message was sent to and copied, so a staff forward is answered
-    /// as though the original had arrived directly (operator, 3 November
-    /// 2026). Empty when the body has no forwarded header; a part carrying no
-    /// address is skipped.
-    /// </summary>
-    public static (IReadOnlyList<string> To, IReadOnlyList<string> Cc) ForwardedRecipients(
-        string body, string? originalSender = null)
-    {
-        ArgumentNullException.ThrowIfNull(body);
-        var blocks = ForwardedHeaderRegex().Matches(body).Cast<Match>().ToArray();
-        var outsideSenders = blocks.SelectMany(match => HeaderAddresses(match.Groups["from"].Value))
-            .Where(address => !address.EndsWith("@collisionengineers.co.uk", StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).Count();
-        var boundary = outsideSenders < 2 ? blocks.FirstOrDefault() : blocks.FirstOrDefault(match =>
-            originalSender is null || HeaderAddresses(match.Groups["from"].Value)
-                .Any(address => string.Equals(address, originalSender, StringComparison.OrdinalIgnoreCase)));
-        if (boundary is null)
-        {
-            return ([], []);
-        }
-
-        return (
-            HeaderAddresses(boundary.Groups["to"].Value),
-            HeaderAddresses(string.Join(' ', boundary.Groups["cc"].Captures.Select(capture => capture.Value))));
-    }
-
-    /// <summary>Whether a sender-like line is outside every readable forwarded header.</summary>
-    public static bool HasUnreadForwardedHeader(string body, MatchCollection blocks) =>
-        SenderHeaderLineRegex().Matches(body).Any(line =>
-            !blocks.Any(block => line.Index >= block.Index && line.Index < block.Index + block.Length));
-
-    [GeneratedRegex(@"(?im)^[^\S\r\n>*]*(?:[>*][^\S\r\n]*)*(?:(?:from|von|de)[^\S\r\n]*:|on\b[^\r\n]*(?:\r?\n[^\r\n]*)?\bwrote[^\S\r\n]*:)", RegexOptions.CultureInvariant)]
-    private static partial Regex SenderHeaderLineRegex();
 
     /// <summary>
     /// The distinct addresses on one header line, in first-seen order. It

@@ -563,8 +563,8 @@ Subject, the covering message, Files and the Delete case correspondence tick.
   become `_`; over 120 characters is refused with "A file name cannot exceed
   120 characters." Clashing names (case ignored) gain " (2)", " (3)" and so
   on within 120, never on a file keeping its filed name.
-- **Subject** starts as "Re:" the instruction's subject (a staff forward's
-  "FW:" dropped), or "{REG} Report" for a new message. Sent as derived or
+- **Subject** starts as "Re:" the instruction's subject, or "{REG} Report"
+  for a new message. Sent as derived or
   blank, it keeps the derived subject; a changed one over 500 is refused
   with "A subject cannot exceed 500 characters."; line breaks become spaces.
 - **Message** starts as the Case report delivery template
@@ -584,11 +584,9 @@ The dialogue opens on the rules' plan; the sender may change To and Cc, and
 what is submitted is sent, less removals.
 
 1. To is the applying Send to addresses (a later one replaces an earlier),
-   else the instruction's original sender: for a staff forward in any
-   mailbox, the external sender it forwarded; never a later reply's.
-2. Cc is the instruction's own Cc when Reply all applies (for a staff forward
-   in instructions@, the original's Cc from the forwarded header, less the
-   forwarding mailbox), then On every Case's, then each applying rule's.
+   else the instruction's original sender; never a later reply's.
+2. Cc is the instruction's own Cc when Reply all applies, then On every
+   Case's, then each applying rule's.
 3. Send to only leaves no Cc.
 4. Never cc addresses are removed wherever they came from, typed ones
    included, and the dialogue says why.
@@ -669,9 +667,6 @@ decides From:
 - The default is the mailbox holding the message replied to; for a Case's
   report, chaser, rejection or photo link e-mail, the mailbox its instruction
   e-mail arrived in.
-- A Collision Engineers staff forward held in instructions@ counts as having
-  arrived in the forwarding mailbox, which is the default. A staff forward
-  held anywhere else is answered from that mailbox like any message.
 - With none of these able to send, or no instruction e-mail, the default is
   the Principal's Send from ([principals](principals.md)); else staff must
   choose ("A From mailbox is required.").
@@ -691,9 +686,7 @@ rejection e-mail.
 
 - **Reply** starts on the Reply-To addresses, else From (an unusable
   Reply-To refuses it); **Reply all** adds the original's To and Cc less the
-  sending mailbox. A staff forward in instructions@ is answered to its
-  external original sender, Reply all adding the forwarded header's To and
-  Cc less both our mailboxes, the subject without "FW:".
+  sending mailbox.
 - **Mark query done**, on a Reply or Reply all to a message holding an open
   query, marks that query done when the Sent item is seen
   ([cases](cases.md)). AI-drafted replies: [automation](automation.md).
@@ -702,9 +695,8 @@ rejection e-mail.
   senders and the repairer's directory e-mail; Subject "Re:" the
   instruction's, or registration and claimant; Message the Case chaser
   template. Sent, it records the chase on a Not ready Case.
-- **Triage reply** answers the e-mail the Triage came from (a staff forward
-  anywhere to its original sender, without "FW:"): the chaser until a finding
-  is recorded, then Reply with finding on the Triage outcome template. Its
+- **Triage reply** answers the e-mail the Triage came from: the chaser until
+  a finding is recorded, then Reply with finding on the Triage outcome template. Its
   Sent item is the Triage's response evidence, never a completion condition.
 - **Rejection e-mail.** Close case as Collision Engineers rejected offers a
   tick that starts ticked; unticking it closes without opening the e-mail.
@@ -833,16 +825,10 @@ sets it).
   prepared (and a Triage's request e-mail), dismissed ones included, in a
   mailbox still activated with at least one use ticked; our Sent items,
   uploaded `.eml` files and later mail stay.
-  For a scheduled send, Pegasus freezes the eligible correspondence and
-  forwarding originals when staff book it. Messages that arrive or are linked
+  For a scheduled send, Pegasus freezes the eligible correspondence when
+  staff book it. Messages that arrive or are linked
   after booking stay where they are; before moving a frozen item, Pegasus
   checks that it is still eligible. Rescheduling does not change the selection.
-- A staff forward in instructions@ (or the test instance's mailbox) takes its
-  original (named by its In-Reply-To, else its last References entry), found
-  in the forwarding mailbox by Message-ID wherever filed, if a move may run in
-  that mailbox; its Sent copy stays. Earlier thread messages go
-  only if linked; an original linked to another Case stays; a forward sent
-  as an attachment goes alone.
 - If the query was resolved before Send, an ordinary Inbox query reply goes
   without either tick and the Automation tool refuses the query-only request.
   A verified rejection reply still takes its correspondence tick.

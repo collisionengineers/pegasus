@@ -18,9 +18,6 @@ public sealed class EfCaseInstructionEmailQueries(
                               on @case.OriginIntakeReceiptId equals receipt.Id
                           join retained in context.RetainedMailboxMessages.AsNoTracking()
                               on receipt.ExternalReceiptToken equals retained.ExternalReceiptToken
-                          join route in context.IntakeMailRouteDecisions.AsNoTracking()
-                              on receipt.Id equals route.IntakeReceiptId into routes
-                          from route in routes.DefaultIfEmpty()
                           where @case.Id == caseId
                               && receipt.SourceChannel == "mailbox"
                               && receipt.ExternalReceiptToken != ""
@@ -28,13 +25,10 @@ public sealed class EfCaseInstructionEmailQueries(
                           select new CaseInstructionEmail(
                               retained.Id,
                               retained.MailboxId!.Value,
-                              retained.MailboxAddress,
                               retained.ImmutableMessageId,
                               retained.InternetMessageIdentity,
                               retained.ConversationIdentity,
-                              retained.Subject,
-                              retained.SenderAddress,
-                              route == null ? null : route.EffectiveSenderAddress))
+                              retained.Subject))
             .Take(2)
             .ToListAsync(cancellationToken);
         if (rows.Count > 1)
