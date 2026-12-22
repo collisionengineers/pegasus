@@ -718,10 +718,11 @@ rejection e-mail.
 
 ## After a send
 
-An accepted send (Submitted or Sent) of Send chaser, Reply, Reply all, Forward
-or the rejection e-mail leaves the dialogue closed: staff are back where it
-was opened from, on the Case, the Inbox, the message's page or the record, and
-that page says "Correspondence sent." once. Any other outcome, and any
+An accepted send of Send chaser, Reply, Reply all, Forward or the rejection
+e-mail leaves the dialogue closed: staff are back where it was opened from, on
+the Case, the Inbox, the message's page or the record, and that page says
+"E-mail sent." once. A send is accepted as soon as the mailbox takes it
+(Submitted); it need not yet be seen in Sent Items (Sent). Any other outcome, and any
 refusal, keeps the composer or reopens it with the send's status. A reply on
 an AI draft whose send left the job as it was reopens too, to say so
 ([automation](automation.md)). A Triage Case's reply has its own lines:

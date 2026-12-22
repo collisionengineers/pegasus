@@ -154,7 +154,7 @@ public static partial class OperatorLabels
         /// </summary>
         public const string NewMessage = "New message";
         /// <summary>What staff read once a composer's send is accepted.</summary>
-        public const string CorrespondenceSent = "Correspondence sent.";
+        public const string EmailSent = "E-mail sent.";
         /// <summary>The reply composer's tick that marks the replied message's open query done on observed Sent.</summary>
         public const string MarkQueryDone = "Mark query done";
         /// <summary>

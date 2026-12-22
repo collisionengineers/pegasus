@@ -131,8 +131,8 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Single(recipients.CaseIds);
 
         // The Case says the send went, once.
-        Assert.Contains("Correspondence sent.", await IntakeWebDriver.GetHtmlAsync(client, landing), StringComparison.Ordinal);
-        Assert.DoesNotContain("Correspondence sent.", await IntakeWebDriver.GetHtmlAsync(client, landing), StringComparison.Ordinal);
+        Assert.Contains("E-mail sent.", await IntakeWebDriver.GetHtmlAsync(client, landing), StringComparison.Ordinal);
+        Assert.DoesNotContain("E-mail sent.", await IntakeWebDriver.GetHtmlAsync(client, landing), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -445,7 +445,7 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Equal(reopens, landing.Contains("mailOperationId=", StringComparison.Ordinal));
         Assert.Equal(StaffMailPurpose.CaseChaser, Assert.Single(send.Commands).Purpose);
         var landed = await IntakeWebDriver.GetHtmlAsync(client, landing);
-        Assert.Equal(!reopens, landed.Contains("Correspondence sent.", StringComparison.Ordinal));
+        Assert.Equal(!reopens, landed.Contains("E-mail sent.", StringComparison.Ordinal));
     }
 
     private const string RejectionReason = "Outside the area we cover.";
@@ -1085,12 +1085,12 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Equal(reopens, landing.Contains("mailOperationId=", StringComparison.Ordinal));
         Assert.Single(send.Commands);
         var landed = await IntakeWebDriver.GetHtmlAsync(client, landing);
-        Assert.Equal(!reopens, landed.Contains("Correspondence sent.", StringComparison.Ordinal));
+        Assert.Equal(!reopens, landed.Contains("E-mail sent.", StringComparison.Ordinal));
         if (!reopens)
         {
             var again = await IntakeWebDriver.GetHtmlAsync(
                 client, $"/Inbox/{instruction.MessageId:D}?handler=Dialog&returnCase={caseId:D}");
-            Assert.DoesNotContain("Correspondence sent.", again, StringComparison.Ordinal);
+            Assert.DoesNotContain("E-mail sent.", again, StringComparison.Ordinal);
         }
     }
 
@@ -1124,7 +1124,7 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Equal(reopens, landing.Contains("mailOperationId=", StringComparison.Ordinal));
         Assert.Single(send.Commands);
         var landed = await IntakeWebDriver.GetHtmlAsync(client, landing);
-        Assert.Equal(!reopens, landed.Contains("Correspondence sent.", StringComparison.Ordinal));
+        Assert.Equal(!reopens, landed.Contains("E-mail sent.", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -1298,8 +1298,8 @@ public sealed class StaffCorrespondenceWebTests
             Assert.DoesNotContain("open=", location, StringComparison.Ordinal);
             Assert.DoesNotContain("compose=", location, StringComparison.Ordinal);
             Assert.DoesNotContain("mailOperationId=", location, StringComparison.Ordinal);
-            Assert.Contains("Correspondence sent.", await IntakeWebDriver.GetHtmlAsync(client, location), StringComparison.Ordinal);
-            Assert.DoesNotContain("Correspondence sent.", await IntakeWebDriver.GetHtmlAsync(client, location), StringComparison.Ordinal);
+            Assert.Contains("E-mail sent.", await IntakeWebDriver.GetHtmlAsync(client, location), StringComparison.Ordinal);
+            Assert.DoesNotContain("E-mail sent.", await IntakeWebDriver.GetHtmlAsync(client, location), StringComparison.Ordinal);
             return;
         }
         Assert.Contains($"open={seeded.MessageId:D}", location, StringComparison.OrdinalIgnoreCase);
@@ -1314,9 +1314,9 @@ public sealed class StaffCorrespondenceWebTests
         var result = await IntakeWebDriver.GetHtmlAsync(
             client, $"{message}?handler=Dialog&{origin}&compose=reply&mailOperationId={operation:D}");
         Assert.Contains(OperatorLabels.StaffMail.Failure("graph_rejected_403"), result, StringComparison.Ordinal);
-        Assert.DoesNotContain("Correspondence sent.", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("E-mail sent.", result, StringComparison.Ordinal);
         var again = await IntakeWebDriver.GetHtmlAsync(client, $"{message}?handler=Dialog&{origin}");
-        Assert.DoesNotContain("Correspondence sent.", again, StringComparison.Ordinal);
+        Assert.DoesNotContain("E-mail sent.", again, StringComparison.Ordinal);
         Assert.Equal(1, send.SendCalls);
     }
 
@@ -1374,11 +1374,11 @@ public sealed class StaffCorrespondenceWebTests
             Assert.Equal(!accepted, landing.Contains($"compose={mode}", StringComparison.Ordinal));
             Assert.Equal(!accepted, landing.Contains("mailOperationId=", StringComparison.Ordinal));
             var landed = await IntakeWebDriver.GetHtmlAsync(client, landing);
-            Assert.Equal(accepted, landed.Contains("Correspondence sent.", StringComparison.Ordinal));
+            Assert.Equal(accepted, landed.Contains("E-mail sent.", StringComparison.Ordinal));
             if (accepted)
             {
                 Assert.DoesNotContain(
-                    "Correspondence sent.", await IntakeWebDriver.GetHtmlAsync(client, landing), StringComparison.Ordinal);
+                    "E-mail sent.", await IntakeWebDriver.GetHtmlAsync(client, landing), StringComparison.Ordinal);
             }
         }
         Assert.Equal(2, send.SendCalls);
@@ -1422,7 +1422,7 @@ public sealed class StaffCorrespondenceWebTests
         var statusHtml = await status.Content.ReadAsStringAsync();
         Assert.Contains(OperatorLabels.StaffMail.State(StaffMailState.Failed), statusHtml, StringComparison.Ordinal);
         Assert.Contains(OperatorLabels.StaffMail.Failure("graph_rejected_403"), statusHtml, StringComparison.Ordinal);
-        Assert.DoesNotContain("Correspondence sent.", statusHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("E-mail sent.", statusHtml, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -1803,7 +1803,7 @@ public sealed class StaffCorrespondenceWebTests
         Assert.DoesNotContain("mailOperationId=", post.Headers.Location!.OriginalString, StringComparison.Ordinal);
         using var landed = await client.GetAsync(post.Headers.Location);
         Assert.Equal(HttpStatusCode.OK, landed.StatusCode);
-        Assert.Contains("Correspondence sent.", await landed.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Contains("E-mail sent.", await landed.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         Assert.Equal(1, send.SendCalls);
     }
 
@@ -2030,8 +2030,8 @@ public sealed class StaffCorrespondenceWebTests
         Assert.DoesNotContain("open=", location, StringComparison.Ordinal);
         Assert.DoesNotContain("mailOperationId=", location, StringComparison.Ordinal);
         Assert.Equal(selectedCaseId, Assert.Single(send.Commands).ContextId);
-        Assert.Contains("Correspondence sent.", await IntakeWebDriver.GetHtmlAsync(client, location), StringComparison.Ordinal);
-        Assert.DoesNotContain("Correspondence sent.", await IntakeWebDriver.GetHtmlAsync(client, location), StringComparison.Ordinal);
+        Assert.Contains("E-mail sent.", await IntakeWebDriver.GetHtmlAsync(client, location), StringComparison.Ordinal);
+        Assert.DoesNotContain("E-mail sent.", await IntakeWebDriver.GetHtmlAsync(client, location), StringComparison.Ordinal);
     }
 
     /// <summary>

@@ -15,5 +15,5 @@ internal static class StaffMailAccepted
 
     /// <summary>The status line for this outcome, or null. Which outcomes say it is decided here alone.</summary>
     public static string? Sentence(StaffMailState? state) =>
-        Is(state) ? OperatorLabels.StaffMail.CorrespondenceSent : null;
+        Is(state) ? OperatorLabels.StaffMail.EmailSent : null;
 }
