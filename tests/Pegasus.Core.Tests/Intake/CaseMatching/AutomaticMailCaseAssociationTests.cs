@@ -502,7 +502,7 @@ public sealed class AutomaticMailCaseAssociationTests
         var allocations = 0;
 
         await ProcessMailAsync(
-            MailReceipt(IntakeDecision.CaseCreationPending, Recorded(CaseMatchOutcome.UniqueMatch, Survived(matched))),
+            MailReceipt(IntakeDecision.CaseCreated, Recorded(CaseMatchOutcome.UniqueMatch, Survived(matched))),
             redelivered,
             store,
             queries,
@@ -518,6 +518,38 @@ public sealed class AutomaticMailCaseAssociationTests
         Assert.Equal(linked, store.Requests.Select(request => request.CaseId));
         Assert.Equal(shape == "no copy" ? 1 : 0, notifier.Arrivals);
         Assert.Equal(shape == "no copy" ? 1 : 0, allocations);
+    }
+
+    /// <summary>
+    /// The other copy commits its Case after the association step looked and
+    /// before the read that stops allocation: the step is taken again, so the
+    /// copy is not left with nothing opened and nothing linked.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACopyCommittedBetweenTheReadsIsStillLinked(bool redelivered)
+    {
+        var store = new RecordingStore();
+        var notifier = new RecordingNotifier();
+        var queries = new EvidenceQueries(Evidence(null, [], null, [], null, [], [], []))
+        {
+            Copies = new([CaseA], [CaseA], TriageOpened: false),
+            CopiesSeenFirst = SameMailCopies.None
+        };
+        var allocations = 0;
+
+        await ProcessMailAsync(
+            MailReceipt(IntakeDecision.CaseCreated, null),
+            redelivered,
+            store,
+            queries,
+            notifier,
+            () => allocations++);
+
+        Assert.Equal(CaseA, Assert.Single(store.Requests).CaseId);
+        Assert.Equal(0, notifier.Arrivals);
+        Assert.Equal(0, allocations);
     }
 
     private static async Task ProcessMailAsync(
@@ -703,8 +735,15 @@ public sealed class AutomaticMailCaseAssociationTests
 
         public SameMailCopies Copies { get; init; } = SameMailCopies.None;
 
-        public Task<SameMailCopies> GetCopiesAsync(Guid intakeReceiptId, CancellationToken cancellationToken) =>
-            Task.FromResult(Copies);
+        /// <summary>What the first read sees, before the other copy has committed.</summary>
+        public SameMailCopies? CopiesSeenFirst { get; set; }
+
+        public Task<SameMailCopies> GetCopiesAsync(Guid intakeReceiptId, CancellationToken cancellationToken)
+        {
+            var seen = CopiesSeenFirst ?? Copies;
+            CopiesSeenFirst = null;
+            return Task.FromResult(seen);
+        }
 
         public Task<AutomaticMailCaseAssociationEvidence?> GetAsync(
             Guid intakeReceiptId,

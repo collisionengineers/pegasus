@@ -1104,6 +1104,12 @@ public sealed class ProcessQueuedIntake(
 
             // Completed redelivery replays destination operation identities.
             var replayCopies = await SameMailCopiesAsync(completedReceipt, cancellationToken);
+            if (CopyStillToLink(completedReceipt, replayCopies)
+                && await AssociateRetainedMailAsync(completedReceipt, cancellationToken))
+            {
+                completedReceipt = await ReloadAsync(completedReceipt, cancellationToken);
+                replayPromotion = await PromoteAssociatedCaseEvidenceAsync(completedReceipt, cancellationToken);
+            }
             var replayAllocation = replayCopies.HeldCaseIds.Count > 0
                 ? null
                 : await allocateIntake.AttemptAutomaticAsync(
@@ -1268,6 +1274,12 @@ public sealed class ProcessQueuedIntake(
             // A second copy of an e-mail opens nothing of its own: the Case the
             // other copy holds is the only one, linked above where it can be.
             var copies = await SameMailCopiesAsync(processed, cancellationToken);
+            if (CopyStillToLink(processed, copies)
+                && await AssociateRetainedMailAsync(processed, cancellationToken))
+            {
+                processed = await ReloadAsync(processed, cancellationToken);
+                promotion = await PromoteAssociatedCaseEvidenceAsync(processed, cancellationToken);
+            }
             var allocation = copies.HeldCaseIds.Count > 0
                 ? null
                 : await allocateIntake.AttemptAutomaticAsync(
@@ -1751,6 +1763,15 @@ public sealed class ProcessQueuedIntake(
             cancellationToken);
         return outcome is AutomaticCaseAssociationOutcome.Associated or AutomaticCaseAssociationOutcome.AlreadyAssociated;
     }
+
+    /// <summary>
+    /// The other copy may have committed its Case between the association step
+    /// and this read, so the step is taken again: nothing is opened for this
+    /// copy, and it must not be left without the Case. The step itself leaves a
+    /// staff unlink alone.
+    /// </summary>
+    private static bool CopyStillToLink(IntakeReceipt receipt, SameMailCopies copies) =>
+        receipt.CurrentCaseId is null && copies.HeldCaseIds.Count > 0;
 
     private Task<SameMailCopies> SameMailCopiesAsync(
         IntakeReceipt receipt,
