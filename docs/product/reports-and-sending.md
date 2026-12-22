@@ -308,8 +308,9 @@ report's success; the Automation call fails.
   prints bank details, source documents and each
   image's order, rotation and crop.
 - **Staleness.** A generation goes stale when an accepted report fact,
-  its source evidence or its signatory changes, or when Create audit changes
-  the court parts of an unsent primary report ([cases](cases.md#create-audit));
+  its source evidence or its signatory changes, or when Create audit or Undo
+  audit changes the court parts of an unsent primary report
+  ([cases](cases.md#create-audit));
   notes, no-op saves and recipient edits do not. A signatory change that lands while the press or
   the Worker is confirming the report waits for that confirmation to
   commit and then stales the generation; a confirmation never writes over a
@@ -468,8 +469,13 @@ The primary report of a Case with its Audit follows the Principal's
   reference such as `AP_PCH26012_P_fee_note.pdf`) and fee; image choices are
   shared. Both print the Case's [Received date](cases.md#received-date), so
   changing it stales both.
+- A further Audit on a garage Audit is an ordinary Audit. Its own frozen
+  outcome and figures decide whether it makes a second ULA Invoice. Both
+  can print the same claim reference as Invoice No. Each generation has
+  its own invoice and filing operation, versioned within that work's series.
+  The garage steps and initial report belong to the primary work alone.
 - Once a created Audit work exists, the primary work's report (the
-  Inspection report on an Inspection + Audit Case, or the first Audit on a
+  Inspection report on an Inspection, or the first Audit on a
   paired standalone Audit Case) is generated and sent from its own view on
   its own work, without changing the Case's state, while the Case is Not
   ready, Review, Report preparation or Report sent.
@@ -481,11 +487,11 @@ The primary report of a Case with its Audit follows the Principal's
   them without the report is refused with the "no longer available" sentence
   below ([Recheck](#sending-a-report)), never sent without it.
 - On the Audit view the Send report dialog is headed with the Audit work's
-  reference (`a.{Case/PO}` on Inspection + Audit, `ap.{base}` on a paired
-  standalone Audit), and an "Original report" card shows the primary
-  report's repair cost, salvage value on a total loss and Engineer's Value
-  with its frozen guide in brackets (an older generation shows its one
-  guide, or no brackets).
+  reference (`a.{Case/PO}` on an Inspection, `ap.{base}` on a paired
+  standalone Audit). The aside's
+  [Original report](case-workspace.md#original-report) box shows the primary
+  report's figures, the Engineer's Value with its frozen guide in brackets (an
+  older generation shows its one guide, or no brackets).
 - Each report counts once, at its earliest send. An e-mail uses its Outlook
   Sent time; a report-sent mark uses the time it was marked. The e-mail is
   credited to its sender and a report-sent mark to the Engineer frozen on the
@@ -508,17 +514,18 @@ attachment.
   send and Re-send pattern pairs plus one Initial pattern (`{REG}`,
   `{CASE REF}` for the report's Our Ref with `a.`, `ap.` and `-p`, and
   `{OUTCOME}` in any case):
-  - **Inspection only: Inspection report name**
+  - **Inspection only: Inspection report name** (until `Create audit`)
   - **Audit only: Audit report name** (plus **Initial** for its initial
     report before `Create audit`)
-  - **Inspection + Audit: Inspection report name** (its primary work, even
-    before `Create audit`)
+  - **Inspection + Audit: Inspection report name** (the
+    Inspection's report once `Create audit` has added its Audit)
   - **Inspection + Audit: Audit report name**
   - **Audit with second Audit: Audit report name** (a paired standalone Audit's
     first Audit once `Create audit` has added the second Audit)
   - **Audit with second Audit: Second Audit report name** (the `ap.` report)
 
-  Each group never borrows another group's pattern: an Audit only Case uses
+  Each group never borrows another group's pattern: an Inspection only Case
+  changes group in the same way, and an Audit only Case uses
   the `Audit only` pattern until `Create audit` adds its second Audit, after
   which new generations and later sends of the first Audit (including an
   initial report re-sent after pairing) use `Audit with second Audit: Audit
@@ -620,9 +627,10 @@ numbered rules, each "If … Then …". Send from,
   Yes, No or Not told).
   A Case where staff have not set In hire is Not told, so a condition "In
   hire is Not told" holds for it and "is not Yes" does too.
-- Case type Inspection or Audit reads the report being sent (on an
-  Inspection + Audit Case, the view sent from); Inspection and audit holds
-  for either.
+- Case type follows the report that starts the send, even when both reports
+  are attached. An Inspection's primary report uses Inspection. Any further
+  Audit and both reports on a paired standalone Audit use Audit. Without
+  a known Case type and initiating work neither choice matches.
 - Rules read only what the Case holds; the dialogue asks nothing. An unset
   fact fails "is" and meets "is not" (In hire is never unset: it reads Not
   told). There is no "Instruction mentions": the
@@ -719,9 +727,10 @@ rejection e-mail.
 ## Send operations
 
 The transition into Sending takes the Case workflow lock and rechecks each
-carried report generation is current and deliverable. Create audit takes the
-same lock: it either sees the send in progress and leaves the first report
-alone, or stales the report first and the send is refused before transport.
+carried report generation is current and deliverable. Create audit and
+Undo audit take the same lock: each either sees the send in progress and
+leaves the first report alone, or stales the report first and the send is
+refused before transport.
 
 Each send is one durable operation keyed by sender, mailbox and operation
 key with a server payload hash; a reused key with another payload fails.
@@ -793,8 +802,9 @@ draft or staff note never does.
 - Sent needs the item to match the send's Message-ID
   (`<operation id>@pegasus.invalid`), mailbox and attachment hashes. Evidence
   keeps Outlook's `sentDateTime` and who linked it, never the body.
-- The Sent item links to the Case named at send. On an Inspection + Audit
-  Case it belongs to the report carried; a send of both links to both works.
+- The Sent item links to the Case named at send and the report carried.
+  A send of both links to both works. A pending send of either attachment
+  prevents [Undo audit](cases.md#undo-audit) when it carries that Audit.
   What a link does to the Case is in [cases](cases.md). An initial report's
   Sent item marks its send Sent and is not kept or linked as evidence.
 - Pegasus records exact Sent evidence only for a report e-mail it detects in

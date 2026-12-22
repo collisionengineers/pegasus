@@ -116,7 +116,7 @@ else
                     }
                     @if (mayEdit)
                     {
-                        @if (Model.OriginalReportMissing)
+                        @if (DetailsModel.MayMarkAsOriginalReport(entry))
                         {
                             <form method="post" asp-page="/Cases/Custody" asp-page-handler="MarkAsOriginalReport" asp-route-id="@workflow.CaseId">
                                 @{ RowMutationFields(occurrence.Id, version.Id); }

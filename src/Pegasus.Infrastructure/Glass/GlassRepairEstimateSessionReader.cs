@@ -1,4 +1,5 @@
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 
 namespace Pegasus.Infrastructure.Glass;
 
@@ -33,12 +34,12 @@ public interface IGlassRepairEstimateSessionReader
     Task<IReadOnlyList<GlassRetryCandidate>> ListGlassRetryCandidatesAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// The staff member's own newest session for a Case in the Glass's window,
+    /// The staff member's own newest session for the selected work in the Glass's window,
     /// or null when they have none. Scoped to the one Pegasus user on purpose: a session runs inside
     /// another staff member's external account and is not theirs to see or resume.
     /// </summary>
     Task<GlassRepairEstimateSession?> GetForCaseAsync(
-        Guid caseId, Guid pegasusUserId, CancellationToken cancellationToken);
+        Guid caseId, Guid pegasusUserId, CaseWorkSelector work, CancellationToken cancellationToken);
 
     /// <summary>
     /// <see cref="GetForCaseAsync"/>'s session, for the Case page, with the
@@ -50,7 +51,7 @@ public interface IGlassRepairEstimateSessionReader
     /// Null when there is none of them.
     /// </summary>
     Task<GlassRepairEstimateCaseSession?> GetForCaseWithBuildAsync(
-        Guid caseId, Guid pegasusUserId, CancellationToken cancellationToken);
+        Guid caseId, Guid pegasusUserId, CaseWorkSelector work, CancellationToken cancellationToken);
 
     /// <summary>
     /// Whether the session is on the Case and the staff member's own, or one a

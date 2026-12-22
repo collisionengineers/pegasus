@@ -185,7 +185,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
 
         if (directFirst)
         {
-            Assert.False((await documents.ExecuteAsync(direct)).AlreadyHeld);
+            Assert.False((await documents.AddAsync(direct, read: null)).AlreadyHeld);
             Assert.Equal(CaseArtifactCustodyDisposition.AlreadyHeld, (await RetainAsync()).Disposition);
         }
         else
@@ -195,15 +195,15 @@ public sealed class CaseArtifactCustodyRecoveryTests
             try
             {
                 // Pending with verified retained bytes is already held.
-                Assert.True((await documents.ExecuteAsync(direct)).AlreadyHeld);
+                Assert.True((await documents.AddAsync(direct, read: null)).AlreadyHeld);
             }
             finally
             {
                 resume.TrySetResult();
             }
             Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, (await receiving).Disposition);
-            Assert.True((await documents.ExecuteAsync(direct)).AlreadyHeld);
-            Assert.True((await documents.ExecuteAsync(direct)).IsReplay);
+            Assert.True((await documents.AddAsync(direct, read: null)).AlreadyHeld);
+            Assert.True((await documents.AddAsync(direct, read: null)).IsReplay);
         }
 
         Assert.Equal(1, content.WriteCount);
@@ -3833,6 +3833,40 @@ public sealed class CaseArtifactCustodyRecoveryTests
         });
 
     [Fact]
+    public async Task AWorkerCanReplayAnEarlierFilingButCannotCopyItAsAnotherEngineerReport()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var custody = new EfCaseArtifactCustody(
+            factory, new SuccessfulContentStore(), new MemoryArtifactStore(), TimeProvider.System);
+        var bytes = "worker evidence"u8.ToArray();
+        var request = await AssociatedEvidenceRequestAsync(
+            database, caseId, ActorKind.Staff, expectedCaseVersion: 0, bytes);
+
+        // The file on the Case now has a different type from the one declared on the receipt.
+        var filed = await custody.RetainAsync(request with { SemanticRole = DocumentSemanticRole.Other }, default);
+        Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, filed.Disposition);
+        var earlier = request with
+        {
+            Content = new MemoryStream(bytes, writable: false),
+            SemanticRole = DocumentSemanticRole.EngineerReport
+        };
+        var replay = await custody.RetainAsync(earlier, default);
+        Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, replay.Disposition);
+        Assert.Equal(filed.OccurrenceId, replay.OccurrenceId);
+        Assert.Equal(filed.VersionId, replay.VersionId);
+
+        var copy = ArtifactRequest(request.Actor, caseId, bytes) with { SemanticRole = earlier.SemanticRole };
+        var refusal = await Assert.ThrowsAsync<IntakeDependencyUnavailableException>(() => custody.RetainAsync(copy, default));
+        Assert.Equal(DocumentTypePolicy.TypeCannotBeChosen, refusal.Message);
+        await using var db = await factory.CreateDbContextAsync();
+        var occurrence = await db.Set<DocumentOccurrenceEntity>().SingleAsync(item => item.CaseId == caseId);
+        Assert.Equal(DocumentSemanticRole.Other, occurrence.SemanticRole);
+    }
+
+    [Fact]
     public async Task SystemWorkerMayRetainCaseArtifactThroughExecuteSystemWorkRight()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -4349,7 +4383,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
         {
             var owner = await db.Cases.SingleAsync(item => item.Id == caseId);
             owner.OriginIntakeReceiptId = null;
-            owner.Type = "inspection_and_audit";
+            owner.Type = CaseTypeCodes.Inspection;
             owner.AuditReference = $"a.{owner.Reference}";
             db.ExternalWorkItems.Add(new ExternalWorkItemEntity
             {

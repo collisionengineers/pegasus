@@ -52,9 +52,9 @@ on the parties copied onto their Cases.
 - A Claim Source also holds **Audit reports**, which an Administrator sets on
   its Contact: Allow audit reports (every Claim Source until changed), Do not
   produce an audit on Total loss, or Do not produce an audit report. It
-  limits Create audit on the Inspection + Audit Cases that name the Claim
-  Source ([cases](cases.md#create-audit)), never on standalone Audit Cases.
-  No other type holds it.
+  limits [Create audit](cases.md#create-audit) on any instructed Case whose
+  primary work names the Claim Source. The Total loss limit uses Collision
+  Engineers' own primary outcome. Only Claim Sources hold this setting.
 - A contact holds no contact person: it is not on contacts, the Contacts list
   or page, the reference-data loader's files or `pegasus_directory_search`.
   The contact name on a Case's Claim source card is the Case's own

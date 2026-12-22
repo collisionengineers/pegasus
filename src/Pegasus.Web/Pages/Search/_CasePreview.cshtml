@@ -35,21 +35,12 @@
         <dl class="fact"><dt>Due</dt><dd>@Model.Due</dd></dl>
         <dl class="fact"><dt>Next action</dt><dd>@Model.NextAction</dd></dl>
     </div>
-    @* Outstanding requirements are the case's recorded completeness facts:
-       the requirement and the action that resolves it, nothing else. *@
+    @* What a Not ready Case is missing, as the Cases list names it. *@
     @if (Model.Outstanding.Count > 0)
     {
         <section class="section-gap">
             <h3 class="section-label">Outstanding (@Model.Outstanding.Count)</h3>
-            <ul class="blocker-list">
-                @foreach (var requirement in Model.Outstanding)
-                {
-                    <li class="blocker">
-                        <strong>@requirement.Requirement</strong>
-                        <small>@requirement.Resolve</small>
-                    </li>
-                }
-            </ul>
+            <partial name="Shared/_CaseRequirements" model="@((Model.Item.CaseId, Model.Outstanding))" />
         </section>
     }
     <div class="button-row section-gap">

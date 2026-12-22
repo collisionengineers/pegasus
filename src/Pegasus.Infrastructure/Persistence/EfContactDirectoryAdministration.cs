@@ -45,7 +45,7 @@ public sealed class EfContactDirectoryAdministration(
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var entity = await context.Organizations.AsNoTracking()
             .Include(item => item.PrincipalLinks)
-            .Include(item => item.Principals)
+            .Include(item => item.Principals).ThenInclude(item => item.WorkflowProfile)
             .SingleOrDefaultAsync(item => item.Id == organizationId, cancellationToken);
         if (entity is null) return null;
         var latestCases = await LatestCaseRowsAsync(context, [entity.Id], cancellationToken);
@@ -160,14 +160,18 @@ public sealed class EfContactDirectoryAdministration(
 
     private async Task<ContactDirectoryRecord> SaveOnceAsync(SaveContactRequest request, CancellationToken cancellationToken)
     {
-        var requestHash = EfOrganizationAdministration.HashRequest(new
+        var material = new
         {
             command = SaveKind, request.OrganizationId, request.ExpectedVersion, request.Name,
             request.Email, request.Telephone, request.Address, request.Postcode, request.Active, request.Role, request.PrincipalCode,
             request.PrincipalInspectionMode, request.LinkedPrincipalIds, request.NotesOnEveryCase,
             request.DefaultFee, request.DefaultInspectionLocationLabel, request.DefaultInspectionAddress,
             request.DefaultInspectionPostcode, request.SendFromMailbox, request.AuditReports
-        });
+        };
+        // A save that states no workflow profile hashes as it did before there were any.
+        var requestHash = request.WorkflowProfileId is { } statedProfileId
+            ? EfOrganizationAdministration.HashRequest(new { contact = material, workflowProfileId = statedProfileId })
+            : EfOrganizationAdministration.HashRequest(material);
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         var receipt = await EfOrganizationAdministration.FindReceiptAsync(context, request.OperationKey, cancellationToken);
@@ -181,7 +185,8 @@ public sealed class EfContactDirectoryAdministration(
             return replay;
         }
 
-        var entity = await context.Organizations.Include(item => item.PrincipalLinks).Include(item => item.Principals)
+        var entity = await context.Organizations.Include(item => item.PrincipalLinks)
+            .Include(item => item.Principals).ThenInclude(item => item.WorkflowProfile)
             .SingleOrDefaultAsync(item => item.Id == request.OrganizationId, cancellationToken);
         var creating = entity is null;
         if (creating)
@@ -218,13 +223,22 @@ public sealed class EfContactDirectoryAdministration(
         // is required on an existing Principal and standard on a new one that
         // posts none.
         var defaultFee = isPrincipal ? ContactDirectoryPolicy.PrincipalDefaultFee(request, creatingPrincipal) : 0m;
+        // The profile this save gives the Principal: the stated one where it
+        // is not already the Principal's, and the Default on a new one that
+        // states none. One removed since the form was drawn makes the form stale.
+        var profileId = request.WorkflowProfileId ?? (creatingPrincipal ? WorkflowProfile.DefaultId : (Guid?)null);
+        var profile = profileId is null || (!creatingPrincipal && entity.Principals
+                .Where(item => item.SuccessorId is null).All(item => item.WorkflowProfileId == profileId))
+            ? null
+            : await context.WorkflowProfiles.SingleOrDefaultAsync(item => item.Id == profileId, cancellationToken)
+                ?? throw new ContactDirectoryException(ContactDirectoryError.StaleVersion);
         if (creatingPrincipal)
         {
             if (await context.Principals.AnyAsync(item => item.Code == request.PrincipalCode, cancellationToken))
                 throw new ContactDirectoryException(ContactDirectoryError.DuplicatePrincipalCode);
             var lineage = new PrincipalSequenceLineageEntity { Id = Guid.NewGuid(), CreatedAtUtc = _timeProvider.GetUtcNow() };
             context.PrincipalSequenceLineages.Add(lineage);
-            var created = new PrincipalEntity { Id = Guid.NewGuid(), OrganizationId = entity.Id, Code = request.PrincipalCode!, SequenceLineageId = lineage.Id, SequenceLineage = lineage, IsActive = entity.Active, InspectionMode = PrincipalInspectionModePolicy.ToCode(request.PrincipalInspectionMode), DefaultFee = defaultFee, SendFromMailbox = request.SendFromMailbox, ReportSendingRulesJson = EfOrganizationAdministration.DefaultReportSendingJson, Version = 0 };
+            var created = new PrincipalEntity { Id = Guid.NewGuid(), OrganizationId = entity.Id, Code = request.PrincipalCode!, SequenceLineageId = lineage.Id, SequenceLineage = lineage, IsActive = entity.Active, InspectionMode = PrincipalInspectionModePolicy.ToCode(request.PrincipalInspectionMode), DefaultFee = defaultFee, SendFromMailbox = request.SendFromMailbox, ReportSendingRulesJson = EfOrganizationAdministration.DefaultReportSendingJson, WorkflowProfileId = profile!.Id, WorkflowProfile = profile, Version = 0 };
             WriteDefaultInspectionLocation(created, request);
             entity.Principals.Add(created);
             changed = true;
@@ -256,6 +270,12 @@ public sealed class EfContactDirectoryAdministration(
                 if (principal.SendFromMailbox != request.SendFromMailbox)
                 {
                     principal.SendFromMailbox = request.SendFromMailbox;
+                    principalChanged = true;
+                }
+                if (profile is not null && principal.WorkflowProfileId != profile.Id)
+                {
+                    principal.WorkflowProfileId = profile.Id;
+                    principal.WorkflowProfile = profile;
                     principalChanged = true;
                 }
                 if (principal.DefaultInspectionLocationLabel != request.DefaultInspectionLocationLabel
@@ -296,6 +316,11 @@ public sealed class EfContactDirectoryAdministration(
         EfOrganizationAdministration.AddHistory(context, "contact", entity.Id, creating ? "contact_created" : "contact_saved", request.Actor, request.OperationKey, now, null, before, result);
         try { await context.SaveChangesAsync(cancellationToken); }
         catch (DbUpdateException exception) when (exception.GetBaseException() is SqlException { Number: 2601 or 2627 }) { throw new ContactDirectoryException(ContactDirectoryError.DuplicateOrganizationName); }
+        catch (DbUpdateException exception) when (profile is not null && exception.GetBaseException() is SqlException { Number: 547 })
+        {
+            // The profile was removed after the read above.
+            throw new ContactDirectoryException(ContactDirectoryError.StaleVersion);
+        }
         await transaction.CommitAsync(cancellationToken);
         EvictableCacheEntry.EvictFamily(_cache, ChoicesFamily);
         return result;
@@ -387,7 +412,7 @@ public sealed class EfContactDirectoryAdministration(
         var entities = await context.Organizations.AsNoTracking()
             .Where(item => orderedIds.Contains(item.Id))
             .Include(item => item.PrincipalLinks)
-            .Include(item => item.Principals)
+            .Include(item => item.Principals).ThenInclude(item => item.WorkflowProfile)
             .ToDictionaryAsync(item => item.Id, cancellationToken);
         return orderedIds.Select(id => ToRecord(
                 entities[id],
@@ -487,7 +512,9 @@ public sealed class EfContactDirectoryAdministration(
             current?.DefaultInspectionAddress,
             current?.DefaultInspectionPostcode,
             current?.SendFromMailbox,
-            entity.AuditReports);
+            entity.AuditReports,
+            current?.WorkflowProfileId,
+            current?.WorkflowProfile?.Name);
     }
 
     private sealed record LatestCaseRow(Guid OrganizationId, DateTimeOffset ReceivedAtUtc, string Reference);

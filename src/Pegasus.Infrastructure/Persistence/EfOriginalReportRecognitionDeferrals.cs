@@ -10,7 +10,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>
 /// Original report recordings that waited for a Case editor, kept as the
 /// receipt's own append-only intake history (#1981), and the recognition a
-/// new Audit owes the files its instruction e-mail filed on it
+/// new Audit or PCH Inspection owes the files its instruction filed on it
 /// (<see cref="OweAsync"/>). The n-th wait of a
 /// receipt and Case pair and its settlement share n in their operation keys,
 /// n being how many waits were settled before it, so recording a wait that is
@@ -105,18 +105,19 @@ internal sealed class EfOriginalReportRecognitionDeferrals(
 
     /// <summary>
     /// Records, in the caller's transaction, that the receipt's files just
-    /// filed on a new Audit are to be read for its original report: the
+    /// filed on a new Case are to be read for its original report. The
     /// Worker's retry of waiting recordings runs that recognition, so it is
     /// owed in the same commit as the filing and never lost between the two.
     /// A wait already open for the pair is the same work, and nothing is added.
     /// </summary>
     internal static async Task OweAsync(
         PegasusDbContext context,
-        Guid caseId,
+        CaseEntity caseEntity,
         Guid receiptId,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
+        var caseId = caseEntity.Id;
         var settled = await CountAsync(context, receiptId, caseId, SettledEventType, cancellationToken);
         var deferred = await CountAsync(context, receiptId, caseId, DeferredEventType, cancellationToken);
         if (deferred > settled)
@@ -133,7 +134,9 @@ internal sealed class EfOriginalReportRecognitionDeferrals(
             caseId,
             DeferredEventType,
             $"{DeferredKeyPrefix}{receiptId:N}:{caseId:N}:{settled}",
-            "The Audit was created from this receipt; its filed files are read for the original report.",
+            caseEntity.Type == CaseTypeCodes.Audit
+                ? "The Audit was created from this receipt; its filed files are read for the original report."
+                : "Original report",
             intakeVersion,
             now));
     }

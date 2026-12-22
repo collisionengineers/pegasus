@@ -108,8 +108,6 @@ public sealed record CaseWorkflowConfiguration(
     public const int MinimumTargetDays = 0;
     public const int MaximumTargetDays = 365;
 
-    public bool RequireInstructions { get; init; } = true;
-    public bool RequireImages { get; init; } = true;
     public int ChaseIntervalDays { get; init; } = 7;
 
     /// <summary>An Unidentified item is due this many days after it was received.</summary>
@@ -182,38 +180,6 @@ public sealed record CaseWorkflowConfiguration(
     public const string VehicleMileageRequirement = "Vehicle mileage";
     public const string IncidentDateRequirement = "Incident date";
     public const string InspectionAddressRequirement = "Inspection address";
-    /// <summary>A Garage authorisation and invoice Audit needs a confirmed External estimate on entry to Review.</summary>
-    public const string ExternalEstimateRequirement = "External estimate";
-
-    /// <summary>Each missing Case item once, in asking order, followed by images and the garage estimate.</summary>
-    /// <param name="facts">The Case's stored instruction and image facts.</param>
-    /// <param name="vehicleGate">The four vehicle facts required whatever the switches, plus the garage estimate where applicable.</param>
-    /// <param name="missingInstructionItems">Unanswered fields from the Case's accepted data, when available.</param>
-    public IReadOnlyList<string> MissingRequirements(
-        CaseCompleteness facts, CaseVehicleGate vehicleGate, IReadOnlyList<string>? missingInstructionItems = null)
-    {
-        ArgumentNullException.ThrowIfNull(facts);
-        List<string> missing = [];
-        foreach (var field in InstructionDraftFields.All.Where(field => field.Required))
-        {
-            var vehicleMissing = field.CaseDataFieldName switch
-            {
-                CaseDataFieldNames.VehicleRegistration => !vehicleGate.RegistrationRecorded,
-                CaseDataFieldNames.VehicleMake => !vehicleGate.MakeRecorded,
-                CaseDataFieldNames.VehicleModel => !vehicleGate.ModelRecorded,
-                CaseDataFieldNames.VehicleMileage => !vehicleGate.MileageRecorded,
-                _ => false
-            };
-            if (vehicleMissing || (RequireInstructions && !facts.InstructionComplete
-                && missingInstructionItems?.Contains(field.CaseLabel, StringComparer.Ordinal) == true))
-            {
-                missing.Add(field.CaseLabel);
-            }
-        }
-        if (RequireImages && !facts.ImagesComplete) missing.Add("Images");
-        if (!vehicleGate.ExternalEstimateFiled) missing.Add(ExternalEstimateRequirement);
-        return missing;
-    }
 }
 
 public interface ICaseWorkflowConfiguration
@@ -370,9 +336,10 @@ public sealed class CaseEditLeaseExpiredException(Guid caseId, long caseVersion)
 /// the transition store inside its own transaction, so this is never a report
 /// of what a client claimed.
 /// </summary>
-public sealed class CaseReviewReadinessException(Guid caseId)
+/// <param name="reason">The refusal's own words; null where the instruction or the images are incomplete.</param>
+public sealed class CaseReviewReadinessException(Guid caseId, string? reason = null)
     : InvalidOperationException(
-        $"Case '{caseId}' requires complete instructions and images before Review.")
+        reason ?? $"Case '{caseId}' requires complete instructions and images before Review.")
 {
     public Guid CaseId { get; } = caseId;
 }

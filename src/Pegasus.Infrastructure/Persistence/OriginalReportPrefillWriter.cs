@@ -7,35 +7,46 @@ using Pegasus.Core.Identity;
 namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
-/// Fills an Audit's Original report cells and its Inspection date, inside the caller's transaction — the Case's acceptance or the Mark as
-/// original report — as <see cref="OriginalReportPrefillPolicy"/> decides. A
-/// cell staff recorded is never touched and no cell is cleared; each value lands as
-/// <see cref="OriginalReportPrefillPolicy.RecorderId"/>, so the section tags it
-/// Extracted until staff change it.
+/// Fills an Audit's Original report cells and its Inspection date, inside the
+/// caller's transaction — the Case's acceptance or the Mark as original
+/// report — as <see cref="OriginalReportPrefillPolicy"/> decides. A cell staff
+/// recorded is never touched, and only an Outcome the report leaves blank is
+/// cleared; each value lands as
+/// <see cref="OriginalReportPrefillPolicy.RecorderId"/>, until staff change it.
 /// </summary>
 internal static class OriginalReportPrefillWriter
 {
     /// <summary>
-    /// Returns the cells it wrote, each with its value before and after, for
-    /// the caller's history record.
+    /// Returns the cells it changed, each with its value before and after, for
+    /// the caller's history record. A verdict an earlier fill left in Outcome
+    /// goes when <paramref name="reading"/> conflicts with it. The cells in
+    /// <paramref name="kept"/> came back with the report and stay as they are.
     /// </summary>
-    public static async Task<IReadOnlyDictionary<string, (string? Before, string After)>> ApplyAsync(
+    public static async Task<IReadOnlyDictionary<string, (string? Before, string? After)>> ApplyAsync(
         PegasusDbContext context,
         Guid workId,
         OriginalReportReading? reading,
         AuditAssessment? intakeVerdict,
+        IReadOnlySet<string>? kept,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var writes = OriginalReportPrefillPolicy.Writes(reading, intakeVerdict);
-        var written = new Dictionary<string, (string? Before, string After)>(StringComparer.Ordinal);
-        if (writes.Count == 0)
+        var writes = OriginalReportPrefillPolicy.Writes(reading, intakeVerdict)
+            .Where(item => kept is null || !kept.Contains(item.Key))
+            .ToDictionary(StringComparer.Ordinal);
+        var written = new Dictionary<string, (string? Before, string? After)>(StringComparer.Ordinal);
+        var leavesOutcomeBlank = reading is not null
+            && !writes.ContainsKey(AssessmentVocabulary.OriginalReportOutcome)
+            && kept?.Contains(AssessmentVocabulary.OriginalReportOutcome) is not true;
+        string[] paths = leavesOutcomeBlank
+            ? [.. writes.Keys, AssessmentVocabulary.OriginalReportOutcome]
+            : [.. writes.Keys];
+        if (paths.Length == 0)
         {
             return written;
         }
 
-        var paths = writes.Keys.ToArray();
         var rows = await context.CaseAssessmentFields
             .Where(item => item.WorkId == workId && paths.Contains(item.FieldPath))
             .ToListAsync(cancellationToken);
@@ -55,6 +66,14 @@ internal static class OriginalReportPrefillWriter
             written[path] = (before, value);
         }
 
+        if (leavesOutcomeBlank
+            && rows.SingleOrDefault(item => item.FieldPath == AssessmentVocabulary.OriginalReportOutcome) is { } verdict
+            && AssessmentPolicy.FillLands(AssessmentFieldWriter.RecordedByKind(verdict), verdict.RecordedBy))
+        {
+            context.CaseAssessmentFields.Remove(verdict);
+            written[verdict.FieldPath] = (verdict.Value, null);
+        }
+
         return written;
     }
 
@@ -69,12 +88,12 @@ internal static class OriginalReportPrefillWriter
     /// </summary>
     public static (string? Before, string After)? FillInspectionDate(
         CaseDataSnapshotEntity snapshot,
-        OriginalReportReading? reading,
+        DateOnly? reportDate,
         string sourceIdentity,
         string sourceLabel)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        if (OriginalReportPrefillPolicy.InspectionDate(reading) is not { } date)
+        if (reportDate is not { } date)
         {
             return null;
         }

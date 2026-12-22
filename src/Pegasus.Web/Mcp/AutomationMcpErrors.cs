@@ -286,13 +286,11 @@ internal static class AutomationMcpErrors
         where TEnum : struct, Enum
     {
         parsed = default;
-        // One name only: Enum.TryParse reads "Held, Review" as the bitwise combination of both
-        // (which names ReportPreparation) and "Inspection, Audit" as Audit's flags, so a comma is refused.
         return value is not null
-            && !value.Contains(',', StringComparison.Ordinal)
             && Enum.TryParse<TEnum>(value.Trim(), ignoreCase: true, out parsed)
             && Enum.IsDefined(parsed)
-            && !int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _);
+            // A number, or two names joined by a comma, parses but is not the parsed value's own name.
+            && string.Equals(value.Trim(), parsed.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
     public static byte[] DecodeContent(string contentBase64, int maximumBytes, string description)

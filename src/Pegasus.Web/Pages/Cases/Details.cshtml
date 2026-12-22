@@ -79,6 +79,7 @@
     var workflow = details.Workflow;
     var summary = details.Summary;
     var editing = Model.IsEditing;
+    var originalReport = Model.OriginalReportRoute;
 }
 
 @* The record's notices sit above the card; each carries the shared dismiss. *@
@@ -96,10 +97,10 @@
         <partial name="Cases/Shared/_CaseRibbon" model="Model" />
         <div class="section-row">
             <nav class="section-nav" aria-label="@OperatorLabels.CaseWorkspace.SectionNav" data-section-nav>
-                @foreach (var entry in OperatorLabels.CaseWorkspace.Sections.Where(entry => Model.SectionIsShown(entry.Key)))
+                @foreach (var entry in OperatorLabels.CaseWorkspace.Sections.Where(entry => DetailsModel.SectionIsShown(entry.Key)))
                 {
                     <a class="section-link" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId"
-                       asp-route-section="@entry.Key" asp-route-view="@Model.ViewRoute" asp-fragment="section-@entry.Key" data-section-link="@entry.Key"
+                       asp-route-section="@entry.Key" asp-route-view="@Model.ViewRoute" asp-route-original="@originalReport" asp-fragment="section-@entry.Key" data-section-link="@entry.Key"
                        aria-current="@(Model.SectionLinkKey == entry.Key ? "true" : "false")">
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href(entry.Icon)" /></svg>
                         <span>@entry.Label</span>
@@ -128,10 +129,6 @@
                as the reader approaches it; the fragment is the section itself. *@
             @foreach (var entry in OperatorLabels.CaseWorkspace.Sections)
             {
-                if (entry.Key == "original-report" && !Model.IsAuditCase)
-                {
-                    continue;
-                }
                 if (Model.SectionIsDeferred(entry.Key))
                 {
                     <section class="record-section panel section-placeholder" id="section-@entry.Key"
@@ -148,9 +145,6 @@
                         break;
                     case "claim":
                         <partial name="Cases/Shared/_CaseClaim" model="Model" />
-                        break;
-                    case "original-report":
-                        <partial name="Cases/Shared/_CaseOriginalReport" model="Model" />
                         break;
                     case "inspection":
                         <partial name="Cases/Shared/_CaseInspectionAddress" model="Model" />

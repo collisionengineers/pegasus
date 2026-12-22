@@ -82,7 +82,8 @@ public sealed record OpenCaseTask(
     string Description,
     Guid? AssigneeId,
     DateTimeOffset CreatedAtUtc,
-    Guid? CreatedByStaffId);
+    Guid? CreatedByStaffId,
+    bool TakesOverNextAction);
 
 /// <summary>
 /// The Cases page's and the Work Centre's own reads. Every count is a
@@ -218,6 +219,9 @@ public sealed record NeedsAttentionItem(
     int? Attempts,
     DateTimeOffset? Received = null)
 {
+    /// <summary>What a Case chase row's Case is missing, as every list names it; null for every other kind.</summary>
+    public string? Missing { get; init; }
+
     /// <summary>The Case subject, when the row belongs to a Case.</summary>
     public Guid? CaseId { get; init; }
 

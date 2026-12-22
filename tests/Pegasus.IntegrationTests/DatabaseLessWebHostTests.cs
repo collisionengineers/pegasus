@@ -115,6 +115,8 @@ public sealed class DatabaseLessWebHostTests
                 await services.GetRequiredService<ICaseAssetPreparationQueries>().ListForCaseAsync(caseId, none)),
             ("asset preparation", async services => await services.GetRequiredService<ICaseAssetPreparationQueries>()
                 .GetForOccurrenceAsync(caseId, Guid.NewGuid(), none)),
+            ("marked original reports", async services =>
+                await services.GetRequiredService<IMarkedOriginalReportQueries>().ListAsync(caseId, none)),
             ("previous inspection addresses", async services => await services
                 .GetRequiredService<IInspectionAddressChoicesQueries>().GetPreviousAddressesAsync(caseId, none)),
             ("reviewed inspection locations", async services => await services

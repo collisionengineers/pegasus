@@ -108,14 +108,10 @@ public sealed class EfCaseAssessmentStore(
                 kept.RecordedCaseVersion ??= workflow.Version + 1;
             }
         }
-        AssessmentPolicy.RequireOriginalReportScope(
-            request.Fields.Keys,
-            CaseTypeCodes.Parse(workflow.Case.Type),
-            PrincipalAuditWorkflowPolicy.Parse(workflow.Case.AuditWorkflow),
-            workId == request.CaseId ? CaseWorkKind.Primary : CaseWorkKind.Audit);
+        AssessmentPolicy.RefuseOriginalReportPaths(request.Fields.Keys);
         if (request.HistoryCheckPreviousTotalLoss is { } historyCheckPreviousTotalLoss)
         {
-            var work = await context.CaseWorks.SingleAsync(item => item.Id == workId, cancellationToken);
+            var work = await context.ActiveCaseWorks.SingleAsync(item => item.Id == workId, cancellationToken);
             work.HistoryCheckPreviousTotalLoss = historyCheckPreviousTotalLoss;
         }
         var fields = await context.CaseAssessmentFields

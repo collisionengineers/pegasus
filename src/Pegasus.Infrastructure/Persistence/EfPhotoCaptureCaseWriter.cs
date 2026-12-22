@@ -195,10 +195,9 @@ public sealed class EfPhotoCaptureCaseWriter(
         CaseMutationGuard.Advance(workflow);
         var matchFactsFilled = filled.Contains(CaseDataFieldNames.ClaimantName)
             || filled.Contains(CaseDataFieldNames.IncidentDate);
-        if (matchFactsFilled || mileageApplied)
-        {
-            await CaseInstructionCompleteness.RecheckAfterFillAsync(context, workflow, workId, now, cancellationToken);
-        }
+        // The sender's name, date or mileage can be the last item the Case waits
+        // for, or the last its instruction lacks in any state.
+        await CaseInstructionCompleteness.RecheckAfterFillAsync(context, workflow, workId, now, cancellationToken);
         var mileageAfter = CaseDataFieldValues.Accepted(caseDataFields, CaseDataFieldNames.VehicleMileage);
         var mileageChange = !mileageApplied ? null : mileageAfter is null ? "Cleared" : beforeMileage is null ? "Filled" : "Replaced";
         var resultJson = JsonSerializer.Serialize(new { Facts = filled, MileageChange = mileageChange }, JsonOptions);

@@ -1734,7 +1734,7 @@ public sealed class ProcessIntakeTests
             receipt.MailRouteDecision?.SelectedRoute?.Kind);
         Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
         Assert.Equal(PchInstructionExtractionPolicy.Key, receipt.ExtractionPolicyKey);
-        Assert.Equal(CaseType.InspectionAndAudit, receipt.MailClassificationDecision?.CaseType);
+        Assert.Equal(CaseType.Inspection, receipt.MailClassificationDecision?.CaseType);
         Assert.Equal("CH07TAE", receipt.InstructionDraft?.VehicleRegistration);
         Assert.Equal(1, registry.Loads);
     }

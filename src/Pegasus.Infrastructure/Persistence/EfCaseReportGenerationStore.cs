@@ -260,7 +260,7 @@ public sealed class EfCaseReportGenerationStore(
             .Select(item => new
             {
                 item.Type,
-                HasAuditWork = context.CaseWorks.Any(work => work.CaseId == item.Id && work.Kind == CaseWorkKinds.Audit),
+                HasAuditWork = context.ActiveCaseWorks.Any(work => work.CaseId == item.Id && work.Kind == CaseWorkKinds.Audit),
                 item.Principal.InspectionReportNameFirst,
                 item.Principal.InspectionReportNameResend,
                 item.Principal.AuditReportNameFirst,
@@ -1015,7 +1015,7 @@ public sealed class EfCaseReportGenerationStore(
     }
 
     /// <summary>
-    /// Marks the current work's current generation stale when it is an
+    /// Marks the primary work's current generation stale when it is an
     /// initial report: what made it initial, the garage's authorisation, no
     /// longer stands. Any other report is left as it is. Like the rest, this
     /// never saves.
@@ -1027,18 +1027,16 @@ public sealed class EfCaseReportGenerationStore(
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
-        var workId = await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken)
-            .ConfigureAwait(false);
         var initial = await context.Set<CaseReportGenerationEntity>().AsNoTracking()
             .AnyAsync(
-                item => item.WorkId == workId
+                item => item.WorkId == caseId
                     && item.SupersededById == null
                     && item.State != nameof(CaseReportGenerationState.Stale)
                     && item.IsInitial,
                 cancellationToken)
             .ConfigureAwait(false);
         return initial
-            ? await MarkWorkStaleAsync(context, caseId, workId, reasonCode, nowUtc, cancellationToken)
+            ? await MarkWorkStaleAsync(context, caseId, caseId, reasonCode, nowUtc, cancellationToken)
                 .ConfigureAwait(false)
             : 0;
     }
@@ -1705,6 +1703,7 @@ public sealed class EfCaseReportGenerationStore(
         {
             WorkId = generation.WorkId,
             WorkKind = CaseWorkKinds.Parse(generation.Work.Kind),
+            WorkUndone = generation.Work.UndoneAtUtc is not null,
             IsInitial = generation.IsInitial,
         };
 

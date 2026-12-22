@@ -81,7 +81,6 @@ public sealed class EfDashboardMileageCandidateSink(
             }
             if (workId == caseId)
             {
-                CaseInstructionCompleteness.CompleteIfPresent(snapshot);
                 await CaseInstructionCompleteness.ApplyReadinessAsync(context, workflow, snapshot, now, cancellationToken);
             }
         }

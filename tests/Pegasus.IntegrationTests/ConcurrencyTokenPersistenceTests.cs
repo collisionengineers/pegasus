@@ -52,7 +52,6 @@ public sealed class ConcurrencyTokenPersistenceTests
                 CaseType.Inspection,
                 "QDOS",
                 new(true, true),
-                new(true, "concurrency-test-policy", 1),
                 await new EfWorkflowConfigurationStore(factory, timeProvider, new MemoryCache(new MemoryCacheOptions())).GetCurrentAsync(CancellationToken.None),
                 CaseInspectionMode.ImageBasedAssessment),
             CancellationToken.None);

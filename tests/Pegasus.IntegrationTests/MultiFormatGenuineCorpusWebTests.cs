@@ -61,7 +61,7 @@ public sealed class MultiFormatGenuineCorpusWebTests(ITestOutputHelper output)
         Assert.Equal(MailClassificationOutcome.Classified, classification!.Outcome);
         Assert.Equal(MailCategory.NewInstruction, classification.Category);
         Assert.False(classification.IsReplyContext);
-        Assert.Equal(CaseType.InspectionAndAudit, classification.CaseType);
+        Assert.Equal(CaseType.Inspection, classification.CaseType);
         Assert.Equal(PrincipalMailClassificationPolicy.Key, classification.PolicyKey);
         Assert.Equal(PrincipalMailClassificationPolicy.Version, classification.PolicyVersion);
         AssertClassificationPredicate(classification, "subject.automatic-reply", matched: false);

@@ -1,4 +1,5 @@
 using System.Buffers;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 
 namespace Pegasus.Core.Assessment;
@@ -10,13 +11,24 @@ public enum GlassRepairEstimateSessionState
 
 public static class GlassRepairEstimateSessionPolicy
 {
+    public const string ResumeRefused = "The Glass's session was not resumed. Retry the operation.";
+
+    /// <summary>Undo and a replacement Audit cannot retarget a session.</summary>
+    public static void RequireWork(Guid? expectedWorkId, Guid workId)
+    {
+        if (expectedWorkId is { } expected && expected != workId)
+        {
+            throw new GlassRepairEstimateRefusalException(ResumeRefused);
+        }
+    }
+
     public const string IdentityRegistrationFailureCode = "glass.identity.registration";
     public const string IdentityMileageFailureCode = "glass.identity.mileage";
     public const string IdentityTypeFailureCode = "glass.identity.natcode";
     public const string ExportEmptyFailureCode = "glass.export.empty";
 
     /// <summary>
-    /// The latest confirmed return for a Case that failed without importing:
+    /// The latest confirmed return for the selected work that failed without importing:
     /// a Glass's-saved return staff may correct by reopening the recorded
     /// estimate. A later confirmed return owns the choice, whether it
     /// completed or failed, and an unconfirmed return is ignored.
@@ -443,6 +455,13 @@ public sealed record GlassRepairEstimateSession(
     string? ProviderVehicleId, string? ProviderEstimateId, string? FailureCode,
     DateTimeOffset? CallbackConsumedAtUtc = null)
 {
+    /// <summary>The work selected at launch, even if the Case changes work before the return.</summary>
+    public Guid WorkId { get; init; } = CaseId;
+
+    /// <summary>The primary stays addressable after Create audit. Also check the exact id on a further Audit.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CaseWorkSelector Work => WorkId == CaseId ? CaseWorkSelector.Primary : CaseWorkSelector.Current;
+
     /// <summary>
     /// The rebuild of a repair spec made outside Pegasus that this session
     /// runs or ran, or null for an ordinary launch: the plan, each act's
@@ -476,6 +495,12 @@ public sealed record GlassRepairEstimateLaunchRequest(
     ActionActor Actor, Guid CaseId, long ExpectedCaseVersion, string LeaseToken,
     string OperationKey, Guid SessionId)
 {
+    /// <summary>The Case view the user launched from. A connector acts on the current work.</summary>
+    public CaseWorkSelector Work { get; init; } = CaseWorkSelector.Current;
+
+    /// <summary>A completed build reopens only the work that received it.</summary>
+    public Guid? ExpectedWorkId { get; init; }
+
     /// <summary>
     /// The repair spec on the screen, when one is selected. One that belongs
     /// to a Glass's estimate reopens it; otherwise a no-line spec or no spec
@@ -773,8 +798,8 @@ public sealed record GlassRepairEstimateSessionCreation(
 public interface IGlassRepairEstimateSessionStore
 {
     Task<GlassRepairEstimateSessionMaterial?> GetAsync(Guid sessionId, CancellationToken cancellationToken);
-    Task<IReadOnlyList<GlassRepairEstimateReturnFact>> GetReturnFactsForCaseAsync(
-        Guid caseId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<GlassRepairEstimateReturnFact>> GetReturnFactsForWorkAsync(
+        Guid workId, CancellationToken cancellationToken);
     Task<GlassRepairEstimateSessionCreation> CreateAsync(
         GlassRepairEstimateSessionMaterial material, CancellationToken cancellationToken);
     /// <summary>Creates a staff launch and ends other engineers' waits on its Case atomically.</summary>

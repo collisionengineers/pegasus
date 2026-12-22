@@ -15,14 +15,11 @@ public sealed partial class WorkflowConfigurationWebTests
     private const string Route = "/Administration/Configuration";
 
     private static readonly string[] WorkflowPanelHeadings =
-        ["Required before Review", "Case/PO", "Chasing and due targets", "Labour-rate cards"];
+        ["Workflow profiles", "Case/PO", "Third party insurer", "Chasing and due targets", "Labour-rate cards"];
 
-    private static readonly string[] WorkflowPanelHandlers = ["SaveReview", "SaveReference", "SaveTargets", "SaveCards"];
+    private static readonly string[] WorkflowPanelHandlers = ["SaveProfile", "SaveReference", "SaveInsurer", "SaveTargets", "SaveCards"];
 
     // What each panel's form posts besides its antiforgery token, in ordinal order.
-    private static readonly string[] ReviewFields =
-        ["RequireImages", "RequireInstructions", "WorkflowExpectedVersion", "WorkflowOperationKey"];
-
     private static readonly string[] ReferenceFields =
         ["CaseReferenceSuffix", "CaseReferenceSuffixVersion", "WorkflowOperationKey"];
 
@@ -36,7 +33,7 @@ public sealed partial class WorkflowConfigurationWebTests
 
     /// <summary>
     /// One panel per concern, each with its own Save (v50 A to E):
-    /// Required before Review, Case/PO, Chasing and due targets and the
+    /// Workflow profiles, Case/PO, Chasing and due targets and the
     /// labour-rate cards. The day boxes carry "days" after them rather than in
     /// their labels, and Send a photo link's settings are not on this page.
     /// </summary>
@@ -75,7 +72,7 @@ public sealed partial class WorkflowConfigurationWebTests
 
     /// <summary>
     /// Each panel's form carries only its own settings with the version and
-    /// operation key: Review's two switches, the Case/PO switch, the six day
+    /// operation key: the Case/PO switch, the six day
     /// boxes, and the cards' rows.
     /// </summary>
     [Fact]
@@ -85,7 +82,6 @@ public sealed partial class WorkflowConfigurationWebTests
         using var client = IntakeWebDriver.CreateClient(factory);
         var html = await GetPageAsync(client);
 
-        Assert.Equal(ReviewFields, FieldNamesOf(PanelForm(html, "SaveReview")));
         Assert.Equal(ReferenceFields, FieldNamesOf(PanelForm(html, "SaveReference")));
         Assert.Equal(TargetFields, FieldNamesOf(PanelForm(html, "SaveTargets")));
         Assert.Equal(CardFields, FieldNamesOf(PanelForm(html, "SaveCards")));
@@ -275,8 +271,7 @@ public sealed partial class WorkflowConfigurationWebTests
 
     /// <summary>
     /// A panel saved over a version another save has moved on is refused with
-    /// the reload sentence and writes nothing, though the other save touched a
-    /// different panel (v50).
+    /// the reload sentence and writes nothing.
     /// </summary>
     [Fact]
     public async Task APanelSavedOverAnotherSaveIsRefused()
@@ -291,14 +286,11 @@ public sealed partial class WorkflowConfigurationWebTests
         }
 
         var saved = await CurrentSettingsAsync(factory);
-        var fields = new Dictionary<string, string>
-        {
-            ["WorkflowExpectedVersion"] = stale,
-            ["WorkflowOperationKey"] = Guid.NewGuid().ToString("N"),
-            ["__RequestVerificationToken"] = Field(html, "__RequestVerificationToken"),
-            ["RequireInstructions"] = "true"
-        };
-        using var refused = await client.PostAsync(Route + "?handler=SaveReview", new FormUrlEncodedContent(fields));
+        var fields = TargetsForm(html, chaseIntervalDays: "8")
+            .Where(field => field.Key != "WorkflowOperationKey")
+            .Append(new("WorkflowOperationKey", Guid.NewGuid().ToString("N")));
+        Assert.Contains(fields, field => field.Key == "WorkflowExpectedVersion" && field.Value == stale);
+        using var refused = await client.PostAsync(Route + "?handler=SaveTargets", new FormUrlEncodedContent(fields));
 
         Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
         Assert.Contains(
@@ -307,7 +299,7 @@ public sealed partial class WorkflowConfigurationWebTests
             StringComparison.Ordinal);
         var after = await CurrentSettingsAsync(factory);
         Assert.Equal(saved.PolicyVersion, after.PolicyVersion);
-        Assert.Equal(saved.RequireImages, after.RequireImages);
+        Assert.Equal(saved.ChaseIntervalDays, after.ChaseIntervalDays);
     }
 
     /// <summary>
@@ -322,6 +314,68 @@ public sealed partial class WorkflowConfigurationWebTests
         var html = await GetPageAsync(client);
         Assert.Contains("name=\"WorkflowExpectedVersion\"", html, StringComparison.Ordinal);
         Assert.Contains("name=\"WorkflowOperationKey\"", html, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Each recognised insurer has a row with a Claim Source's three choices
+    /// and its own Save; a save from an older page is refused.
+    /// </summary>
+    [Fact]
+    public async Task ARecognisedInsurersAuditReportsSettingSavesFromItsOwnRow()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var html = await GetPageAsync(client);
+        var row = InsurerRow(html);
+        Assert.Equal("never", SelectedSetting(row));
+        foreach (var choice in new[]
+        {
+            "Allow audit reports", "Do not produce an audit on Total loss", "Do not produce an audit report"
+        })
+        {
+            Assert.Contains($">{choice}</option>", row, StringComparison.Ordinal);
+        }
+
+        var fields = new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = Field(html, "__RequestVerificationToken"),
+            ["insurer"] = Field(row, "insurer"),
+            ["insurerVersion"] = Field(row, "insurerVersion"),
+            ["insurerOperationKey"] = Field(row, "insurerOperationKey"),
+            ["auditReports"] = "total_loss"
+        };
+        foreach (var (name, posted) in new[] { ("insurer", "Hastings Direct"), ("auditReports", "sometimes") })
+        {
+            using var unreadable = await PostAsync(new(fields) { [name] = posted });
+            Assert.Equal(HttpStatusCode.BadRequest, unreadable.StatusCode);
+        }
+
+        using (var saved = await PostAsync(fields))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
+        }
+
+        html = await GetPageAsync(client);
+        Assert.Contains("Workflow settings saved.", html, StringComparison.Ordinal);
+        Assert.Equal("total_loss", SelectedSetting(InsurerRow(html)));
+
+        fields["auditReports"] = "allow";
+        fields["insurerOperationKey"] = Guid.NewGuid().ToString("N");
+        using var stale = await PostAsync(fields);
+        Assert.Equal(HttpStatusCode.OK, stale.StatusCode);
+        var refused = await stale.Content.ReadAsStringAsync();
+        Assert.Contains(
+            "Workflow settings changed. Reload the page before trying again.", refused, StringComparison.Ordinal);
+        Assert.Equal("total_loss", SelectedSetting(InsurerRow(refused)));
+
+        Task<HttpResponseMessage> PostAsync(Dictionary<string, string> values) =>
+            client.PostAsync(Route + "?handler=SaveInsurer", new FormUrlEncodedContent(values));
+
+        static string InsurerRow(string page) =>
+            Regex.Match(page, "<tr data-third-party-insurer=\"Hastings\">[\\s\\S]*?</tr>").Value;
+
+        static string SelectedSetting(string page) =>
+            Regex.Match(page, "<option value=\"([^\"]+)\" selected").Groups[1].Value;
     }
 
     private static string Field(string html, string name)

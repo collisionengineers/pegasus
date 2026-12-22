@@ -284,7 +284,6 @@ public sealed class CloseUnidentifiedTests
 
     [Theory]
     [InlineData(CaseType.Inspection, true)]
-    [InlineData(CaseType.InspectionAndAudit, true)]
     [InlineData(CaseType.Triage, false)]
     [InlineData(null, false)]
     public async Task AnInstructionCaseDestinationExistsWhenItsRowIsNotATriageCase(

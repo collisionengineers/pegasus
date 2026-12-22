@@ -491,10 +491,10 @@ public sealed class CaseReportDeliveryNamingTests
     [InlineData(CaseType.Inspection, CaseWorkKind.Primary, false, 1, "PK12TMZ InspectionOnly.")]
     [InlineData(CaseType.Audit, CaseWorkKind.Primary, false, 0, "PK12TMZ_QDOS26001_AUDIT_ONLY")]
     [InlineData(CaseType.Audit, CaseWorkKind.Primary, false, 1, "PK12TMZ_QDOS26001_AUDIT_ONLY.")]
-    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Primary, false, 0, "PK12TMZ_IA_INSPECTION")]
-    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Primary, true, 1, "PK12TMZ_IA_INSPECTION.")]
-    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Audit, true, 0, "PK12TMZ_QDOS26001_IA_AUDIT")]
-    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Audit, true, 2, "PK12TMZ_QDOS26001_IA_AUDIT.")]
+    [InlineData(CaseType.Inspection, CaseWorkKind.Primary, true, 0, "PK12TMZ_IA_INSPECTION")]
+    [InlineData(CaseType.Inspection, CaseWorkKind.Primary, true, 1, "PK12TMZ_IA_INSPECTION.")]
+    [InlineData(CaseType.Inspection, CaseWorkKind.Audit, true, 0, "PK12TMZ_QDOS26001_IA_AUDIT")]
+    [InlineData(CaseType.Inspection, CaseWorkKind.Audit, true, 2, "PK12TMZ_QDOS26001_IA_AUDIT.")]
     [InlineData(CaseType.Audit, CaseWorkKind.Primary, true, 0, "PK12TMZ_QDOS26001_PAIRED_AUDIT")]
     [InlineData(CaseType.Audit, CaseWorkKind.Primary, true, 1, "PK12TMZ_QDOS26001_PAIRED_AUDIT.")]
     [InlineData(CaseType.Audit, CaseWorkKind.Audit, true, 0, "PK12TMZ_QDOS26001_SECOND")]
@@ -529,8 +529,8 @@ public sealed class CaseReportDeliveryNamingTests
             "{REG} Initial", "{REG} Supplementary",
             "{REG}_{CASE REF}_AUDIT", "{REG}_{CASE REF}_AUDIT.");
 
-        Assert.Null(names.For(CaseType.InspectionAndAudit, CaseWorkKind.Primary, 0));
-        Assert.Null(names.For(CaseType.InspectionAndAudit, CaseWorkKind.Audit, 0, hasAuditWork: true));
+        Assert.Null(names.For(CaseType.Inspection, CaseWorkKind.Primary, 0, hasAuditWork: true));
+        Assert.Null(names.For(CaseType.Inspection, CaseWorkKind.Audit, 0, hasAuditWork: true));
         Assert.Null(names.For(CaseType.Audit, CaseWorkKind.Primary, 0, hasAuditWork: true));
         Assert.Null(names.For(CaseType.Audit, CaseWorkKind.Audit, 0, hasAuditWork: true));
     }
@@ -557,7 +557,8 @@ public sealed class CaseReportDeliveryNamingTests
         Assert.Equal("{REG}_{CASE REF}_SECOND.", names.For(CaseType.Audit, CaseWorkKind.Audit, 2));
         Assert.Equal("{REG}_{CASE REF}_AUDIT", names.For(CaseType.Audit, CaseWorkKind.Primary, 0));
         Assert.Equal("{REG}_{CASE REF}_PAIRED_AUDIT", names.For(CaseType.Audit, CaseWorkKind.Primary, 0, hasAuditWork: true));
-        Assert.Equal("{REG}_{CASE REF}_IA_AUDIT", names.For(CaseType.InspectionAndAudit, CaseWorkKind.Audit, 0, hasAuditWork: true));
+        // An Inspection's Audit is no second Audit.
+        Assert.Equal("{REG}_{CASE REF}_IA_AUDIT", names.For(CaseType.Inspection, CaseWorkKind.Audit, 0, hasAuditWork: true));
         Assert.Equal(
             "AB12CDE_ap.QDOS26101-p_SECOND",
             CaseReportDeliveryNaming.ReportName(

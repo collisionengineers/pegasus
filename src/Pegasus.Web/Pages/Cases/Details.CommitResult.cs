@@ -169,9 +169,11 @@ public sealed partial class DetailsModel
                 : null;
             var generation = reads.Start(token =>
                 reportGenerations.GetCurrentAsync(actor, id, work, token));
-            // The aside is redrawn from this answer, so the Original report
-            // card's source is read here too (v48), on the Audit view only.
-            var otherGeneration = DrawsOriginalReport
+            // The aside is redrawn from this answer, so what the Original
+            // report box shows is read here too: the marked reports, and on
+            // the Audit's view our first report.
+            var marked = reads.Start(token => ReadMarkedOriginalReportsAsync(id, token));
+            var otherGeneration = Works is { HasAudit: true } && !IsPrimaryView
                 ? reads.Start(token => reportGenerations.GetCurrentAsync(actor, id, CaseWorkSelector.Primary, token))
                 : null;
             var caseAiJobs = reads.Start(token => aiJobs.ListOpenForSubjectAsync(id, token));
@@ -217,7 +219,7 @@ public sealed partial class DetailsModel
             }
             CurrentReportGeneration = await generation;
             OtherReportGeneration = otherGeneration is null ? null : await otherGeneration;
-            OriginalReport = ReadOriginalReport();
+            markedOriginalReports = await marked;
             using (var markReads = new BoundedReads(cancellationToken))
             {
                 // Marked as it is sent: stored or storing, never an initial report.
@@ -287,6 +289,12 @@ public sealed partial class DetailsModel
         // use the same sent boundary as a full page before naming the report.
         if (CreateAuditReplacementGenerationId is not null)
             ReportSendHistory = await reportSendHistory.GetAsync(id, work, cancellationToken);
+        else if (UndoAuditReplacementGenerationId is not null)
+        {
+            var primaryHistory = await reportSendHistory.GetAsync(id, CaseWorkSelector.Primary, cancellationToken);
+            if (IsPrimaryView) ReportSendHistory = primaryHistory;
+            else OtherReportSendHistory = primaryHistory;
+        }
 
         return true;
     }

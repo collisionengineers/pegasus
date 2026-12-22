@@ -128,7 +128,7 @@ public sealed class ThirdPartyInsurerIntakeTests
 
             await using var context = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
                 .CreateDbContextAsync();
-            Assert.Equal(CaseTypeCodes.InspectionAndAudit,
+            Assert.Equal(CaseTypeCodes.Inspection,
                 await context.Cases.Where(item => item.Id == caseId).Select(item => item.Type).SingleAsync());
             var insurerValues = await context.CaseDataFields.AsNoTracking()
                 .Where(field => field.WorkId == caseId && field.FieldName == CaseDataFieldNames.ThirdPartyInsurer)

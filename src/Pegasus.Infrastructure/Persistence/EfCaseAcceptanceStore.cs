@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -40,15 +41,7 @@ public sealed class EfCaseAcceptanceStore(
                 nameof(request));
         }
         ArgumentNullException.ThrowIfNull(request.Completeness);
-        ArgumentNullException.ThrowIfNull(request.CompletenessEvaluation);
         ArgumentNullException.ThrowIfNull(request.WorkflowConfiguration);
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.CompletenessEvaluation.PolicyKey);
-        if (request.CompletenessEvaluation.PolicyVersion < 1)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(request),
-                "The completeness policy version must be positive.");
-        }
         if (request.IntakeReceiptId == Guid.Empty)
         {
             throw new ArgumentException("An intake receipt is required for case acceptance.", nameof(request));
@@ -291,7 +284,7 @@ public sealed class EfCaseAcceptanceStore(
                     ? read
                     : null;
             await OriginalReportPrefillWriter.ApplyAsync(
-                context, caseId, reportReading, standaloneAuditAssessment, acceptedAtUtc, cancellationToken);
+                context, caseId, reportReading, standaloneAuditAssessment, kept: null, acceptedAtUtc, cancellationToken);
         }
         else if (declaredAuditVerdict is not null)
         {
@@ -299,7 +292,7 @@ public sealed class EfCaseAcceptanceStore(
             // alone fills Repairable status. A report filed later reconciles
             // by OriginalReportPrefillPolicy.Writes like any other.
             await OriginalReportPrefillWriter.ApplyAsync(
-                context, caseId, null, declaredAuditVerdict, acceptedAtUtc, cancellationToken);
+                context, caseId, null, declaredAuditVerdict, kept: null, acceptedAtUtc, cancellationToken);
         }
         // The instruction's text is read once for both contact types, which
         // are linked to the Principal the Case is made for.
@@ -341,12 +334,14 @@ public sealed class EfCaseAcceptanceStore(
         WorkMileageLedger.RecordAtCreation(context, dataSnapshot, acceptedAtUtc, printedMileageRegistration, mileageReadings);
         // The mileage the original report states fills the accepted data's
         // empty mileage before the gate reads it, and the report's date is the
-        // Audit's Inspection date.
-        if (standaloneAuditEvidence is not null)
+        // Audit's Inspection date, as they are when a report is marked.
+        if (standaloneAuditEvidence is not null
+            && OriginalReportPolicy.GivesMileageAndInspectionDate(
+                request.CaseType, PrincipalAuditWorkflowPolicy.Parse(caseEntity.AuditWorkflow)))
         {
             OriginalReportPrefillWriter.FillInspectionDate(
                 dataSnapshot,
-                reportReading,
+                OriginalReportPrefillPolicy.InspectionDate(reportReading),
                 standaloneAuditEvidence.OriginalReportAssetId.ToString("D"),
                 standaloneAuditEvidence.OriginalReportAsset.FileName);
             if (reportReading is not null && (reportReading.Mileage is not null || reportReading.CandidateMileage is not null || reportReading.MileageRawText is not null))
@@ -368,21 +363,15 @@ public sealed class EfCaseAcceptanceStore(
             }
         }
         // Every route stands on the accepted fields, including any values
-        // supplied by the Principal's inspection mode or the original report.
-        var missing = CaseInstructionCompleteness.Missing(dataSnapshot, principal);
-        var completeness = request.Completeness with { InstructionComplete = missing.Count == 0 };
-        caseEntity.InstructionComplete = completeness.InstructionComplete;
-        var completenessEvaluation = CaseCompletenessPolicy.Evaluate(
-            completeness,
-            workflowConfiguration,
-            CaseInstructionCompleteness.VehicleGate(dataSnapshot, null, CaseGarage.ForNewCase(caseEntity)), missing);
-        var initialState = completenessEvaluation.SatisfiesPolicy
-            ? CaseInitialState.Review
-            : CaseInitialState.NotReady;
+        // supplied by the Principal's inspection mode or the original report,
+        // and starts where its Principal's workflow profile puts it.
+        caseEntity.InstructionComplete = CaseInstructionCompleteness.Missing(dataSnapshot, principal).Count == 0;
+        var readiness = CaseReadiness.Evaluate(await CaseReadinessReads.FactsAsync(
+            context, caseEntity, dataSnapshot, state: null, cancellationToken));
+        var initialState = readiness.NothingHolds ? CaseInitialState.Review : CaseInitialState.NotReady;
         caseEntity.InitialState = ToCode(initialState);
-        dataSnapshot.CompletenessPolicySatisfied = completenessEvaluation.SatisfiesPolicy;
-        dataSnapshot.CompletenessPolicyKey = completenessEvaluation.PolicyKey;
-        dataSnapshot.CompletenessPolicyVersion = completenessEvaluation.PolicyVersion;
+        CaseInstructionCompleteness.Record(
+            dataSnapshot, readiness, pastNotReady: initialState == CaseInitialState.Review);
         context.CaseDataSnapshots.Add(dataSnapshot);
         CaseMatchIndexProjector.Apply(
             context,
@@ -407,7 +396,7 @@ public sealed class EfCaseAcceptanceStore(
             {
                 CaseId = caseId,
                 Workflow = workflowEntity,
-                MissingMaterialReason = "Details are incomplete",
+                MissingMaterialReason = CaseChaseReasons.DetailsIncomplete,
                 DueBy = request.AcceptedInspectionDeadline,
                 State = CaseDueWorkState.Scheduled.ToString(),
                 NextChaseAtUtc = CaseChaseSchedule.NextChaseAt(acceptedAtUtc, workflowConfiguration.ChaseIntervalDays),

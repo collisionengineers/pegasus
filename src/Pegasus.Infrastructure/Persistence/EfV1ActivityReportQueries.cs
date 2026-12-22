@@ -22,7 +22,7 @@ internal sealed class EfV1ActivityReportQueries(
         var sends = await ReportSends.InPeriodAsync(db, fromUtc, toUtc, cancellationToken);
 
         // Each report's fee is the one frozen in the report its first
-        // send carried (an Inspection + Audit Case's Audit carries its own
+        // send carried (an Inspection's Audit carries its own
         // fee), counted in the period of that send.
         var fees = await FrozenReportSnapshot.ReadAgreedFeesAsync(
             db,
@@ -88,7 +88,7 @@ internal sealed class EfV1ActivityReportQueries(
         var first = sends.Where(send => send.IsFirst).ToList();
         var resends = sends.Where(send => !send.IsFirst).ToList();
         // The time to each report's first send, from the instruction's
-        // receipt or, for an Inspection + Audit Case's Audit, from Create audit.
+        // receipt or, for an Inspection's Audit, from Create audit.
         var sentDurations = first
             .Where(send => send.TurnaroundStartUtc is not null)
             .Select(send => send.SentAtUtc - send.TurnaroundStartUtc!.Value)

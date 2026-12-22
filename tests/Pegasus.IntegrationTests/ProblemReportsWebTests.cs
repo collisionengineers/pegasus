@@ -58,7 +58,6 @@ public sealed class ProblemReportsWebTests
         var sectionKeys = Regex.Match(home, "data-problem-case-sections=\"(?<keys>[^\"]+)\"")
             .Groups["keys"].Value.Split(',');
         Assert.Contains("claim", sectionKeys);
-        Assert.Contains("original-report", sectionKeys);
         Assert.DoesNotContain("unknown-section", sectionKeys);
         Assert.Contains("name=\"method\" value=\"GET\"", home, StringComparison.Ordinal);
         var reportOpener = Regex.Match(

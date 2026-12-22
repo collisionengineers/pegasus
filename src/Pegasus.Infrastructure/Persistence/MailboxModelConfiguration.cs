@@ -175,6 +175,8 @@ internal static class MailboxModelConfiguration
             entity.ToTable("IntakeMailClassificationDecisions", table =>
             {
                 table.HasCheckConstraint(
+                    "CK_IntakeMailClassificationDecisions_CaseType", "[CaseType] IS NULL OR [CaseType] IN (N'inspection', N'audit')");
+                table.HasCheckConstraint(
                     "CK_IntakeMailClassificationDecisions_QueryCategory",
                     "([OpensQuery] = 0 AND [QueryCategoryType] IS NULL AND [QueryCategory] IS NULL) OR ([OpensQuery] = 1 AND (([QueryCategoryType] = 'TpiQuery' AND [QueryCategory] IN ('Pav', 'Salvage', 'RepairCosts', 'Consistency')) OR ([QueryCategoryType] = 'ClientQuery' AND [QueryCategory] IN ('Pav', 'Salvage', 'RepairCosts')) OR ([QueryCategoryType] = 'Miscellaneous' AND [QueryCategory] IS NULL)))");
             });

@@ -252,7 +252,6 @@ public sealed class CaseTaskArchivePersistenceTests
     public async Task ArchiveOfACaseWithAnAuditRequiresItsConfirmedAuditFolderAndCompletedAuditCustodyWork()
     {
         await using var harness = await Harness.CreateAsync();
-        await harness.SetCaseTypeAsync(harness.TaskCaseId, "inspection_and_audit");
         await harness.AddAuditWorkAsync(harness.TaskCaseId);
         var request = await PrepareArchiveRequestAsync(harness, "audit-custody");
         await harness.SetAuditCustodyAsync(harness.TaskCaseId, confirmed: false);
@@ -966,7 +965,7 @@ public sealed class CaseTaskArchivePersistenceTests
                         lineageId,
                         Guid.Parse("10000000-0000-0000-0000-000000000002"),
                         "QDOS26002",
-                        "inspection_and_audit",
+                        "inspection",
                         2);
                     await context.Database.ExecuteSqlInterpolatedAsync(
                         $"INSERT INTO CaseWorkflows (CaseId, State, AssignedEngineerId, Version, ConcurrencyToken) VALUES ({taskCaseId}, {nameof(CaseLifecycleState.Review)}, {engineerId}, {0L}, {Guid.NewGuid()})");

@@ -257,7 +257,7 @@
             ["DialogHiddenFields"] = LeaseFields()
         })" />
     }
-    @if (workflow.GarageAuthorisedAtUtc is not null && state is not CaseLifecycleState.Held)
+    @if (Model.CanUndoGarageAuthorisation)
     {
         @* Undo garage authorisation takes a reason. *@
         <partial name="Shared/_ReasonDialog" view-data="@(new ViewDataDictionary(ViewData)
@@ -557,6 +557,21 @@
 @* Tasks, the Actions menu's dialog on every standard Case (operator, 13 October 2026). *@
 <partial name="Cases/Shared/_CaseTasks" model="Model" />
 
+@if (Model.CanUndoAudit && Model.Works?.Audit is { } auditToUndo)
+{
+    var undoFields = LeaseFields();
+    undoFields["auditWorkId"] = auditToUndo.Id.ToString("D");
+    undoFields["confirmedReplacement"] = Model.UndoAuditReplacementGenerationId?.ToString("D");
+    <partial name="Shared/_ReasonDialog" view-data="@(new ViewDataDictionary(ViewData)
+    {
+        ["DialogId"] = "case-undo-audit-dialog",
+        ["DialogTitle"] = Frame.UndoAudit,
+        ["DialogActionUrl"] = Url.Page("/Cases/Details", "UndoAudit", new { id = workflow.CaseId }),
+        ["DialogConsequence"] = Model.UndoAuditReplacementGenerationId is null ? null : Frame.ReplacesUnsentReport,
+        ["DialogHiddenFields"] = undoFields
+    })" />
+}
+
 <partial name="Cases/Shared/_CaseVehicleLookup" model="Model" />
 
 @if (Model.CanCreateAudit)
@@ -572,7 +587,7 @@
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-x")" /></svg>
                 </button>
             </div>
-            <form method="post" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-page-handler="CreateAudit">
+            <form method="post" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-page-handler="CreateAudit" data-create-audit-form>
                 <input type="hidden" name="id" value="@workflow.CaseId" />
                 <input type="hidden" name="expectedVersion" value="@workflow.Version" />
                 <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.Cases.CaseMutationPageModel.NewOperationKey()" />
@@ -584,7 +599,7 @@
                     <input type="hidden" name="section" value="report" />
                 }
                 <div class="dialog-body stack">
-                    @if (Model.CreateAuditReplacementGenerationId is not null) { <p>@Frame.CreateAuditReplacesReport</p> }
+                    @if (Model.CreateAuditReplacementGenerationId is not null) { <p>@Frame.ReplacesUnsentReport</p> }
                     <dl class="audit-facts">
                         <dt>@Frame.AuditDialogCase</dt><dd class="mono">@workflow.Identity.Reference</dd>
                         <dt>@Frame.AuditReference</dt><dd class="mono" data-audit-reference>@Model.ProposedAuditReference</dd>

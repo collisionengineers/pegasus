@@ -553,20 +553,20 @@ public sealed class EngineerActivityReportPersistenceTests
         var estate = await SeedEstateAsync(database);
         var inspection = await estate.SeedCaseAsync(engineer, null, 1, "inspection");
         var audit = await estate.SeedCaseAsync(engineer, null, 2, "audit");
-        var inspectionAndAudit = await estate.SeedCaseAsync(engineer, null, 3, "inspection_and_audit");
+        var otherInspection = await estate.SeedCaseAsync(engineer, null, 3, "inspection");
         var inspectionGeneration = Guid.NewGuid();
         var auditGeneration = Guid.NewGuid();
-        var inspectionAndAuditGeneration = Guid.NewGuid();
+        var otherInspectionGeneration = Guid.NewGuid();
         await using (var context = await database.CreateContextAsync())
         {
             context.AddRange(
                 Generation(inspectionGeneration, inspection, From.AddDays(1)),
                 Generation(auditGeneration, audit, From.AddDays(2)),
-                Generation(inspectionAndAuditGeneration, inspectionAndAudit, From.AddDays(3)));
+                Generation(otherInspectionGeneration, otherInspection, From.AddDays(3)));
             context.Set<StaffMailSendOperationEntity>().AddRange(
                 SentOperation(engineer, From.AddDays(2), inspectionGeneration),
                 SentOperation(engineer, From.AddDays(4), auditGeneration),
-                SentOperation(engineer, From.AddDays(3), inspectionAndAuditGeneration));
+                SentOperation(engineer, From.AddDays(3), otherInspectionGeneration));
             context.IntakeReceipts.AddRange(
                 Query(From.AddDays(1), "cancellation", inspection, active: true),
                 Query(From.AddDays(2), "cancellation", inspection, active: true),
@@ -591,7 +591,7 @@ public sealed class EngineerActivityReportPersistenceTests
     }
 
     /// <summary>
-    /// MI-01 per work: once an Inspection + Audit Case has its Audit, the
+    /// MI-01 per work: once an Inspection Case has its Audit, the
     /// Audit work's report is an Audit report and its turnaround runs from the
     /// Audit's creation; the Inspection report keeps its receipt turnaround.
     /// Two e-mails on different days are one report sent each, each in the
@@ -603,7 +603,7 @@ public sealed class EngineerActivityReportPersistenceTests
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var engineer = Guid.NewGuid();
         var estate = await SeedEstateAsync(database);
-        var caseId = await estate.SeedCaseAsync(engineer, null, 1, "inspection_and_audit");
+        var caseId = await estate.SeedCaseAsync(engineer, null, 1, "inspection");
         var auditWorkId = Guid.NewGuid();
         var inspectionGeneration = Guid.NewGuid();
         var auditGeneration = Guid.NewGuid();
@@ -640,7 +640,7 @@ public sealed class EngineerActivityReportPersistenceTests
     }
 
     /// <summary>
-    /// One e-mail that carried both of an Inspection + Audit Case's
+    /// One e-mail that carried both of an Inspection Case's
     /// reports is a send of each: two reports sent, one of them the Audit's,
     /// and no re-send. Each is timed from its own start: the Inspection
     /// report from the receipt, the Audit report from Create audit.
@@ -651,7 +651,7 @@ public sealed class EngineerActivityReportPersistenceTests
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var engineer = Guid.NewGuid();
         var estate = await SeedEstateAsync(database);
-        var caseId = await estate.SeedCaseAsync(engineer, null, 1, "inspection_and_audit");
+        var caseId = await estate.SeedCaseAsync(engineer, null, 1, "inspection");
         var auditWorkId = Guid.NewGuid();
         var inspectionGeneration = Guid.NewGuid();
         var auditGeneration = Guid.NewGuid();
@@ -744,7 +744,7 @@ public sealed class EngineerActivityReportPersistenceTests
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var engineer = Guid.NewGuid();
         var estate = await SeedEstateAsync(database);
-        var caseId = await estate.SeedCaseAsync(engineer, null, 1, "inspection_and_audit");
+        var caseId = await estate.SeedCaseAsync(engineer, null, 1, "inspection");
         var auditWorkId = Guid.NewGuid();
         var inspectionGeneration = Guid.NewGuid();
         var auditGeneration = Guid.NewGuid();

@@ -108,7 +108,7 @@ public sealed class CaseReferenceSuffixTests
     {
         using var factory = new IntakeWebApplicationFactory(initializeDevelopmentOffline: false);
         await AllocationTestData.SeedPrincipalAsync(factory.Services, QdosPrincipal.Code);
-        var inspection = await CreateAsync(factory.Services, QdosPrincipal.Code, CaseType.InspectionAndAudit);
+        var inspection = await CreateAsync(factory.Services, QdosPrincipal.Code, CaseType.Inspection);
         var oneOff = await CreateAsync(factory.Services, null, CaseType.Inspection);
         Assert.Equal("QDOS31001", inspection.Reference);
         var messageId = Guid.NewGuid();

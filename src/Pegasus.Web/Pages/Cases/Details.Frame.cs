@@ -116,15 +116,9 @@ public sealed partial class DetailsModel
         (TasksSection?.Frame.Workflow ?? Case?.Workflow) is { } workflow
         && CaseTaskActions.MayChange(workflow, ColleagueIsEditing);
 
-    /// <summary>
-    /// Create audit is listed in the Actions menu of every Inspection + Audit
-    /// Case, in every state (operator, 1 October 2026), and of every Audit
-    /// Case (operator, 7 December 2026); the type is fixed identity, so no
-    /// other Case lists it. Where Core refuses it, as on a garage Audit, the
-    /// listed item states why.
-    /// </summary>
+    /// <summary>Every instructed Case lists Create audit, irrespective of the prompt or a previous send.</summary>
     public bool OffersCreateAudit =>
-        Case is { } details && details.Summary.CaseType is CaseType.InspectionAndAudit or CaseType.Audit;
+        Case is { } details && AuditPolicy.OffersCreate(details.Summary.CaseType);
 
     /// <summary>
     /// Why the listed Create audit is greyed out, stated on hover, or null
@@ -146,7 +140,8 @@ public sealed partial class DetailsModel
             {
                 return $"{EditModeDisplay.HolderName(holder)} is editing";
             }
-            return AuditPolicy.Refusal(details.Summary.CaseType, details.Workflow, Works, details.AuditLimit) is { } refusal
+            return AuditPolicy.Refusal(
+                details.Summary.CaseType, details.Workflow, Works, details.AuditLimit, details.Frame.FinalReportSent) is { } refusal
                 ? AuditPolicy.Message(refusal, details.AuditLimit)
                 : null;
         }
@@ -155,12 +150,41 @@ public sealed partial class DetailsModel
     /// <summary>The listed Create audit is live: its dialog renders and its button opens it.</summary>
     public bool CanCreateAudit => OffersCreateAudit && CreateAuditCondition is null;
 
+    public bool CanUndoAudit => !ColleagueIsEditing && Case is { } details
+        && AuditPolicy.CanUndo(
+            details.Workflow.State,
+            details.Workflow.Archive is not null,
+            Works?.HasAudit == true,
+            details.Frame.AuditSentOrSending || details.Workflow.ReportSentEvidence is not null
+                || Works?.Audit?.DeclaredReportSent is not null);
+
+    /// <summary>Undo garage authorisation is offered: Core's own rule, on a Case with no further Audit.</summary>
+    public bool CanUndoGarageAuthorisation => !ColleagueIsEditing && Works?.HasAudit != true
+        && Case?.Workflow is { } workflow
+        && GarageAuthorisationPolicy.CanUndo(
+            workflow.State,
+            workflow.Archive is not null,
+            new CaseGarageFacts(
+                GarageAuthorisationPolicy.Applies(workflow.CaseType, workflow.AuditWorkflow),
+                workflow.GarageAuthorisedAtUtc is not null,
+                false,
+                false,
+                false));
+
     public Guid? CreateAuditReplacementGenerationId =>
         CanCreateAudit && !ReportSendHistory.AnySend
         && CurrentReportGeneration is { } report
         && CaseReportDeliveryPolicy.IsDeliverable(report)
         && Case?.Frame.PrimaryCourtPartsOmissions is { } grid
-        && CourtPartsPolicy.ChangesReport(grid.For(report.Snapshot.Report.Outcome), report.Snapshot.Report)
+        && CourtPartsPolicy.ChangesReport(report.Snapshot.Report, grid.For(report.Snapshot.Report.Outcome))
+            ? report.Id : null;
+
+    /// <summary>The unsent first report Undo audit makes again, with the court parts it left out.</summary>
+    public Guid? UndoAuditReplacementGenerationId =>
+        CanUndoAudit && !(IsPrimaryView ? ReportSendHistory : OtherReportSendHistory).AnySend
+        && PrimaryReportGeneration is { } report
+        && CaseReportDeliveryPolicy.IsDeliverable(report)
+        && CourtPartsPolicy.ChangesReport(report.Snapshot.Report, ReportCourtParts.None)
             ? report.Id : null;
 
     /// <summary>
@@ -341,33 +365,19 @@ public sealed partial class DetailsModel
         }
     }
 
-    /// <summary>The Case type chip; absent for a plain Inspection.</summary>
-    /// <summary>
-    /// A standalone Audit of an original engineer's report carries the
-    /// Original report section (v28 P51); a Garage authorisation and invoice
-    /// Audit has no original report. Once the Case has its second Audit the
-    /// third party's report stays with the primary view; the created Audit's
-    /// view reads the first Audit's figures in the aside instead.
-    /// </summary>
-    public bool IsAuditCase => Case?.Summary is
-    {
-        CaseType: CaseType.Audit,
-        AuditWorkflow: AuditWorkflowKind.OriginalEngineerReport
-    } && (Works?.HasAudit != true || IsPrimaryView);
-
     /// <summary>Damage and Valuation read inside Vehicle (v28 P26): their hosts stay, their links go, the Vehicle link speaks for them.</summary>
     public static bool IsNestedSection(string key) => key is "damage" or "valuation";
 
-    /// <summary>Whether the section row shows this key on this Case.</summary>
-    public bool SectionIsShown(string key) => !IsNestedSection(key) && (key != "original-report" || IsAuditCase);
+    /// <summary>Whether the section row shows this key.</summary>
+    public static bool SectionIsShown(string key) => !IsNestedSection(key);
 
     /// <summary>The link the section row marks current: a nested section is its parent's.</summary>
     public string SectionLinkKey => IsNestedSection(Section) ? "vehicle" : Section;
 
+    /// <summary>The Case type chip; absent for a plain Inspection.</summary>
     public string? CaseTypeChip => Case?.Summary.CaseType switch
     {
         CaseType.Audit => "Audit",
-        CaseType.InspectionAndAudit => "Inspection + Audit",
         _ => null
     };
 
@@ -446,7 +456,7 @@ public sealed partial class DetailsModel
         {
             return CaseNextAction.OfPastWork(
                 ReportNotReadyBlockers,
-                BlockerSectionKey,
+                CaseWorkspaceLabels.Report.BlockerSection,
                 CurrentReportGeneration,
                 Works?.Primary.ReportSentEvidence,
                 // The work's active mark is a send all the same.
@@ -459,7 +469,7 @@ public sealed partial class DetailsModel
             Works,
             requirements is [var first, ..] ? first.Title : null,
             ReportDraftNotReady ? ReportDraftReasons : [],
-            BlockerSectionKey,
+            CaseWorkspaceLabels.Report.BlockerSection,
             CurrentReportGeneration,
             ReportSendHistory.Accepted || Works?.Current.DeclaredReportSent is not null,
             OpenTasks.Count > 0,
@@ -509,20 +519,7 @@ public sealed partial class DetailsModel
                         ConfirmsReplacement: true, ConfirmedReplacement: confirmedReplacement),
                     cancellationToken);
                 created = true;
-                if (result.IssuedSessionToken is { } issued) ContinueSession(issued);
-                else if (result.IsReplay)
-                {
-                    SkipLeaseReclaim();
-                    if (result.RetainedSessionToken is { } retained) ContinueSession(retained);
-                }
-                if (result.PressFailure is { } failure)
-                {
-                    LogCaseCommandFailed(logger, id, "create_audit", failure);
-                    if (result.Observed != AuditPrimaryReportObservation.Made)
-                        TempData["CaseError"] = ReportGenerationFailureMessage(CaseReportArtifactKind.AssessmentReport, failure);
-                }
-                foreach (var document in result.ReplacementDocuments.Reverse())
-                    PresentAuditReplacement(id, document);
+                PresentPrimaryReportChange(id, "create_audit", result);
                 return null;
             },
             exception => exception is AuditCreationException refusal
@@ -535,11 +532,60 @@ public sealed partial class DetailsModel
                 : RedirectToPage("/Cases/Details", new { id = caseId, section = ReturnSection }));
     }
 
-    private void PresentAuditReplacement(Guid caseId, AuditReplacementDocument document)
+    public Task<IActionResult> OnPostUndoAuditAsync(
+        Guid id,
+        Guid auditWorkId,
+        long expectedVersion,
+        string operationKey,
+        string reason,
+        string? editLeaseToken,
+        Guid? confirmedReplacement,
+        CancellationToken cancellationToken) =>
+        ExecuteCaseCommandUnderLeaseAsync(
+            id,
+            expectedVersion,
+            editLeaseToken,
+            "undo_audit",
+            async (actor, lease) =>
+            {
+                var result = await undoAudit.ExecuteAsync(
+                    new(id, expectedVersion, actor, RequireOperationKey(operationKey), reason, lease, auditWorkId,
+                        ContinuesSession: !string.IsNullOrWhiteSpace(editLeaseToken), RendersReplacement: true,
+                        ConfirmsReplacement: true, ConfirmedReplacement: confirmedReplacement),
+                    cancellationToken);
+                PresentPrimaryReportChange(id, "undo_audit", result);
+                return null;
+            },
+            exception => exception is UndoAuditConflictException ? exception.Message : CaseCommandRefused);
+
+    /// <summary>
+    /// After Create audit or Undo audit: the edit session carries on under the
+    /// token the act kept for it, and a first report that was not made again
+    /// is stated as Generate report states it.
+    /// </summary>
+    private void PresentPrimaryReportChange(Guid caseId, string command, AuditPrimaryReportResult result)
+    {
+        if (result.IssuedSessionToken is { } issued) ContinueSession(issued);
+        else if (result.IsReplay)
+        {
+            SkipLeaseReclaim();
+            if (result.RetainedSessionToken is { } retained) ContinueSession(retained);
+        }
+        if (result.PressFailure is { } failure)
+        {
+            LogCaseCommandFailed(logger, caseId, command, failure);
+            if (result.Observed != AuditPrimaryReportObservation.Made)
+                TempData["CaseError"] = ReportGenerationFailureMessage(CaseReportArtifactKind.AssessmentReport, failure);
+        }
+        foreach (var document in result.ReplacementDocuments.Reverse())
+            PresentAuditReplacement(caseId, command, document);
+    }
+
+    private void PresentAuditReplacement(Guid caseId, string command, AuditReplacementDocument document)
     {
         if (document.Failure is { } exception)
         {
-            LogCaseCommandFailed(logger, caseId, "create_audit", exception);
+            LogCaseCommandFailed(logger, caseId, command, exception);
             TempData["CaseError"] = ReportGenerationFailureMessage(document.Kind, exception);
             return;
         }

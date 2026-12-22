@@ -29,14 +29,21 @@ public interface IReadOriginalReport
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// A document already filed on the Case, read as the acting staff member;
-    /// null when it cannot be read.
+    /// A document already filed on the Case, read as the acting staff member,
+    /// with how the reading ended.
     /// </summary>
-    Task<OriginalReportReading?> ForDocumentAsync(
+    Task<OriginalReportRead> ForDocumentAsync(
         ActionActor actor,
         Guid caseId,
         Guid occurrenceId,
         Guid versionId,
+        CancellationToken cancellationToken);
+
+    /// <summary>A file not yet filed, read from the bytes it will be filed with.</summary>
+    Task<OriginalReportRead> ForContentAsync(
+        string fileName,
+        string mediaType,
+        ReadOnlyMemory<byte> content,
         CancellationToken cancellationToken);
 
     /// <summary>
@@ -119,7 +126,7 @@ public sealed class ReadOriginalReport(
         }
     }
 
-    public async Task<OriginalReportReading?> ForDocumentAsync(
+    public async Task<OriginalReportRead> ForDocumentAsync(
         ActionActor actor,
         Guid caseId,
         Guid occurrenceId,
@@ -129,10 +136,16 @@ public sealed class ReadOriginalReport(
         try
         {
             var retained = await metadata.ExecuteAsync(new(caseId, occurrenceId, versionId, actor), cancellationToken);
-            if (retained is null || retained.VersionId != versionId
-                || retained.ContentLength is <= 0 or > MaximumDocumentBytes)
+            if (retained is null || retained.VersionId != versionId)
             {
-                return Outcome(null, "unavailable");
+                Outcome(null, "unavailable");
+                return OriginalReportRead.FailedForNow;
+            }
+
+            if (retained.ContentLength is <= 0 or > MaximumDocumentBytes)
+            {
+                Outcome(null, "too_large");
+                return new(OriginalReportReadState.Unreadable);
             }
 
             await using var document = await documents.OpenAsync(
@@ -144,14 +157,61 @@ public sealed class ReadOriginalReport(
             // ReadAsync still decides whether they are the document.
             using var buffer = new MemoryStream((int)retained.ContentLength);
             await document.Content.CopyToAsync(buffer, cancellationToken);
-            return await ReadAsync(
+            return await ReadFiledAsync(
                 buffer.GetBuffer().AsMemory(0, (int)buffer.Length), retained.FileName, retained.MediaType, retained.Sha256,
-                Guid.Empty, cancellationToken);
+                cancellationToken);
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
         {
-            return Failed(exception);
+            Failed(exception);
+            return OriginalReportRead.FailedForNow;
         }
+    }
+
+    public async Task<OriginalReportRead> ForContentAsync(
+        string fileName,
+        string mediaType,
+        ReadOnlyMemory<byte> content,
+        CancellationToken cancellationToken)
+    {
+        if (content.Length is 0 or > MaximumDocumentBytes)
+        {
+            Outcome(null, "too_large");
+            return new(OriginalReportReadState.Unreadable);
+        }
+
+        try
+        {
+            return await ReadFiledAsync(
+                content, fileName, mediaType, Convert.ToHexStringLower(SHA256.HashData(content.Span)),
+                cancellationToken);
+        }
+        catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
+        {
+            Failed(exception);
+            return OriginalReportRead.FailedForNow;
+        }
+    }
+
+    /// <summary>One document's reading and how it ended: bytes that are not the document's are read again later.</summary>
+    private async Task<OriginalReportRead> ReadFiledAsync(
+        ReadOnlyMemory<byte> content,
+        string fileName,
+        string mediaType,
+        string sha256,
+        CancellationToken cancellationToken)
+    {
+        var extracted = await ExtractAsync(content, fileName, mediaType, sha256, Guid.Empty, cancellationToken);
+        Outcome(null, extracted.Status);
+        return extracted switch
+        {
+            { Extraction: { } extraction } =>
+                new(OriginalReportReadState.Read, OriginalReportPrefillPolicy.Read(extraction, sha256)),
+            { Status: StatusNoSignature } => new(OriginalReportReadState.NotRecognised),
+            { Status: StatusAwaitingOcr } => new(OriginalReportReadState.AwaitingOcr),
+            { Status: StatusNotReadable } => new(OriginalReportReadState.Unreadable),
+            _ => OriginalReportRead.FailedForNow
+        };
     }
 
     public async Task<OriginalReportRecognition> RecogniseFiledAssetAsync(
@@ -191,13 +251,12 @@ public sealed class ReadOriginalReport(
             // arrived yet, may still be the report: nothing is decided on them.
             { Status: StatusHashMismatch or StatusAwaitingOcr } =>
                 Recognition(OriginalReportRecognitionOutcome.Unavailable, null, extracted.Status),
-            { Candidate: null } =>
-                Recognition(OriginalReportRecognitionOutcome.NotRecognised, null, extracted.Status)
-                    with { StatedOutcome = extracted.StatedOutcome },
-            _ => Recognition(
+            { Extraction: { } extraction } => Recognition(
                 OriginalReportRecognitionOutcome.Recognised,
-                OriginalReportPrefillPolicy.Read(extracted.Candidate, asset.ContentHash.ToLowerInvariant()),
-                extracted.Status)
+                OriginalReportPrefillPolicy.Read(extraction, asset.ContentHash.ToLowerInvariant()),
+                extracted.Status),
+            _ => Recognition(OriginalReportRecognitionOutcome.NotRecognised, null, extracted.Status)
+                with { StatedOutcome = extracted.StatedOutcome }
         };
     }
 
@@ -211,9 +270,13 @@ public sealed class ReadOriginalReport(
     {
         var extracted = await ExtractAsync(content, fileName, mediaType, sha256, receiptId, cancellationToken);
         return Outcome(
-            extracted.Status is StatusRead or StatusNoSignature
-                ? OriginalReportPrefillPolicy.Read(extracted.Candidate, sha256)
-                : null,
+            extracted switch
+            {
+                { Extraction: { } extraction } => OriginalReportPrefillPolicy.Read(extraction, sha256),
+                // A document no report signature names printed nothing the cells hold.
+                { Status: StatusNoSignature } => OriginalReportPrefillPolicy.Read(candidate: null, sha256),
+                _ => null
+            },
             extracted.Status);
     }
 
@@ -225,7 +288,7 @@ public sealed class ReadOriginalReport(
 
     /// <summary>
     /// The report file alone, read and matched against the report catalogue:
-    /// its candidate when exactly one report signature matches, and how the
+    /// its extraction when exactly one report signature matches, and how the
     /// reading ended.
     /// </summary>
     private async Task<ReadOriginalReportExtraction> ExtractAsync(
@@ -274,7 +337,7 @@ public sealed class ReadOriginalReport(
             new(receiptId, sha256, Occurrence: 0, ReaderVersion: read.ReaderVersion, SourceLabel: fileName));
         return extraction.Candidate is null
             ? new(null, StatusNoSignature, PrincipalMailClassificationPolicy.FileStatedOutcome(read.Content))
-            : new(extraction.Candidate, StatusRead);
+            : new(extraction, StatusRead);
     }
 
     private static OriginalReportReading? Outcome(OriginalReportReading? reading, string outcome)
@@ -293,7 +356,7 @@ public sealed class ReadOriginalReport(
     }
 
     private sealed record ReadOriginalReportExtraction(
-        ThirdPartyReportCandidate? Candidate,
+        ThirdPartyReportExtractionResult? Extraction,
         string Status,
         AuditAssessment? StatedOutcome = null);
 

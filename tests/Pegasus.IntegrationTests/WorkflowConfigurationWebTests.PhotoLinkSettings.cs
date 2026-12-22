@@ -71,9 +71,8 @@ public sealed partial class WorkflowConfigurationWebTests
 
     /// <summary>
     /// A panel save keeps every other panel's settings as stored, wherever
-    /// they are drawn (v50): Chasing and due targets keeps
-    /// Required before Review and the photo link settings, and Send a photo
-    /// link's save on Photo links keeps Required before Review and the targets.
+    /// they are drawn (v50): Chasing and due targets keeps the photo link
+    /// settings, and Send a photo link's save on Photo links keeps the targets.
     /// </summary>
     [Fact]
     public async Task APanelSaveKeepsTheOtherPanelsStoredValues()
@@ -81,22 +80,7 @@ public sealed partial class WorkflowConfigurationWebTests
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
 
-        // Images no longer required: the unticked box posts nothing.
-        var page = await GetPageAsync(client);
-        using (var review = await client.PostAsync(Route + "?handler=SaveReview", new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["WorkflowExpectedVersion"] = Field(page, "WorkflowExpectedVersion"),
-            ["WorkflowOperationKey"] = Field(page, "WorkflowOperationKey"),
-            ["__RequestVerificationToken"] = Field(page, "__RequestVerificationToken"),
-            ["RequireInstructions"] = "true"
-        })))
-        {
-            Assert.Equal(HttpStatusCode.Redirect, review.StatusCode);
-        }
-
-        var afterReview = await CurrentSettingsAsync(factory);
-        Assert.True(afterReview.RequireInstructions);
-        Assert.False(afterReview.RequireImages);
+        var before = await CurrentSettingsAsync(factory);
 
         var photoLinks = await GetPhotoLinksPageAsync(client);
         using (var send = await client.PostAsync(
@@ -106,7 +90,7 @@ public sealed partial class WorkflowConfigurationWebTests
             Assert.Equal(HttpStatusCode.Redirect, send.StatusCode);
         }
 
-        page = await GetPageAsync(client);
+        var page = await GetPageAsync(client);
         var chaseInterval = Field(page, "ChaseIntervalDays") == "9" ? "8" : "9";
         using (var targets = await client.PostAsync(Route + "?handler=SaveTargets", new FormUrlEncodedContent(TargetsForm(page, chaseInterval))))
         {
@@ -115,9 +99,7 @@ public sealed partial class WorkflowConfigurationWebTests
 
         var afterTargets = await CurrentSettingsAsync(factory);
         Assert.Equal(int.Parse(chaseInterval, System.Globalization.CultureInfo.InvariantCulture), afterTargets.ChaseIntervalDays);
-        Assert.True(afterTargets.RequireInstructions);
-        Assert.False(afterTargets.RequireImages);
-        Assert.Equal(afterReview.TriageTargetDays, afterTargets.TriageTargetDays);
+        Assert.Equal(before.TriageTargetDays, afterTargets.TriageTargetDays);
         AssertQuickFrom3And14(afterTargets);
 
         photoLinks = await GetPhotoLinksPageAsync(client);
@@ -139,8 +121,6 @@ public sealed partial class WorkflowConfigurationWebTests
         Assert.Equal(7, afterSend.PhotoLinkDefaultLifetimeDays);
         Assert.Equal(afterTargets.ChaseIntervalDays, afterSend.ChaseIntervalDays);
         Assert.Equal(afterTargets.TriageTargetDays, afterSend.TriageTargetDays);
-        Assert.True(afterSend.RequireInstructions);
-        Assert.False(afterSend.RequireImages);
     }
 
     /// <summary>

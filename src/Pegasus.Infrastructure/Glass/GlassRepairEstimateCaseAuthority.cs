@@ -9,7 +9,7 @@ namespace Pegasus.Infrastructure.Glass;
 
 /// <summary>
 /// The Case facts a Glass's launch is made of: the vehicle it is about, how far
-/// it has run, in the whole miles the provider asks for, and the Case's current
+/// it has run, in the whole miles the provider asks for, and the Case's selected
 /// work they were read from, so the launch asks which work it is on only once.
 /// </summary>
 public sealed record GlassRepairEstimateCaseFacts(string Registration, long MileageMiles, Guid WorkId);
@@ -34,6 +34,7 @@ public interface IGlassRepairEstimateCaseAuthority
         Guid caseId,
         long expectedCaseVersion,
         string editLeaseToken,
+        CaseWorkSelector work,
         CancellationToken cancellationToken);
 
     /// <summary>
@@ -48,20 +49,20 @@ public interface IGlassRepairEstimateCaseAuthority
     /// <summary>
     /// What the Case knows that can start the vehicle picker: its vehicle type,
     /// Year, make, model, fuel, body type and transmission as recorded on the
-    /// current work, the first-use date of the vehicle lookup for this registration,
+    /// selected work, the first-use date of the vehicle lookup for this registration,
     /// and the vehicle last chosen for the Case. A read of the Case only; the
     /// session's own edit authority was proved when it was launched.
     /// </summary>
     Task<GlassVehicleFacts> ReadVehicleFactsAsync(
-        Guid caseId, string registration, CancellationToken cancellationToken);
+        Guid caseId, Guid workId, string registration, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The live spec of the Case's current work that belongs to the estimate
+    /// The live spec of the session's work that belongs to the estimate
     /// on this stock vehicle, which a return for that vehicle updates; null
     /// when none does and the return makes one.
     /// </summary>
     Task<Guid?> FindSpecificationAsync(
-        Guid caseId, string vehicleId, CancellationToken cancellationToken);
+        Guid workId, string vehicleId, CancellationToken cancellationToken);
 
     /// <summary>
     /// A live spec of the work with its lines, for a build to plan from; null
@@ -94,6 +95,7 @@ public sealed class EfGlassRepairEstimateCaseAuthority(
         Guid caseId,
         long expectedCaseVersion,
         string editLeaseToken,
+        CaseWorkSelector work,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(actor);
@@ -105,8 +107,7 @@ public sealed class EfGlassRepairEstimateCaseAuthority(
         CaseMutationGuard.Require(
             workflow, actor, expectedCaseVersion, editLeaseToken, timeProvider.GetUtcNow());
 
-        // The estimate is made for the current work, from its vehicle facts.
-        var workId = await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
+        var workId = await CaseWorkScope.ResolveIdAsync(context, caseId, work, cancellationToken);
         var fields = await context.Set<CaseDataFieldEntity>()
             .AsNoTracking()
             .Where(item => item.WorkId == workId && LaunchFieldNames.Contains(item.FieldName))
@@ -132,11 +133,10 @@ public sealed class EfGlassRepairEstimateCaseAuthority(
     ];
 
     public async Task<GlassVehicleFacts> ReadVehicleFactsAsync(
-        Guid caseId, string registration, CancellationToken cancellationToken)
+        Guid caseId, Guid workId, string registration, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(registration);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var workId = await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
         var fields = await context.Set<CaseDataFieldEntity>()
             .AsNoTracking()
             .Where(item => item.WorkId == workId && PickerFieldNames.Contains(item.FieldName))
@@ -192,11 +192,10 @@ public sealed class EfGlassRepairEstimateCaseAuthority(
     }
 
     public async Task<Guid?> FindSpecificationAsync(
-        Guid caseId, string vehicleId, CancellationToken cancellationToken)
+        Guid workId, string vehicleId, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(vehicleId);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var workId = await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
         // One live spec of a work stands on a vehicle: a copy drops it, and a
         // return for the vehicle updates the spec that holds it.
         return await LiveSpecifications(context, workId)

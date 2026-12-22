@@ -6,8 +6,8 @@ using Pegasus.Core.Lifecycle;
 namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
-/// The audit limit of an Inspection + Audit Case, read live: Create audit asks
-/// it inside its transaction and the Case page and Cases list ask it with the
+/// The audit limit of the primary work, read live: Create audit asks it
+/// inside its transaction and the Case page and Cases list ask it with the
 /// frame, so all three use the latest facts and Claim Source setting.
 /// </summary>
 internal static class EfCaseAuditLimit
@@ -15,42 +15,53 @@ internal static class EfCaseAuditLimit
     private const string TotalLossOutcome = "total_loss";
 
     /// <summary>
-    /// The rule for the Case's third-party insurer, or the Claim Source the
-    /// Case's <paramref name="workId"/> names, or null when neither withholds
-    /// Audit reports. The Inspection's outcome is read only when the Claim
-    /// Source setting turns on it.
+    /// The rule of the third-party insurer an Inspection's
+    /// <paramref name="workId"/> records where it withholds the Audit, else of
+    /// the Claim Source any Case's names, or null when that one allows every
+    /// Audit. CE's outcome is read only when a setting turns on it.
     /// </summary>
     public static async Task<CaseAuditLimit?> ReadAsync(
         PegasusDbContext context, Guid workId, CancellationToken cancellationToken)
     {
-        var fields = await context.CaseDataFields.AsNoTracking()
-            .Where(field => field.WorkId == workId
-                && (field.FieldName == CaseDataFieldNames.ThirdPartyInsurer
-                    || field.FieldName == CaseDataFieldNames.ClaimSourceId)
-                && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact)
-                && (field.FieldName == CaseDataFieldNames.ClaimSourceId
-                    || field.Value != CaseDataFieldValues.ClearedValue))
-            .Select(field => new { field.FieldName, field.ValueKind, field.Value })
-            .ToListAsync(cancellationToken);
+        var insurers = EfCaseDataStore.ThirdPartyInsurerFields(context);
+        var claimSources = EfCaseDataStore.ClaimSourceFields(context);
+        var recorded = await context.CaseWorks.AsNoTracking()
+            .Where(work => work.Id == workId)
+            .Select(work => new
+            {
+                work.Case.Type,
+                Insurer = insurers.Where(field => field.WorkId == work.Id)
+                    .Select(field => field.Value).FirstOrDefault(),
+                ClaimSource = claimSources.Where(field => field.WorkId == work.Id)
+                    .Select(field => field.Value).FirstOrDefault()
+            })
+            .SingleAsync(cancellationToken);
+        return await ForAsync(
+            context, workId, CaseTypeCodes.Parse(recorded.Type), recorded.Insurer, recorded.ClaimSource, cancellationToken);
+    }
 
-        var thirdPartyInsurer = fields
-            .Where(field => field.FieldName == CaseDataFieldNames.ThirdPartyInsurer)
-            .OrderBy(field => field.ValueKind == CaseDataCodes.Confirmed ? 0 : 1)
-            .Select(field => field.Value)
-            .FirstOrDefault();
-        if (CaseAuditLimit.ForThirdPartyInsurer(thirdPartyInsurer) is { } thirdPartyLimit)
+    /// <summary>The same rule for a caller that read the two fields with its own statement.</summary>
+    public static async Task<CaseAuditLimit?> ForAsync(
+        PegasusDbContext context,
+        Guid workId,
+        CaseType caseType,
+        string? thirdPartyInsurer,
+        string? claimSource,
+        CancellationToken cancellationToken)
+    {
+        if (caseType == CaseType.Inspection && thirdPartyInsurer is not null)
         {
-            return thirdPartyLimit;
+            var setting = await context.ThirdPartyInsurers.AsNoTracking()
+                .Where(item => item.Name == thirdPartyInsurer)
+                .Select(item => item.AuditReports)
+                .SingleAsync(cancellationToken);
+            if (await LimitAsync(context, workId, thirdPartyInsurer, setting, cancellationToken)
+                is { Withholds: true } insurerLimit)
+            {
+                return insurerLimit;
+            }
         }
-
-        // Keep the cleared confirmed row: its empty value prevents the fill's
-        // Claim Source fact from becoming active again.
-        var recorded = fields
-            .Where(field => field.FieldName == CaseDataFieldNames.ClaimSourceId)
-            .OrderBy(field => field.ValueKind == CaseDataCodes.Confirmed ? 0 : 1)
-            .Select(field => field.Value)
-            .FirstOrDefault();
-        if (!Guid.TryParse(recorded, out var claimSourceId))
+        if (!Guid.TryParse(claimSource, out var claimSourceId))
         {
             return null;
         }
@@ -59,12 +70,20 @@ internal static class EfCaseAuditLimit
             .Where(item => item.Id == claimSourceId && item.Role == "claim_source")
             .Select(item => new { item.Name, item.AuditReports })
             .FirstOrDefaultAsync(cancellationToken);
-        if (source is null || source.AuditReports == ClaimSourceAuditReportsPolicy.AllowCode)
+        return source is null
+            ? null
+            : await LimitAsync(context, workId, source.Name, source.AuditReports, cancellationToken);
+    }
+
+    private static async Task<CaseAuditLimit?> LimitAsync(
+        PegasusDbContext context, Guid workId, string name, string auditReports, CancellationToken cancellationToken)
+    {
+        var setting = ClaimSourceAuditReportsPolicy.Parse(auditReports);
+        if (setting == ClaimSourceAuditReports.Allow)
         {
             return null;
         }
 
-        var setting = ClaimSourceAuditReportsPolicy.Parse(source.AuditReports);
         var totalLoss = setting == ClaimSourceAuditReports.NotOnTotalLoss
             && await context.CaseAssessmentFields.AsNoTracking()
                 .AnyAsync(
@@ -72,6 +91,6 @@ internal static class EfCaseAuditLimit
                         && field.FieldPath == AssessmentVocabulary.Outcome
                         && field.Value == TotalLossOutcome,
                     cancellationToken);
-        return new(source.Name, setting, totalLoss);
+        return new(name, setting, totalLoss);
     }
 }

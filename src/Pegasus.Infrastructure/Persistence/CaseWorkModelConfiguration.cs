@@ -13,6 +13,7 @@ internal static class CaseWorkModelConfiguration
                 table.HasCheckConstraint(
                     "CK_CaseWorks_Kind",
                     "[Kind] IN (N'primary', N'audit')");
+                table.HasCheckConstraint("CK_CaseWorks_Undone", "[UndoneAtUtc] IS NULL OR [Kind] = N'audit'");
                 // The primary work shares the Case's id, so every read that
                 // joins a per-work row on the Case id reads the primary work.
                 table.HasCheckConstraint(
@@ -22,7 +23,8 @@ internal static class CaseWorkModelConfiguration
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Id).ValueGeneratedNever();
             entity.Property(item => item.Kind).HasMaxLength(20).IsRequired();
-            entity.HasIndex(item => new { item.CaseId, item.Kind }).IsUnique();
+            entity.HasIndex(item => new { item.CaseId, item.Kind }).IsUnique()
+                .HasFilter("[UndoneAtUtc] IS NULL");
             entity.HasIndex(item => item.ReportApprovalId).IsUnique();
             entity.HasIndex(item => item.ReportSentEvidenceId).IsUnique();
             entity.HasOne(item => item.Case)

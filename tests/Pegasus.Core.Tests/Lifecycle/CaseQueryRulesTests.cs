@@ -71,13 +71,12 @@ public sealed class CaseQueryRulesTests
 
     /// <summary>
     /// Operator, 5 November 2026 (replacing 13 October 2026): the Inspection
-    /// report's send moves an Inspection + Audit Case with no Audit to Report
+    /// report's send moves an Inspection Case with no Audit to Report
     /// sent, so no With Engineer Case is a query window, whatever Sent evidence
     /// it holds (after Return to Engineer or Create audit).
     /// </summary>
     [Theory]
-    [InlineData("inspection-audit-no-audit", CaseType.InspectionAndAudit, false)]
-    [InlineData("inspection-audit-with-audit", CaseType.InspectionAndAudit, true)]
+    [InlineData("inspection-with-audit", CaseType.Inspection, true)]
     [InlineData("inspection", CaseType.Inspection, false)]
     public void AQueryIsNotLoggedWithEngineerWhateverSentEvidenceItHolds(
         string name,

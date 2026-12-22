@@ -166,11 +166,8 @@ public sealed class OpeningModel(
         }
 
         // The window keeps naming its Case as it hands the outcome back.
-        return DetailsModel.ReportGlassSession(
-            this,
-            session,
-            GlassLabels.LaunchRefused,
-            await GlassWaitingView.CaseLineAsync(caseFrames, actor, session.CaseId, cancellationToken));
+        var target = await GlassWaitingView.ReadReturnAsync(caseFrames, actor, session, cancellationToken);
+        return DetailsModel.ReportGlassSession(this, session, GlassLabels.LaunchRefused, target.CaseLine, target.View);
     }
 
     /// <summary>
@@ -194,7 +191,7 @@ public sealed class OpeningModel(
             return null;
         }
 
-        var newest = await glassSessions.GetForCaseAsync(session.CaseId, staffId, cancellationToken);
+        var newest = await glassSessions.GetForCaseAsync(session.CaseId, staffId, session.Work, cancellationToken);
         if (newest is null
             || newest.Id == session.Id
             || !string.Equals(newest.ProviderVehicleId, vehicle, StringComparison.Ordinal)

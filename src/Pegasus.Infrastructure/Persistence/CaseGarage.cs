@@ -16,27 +16,10 @@ namespace Pegasus.Infrastructure.Persistence;
 /// </summary>
 internal static class CaseGarage
 {
-    /// <summary>
-    /// The facts of a Case being created: nothing is filed or authorised yet,
-    /// so a Garage authorisation and invoice Audit starts Not ready until its
-    /// External estimate arrives.
-    /// </summary>
-    internal static CaseGarageFacts ForNewCase(CaseEntity caseEntity) =>
-        new(Applies(caseEntity), false, false, false, false);
-
-    /// <summary>The same, before the Case row exists: its type and its Principal's Audit workflow.</summary>
-    internal static CaseGarageFacts ForNewCase(CaseType caseType, string principalAuditWorkflowCode) =>
-        new(
-            GarageAuthorisationPolicy.Applies(
-                caseType,
-                PrincipalAuditWorkflowPolicy.ForNewCase(
-                    caseType, PrincipalAuditWorkflowPolicy.Parse(principalAuditWorkflowCode))),
-            false,
-            false,
-            false,
-            false);
-
-    internal static bool Applies(CaseEntity caseEntity) => Applies(caseEntity.Type, caseEntity.AuditWorkflow);
+    // Staff actions and the Worker act on current work. The garage belongs
+    // to the primary alone, including when it is reopened by Undo audit.
+    internal static bool Applies(CaseEntity caseEntity) =>
+        caseEntity.AuditReference is null && Applies(caseEntity.Type, caseEntity.AuditWorkflow);
 
     internal static bool Applies(string caseTypeCode, string auditWorkflowCode) =>
         GarageAuthorisationPolicy.Applies(
@@ -49,8 +32,9 @@ internal static class CaseGarage
         CaseEntity caseEntity,
         DateTimeOffset? garageAuthorisedAtUtc,
         CancellationToken cancellationToken) =>
-        ReadAsync(
-            db, caseEntity.Id, caseEntity.Type, caseEntity.AuditWorkflow, garageAuthorisedAtUtc, cancellationToken);
+        caseEntity.AuditReference is null
+            ? ReadAsync(db, caseEntity.Id, caseEntity.Type, caseEntity.AuditWorkflow, garageAuthorisedAtUtc, cancellationToken)
+            : Task.FromResult(CaseGarageFacts.None);
 
     /// <summary>The same, for a reader that projected the Case's type and Audit workflow codes.</summary>
     internal static async Task<CaseGarageFacts> ReadAsync(
@@ -133,9 +117,10 @@ internal static class CaseGarage
     /// <summary>
     /// The Garage authorisation and invoice Audits a stored fact may now move
     /// on: one Held on its automatic hold for the repair invoice that has a
-    /// confirmed Repair invoice, and one Not ready on its way into Review,
-    /// with no Engineer, whose instruction and images are complete and whose
-    /// External estimate is confirmed. A Case somebody is editing is left for
+    /// confirmed Repair invoice, and one Not ready that has its External
+    /// estimate and everything else
+    /// (<see cref="CaseReadinessReads.WaitedForTheirEstimate"/>). A Case
+    /// somebody is editing is left for
     /// the next run, so the session's version does not move under it. The
     /// page after <paramref name="after"/> in Case id order, so a run passes
     /// over a candidate it could not move.
@@ -148,25 +133,21 @@ internal static class CaseGarage
         CancellationToken cancellationToken)
     {
         var afterId = after ?? Guid.Empty;
-        var notReady = nameof(CaseLifecycleState.NotReady);
         var held = nameof(CaseLifecycleState.Held);
         var audit = CaseTypeCodes.ToCode(CaseType.Audit);
-        var estimates = Confirmed(db, DocumentSemanticRole.ExternalEstimate);
+        var waitedForTheirEstimate = CaseReadinessReads.WaitedForTheirEstimate(db, nowUtc);
         var invoices = Confirmed(db, DocumentSemanticRole.RepairInvoice);
         return await db.CaseWorkflows.AsNoTracking()
             .Where(workflow => workflow.ArchivedAtUtc == null
                 && (after == null || workflow.CaseId.CompareTo(afterId) > 0)
                 && (workflow.EditLeaseExpiresAtUtc == null || workflow.EditLeaseExpiresAtUtc <= nowUtc)
+                && workflow.Case.AuditReference == null
                 && workflow.Case.Type == audit
                 && workflow.Case.AuditWorkflow == PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode
                 && ((workflow.State == held
                         && workflow.HoldAwaitsRepairInvoice
                         && invoices.Any(invoice => invoice.CaseId == workflow.CaseId))
-                    || (workflow.State == notReady
-                        && workflow.AssignedEngineerId == null
-                        && workflow.Case.InstructionComplete
-                        && workflow.Case.ImagesComplete
-                        && estimates.Any(estimate => estimate.CaseId == workflow.CaseId))))
+                    || waitedForTheirEstimate.Contains(workflow.CaseId)))
             .OrderBy(workflow => workflow.CaseId)
             .Select(workflow => workflow.CaseId)
             .Take(limit)

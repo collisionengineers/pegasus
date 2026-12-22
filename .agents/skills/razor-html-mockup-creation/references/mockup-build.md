@@ -49,7 +49,7 @@ State them as numbers in the notes and keep them:
 - ribbon 56px, section row 40px, the sticky block measured at runtime, not assumed;
 - 12-column content grid with 36px cells; aside 285px at 1441px and above,
   folded into a strip above the sections below that; the aside's first card is
-  the Views card only on an Inspection + Audit Case whose Audit exists;
+  the Views card only on a Case with a further Audit;
 - 13.5px body text and 36px controls per the design authority;
 - one primary plus one More menu per panel head, with any exception named;
 - no control in a head that the section's state does not allow; availability

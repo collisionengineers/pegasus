@@ -284,7 +284,7 @@ public sealed class WhatsAppPartyFillPersistenceTests
         await using var context = await database.CreateContextAsync();
         var limit = await EfCaseAuditLimit.ReadAsync(context, caseId, CancellationToken.None);
         Assert.NotNull(limit);
-        Assert.Equal("Hallam Claims", limit.ClaimSourceName);
+        Assert.Equal("Hallam Claims", limit.Name);
         Assert.True(limit.Withholds);
     }
 

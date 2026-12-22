@@ -316,14 +316,7 @@ public static class ThirdPartyReportValidation
         var ordinary = candidate.Estimates
             .Where(estimate => estimate.Role != ThirdPartyEstimateRole.ContractRepair)
             .ToList();
-        // Each amount must be PRESENT and zero. A printed 0.00 is evidence; an
-        // amount the document does not print is unavailable, and treating the
-        // absence as a zero would manufacture the one conflict this reading
-        // exists to keep honest.
-        if (ordinary.Exists(estimate =>
-                estimate.Net?.Value is 0m
-                && estimate.Gross?.Value is 0m
-                && estimate.LabourAmount?.Value is 0m))
+        if (ordinary.Exists(PrintsZeroTotals))
         {
             yield return new(
                 ThirdPartyFindingCodes.ZeroTotalsWithContractRepair,
@@ -333,6 +326,17 @@ public static class ThirdPartyReportValidation
                 [.. rows.Where(row => row.Field == F.Net || row.Field == F.Gross)]);
         }
     }
+
+    /// <summary>
+    /// Whether the report prints these costs' totals as zero. Each amount must
+    /// be PRESENT and zero. A printed 0.00 is evidence; an amount the document
+    /// does not print is unavailable, and treating the absence as a zero would
+    /// manufacture the one conflict this reading exists to keep honest.
+    /// </summary>
+    internal static bool PrintsZeroTotals(ThirdPartyReportEstimate estimate) =>
+        estimate.Net?.Value is 0m
+        && estimate.Gross?.Value is 0m
+        && estimate.LabourAmount?.Value is 0m;
 
     private static IEnumerable<ThirdPartyReportFinding> ModelOdometer(
         ThirdPartyReportCandidate candidate,

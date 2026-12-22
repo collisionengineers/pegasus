@@ -260,7 +260,7 @@ public sealed class AutomationAssessmentIngressTests
             }));
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AutomationMcp.AssessmentScope);
-        var caseId = await SeedAcceptedCaseAsync(mcpFactory, caseType: CaseType.InspectionAndAudit);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory, caseType: CaseType.Inspection);
         var occurrenceId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         const string hash = "D4A5AA6B20AE98EE062CC5852A1B1A447B3DA98B0D468DD7E3360A5CC3D2A72C";

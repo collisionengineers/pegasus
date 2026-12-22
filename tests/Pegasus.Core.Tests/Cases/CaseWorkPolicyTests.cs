@@ -42,8 +42,8 @@ public sealed class CaseWorkPolicyTests
 
     [Theory]
     [InlineData(CaseType.Audit, CaseWorkKind.Primary, true)]
-    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Audit, true)]
-    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Primary, false)]
+    [InlineData(CaseType.Audit, CaseWorkKind.Audit, true)]
+    [InlineData(CaseType.Inspection, CaseWorkKind.Audit, true)]
     [InlineData(CaseType.Inspection, CaseWorkKind.Primary, false)]
     public void AnAuditReportIsAStandaloneAuditOrTheAuditWorksReport(
         CaseType caseType,

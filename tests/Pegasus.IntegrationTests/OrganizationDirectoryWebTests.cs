@@ -530,6 +530,55 @@ public sealed partial class OrganizationDirectoryWebTests
         Assert.DoesNotContain("Accepted e-mail domains", html, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Workflow profile opens the Contact tab's Cases section with every
+    /// profile and the Principal's own chosen; Save contact stores the choice
+    /// and Contacts lists it.
+    /// </summary>
+    [Fact]
+    public async Task ThePrincipalsWorkflowProfileIsChosenInCasesAndListed()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (principalId, contactId) = await CreatePrincipalContactAsync(
+            client, factory, "Profile choice provider", "PROFCH");
+        var profileId = Guid.NewGuid();
+        await using (var context = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            context.WorkflowProfiles.Add(new() { Id = profileId, Name = "Images by link", Version = 1 });
+            await context.SaveChangesAsync();
+        }
+
+        var path = $"/Administration/Contacts/Edit/{contactId:D}";
+        var editor = await GetContactSettingsAsync(client, path);
+        var cases = editor.IndexOf(">Cases</h3>", StringComparison.Ordinal);
+        var profile = editor.IndexOf("<label for=\"principal-workflow-profile\">Workflow profile</label>", StringComparison.Ordinal);
+        Assert.True(profile > cases && profile < editor.IndexOf("name=\"DefaultFee\"", StringComparison.Ordinal), "Workflow profile opens Cases.");
+        Assert.Equal(Pegasus.Core.Workflow.WorkflowProfile.DefaultId.ToString("D"), SelectedValue(editor, "WorkflowProfileId"));
+        Assert.Contains($"<option value=\"{profileId:D}\">Images by link</option>", editor, StringComparison.Ordinal);
+
+        async Task SaveAsync(string page, Dictionary<string, string> changes)
+        {
+            changes["PrincipalInspectionMode"] = SelectedValue(page, "PrincipalInspectionMode");
+            using var saved = await client.PostAsync($"{path}?handler=Save", new FormUrlEncodedContent(ContactForm(page, changes)));
+            Assert.True(
+                saved.StatusCode == HttpStatusCode.Redirect,
+                $"Expected a redirect but got {saved.StatusCode}. " +
+                    $"Validation errors: {await DescribeValidationErrorsAsync(saved)}");
+        }
+
+        await SaveAsync(editor, new() { ["WorkflowProfileId"] = profileId.ToString("D") });
+        editor = await GetContactSettingsAsync(client, path);
+        Assert.Equal(profileId.ToString("D"), SelectedValue(editor, "WorkflowProfileId"));
+        // A form without the field keeps it.
+        await SaveAsync(editor, new());
+        Assert.Equal(profileId, await (await factory.DatabaseAsync).ScalarAsync<Guid>(
+            $"SELECT WorkflowProfileId FROM Principals WHERE Id = '{principalId:D}';"));
+
+        var list = await IntakeWebDriver.GetHtmlAsync(client, "/Administration/Contacts?search=Profile%20choice");
+        Assert.Contains("<td>Images by link</td>", list, StringComparison.Ordinal);
+    }
+
     private static Task<string> GetContactSettingsAsync(HttpClient client, string path) =>
         IntakeWebDriver.GetHtmlAsync(client, path);
 

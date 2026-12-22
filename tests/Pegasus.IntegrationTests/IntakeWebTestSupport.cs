@@ -335,6 +335,7 @@ public sealed class IntakeWebApplicationFactory : WebApplicationFactory<Program>
         var reads = new DatabaseLessCaseReads();
         CaseWebTestSupport.Substitute<ICaseKindQueries>(services, reads);
         CaseWebTestSupport.Substitute<ICaseAssetPreparationQueries>(services, reads);
+        CaseWebTestSupport.Substitute<IMarkedOriginalReportQueries>(services, reads);
         CaseWebTestSupport.Substitute<IInspectionAddressChoicesQueries>(services, reads);
         CaseWebTestSupport.Substitute<IAiJobQueries>(services, reads);
         CaseWebTestSupport.Substitute<IListCaseEstimates>(services, reads);

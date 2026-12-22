@@ -5,8 +5,8 @@ namespace Pegasus.Core.Cases;
 /// <see cref="OriginalEngineerReport"/> is the Audit of another engineering firm's
 /// original report. <see cref="GarageAuthorisationAndInvoice"/> is the Audit of a
 /// garage's repair: it waits for the garage's estimate, the Engineer's
-/// authorisation of the garage and the repairer's invoice, and has
-/// no original report. The setting is the Principal's; a standalone Audit
+/// authorisation of the garage and the repairer's invoice, and is never
+/// missing an original report. The setting is the Principal's; a standalone Audit
 /// takes it when it is created and keeps it, so a later change to the
 /// Principal never changes a Case that already exists.
 /// </summary>
@@ -34,21 +34,6 @@ public static class PrincipalAuditWorkflowPolicy
 {
     public const string OriginalEngineerReportCode = "original_engineer_report";
     public const string GarageAuthorisationAndInvoiceCode = "garage_authorisation_and_invoice";
-
-    /// <summary>
-    /// The refusal on a Garage authorisation and invoice Audit, which has no
-    /// original report to mark or to record figures for. No page offers
-    /// either act there; this is what a caller that names one anyway is told.
-    /// </summary>
-    public const string NoOriginalReport =
-        "An original report can be recorded only for an Audit of an original engineer report.";
-
-    /// <summary>
-    /// The refusal when saving third-party original-report fields on a
-    /// standalone Audit Case's second Audit work rather than its first Audit.
-    /// </summary>
-    public const string OriginalReportFirstAuditOnly =
-        "Original report fields can be saved only on the first audit.";
 
     public static string ToCode(AuditWorkflowKind workflow) => workflow switch
     {

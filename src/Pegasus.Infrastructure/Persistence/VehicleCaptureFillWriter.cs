@@ -94,6 +94,8 @@ internal sealed partial class EfVehicleCaptureFill(
 
             var beforeVersion = workflow.Version;
             CaseMutationGuard.Advance(workflow);
+            // Any of them can be the last item the Case waits for, or the last
+            // its instruction lacks in any state.
             if (facts.Count > 0)
             {
                 await CaseInstructionCompleteness.RecheckAfterFillAsync(context, workflow, workId, now, cancellationToken);

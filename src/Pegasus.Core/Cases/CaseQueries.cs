@@ -113,13 +113,10 @@ public sealed record CaseSearchItem(
     string? VehicleModel = null)
 {
     /// <summary>
-    /// The case's recorded completeness facts (<see cref="CaseCompleteness"/>),
-    /// so a Not ready list can say what each case is still missing without a
-    /// second query per row. Null when the store did not project them.
+    /// Whether the Case's instruction has been answered in full once
+    /// (<see cref="CaseCompleteness"/>); null when the store did not project it.
     /// </summary>
     public bool? InstructionComplete { get; init; }
-
-    public bool? ImagesComplete { get; init; }
 
     /// <summary>
     /// When the Case was in fact received, set only where staff changed its
@@ -362,20 +359,13 @@ public sealed record GetCaseHeaderQuery(Guid CaseId, ActionActor Actor);
 /// lazily rendered Case section needs. It deliberately has no body
 /// collections: each section supplies only its own content.
 /// </summary>
-/// <param name="StandaloneAuditEvidenceId">
-/// The standalone-Audit evidence an Audit kept at intake, read with the Case
-/// row, so a caller holding only the frame knows whether
-/// <see cref="OriginalReportPolicy.IsMissing"/> turns on the Case's
-/// documents.
-/// </param>
 public sealed record CaseSectionFrame(
     CaseSearchItem Summary,
     CaseWorkflowRecord Workflow,
     CaseEditLeaseSnapshot? ActiveEditLease,
     string? CustodyFolderRemoteId = null,
     CaseCustodyState CustodyState = CaseCustodyState.Pending,
-    CaseWorkSet? Works = null,
-    Guid? StandaloneAuditEvidenceId = null)
+    CaseWorkSet? Works = null)
 {
     public int ScheduledEmailCount { get; init; }
     /// <summary>
@@ -384,32 +374,22 @@ public sealed record CaseSectionFrame(
     /// </summary>
     public CaseEditRequestSnapshot? EditRequest { get; init; }
 
-    /// <summary>
-    /// The rule of the Claim Source the Case names, read live, for an
-    /// Inspection + Audit Case that has no Audit yet and whose Claim Source's
-    /// Audit reports setting is not Allow; null otherwise. Whether it
-    /// withholds the Audit is <see cref="CaseAuditLimit.Withholds"/>.
-    /// </summary>
+    /// <summary>The primary Claim Source's rule, read live for any Case without further work.</summary>
     public CaseAuditLimit? AuditLimit { get; init; }
 
-    /// <summary>
-    /// The primary work's recorded original-report outcome
-    /// (<see cref="AssessmentVocabulary.OriginalReportOutcome"/>),
-    /// read for an unpaired PCH standalone Audit Case on the Original engineer
-    /// report workflow so
-    /// <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>
-    /// runs without loading the assessment section; null otherwise.
-    /// </summary>
+    /// <summary>The prompt this Case follows, from its Principal's current profile (<see cref="AuditPolicy.PromptFor"/>).</summary>
+    public CreateAuditPrompt CreateAuditPrompt { get; init; }
+
+    /// <summary>Matched Sent or a standing mark for the primary garage Audit's non-initial report.</summary>
+    public bool FinalReportSent { get; init; }
+
+    /// <summary>The Audit has Sent evidence, an active mark or a send that has yet to settle.</summary>
+    public bool AuditSentOrSending { get; init; }
+
+    /// <summary>The first marked third-party report's outcome for an On Total loss prompt.</summary>
     public string? PrimaryOriginalReportOutcome { get; init; }
 
-    /// <summary>
-    /// The primary work's recorded assessment outcome
-    /// (<see cref="AssessmentVocabulary.Outcome"/>), read for an
-    /// unpaired PCH standalone Audit Case on the Original engineer report
-    /// workflow so
-    /// <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>
-    /// runs without loading the assessment section; null otherwise.
-    /// </summary>
+    /// <summary>CE's primary assessment outcome for an On Total loss prompt.</summary>
     public string? PrimaryAssessmentOutcome { get; init; }
 
     /// <summary>Whether the live Principal settings would change the primary report after Create audit.</summary>
@@ -646,7 +626,6 @@ public sealed record CaseFilesSection(
     string? CustodyFolderRemoteId,
     CaseCustodyState CustodyState,
     IReadOnlyList<CaseCorrespondenceEmail> CorrespondenceEmails,
-    Guid? StandaloneAuditEvidenceId = null,
     CaseCustodyState? AuditCustodyState = null,
     string? AuditCustodyFolderRemoteId = null)
 {
@@ -863,25 +842,33 @@ public sealed class GetCaseEditBasis(
             throw new ArgumentException("A case identifier is required.", nameof(query));
         }
 
-        // The data read needs only the identity and the work, not the frame,
-        // and each store opens its own context, so the two overlap.
-        var frameTask = store.GetSectionFrameAsync(query.CaseId, cancellationToken);
-        var dataTask = caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken);
-        await Task.WhenAll(frameTask, dataTask);
-        var frame = frameTask.Result;
-        if (frame is null)
+        while (true)
         {
-            return null;
-        }
+            // The data read needs only the identity and the work, not the frame,
+            // and each store opens its own context, so the two overlap.
+            var frameTask = store.GetSectionFrameAsync(query.CaseId, cancellationToken);
+            var dataTask = caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken);
+            await Task.WhenAll(frameTask, dataTask);
+            var frame = frameTask.Result;
+            if (frame is null)
+            {
+                return null;
+            }
 
-        var data = dataTask.Result
-            ?? throw new InvalidDataException("The accepted case is missing its typed data projection.");
-        if (data.Identity.CaseId != frame.Workflow.CaseId)
-        {
-            throw new InvalidDataException("A composed case projection belongs to another case.");
-        }
+            var data = dataTask.Result
+                ?? throw new InvalidDataException("The accepted case is missing its typed data projection.");
+            if (data.Identity.CaseId != frame.Workflow.CaseId)
+            {
+                throw new InvalidDataException("A composed case projection belongs to another case.");
+            }
 
-        return new(frame, data);
+            // A change that landed between the two is read again: an undone
+            // Audit's data never stands beside the Case's next version.
+            if (data.Version == frame.Workflow.Version)
+            {
+                return new(frame, data);
+            }
+        }
     }
 }
 
@@ -922,6 +909,8 @@ public sealed class GetCaseSectionFrame(ICaseQueryStore store) : IGetCaseSection
 /// Files-owned rows; the page frame supplies the already-rendered documents.
 /// </summary>
 /// <remarks>
+/// <see cref="CustodyState"/> is the Case's folder as it stands now: Pending
+/// again while a failed storage is being retried.
 /// <see cref="AuditCustodyState"/> is the Audit's <c>a.</c> folder, present
 /// only once the Case has an Audit work.
 /// </remarks>
@@ -931,7 +920,6 @@ public sealed record CaseFilesSectionData(
     string? CustodyFolderRemoteId,
     CaseCustodyState CustodyState,
     IReadOnlyList<CaseCorrespondenceEmail> CorrespondenceEmails,
-    Guid? StandaloneAuditEvidenceId = null,
     CaseCustodyState? AuditCustodyState = null,
     string? AuditCustodyFolderRemoteId = null)
 {
@@ -986,12 +974,13 @@ public sealed class GetCasePageFrame(
         CaseSectionQueries.Validate(query);
         // A caller that already holds the Case's data as the Case now stands
         // (the save's own projection, answering the commit it just made) hands
-        // it in and the data read is skipped (#1951); it is used only while the
-        // frame shows the same version and state, so a write that landed in
-        // between is read, not papered over. Otherwise the two reads need only
-        // the Case id and work, and each opens its own context, so they run
-        // together. A missing Case is a quiet null from the frame whatever the
-        // data read returned.
+        // it in and the data read is skipped (#1951). Otherwise the two reads
+        // need only the Case id and work, and each opens its own context, so
+        // they run together. Either way the data is used only while the frame
+        // shows the same version and state, so a write that landed in between
+        // is read, not papered over: an undone Audit's data is never offered
+        // for saving at the Case's next version. A missing Case is a quiet
+        // null from the frame whatever the data read returned.
         var frameRead = store.GetPageFrameAsync(query.CaseId, query.Work, cancellationToken);
         var dataRead = query.Data is null
             ? caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken)
@@ -1015,7 +1004,7 @@ public sealed class GetCasePageFrame(
         }
 
         var read = dataRead.Result;
-        if (query.Data is { } known
+        if (read is { } known
             && (known.Version != frame.Frame.Workflow.Version || known.State != frame.Frame.Workflow.State))
         {
             read = await caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken);
@@ -1304,7 +1293,6 @@ public sealed class GetCaseFilesSection(
 
         return new(body.Frame, query.Documents ?? body.Documents, body.CustodyFolderRemoteId,
             body.CustodyState, body.CorrespondenceEmails,
-            body.StandaloneAuditEvidenceId,
             body.AuditCustodyState, body.AuditCustodyFolderRemoteId)
         {
             ScheduledEmails = scheduled.Result,
@@ -1370,39 +1358,6 @@ public sealed class ValidateCaseRenderLease(
 public interface ICaseDocumentQueries
 {
     Task<IReadOnlyList<CaseDocument>> ListAsync(Guid caseId, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Whether a current, not removed document of the Case holds the Audit
-    /// report role (<see cref="OriginalReportPolicy.IsMissing"/>), in one
-    /// indexed query, for a caller that has not read the documents.
-    /// </summary>
-    Task<bool> HasCurrentAuditReportAsync(Guid caseId, CancellationToken cancellationToken);
-}
-
-/// <summary>
-/// What holds a Not ready Case besides its instruction and image facts, so
-/// the Not ready queue names it rather than leaving a row that lacks neither
-/// unexplained.
-/// </summary>
-/// <param name="CustodyFailed">The Case's document storage failed, which holds it Not ready until a retry confirms it.</param>
-/// <param name="VehicleGate">
-/// The registration, make, model, mileage and any required garage estimate.
-/// </param>
-/// <param name="OriginalReportMissing"><see cref="OriginalReportPolicy.IsMissing"/> for the Case.</param>
-public sealed record NotReadyCaseBlockers(
-    bool CustodyFailed,
-    CaseVehicleGate VehicleGate,
-    bool OriginalReportMissing)
-{
-    public IReadOnlyList<string> MissingInstructionItems { get; init; } = [];
-}
-
-/// <summary>The Not ready queue's own read: every listed Case's <see cref="NotReadyCaseBlockers"/> in one query.</summary>
-public interface INotReadyCaseQueries
-{
-    Task<IReadOnlyDictionary<Guid, NotReadyCaseBlockers>> GetBlockersAsync(
-        IReadOnlyCollection<Guid> caseIds,
-        CancellationToken cancellationToken);
 }
 
 /// <summary>The retained report-Sent evidence no Case has linked yet.</summary>

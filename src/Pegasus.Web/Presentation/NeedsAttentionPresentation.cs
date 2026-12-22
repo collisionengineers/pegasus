@@ -102,9 +102,6 @@ public static class NeedsAttentionPresentation
     /// <summary>What needs doing: the row's bold line.</summary>
     public static string RowTitle(NeedsAttentionItem item) => item.Kind switch
     {
-        NeedsAttentionKind.CaseChase => string.IsNullOrWhiteSpace(item.Title)
-            ? OperatorLabels.ChaseState(item.Reason)
-            : item.Title,
         NeedsAttentionKind.HeldDecision => "Held decision",
         NeedsAttentionKind.ReviewCase => "Review Case",
         NeedsAttentionKind.UnassignedEngineer => Labels.AssignEngineer,
@@ -158,6 +155,7 @@ public static class NeedsAttentionPresentation
             NeedsAttentionKind.Triage => new WorkCentreFact("Registration", item.Title, Mono: true),
             NeedsAttentionKind.VehicleImagesPaired => new WorkCentreFact("Image reference", item.Title, Mono: true),
             NeedsAttentionKind.AiDraft => new WorkCentreFact("Job", TitleLabel(item)),
+            NeedsAttentionKind.CaseChase => new WorkCentreFact("Missing", item.Missing),
             _ => new WorkCentreFact("Missing", item.Title)
         };
         var second = item.Kind switch

@@ -70,9 +70,8 @@ public sealed record PrincipalReportNames(
         {
             (CaseType.Audit, CaseWorkKind.Audit) => ReportNameGroup.SecondAudit,
             (CaseType.Audit, _) => hasAuditWork ? ReportNameGroup.AuditWithSecondAudit : ReportNameGroup.AuditOnly,
-            (CaseType.InspectionAndAudit, CaseWorkKind.Audit) => ReportNameGroup.InspectionAndAuditAudit,
-            (CaseType.InspectionAndAudit, _) => ReportNameGroup.InspectionAndAuditInspection,
-            _ => ReportNameGroup.InspectionOnly,
+            (_, CaseWorkKind.Audit) => ReportNameGroup.InspectionAndAuditAudit,
+            _ => hasAuditWork ? ReportNameGroup.InspectionAndAuditInspection : ReportNameGroup.InspectionOnly,
         };
 
     /// <summary>The name this group takes, or null for the standard name.</summary>

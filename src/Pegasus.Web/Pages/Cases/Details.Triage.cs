@@ -374,6 +374,11 @@ public sealed partial class DetailsModel
                 cancellationToken);
         }
 
+        if (actionName == "retry_storage")
+        {
+            return await RetryTriageStorageAsync(id, expectedVersion, actionActor, operationKey, ports, cancellationToken);
+        }
+
         // The assignee is chosen from the eligible roster, never defaulted to
         // whoever is signed in; a choice outside the roster is no choice.
         CaseEngineerChoice? assignee = null;
@@ -513,6 +518,56 @@ public sealed partial class DetailsModel
         TriageCase.ComposerOpensOnLoad = completed && replyWithFinding && TriageCase.OffersReply;
         TriageCase.NoticeOffersReply = completed && !TriageCase.ComposerOpensOnLoad && TriageCase.OffersReply;
         return Page();
+    }
+
+    /// <summary>
+    /// Retry storage beside the Box folder's chip, as on any other Case: it
+    /// asks for no reason and says nothing, and it runs at the version the
+    /// scope was claimed at, so a press that comes too late only draws the
+    /// page again.
+    /// </summary>
+    private async Task<IActionResult> RetryTriageStorageAsync(
+        Guid id,
+        long expectedVersion,
+        ActionActor actor,
+        string operationKey,
+        TriageCasePorts ports,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await ports.OneCommandEdit.RunAsync(
+                id,
+                isTriageCase: true,
+                expectedVersion,
+                actor,
+                TriageWriteOperationKey(operationKey),
+                claim => ports.RetryStorage.ExecuteAsync(
+                    new(
+                        id,
+                        claim.Version,
+                        actor,
+                        operationKey,
+                        Pegasus.Core.Custody.RetryCaseCustody.StaffReason,
+                        claim.Token,
+                        Pegasus.Core.Custody.CustodyTargetKind.CaseSource),
+                    cancellationToken),
+                cancellationToken);
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+        catch (EditScopeConflictException)
+        {
+            TempData["TriageStatus"] = await DescribeTriageHeldAsync(ports, id, actor, cancellationToken);
+        }
+        catch (Exception exception) when (exception is EditScopeExpiredException or EditScopeVersionConflictException)
+        {
+            TempData["TriageStatus"] = Labels.Changed;
+        }
+
+        return RedirectToPage(null, null, new { id }, "triage-files");
     }
 
     /// <summary>The suffix of the key Record finding's Complete Triage tickbox completes under.</summary>

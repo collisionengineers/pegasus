@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
@@ -18,35 +19,45 @@ public sealed class EfLinkedCaseReplacementStore(
 {
     public async Task<CaseAcceptanceOutcome> CreateAsync(
         CreateLinkedReplacementRequest request,
+        OriginalReportReading? originalReport,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         var requestHash = RequestHash(request);
 
         return await StoreConcurrencyRetry.ExecuteAsync(
-            token => CreateOnceAsync(request, requestHash, token),
+            token => CreateOnceAsync(request, originalReport, requestHash, token),
             cancellationToken,
             findCommitted: token => FindReplayAsync(request, requestHash, token));
     }
 
-    public async Task<Pegasus.Core.Intake.IntakeSourceChannel?> GetOriginChannelAsync(
+    public async Task<LinkedReplacementOrigin?> GetOriginAsync(
         Guid caseId,
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var principalApiCode = EfIntakeReceiptStore.ToCode(Pegasus.Core.Intake.IntakeSourceChannel.PrincipalApi);
-        var fromPrincipalApi = await (
-            from @case in context.Cases.AsNoTracking()
-            where @case.Id == caseId
-            join receipt in context.Set<IntakeReceiptEntity>().AsNoTracking()
-                on @case.OriginIntakeReceiptId equals receipt.Id
-            select receipt.SourceChannel == principalApiCode)
+        var origin = await context.Cases.AsNoTracking()
+            .Where(item => item.Id == caseId)
+            .Select(item => new
+            {
+                item.OriginIntakeReceiptId,
+                item.StandaloneAuditEvidenceId,
+                FromPrincipalApi = context.Set<IntakeReceiptEntity>().Any(receipt =>
+                    receipt.Id == item.OriginIntakeReceiptId && receipt.SourceChannel == principalApiCode)
+            })
             .SingleOrDefaultAsync(cancellationToken);
-        return fromPrincipalApi ? Pegasus.Core.Intake.IntakeSourceChannel.PrincipalApi : null;
+        return origin is null
+            ? null
+            : new(
+                origin.FromPrincipalApi ? Pegasus.Core.Intake.IntakeSourceChannel.PrincipalApi : null,
+                origin.OriginIntakeReceiptId,
+                origin.StandaloneAuditEvidenceId);
     }
 
     private async Task<CaseAcceptanceOutcome> CreateOnceAsync(
         CreateLinkedReplacementRequest request,
+        OriginalReportReading? originalReport,
         string requestHash,
         CancellationToken cancellationToken)
     {
@@ -149,12 +160,43 @@ public sealed class EfLinkedCaseReplacementStore(
         };
         context.Cases.Add(replacementCase);
         NewCaseAssessmentDefaults.Apply(context, replacementCaseId, replacementPrincipal, now);
+        if (original.Case.StandaloneAuditAssessment is { } verdict)
+        {
+            // The replacement's original report is the one intake identified,
+            // read again: what staff corrected on the original Case stays
+            // there. A reading of any other bytes is ignored, and the verdict
+            // alone then fills Repairable status, as at acceptance.
+            var reportHash = await context.Set<StandaloneAuditEvidenceEntity>()
+                .Where(item => item.Id == original.Case.StandaloneAuditEvidenceId)
+                .Select(item => item.OriginalReportAsset.ContentHash)
+                .SingleOrDefaultAsync(cancellationToken);
+            await OriginalReportPrefillWriter.ApplyAsync(
+                context,
+                replacementCaseId,
+                string.Equals(originalReport?.Sha256, reportHash, StringComparison.OrdinalIgnoreCase)
+                    ? originalReport
+                    : null,
+                AuditAssessmentCode.Parse(verdict),
+                kept: null,
+                now,
+                cancellationToken);
+        }
         var replacementCaseData = CloneCaseDataSnapshot(originalCaseData, replacementCase);
         context.CaseDataSnapshots.Add(replacementCaseData);
         var reconsiderMileage = await WorkMileageCandidateCopier.CopyAsync(context, originalCaseData.WorkId, replacementCaseId, cancellationToken);
         await WorkMileageWriter.ReconsiderAsync(context, replacementCaseId, replacementCaseId, replacementCaseData.Fields,
             reconsiderMileage, now, cancellationToken);
         ConfirmReplacementPrincipal(replacementCaseData, request, now);
+        // A reading held back while the original's report was sent can be the last answer.
+        CaseInstructionCompleteness.CompleteIfPresent(replacementCaseData, replacementCase, replacementPrincipal);
+        // It starts in the stage the original was created in, whatever the
+        // corrected Principal's workflow profile asks for; only one that starts
+        // past Not ready is recorded as having been there.
+        CaseInstructionCompleteness.Record(
+            replacementCaseData,
+            CaseReadiness.Evaluate(await CaseReadinessReads.FactsAsync(
+                context, replacementCase, replacementCaseData, state: null, cancellationToken)),
+            pastNotReady: initialState == CaseInitialState.Review);
         // The replacement case must be matchable in its own right: the Created in error
         // original's index row stays (redirects resolve through it), and the replacement
         // gets its own row in this same transaction.
@@ -186,7 +228,7 @@ public sealed class EfLinkedCaseReplacementStore(
                 CaseId = replacementCaseId,
                 Workflow = replacementWorkflow,
                 MissingMaterialReason = original.DueWork?.MissingMaterialReason
-                    ?? "Corrected replacement awaits required material",
+                    ?? CaseChaseReasons.ReplacementAwaitsMaterial,
                 DueBy = original.DueWork?.DueBy ?? original.Case.AcceptedInspectionDeadline,
                 DueBySetByStaff = original.DueWork?.DueBySetByStaff ?? false,
                 State = nameof(CaseDueWorkState.Scheduled),
@@ -285,7 +327,6 @@ public sealed class EfLinkedCaseReplacementStore(
             ExtractionPolicyVersion = original.ExtractionPolicyVersion,
             CompletenessPolicyKey = original.CompletenessPolicyKey,
             CompletenessPolicyVersion = original.CompletenessPolicyVersion,
-            CompletenessPolicySatisfied = original.CompletenessPolicySatisfied,
             AcceptedAtUtc = original.AcceptedAtUtc,
             ClaimSourceOverrideContactName = original.ClaimSourceOverrideContactName,
             ClaimSourceOverrideContactTelephone = original.ClaimSourceOverrideContactTelephone,

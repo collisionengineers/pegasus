@@ -53,19 +53,6 @@ public sealed class CaseDataOperationsTests
     }
 
     [Fact]
-    public void CompletenessPolicyDependsOnlyOnCompleteInstructionsAndImages()
-    {
-        var evaluation = CaseCompletenessPolicy.Evaluate(
-            new(true, true),
-            Configuration,
-            CaseVehicleGate.Open);
-
-        Assert.True(evaluation.SatisfiesPolicy);
-        Assert.Equal("test-case-workflow", evaluation.PolicyKey);
-        Assert.Equal(7, evaluation.PolicyVersion);
-    }
-
-    [Fact]
     public void NormalizeRequiresInspectionAddressAndModeTogether()
     {
         Assert.Throws<InvalidOperationException>(() => CaseDataPolicy.Normalize(
@@ -412,7 +399,6 @@ public sealed class CaseDataOperationsTests
 
     [Theory]
     [InlineData(CaseType.Inspection, true)]
-    [InlineData(CaseType.InspectionAndAudit, true)]
     [InlineData(CaseType.Audit, false)]
     public void OnlyAStandaloneAuditDoesNotTakeTheReceivedDate(CaseType caseType, bool takes) =>
         Assert.Equal(takes, CaseDataPolicy.TakesReceivedInspectionDate(caseType));

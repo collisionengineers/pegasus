@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Identity;
@@ -13,13 +14,14 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Tasks;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.IntegrationTests;
 
 /// <summary>
-/// Create audit (Stage 2 slice 6): an Inspection + Audit Case in work gains
+/// Create audit (Stage 2 slice 6): an Inspection Case in work gains
 /// its Audit work under the same Case — one Cases row, one Case/PO — with a
 /// full copy of the Inspection's data, and goes back to its Engineer, whether
 /// or not its Inspection report was sent (operator, 1 October 2026).
@@ -586,6 +588,163 @@ public sealed class CreateAuditPersistenceTests
             (await read.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == secondId)).State);
     }
 
+    private const ReportCourtParts AllCourtParts = (ReportCourtParts)7;
+
+    /// <summary>A Case with its Audit, and a first report made since that leaves out <paramref name="omitted"/>.</summary>
+    private static async Task<(Guid AuditId, Guid ReportId)> SeedAuditedCourtReportAsync(
+        Harness harness, ReportCourtParts omitted, bool deliverable = true)
+    {
+        await SeedCourtReportAsync(harness, deliverable: false);
+        var audit = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-undo-setup"), default);
+        Assert.Equal(AuditPrimaryReportIntent.Stale, audit.Intent);
+        return (audit.AuditWorkId, await SeedCourtReportAsync(harness, deliverable, ordinal: 100, omitted));
+    }
+
+    private static async Task<string> GenerationStateAsync(Harness harness, Guid generationId)
+    {
+        await using var read = await harness.ContextAsync();
+        return await read.Set<CaseReportGenerationEntity>().Where(item => item.Id == generationId)
+            .Select(item => item.State).SingleAsync();
+    }
+
+    private static async Task<(EfStaffMailSendStore Journal, StaffMailOperation Send)> StartCourtSendAsync(
+        Harness harness, Guid generationId, string operationKey)
+    {
+        var journal = new EfStaffMailSendStore(harness.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+        var command = new StaffMailSendCommand(harness.Actor, Guid.NewGuid(), 1, StaffMailPurpose.CaseReport,
+            generationId, 1, StaffMailComposeMode.New, null, [new("recipient@example.test", null)], [],
+            "Subject", "Body", [], operationKey);
+        var send = await journal.PrepareAsync(command, new string('a', 64), DateTimeOffset.UtcNow, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, default);
+        return (journal, await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null, default));
+    }
+
+    [Theory]
+    [InlineData(true, true, true, AuditPrimaryReportIntent.Replace)]
+    [InlineData(true, true, false, AuditPrimaryReportIntent.Stale)]
+    [InlineData(true, false, true, AuditPrimaryReportIntent.Stale)]
+    [InlineData(false, true, true, AuditPrimaryReportIntent.None)]
+    public async Task UndoRemakesAnUnsentFirstReportThatLeftPartsOut(
+        bool omitted, bool deliverable, bool renders, AuditPrimaryReportIntent expected)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var (auditId, reportId) = await SeedAuditedCourtReportAsync(
+            harness, omitted ? AllCourtParts : ReportCourtParts.None, deliverable);
+        var before = await GenerationStateAsync(harness, reportId);
+        var undo = harness.Services.GetRequiredService<UndoAudit>();
+        var request = (await harness.UndoRequestAsync(auditId, "court-undo")) with { RendersReplacement = renders };
+
+        var result = await undo.ExecuteAsync(request, default);
+
+        Assert.Equal(expected, result.Intent);
+        Assert.Equal(expected == AuditPrimaryReportIntent.None ? before : nameof(CaseReportGenerationState.Stale),
+            await GenerationStateAsync(harness, reportId));
+        var replay = await undo.ExecuteAsync(request, default);
+        Assert.True(replay.IsReplay);
+        Assert.Equal((result.Intent, result.CommittedVersion, result.State),
+            (replay.Intent, replay.CommittedVersion, replay.State));
+        await Assert.ThrowsAsync<CaseOperationConflictException>(
+            () => undo.ExecuteAsync(request with { RendersReplacement = !renders }, default));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheUndoDialogMustConfirmTheReportItWouldReplace(bool namedAnother)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var (auditId, reportId) = await SeedAuditedCourtReportAsync(harness, AllCourtParts);
+        var request = (await harness.UndoRequestAsync(auditId, "court-undo-confirm")) with
+        {
+            RendersReplacement = true, ConfirmsReplacement = true,
+            ConfirmedReplacement = namedAnother ? Guid.NewGuid() : null
+        };
+        await Assert.ThrowsAsync<CaseVersionConflictException>(
+            () => harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(request, default));
+        Assert.Equal(nameof(CaseReportGenerationState.Confirmed), await GenerationStateAsync(harness, reportId));
+        await using var read = await harness.ContextAsync();
+        Assert.Equal(auditId, await CaseWorkScope.CurrentIdAsync(read, harness.CaseId, default));
+    }
+
+    /// <summary>
+    /// A send in flight at Undo keeps the report until it fails. A second
+    /// Audit made meanwhile leaves it alone only where the Principal's grid
+    /// then leaves out the same parts; a grid changed after it counts for nothing.
+    /// </summary>
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData(AllCourtParts, null, false)]
+    [InlineData(ReportCourtParts.None, null, true)]
+    [InlineData(ReportCourtParts.StatementPage, null, true)]
+    [InlineData(AllCourtParts, ReportCourtParts.None, false)]
+    public async Task AFailedSendAfterUndoStalesTheReportUnlessTheNextAuditLeavesOutTheSameParts(
+        ReportCourtParts? gridAtCreate, ReportCourtParts? gridAfterCreate, bool stales)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var (auditId, reportId) = await SeedAuditedCourtReportAsync(harness, AllCourtParts);
+        var (journal, send) = await StartCourtSendAsync(harness, reportId, "court-undo-inflight");
+        var undone = await harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(
+            (await harness.UndoRequestAsync(auditId, "court-undo-sending")) with { RendersReplacement = true }, default);
+        Assert.Equal(AuditPrimaryReportIntent.None, undone.Intent);
+        async Task SetGridAsync(ReportCourtParts totalLoss)
+        {
+            await using var setup = await harness.ContextAsync();
+            (await setup.Cases.Include(item => item.Principal).SingleAsync(item => item.Id == harness.CaseId))
+                .Principal.CourtPartsOmissions = (int)totalLoss;
+            await setup.SaveChangesAsync();
+        }
+        if (gridAtCreate is { } grid)
+        {
+            await SetGridAsync(grid);
+            var again = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-create-again"), default);
+            Assert.Equal(AuditPrimaryReportIntent.None, again.Intent);
+        }
+        if (gridAfterCreate is { } later)
+        {
+            await SetGridAsync(later);
+        }
+
+        await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.Failed, StaffMailAttemptStage.Send, "draft", null, null, "graph_rejected_403", default);
+
+        Assert.Equal(stales ? nameof(CaseReportGenerationState.Stale) : nameof(CaseReportGenerationState.Confirmed),
+            await GenerationStateAsync(harness, reportId));
+    }
+
+    /// <summary>
+    /// The first report sent and returned while no Audit stood stays a sent
+    /// report when a second Audit follows the undone one.
+    /// </summary>
+    [Fact]
+    public async Task ASendReturnedAfterUndoStillCountsWhenTheAuditIsCreatedAgain()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var (auditId, _) = await SeedAuditedCourtReportAsync(harness, AllCourtParts);
+        await harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(
+            await harness.UndoRequestAsync(auditId, "court-undo-first"), default);
+        var reportId = await SeedCourtReportAsync(harness, deliverable: true, ordinal: 101);
+        await using (var setup = await harness.ContextAsync())
+        {
+            var workflow = await setup.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.State = nameof(CaseLifecycleState.ReportSent);
+            workflow.ReportSentEvidenceId = harness.EvidenceId;
+            (await setup.CaseReportSentEvidence.SingleAsync(item => item.Id == harness.EvidenceId)).CaseId = harness.CaseId;
+            await setup.SaveChangesAsync();
+        }
+        var (version, token) = await harness.ClaimAsync("court-return-between");
+        await harness.Workflows.ReturnToEngineerAsync(new(harness.CaseId, version, harness.Actor,
+            "court-return-between-audits", "The report needs more work.", token), default);
+
+        var again = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-second-audit"), default);
+
+        Assert.Equal(AuditPrimaryReportIntent.None, again.Intent);
+        Assert.Equal(nameof(CaseReportGenerationState.Confirmed), await GenerationStateAsync(harness, reportId));
+    }
+
     [Fact]
     public async Task APrimaryCarriedAsTheSecondReportCountsAsHavingLeft()
     {
@@ -744,7 +903,8 @@ public sealed class CreateAuditPersistenceTests
         else await Assert.ThrowsAsync<ReportSendNotReadyException>(Start);
     }
 
-    private static async Task<Guid> SeedCourtReportAsync(Harness harness, bool deliverable, int ordinal = 99)
+    private static async Task<Guid> SeedCourtReportAsync(
+        Harness harness, bool deliverable, int ordinal = 99, ReportCourtParts omitted = ReportCourtParts.None)
     {
         await using var context = await harness.ContextAsync();
         var workflow = await context.CaseWorkflows.Include(item => item.Case).ThenInclude(item => item.Principal)
@@ -755,6 +915,7 @@ public sealed class CreateAuditPersistenceTests
         var generationId = Guid.NewGuid();
         var json = JsonNode.Parse(ReportGenerationSnapshotFixture.Json(harness.CaseId, "court-fixture"))!.AsObject();
         json["report"]!["outcome"] = 0;
+        if (omitted != ReportCourtParts.None) json["report"]!["omittedCourtParts"] = (int)omitted;
         context.Set<CaseReportGenerationEntity>().Add(new()
         {
             Id = generationId, CaseId = harness.CaseId, WorkId = harness.CaseId, CaseVersion = workflow.Version,
@@ -1140,6 +1301,188 @@ public sealed class CreateAuditPersistenceTests
             .AnyAsync(item => item.WorkId == result.AuditWorkId));
     }
 
+    [Theory]
+    [InlineData("before")]
+    [InlineData("between")]
+    [InlineData("after")]
+    public async Task UndoAndRecreateKeepOneFolderAndReplayEachActAgainstItsOwnWork(string confirm)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var createA = await harness.RequestAsync("create-a");
+        var a = await harness.CreateAudit.ExecuteAsync(createA, default);
+        var custody = await harness.AuditCustodyWorkIdAsync();
+        var processor = harness.CustodyProcessor(new AuditFolderCustody());
+        await using var read = await harness.ContextAsync();
+        var owner = await read.ExternalWorkItems.AsNoTracking().Where(item => item.Id == custody)
+            .Select(item => item.AuditFolderCreationToken).SingleAsync();
+        Assert.NotNull(owner);
+        if (confirm == "before")
+        {
+            await processor.ExecuteAsync(custody, default);
+        }
+
+        var undo = harness.Services.GetRequiredService<UndoAudit>();
+        var undoA = await harness.UndoRequestAsync(a.AuditWorkId, "undo-a");
+        var undone = await undo.ExecuteAsync(undoA, default);
+        Assert.False(undone.IsReplay);
+        Assert.Equal(CaseLifecycleState.ReportSent, undone.State);
+        Assert.Equal(a with { IsReplay = true }, await harness.CreateAudit.ExecuteAsync(createA, default));
+        Assert.Equal(undone with { IsReplay = true }, await undo.ExecuteAsync(undoA, default));
+        Assert.Equal(harness.CaseId, await CaseWorkScope.CurrentIdAsync(read, harness.CaseId, default));
+        Assert.False((await CaseWorkScope.LoadSetAsync(read, harness.CaseId, default)).HasAudit);
+        var restored = await read.CaseWorkflows.AsNoTracking().Include(item => item.Case)
+            .SingleAsync(item => item.CaseId == harness.CaseId);
+        Assert.Null(restored.Case.AuditReference);
+        Assert.Equal(harness.ApprovalId, restored.ReportApprovalId);
+        Assert.Equal(harness.EvidenceId, restored.ReportSentEvidenceId);
+        Assert.Equal($"Audit {AuditReference} undone by {harness.EngineerUserName}", await read.CaseHistory
+            .Where(row => row.CaseId == harness.CaseId && row.EventType == "audit_undone")
+            .Select(row => row.Reason).SingleAsync());
+        Assert.Equal(undoA.Reason, await read.ActionHistory.Where(row => row.CorrelationId == undoA.OperationKey)
+            .Select(row => row.Reason).SingleAsync());
+        if (confirm == "between")
+        {
+            await processor.ExecuteAsync(custody, default);
+        }
+
+        var createB = await harness.RequestAsync("create-b");
+        var b = await harness.CreateAudit.ExecuteAsync(createB, default);
+        Assert.NotEqual(a.AuditWorkId, b.AuditWorkId);
+        Assert.Equal(a.AuditReference, b.AuditReference);
+        Assert.Equal(custody, await harness.AuditCustodyWorkIdAsync());
+        Assert.Single(harness.Publisher.Published);
+        if (confirm == "after")
+        {
+            await processor.ExecuteAsync(custody, default);
+        }
+
+        Assert.Equal(a with { IsReplay = true }, await harness.CreateAudit.ExecuteAsync(createA, default));
+        Assert.Equal(b with { IsReplay = true }, await harness.CreateAudit.ExecuteAsync(createB, default));
+        Assert.Equal(undone with { IsReplay = true }, await undo.ExecuteAsync(undoA, default));
+        await Assert.ThrowsAsync<CaseOperationConflictException>(
+            () => undo.ExecuteAsync(undoA with { Reason = "Other reason" }, default));
+        await Assert.ThrowsAsync<CaseOperationConflictException>(
+            () => undo.ExecuteAsync(undoA with { AuditWorkId = b.AuditWorkId }, default));
+        var stale = await harness.UndoRequestAsync(a.AuditWorkId, "undo-a-too-late");
+        await Assert.ThrowsAsync<UndoAuditConflictException>(() => undo.ExecuteAsync(stale, default));
+
+        Assert.NotNull(await read.CaseWorks.Where(row => row.Id == a.AuditWorkId)
+            .Select(row => row.UndoneAtUtc).SingleAsync());
+        Assert.Equal(b.AuditWorkId, await CaseWorkScope.CurrentIdAsync(read, harness.CaseId, default));
+        Assert.Equal(b.AuditWorkId, (await CaseWorkScope.LoadSetAsync(read, harness.CaseId, default)).Current.Id);
+        Assert.Equal(b.AuditWorkId, await CaseWorkScope.SelectedIds(
+            read, harness.CaseId, CaseWorkSelector.Current).SingleAsync());
+        Assert.Equal(owner, await read.ExternalWorkItems.Where(item => item.Id == custody)
+            .Select(item => item.AuditFolderCreationToken).SingleAsync());
+        Assert.Equal($"case-{Reference}/{AuditReference}", await read.Cases.Where(item => item.Id == harness.CaseId)
+            .Select(item => item.AuditCustodyRemoteId).SingleAsync());
+        Assert.Equal(1, await read.CaseHistory.CountAsync(
+            row => row.CaseId == harness.CaseId && row.EventType == "audit_custody_confirmed"));
+    }
+
+    /// <summary>
+    /// The chase the Case had before Create audit comes back whole, whatever
+    /// a close and reopen of the Audit wrote over it, and only a Not ready Case
+    /// has one. An Audit from before the history kept it is chased afresh.
+    /// </summary>
+    [Theory]
+    [InlineData(nameof(CaseLifecycleState.NotReady), true, true)]
+    [InlineData(nameof(CaseLifecycleState.NotReady), false, false)]
+    [InlineData(nameof(CaseLifecycleState.NotReady), false, true)]
+    [InlineData(nameof(CaseLifecycleState.ReportPreparation), true, true)]
+    public async Task UndoRestoresTheChaseTheCaseHadBeforeTheAudit(string before, bool recorded, bool reopened)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var notReady = before == nameof(CaseLifecycleState.NotReady);
+        var chaseAt = DateTimeOffset.UtcNow.AddDays(2);
+        await harness.ResetToReportPreparationAsync(DateTimeOffset.UtcNow.AddHours(-3));
+        await using (var setup = await harness.ContextAsync())
+        {
+            var workflow = await setup.CaseWorkflows.Include(item => item.DueWork)
+                .SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.State = before;
+            if (workflow.DueWork is null)
+            {
+                setup.CaseDueWork.Add(new()
+                {
+                    CaseId = harness.CaseId, Workflow = workflow, MissingMaterialReason = "Images are missing",
+                    State = nameof(CaseDueWorkState.Stopped)
+                });
+            }
+            else
+            {
+                workflow.DueWork.MissingMaterialReason = "Images are missing";
+            }
+            await setup.SaveChangesAsync();
+            var due = await setup.CaseDueWork.SingleAsync(item => item.CaseId == harness.CaseId);
+            due.State = notReady ? nameof(CaseDueWorkState.Scheduled) : nameof(CaseDueWorkState.Stopped);
+            due.NextChaseAtUtc = notReady ? chaseAt : null;
+            await setup.SaveChangesAsync();
+        }
+        var created = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("chase-create"), default);
+        if (reopened)
+        {
+            var (closing, closeToken) = await harness.ClaimAsync("chase-close");
+            await harness.Workflows.CloseAsync(new(harness.CaseId, closing, harness.Actor, "chase-close",
+                "Closed for now.", closeToken, CaseClosureOutcome.PrincipalCancelled), default);
+            var (reopening, reopenToken) = await harness.ClaimAsync("chase-reopen");
+            await harness.Workflows.ReopenAsync(new(harness.CaseId, reopening, harness.Actor, "chase-reopen",
+                "The garage is asked again.", reopenToken, CaseReopenDestination.NotReady), default);
+            await using var late = await harness.ContextAsync();
+            (await late.CaseDueWork.SingleAsync(item => item.CaseId == harness.CaseId)).NextChaseAtUtc =
+                DateTimeOffset.UtcNow.AddDays(-1);
+            await late.SaveChangesAsync();
+        }
+        if (!recorded)
+        {
+            // The history Create audit wrote before the chase was kept in it.
+            await harness.ExecuteSqlAsync(
+                "UPDATE ActionHistory SET BeforeJson = N'{\"State\":\"NotReady\"}' "
+                + $"WHERE AggregateId = '{harness.CaseId:D}' AND CorrelationId = N'chase-create'");
+        }
+
+        var undone = await harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(
+            await harness.UndoRequestAsync(created.AuditWorkId, "chase-undo"), default);
+
+        Assert.Equal(before, undone.State.ToString());
+        await using var read = await harness.ContextAsync();
+        var chase = await read.CaseDueWork.AsNoTracking().SingleAsync(item => item.CaseId == harness.CaseId);
+        if (!notReady)
+        {
+            Assert.Equal(nameof(CaseDueWorkState.Stopped), chase.State);
+            Assert.Null(chase.NextChaseAtUtc);
+            return;
+        }
+        Assert.Equal(
+            (nameof(CaseDueWorkState.Scheduled),
+                recorded || !reopened ? "Images are missing" : "The garage is asked again."),
+            (chase.State, chase.MissingMaterialReason));
+        Assert.True(chase.NextChaseAtUtc > DateTimeOffset.UtcNow);
+        if (recorded)
+        {
+            Assert.Equal(chaseAt, chase.NextChaseAtUtc);
+        }
+    }
+
+    [Fact]
+    public async Task UndoRestoresThePrimaryEvidenceLinkedAfterCreation()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.ResetToReportPreparationAsync(DateTimeOffset.UtcNow.AddHours(-3));
+        var created = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("create-before-send"), default);
+        var now = DateTimeOffset.UtcNow;
+        var evidence = await harness.Services.GetRequiredService<IRetainApprovedMailboxReportSentEvidence>()
+            .ExecuteAsync(Evidence("late-primary", now.AddHours(-2), now.AddHours(-1)), default);
+        var link = await harness.LinkRequestAsync("late-primary", evidence.EvidenceId);
+        await harness.Workflows.LinkReportEvidenceAsync(link with { Work = CaseWorkSelector.Primary }, default);
+
+        var undo = harness.Services.GetRequiredService<UndoAudit>();
+        var result = await undo.ExecuteAsync(await harness.UndoRequestAsync(created.AuditWorkId, "undo-late"), default);
+        Assert.Equal(CaseLifecycleState.ReportSent, result.State);
+        var workflow = await harness.Workflows.GetAsync(harness.CaseId, default);
+        Assert.Equal(evidence.EvidenceId, workflow?.ReportSentEvidence?.EvidenceId);
+    }
+
     [Fact]
     public async Task AReplayReturnsTheCommittedAuditAndASecondCreateIsRefused()
     {
@@ -1352,6 +1695,50 @@ public sealed class CreateAuditPersistenceTests
         await withClaimSource.AssertNoAuditAsync();
     }
 
+    /// <summary>
+    /// The insurer's setting is read live. Where it does not withhold the
+    /// Audit, the Claim Source's own setting still decides.
+    /// </summary>
+    [Fact]
+    public async Task AnInsurersSettingIsReadLiveAndLeavesTheClaimSourceItsOwn()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.AddThirdPartyInsurerAsync(ThirdPartyInsurers.Hastings);
+        await harness.AddAssessmentFieldsAsync((AssessmentVocabulary.Outcome, "total_loss"));
+
+        await SetAsync(ClaimSourceAuditReportsPolicy.NotOnTotalLossCode);
+        Assert.Equal(
+            "Audit not produced — Hastings rule (no audit on Total loss).", (await ReadLimitAsync(harness))?.Notice);
+
+        await SetAsync(ClaimSourceAuditReportsPolicy.AllowCode);
+        Assert.Null(await ReadLimitAsync(harness));
+
+        await harness.NameClaimSourceAsync("Alder Direct", ClaimSourceAuditReportsPolicy.NeverCode);
+        Assert.Equal(
+            "Audit not produced — Alder Direct rule (no audit on any Case).", (await ReadLimitAsync(harness))?.Notice);
+
+        await SetAsync(ClaimSourceAuditReportsPolicy.NotOnTotalLossCode);
+        await harness.ExecuteSqlAsync(
+            $"UPDATE CaseAssessmentFields SET Value = N'repairable' WHERE WorkId = '{harness.CaseId:D}' AND FieldPath = N'{AssessmentVocabulary.Outcome}'");
+        Assert.Equal("Alder Direct", (await ReadLimitAsync(harness))?.Name);
+
+        Task SetAsync(string code) => harness.ExecuteSqlAsync(
+            $"UPDATE ThirdPartyInsurers SET AuditReports = N'{code}' WHERE Name = N'{ThirdPartyInsurers.Hastings}'");
+    }
+
+    /// <summary>The insurer's rule is an Inspection's; a standalone Audit answers to its Claim Source alone.</summary>
+    [Fact]
+    public async Task AThirdPartyInsurerOfHastingsLeavesAStandaloneAuditToItsClaimSource()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.AddThirdPartyInsurerAsync(ThirdPartyInsurers.Hastings);
+        await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH26001");
+        Assert.Null(await ReadLimitAsync(harness));
+
+        await harness.NameClaimSourceAsync("Alder Direct", ClaimSourceAuditReportsPolicy.NeverCode);
+        Assert.Equal("Alder Direct", (await ReadLimitAsync(harness))?.Name);
+    }
+
     [Fact]
     public async Task AConfirmedClearedClaimSourceDoesNotFallBackToItsIntakeFact()
     {
@@ -1555,6 +1942,254 @@ public sealed class CreateAuditPersistenceTests
             id => after.CaseValuations.Any(item => item.Id == id && item.WorkId == result.AuditWorkId));
     }
 
+    /// <summary>
+    /// Research taken while the Audit held another registration stays that
+    /// vehicle's once the Audit is undone, though the Inspection has no change
+    /// of its own: it is not the Case's pending request, its answer never
+    /// replaces the Inspection's card, and asking again makes a new request.
+    /// </summary>
+    [Fact]
+    public async Task ResearchTakenForAnUndoneAuditsVehicleNeverBecomesTheInspections()
+    {
+        await using var harness = await Harness.CreateAsync(withDocumentStorage: true);
+        var research = new ResearchRun(harness);
+        var card = await research.AnswerAsync(await research.TakeAsync("inspection"), 9_000m);
+        Assert.Equal((card, 9_000m), await research.CurrentAsync());
+
+        var audit = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-then-research"), default);
+        var before = await research.TakeAsync("before-the-change");
+        await research.ChangeAsync(audit.AuditWorkId, "AB12CDE", "BB22BBB");
+        var another = await research.TakeAsync("another-vehicle");
+        Assert.Equal(another.JobId, await research.PendingAsync());
+        await harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(
+            await harness.UndoRequestAsync(audit.AuditWorkId, "undo-audit-then-research"), default);
+
+        Assert.Null(await research.PendingAsync());
+        Assert.NotEqual(card, await research.AnswerAsync(another, 12_000m));
+        Assert.NotEqual(card, await research.AnswerAsync(before, 12_500m));
+        Assert.Equal((card, 9_000m), await research.CurrentAsync());
+        var again = await research.TakeAsync("asked-again");
+        Assert.Equal(again.JobId, await research.PendingAsync());
+
+        // Research from Pegasus Desktop is judged by the registration it names.
+        Assert.NotEqual(card, await research.SubmitAsync("desktop-another", "BB22 BBB", 13_000m));
+        Assert.Equal((card, 9_000m), await research.CurrentAsync());
+        Assert.Equal(again.JobId, await research.PendingAsync());
+        Assert.Equal(card, await research.SubmitAsync("desktop-inspection", "AB12 CDE", 9_750m));
+        Assert.Equal((card, 9_750m), await research.CurrentAsync());
+    }
+
+    /// <summary>
+    /// Recording a first registration marks no change, so the Undo compares
+    /// the two works' registrations: the Audit's first one is not the
+    /// Inspection's, whatever the Inspection is given afterwards.
+    /// </summary>
+    [Fact]
+    public async Task ResearchForTheAuditsFirstRegistrationIsNotTheInspectionsAfterUndo()
+    {
+        await using var harness = await Harness.CreateAsync(withDocumentStorage: true);
+        var research = new ResearchRun(harness);
+        var audit = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-first-plate"), default);
+        // The Inspection holds none and the Audit its first: no change is marked.
+        var inspections = await research.TakeRegistrationAwayAsync(harness.CaseId);
+        await research.HoldAsync(audit.AuditWorkId, "BB22BBB");
+        var another = await research.TakeAsync("first-plate");
+        await harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(
+            await harness.UndoRequestAsync(audit.AuditWorkId, "undo-audit-first-plate"), default);
+        Assert.Null(await research.PendingAsync());
+
+        await using (var context = await harness.ContextAsync())
+        {
+            context.CaseDataFields.Add(inspections);
+            await context.SaveChangesAsync();
+        }
+        var card = await research.AnswerAsync(await research.TakeAsync("inspections-first-plate"), 9_000m);
+
+        Assert.NotEqual(card, await research.AnswerAsync(another, 12_000m));
+        Assert.NotEqual(card, await research.SubmitAsync("desktop-first-plate", "BB22 BBB", 13_000m));
+        Assert.Equal((card, 9_000m), await research.CurrentAsync());
+    }
+
+    /// <summary>
+    /// An Audit whose registration was changed and changed back is of the
+    /// Inspection's vehicle again, and so is the research taken from then on.
+    /// </summary>
+    [Fact]
+    public async Task ResearchTakenAfterTheAuditReturnedToTheInspectionsRegistrationSurvivesUndo()
+    {
+        await using var harness = await Harness.CreateAsync(withDocumentStorage: true);
+        var research = new ResearchRun(harness);
+        var card = await research.AnswerAsync(await research.TakeAsync("inspection"), 9_000m);
+        var audit = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-there-and-back"), default);
+        await research.ChangeAsync(audit.AuditWorkId, "AB12CDE", "BB22BBB");
+        await research.ChangeAsync(audit.AuditWorkId, "BB22BBB", "AB12CDE");
+        var returned = await research.TakeAsync("returned");
+        await harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(
+            await harness.UndoRequestAsync(audit.AuditWorkId, "undo-audit-there-and-back"), default);
+
+        Assert.Equal(returned.JobId, await research.PendingAsync());
+        Assert.Equal(card, await research.AnswerAsync(returned, 9_500m));
+        Assert.Equal((card, 9_500m), await research.CurrentAsync());
+    }
+
+    /// <summary>
+    /// A request taken while an Undo is in progress is ordered with it by the
+    /// Case's lock: taken first it is the Audit's vehicle's, taken after it is
+    /// the Inspection's.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ATakeAndAnUndoAtTheSameTimeAgreeOnWhichCameFirst(bool takeFirst)
+    {
+        await using var harness = await Harness.CreateAsync(withDocumentStorage: true);
+        var research = new ResearchRun(harness);
+        var card = await research.AnswerAsync(await research.TakeAsync("inspection"), 9_000m);
+        var audit = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-overlap"), default);
+        await research.ChangeAsync(audit.AuditWorkId, "AB12CDE", "BB22BBB");
+        var asked = await research.AskAsync("overlap");
+        var undo = await harness.UndoRequestAsync(audit.AuditWorkId, "undo-audit-overlap");
+        await using var undoScope = harness.Services.CreateAsyncScope();
+        var undoAudit = undoScope.ServiceProvider.GetRequiredService<UndoAudit>();
+
+        Task<AiJobRecord>? taking = null;
+        Task<UndoAuditResult>? undoing = null;
+        await using (var holder = await harness.ContextAsync())
+        await using (var transaction = await holder.Database.BeginReadCommittedAsync(default))
+        {
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(holder, harness.CaseId, default);
+            for (var started = 0; started < 2; started++)
+            {
+                if (takeFirst == (started == 0))
+                {
+                    taking = research.TakeAsync(asked, "overlap");
+                }
+                else
+                {
+                    undoing = undoAudit.ExecuteAsync(undo, default);
+                }
+                await WaitForBlockedAsync(harness, started + 1);
+            }
+            await transaction.CommitAsync();
+        }
+        var taken = await taking!.WaitAsync(TimeSpan.FromSeconds(30));
+        await undoing!.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(takeFirst ? (Guid?)null : taken.JobId, await research.PendingAsync());
+        var answered = await research.AnswerAsync(taken, 12_000m);
+        Assert.Equal(takeFirst, answered != card);
+        Assert.Equal((card, takeFirst ? 9_000m : 12_000m), await research.CurrentAsync());
+
+        static async Task WaitForBlockedAsync(Harness harness, int requests)
+        {
+            await using var context = await harness.ContextAsync();
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
+            while (await context.Database.SqlQuery<int>($"""
+                SELECT COUNT(*) AS [Value] FROM sys.dm_exec_requests
+                WHERE database_id = DB_ID() AND blocking_session_id <> 0
+                """).SingleAsync() < requests)
+            {
+                Assert.True(DateTimeOffset.UtcNow < deadline, "The act did not wait for the Case's lock.");
+                await Task.Delay(20);
+            }
+        }
+    }
+
+    /// <summary>Market research on the harness's Case, asked, taken, answered and submitted.</summary>
+    private sealed class ResearchRun(Harness harness)
+    {
+        private static readonly ActionActor Researcher = ActionActor.Automation("pegasus-automation");
+        private readonly IAiJobStore jobs = harness.Services.GetRequiredService<IAiJobStore>();
+
+        public Task<AiJobRecord> AskAsync(string key) => jobs.CreateAsync(
+            new(
+                AiJobKind.MarketResearch, AiJobSubjectKind.Case, harness.CaseId, Reference,
+                "Research comparable vehicles.", null, null, harness.Actor, $"{key}-create",
+                AiJobPolicy.DefaultExpiry),
+            default);
+
+        public Task<AiJobRecord> TakeAsync(AiJobRecord asked, string key) => jobs.TransitionAsync(
+            new(
+                asked.JobId, asked.Version, AiJobState.Taken, Researcher, $"{key}-take",
+                LeaseExpiresAtUtc: DateTimeOffset.UtcNow + AiJobPolicy.LeaseDuration),
+            default);
+
+        public async Task<AiJobRecord> TakeAsync(string key) => await TakeAsync(await AskAsync(key), key);
+
+        /// <summary>Files the answer and gives the card it was written on.</summary>
+        public async Task<Guid> AnswerAsync(AiJobRecord job, decimal retail)
+        {
+            var key = job.JobId.ToString("N");
+            var completed = await harness.Services.GetRequiredService<ICompleteMarketResearchAiJob>().ExecuteAsync(
+                new(
+                    job.JobId, job.Version, harness.CaseId, Researcher, $"{key}-complete", $"{key}.pdf",
+                    "application/pdf", Encoding.UTF8.GetBytes(key), new DateOnly(2031, 5, 6),
+                    new TimeOnly(10, 30), 42000, retail, new DateOnly(2031, 5, 1)),
+                default);
+            return completed.Valuation.ValuationId;
+        }
+
+        public async Task<Guid> SubmitAsync(string key, string registration, decimal proposed)
+        {
+            var record = new MarketResearchRecord(
+                MarketResearchSubmissionPolicy.SchemaVersion, null, null, registration, null, 42000,
+                null, null, null, [],
+                new MarketResearchRecordValue(1, null, null, null, null, null, proposed, "average", null),
+                null);
+            var command = new SubmitMarketResearchCommand(
+                harness.CaseId, harness.Actor, key, MarketResearchReview.Accepted,
+                new DateOnly(2031, 5, 1), record, [], "staff:research");
+            var recordJson = MarketResearchSubmissionPolicy.RecordJson(record);
+            return (await harness.Services.GetRequiredService<IMarketResearchSubmissionStore>().SubmitAsync(
+                new(command, MarketResearchSubmissionPolicy.InputHash(command, recordJson), recordJson, []),
+                default)).ValuationId;
+        }
+
+        public async Task<Guid?> PendingAsync() =>
+            (await harness.Services.GetRequiredService<IAiJobQueries>()
+                .GetPendingMarketResearchAsync(harness.CaseId, default))?.JobId;
+
+        /// <summary>The Inspection's one current research card.</summary>
+        public async Task<(Guid Id, decimal Retail)> CurrentAsync()
+        {
+            await using var context = await harness.ContextAsync();
+            var card = Assert.Single(await VehicleRegistrationChanges
+                .CurrentValuations(context, context.CaseValuations.AsNoTracking())
+                .Where(item => item.WorkId == harness.CaseId
+                    && item.Source == nameof(ValuationSource.AiMarketResearch))
+                .ToListAsync());
+            return (card.Id, card.RetailValue!.Value);
+        }
+
+        /// <summary>A Case save that changes the work's registration: the value and its mark.</summary>
+        public async Task ChangeAsync(Guid workId, string previous, string current)
+        {
+            await HoldAsync(workId, current);
+            await using var context = await harness.ContextAsync();
+            VehicleRegistrationChanges.Record(
+                context, harness.CaseId, workId, harness.Actor, $"change-to-{current}", previous, current,
+                DateTimeOffset.UtcNow);
+            await context.SaveChangesAsync();
+        }
+
+        public Task HoldAsync(Guid workId, string registration) => harness.ExecuteSqlAsync(
+            $"UPDATE CaseDataFields SET Value = '{registration}' WHERE WorkId = '{workId:D}' AND FieldName = '{CaseDataFieldNames.VehicleRegistration}'");
+
+        public async Task<CaseDataFieldEntity> TakeRegistrationAwayAsync(Guid workId)
+        {
+            await using var context = await harness.ContextAsync();
+            var held = context.CaseDataFields.AsNoTracking().Where(field =>
+                field.WorkId == workId && field.FieldName == CaseDataFieldNames.VehicleRegistration);
+            var field = await held.SingleAsync();
+            await held.ExecuteDeleteAsync();
+            return field;
+        }
+    }
+
     [Fact]
     public async Task TheMigrationSetsTheTwoClaimSourcesOnceAndOnlyWhereTheyAreOnAllow()
     {
@@ -1655,6 +2290,24 @@ public sealed class CreateAuditPersistenceTests
     }
 
     [Fact]
+    public async Task APlainInspectionCanCreateFromActionsEvenUnderNever()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.ExecuteSqlAsync($"UPDATE Cases SET Type = N'inspection' WHERE Id = '{harness.CaseId:D}'");
+        await harness.ExecuteSqlAsync("UPDATE WorkflowProfiles SET CreateAuditPrompt = N'never' WHERE Name = N'QDOS'");
+        var queries = harness.Services.GetRequiredService<ICaseQueryStore>();
+        var frame = await queries.GetSectionFrameAsync(harness.CaseId, default);
+        Assert.NotNull(frame);
+        Assert.Equal(CaseType.Inspection, frame.Summary.CaseType);
+        Assert.False(AuditPolicy.TakesAuditStep(frame));
+
+        var created = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("create-on-inspection"), default);
+        Assert.Equal(AuditReference, created.AuditReference);
+        await using var context = await harness.ContextAsync();
+        Assert.Equal(CaseTypeCodes.Inspection, (await context.Cases.SingleAsync(item => item.Id == harness.CaseId)).Type);
+    }
+
+    [Fact]
     public async Task AGarageAuditIsRefusedInTheStoreWithItsApprovedMessage()
     {
         await using var harness = await Harness.CreateAsync();
@@ -1665,31 +2318,41 @@ public sealed class CreateAuditPersistenceTests
         var refused = await Assert.ThrowsAsync<AuditCreationException>(
             () => harness.CreateAudit.ExecuteAsync(request, default));
 
-        Assert.Equal(AuditRefusal.GarageAudit, refused.Refusal);
-        Assert.Equal("A garage audit cannot have an audit created from it.", refused.Message);
+        Assert.Equal(AuditRefusal.FinalReportRequired, refused.Refusal);
+        Assert.Equal("Send the final report first.", refused.Message);
         await harness.AssertNoAuditAsync();
     }
 
-    /// <summary>
-    /// Claim Source limits apply only to Inspection + Audit Cases: a standalone
-    /// Audit naming a Never Claim Source is neither withheld on the frame nor
-    /// refused under the store's lock.
-    /// </summary>
-    [Fact]
-    public async Task ClaimSourceLimitsDoNotWithholdAStandaloneAuditInTheStoreOrOnTheFrame()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ClaimSourceLimitsWithholdOnTheFrameAndUnderLock(bool standalone)
     {
         await using var harness = await Harness.CreateAsync();
-        await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31008-p");
+        if (standalone)
+        {
+            await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31008-p");
+        }
+        else
+        {
+            await harness.ExecuteSqlAsync($"UPDATE Cases SET Type = N'inspection' WHERE Id = '{harness.CaseId:D}'");
+        }
         await harness.NameClaimSourceAsync("Alder Direct", ClaimSourceAuditReportsPolicy.NeverCode);
 
         var queries = harness.Services.GetRequiredService<ICaseQueryStore>();
         var frame = await queries.GetSectionFrameAsync(harness.CaseId, default);
         Assert.NotNull(frame);
-        Assert.Null(frame.AuditLimit);
-
-        var created = await harness.CreateAudit.ExecuteAsync(
-            await harness.RequestAsync("create-audit-standalone-claim-source"), default);
-        Assert.Equal("ap.PCH31008-p", created.AuditReference);
+        Assert.NotNull(frame.AuditLimit);
+        Assert.True(frame.AuditLimit.Withholds);
+        var page = await queries.GetPageFrameAsync(harness.CaseId, CaseWorkSelector.Current, default);
+        Assert.NotNull(page);
+        Assert.Equal(frame.AuditLimit, page.Frame.AuditLimit);
+        var request = await harness.RequestAsync("create-audit-claim-source");
+        var refusal = await Assert.ThrowsAsync<AuditCreationException>(
+            () => harness.CreateAudit.ExecuteAsync(request, default));
+        Assert.Equal(AuditRefusal.ClaimSourceLimit, refusal.Refusal);
+        Assert.Equal(frame.AuditLimit.Notice, refusal.Message);
+        await harness.AssertNoAuditAsync();
     }
 
     [Fact]
@@ -1706,17 +2369,19 @@ public sealed class CreateAuditPersistenceTests
         await harness.ExecuteSqlAsync(
             $"UPDATE Cases SET AuditReference = NULL, Type = N'inspection', Reference = N'PCH31009-p' WHERE Id = '{harness.CaseId:D}'");
         await Assert.ThrowsAsync<SqlException>(() => harness.ExecuteSqlAsync(
-            $"UPDATE Cases SET AuditReference = N'a.PCH31009-p' WHERE Id = '{harness.CaseId:D}'"));
+            $"UPDATE Cases SET AuditReference = N'ap.PCH31009-p' WHERE Id = '{harness.CaseId:D}'"));
+        await harness.ExecuteSqlAsync(
+            $"UPDATE Cases SET AuditReference = N'a.PCH31009-p' WHERE Id = '{harness.CaseId:D}'");
     }
 
     /// <summary>
-    /// Eligible unpaired Cases read the primary outcome when their grid can
-    /// change a report. The earlier PCH Audit step also needs its original
-    /// report outcome; paired, ineligible and empty-grid Cases do not add the
-    /// early-offer read.
+    /// A Case without an Audit reads its outcomes for an On Total loss prompt,
+    /// or where the report settings can change its first report; only the
+    /// prompt's own reading reaches the frame. Paired, refused and empty-grid
+    /// Cases with no such prompt read none.
     /// </summary>
     [Fact]
-    public async Task FramesReadOutcomesForEligibleCourtGridOrThePchAuditStep()
+    public async Task FramesReadOutcomesForTheTotalLossPromptOrSettingsThatCanChangeTheReport()
     {
         await using var harness = await Harness.CreateAsync();
         await harness.AddAssessmentFieldsAsync(
@@ -1730,17 +2395,16 @@ public sealed class CreateAuditPersistenceTests
             caseEntity.PrincipalId = pch.Id;
             caseEntity.SequenceLineageId = pch.SequenceLineageId;
             caseEntity.Reference = "PCH31010-p";
-            caseEntity.Type = CaseTypeCodes.InspectionAndAudit;
             await context.SaveChangesAsync();
         }
 
         var queries = harness.Services.GetRequiredService<ICaseQueryStore>();
-        var inspectionAndAuditFrame = await queries.GetSectionFrameAsync(harness.CaseId, default);
-        Assert.NotNull(inspectionAndAuditFrame);
-        Assert.Null(inspectionAndAuditFrame.PrimaryOriginalReportOutcome);
-        Assert.Null(inspectionAndAuditFrame.PrimaryAssessmentOutcome);
-        Assert.False(inspectionAndAuditFrame.PrimaryCourtPartsChange);
-        Assert.False(AuditPolicy.TakesAuditStep(inspectionAndAuditFrame));
+        var inspectionFrame = await queries.GetSectionFrameAsync(harness.CaseId, default);
+        Assert.NotNull(inspectionFrame);
+        Assert.Null(inspectionFrame.PrimaryOriginalReportOutcome);
+        Assert.Equal("repairable", inspectionFrame.PrimaryAssessmentOutcome);
+        Assert.False(inspectionFrame.PrimaryCourtPartsChange);
+        Assert.False(AuditPolicy.TakesAuditStep(inspectionFrame));
 
         await harness.ConvertToStandaloneAuditAsync("QDOS", "a.QDOS31010");
         await using (var context = await harness.ContextAsync())
@@ -1798,6 +2462,18 @@ public sealed class CreateAuditPersistenceTests
         Assert.True(AuditPolicy.TakesAuditStep(sectionFrame));
         Assert.True(AuditPolicy.TakesAuditStep(pageFrame.Frame));
 
+        // Its own prompt decides it, not the one Inspections follow.
+        await SetPromptsAsync(inspection: "on_total_loss", standaloneAudit: "never");
+        var unprompted = await queries.GetSectionFrameAsync(harness.CaseId, default);
+        Assert.NotNull(unprompted);
+        Assert.Equal(CreateAuditPrompt.Never, unprompted.CreateAuditPrompt);
+        Assert.False(AuditPolicy.TakesAuditStep(unprompted));
+        await SetPromptsAsync(inspection: "never", standaloneAudit: "always");
+        var always = await queries.GetSectionFrameAsync(harness.CaseId, default);
+        Assert.NotNull(always);
+        Assert.Equal(CreateAuditPrompt.Always, always.CreateAuditPrompt);
+        Assert.True(AuditPolicy.TakesAuditStep(always));
+
         await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("pair-pch-frame"), default);
 
         var pairedFrame = await queries.GetSectionFrameAsync(harness.CaseId, default);
@@ -1805,82 +2481,117 @@ public sealed class CreateAuditPersistenceTests
         Assert.Null(pairedFrame.PrimaryOriginalReportOutcome);
         Assert.Null(pairedFrame.PrimaryAssessmentOutcome);
         Assert.False(AuditPolicy.TakesAuditStep(pairedFrame));
+
+        Task SetPromptsAsync(string inspection, string standaloneAudit) => harness.ExecuteSqlAsync(
+            $"UPDATE WorkflowProfiles SET CreateAuditPrompt = N'{inspection}', StandaloneAuditPrompt = N'{standaloneAudit}' WHERE Name = N'PCH'");
     }
 
     /// <summary>
-    /// After a standalone Audit is paired, third-party <c>original_report.*</c>
-    /// edits are refused on the current (Audit) work in both the direct
-    /// assessment store and workspace save, while primary-scoped saves succeed.
+    /// The original report's details are saved with their report: neither the
+    /// assessment save nor the Case save writes one among the Case's own
+    /// fields, on any work.
     /// </summary>
-    [Fact]
-    public async Task PairedStandaloneAuditRefusesOriginalReportWritesOnAuditWorkAndAllowsPrimary()
+    [Theory]
+    [InlineData(CaseWorkSelector.Primary)]
+    [InlineData(CaseWorkSelector.Current)]
+    public async Task AnOriginalReportsDetailIsRefusedAmongTheCasesFields(CaseWorkSelector work)
     {
         await using var harness = await Harness.CreateAsync();
         await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31011-p");
-        var created = await harness.CreateAudit.ExecuteAsync(
-            await harness.RequestAsync("pair-scope-guard"), default);
+        await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("pair-detail-refused"), default);
+        const string expected =
+            "The field 'original_report.outcome' belongs to a marked original report; save it with that report.";
 
-        var assessmentStore = harness.Services.GetRequiredService<ICaseAssessmentStore>();
-        var (v1, t1) = await harness.ClaimAsync("assessment-scope-refused");
-        var assessmentRefused = await Assert.ThrowsAsync<InvalidOperationException>(() => assessmentStore.SaveAsync(
-            new SaveAssessmentRequest(
-                harness.CaseId,
-                v1,
-                harness.Actor,
-                "assessment-scope-refused",
-                "Try writing original report to Audit work",
-                t1,
-                new Dictionary<string, string?> { [AssessmentVocabulary.OriginalReportOutcome] = "total_loss" }),
-            default));
-        Assert.Equal(PrincipalAuditWorkflowPolicy.OriginalReportFirstAuditOnly, assessmentRefused.Message);
+        var assessment = await AssessmentSaveAsync(harness, "detail-assessment", (AssessmentVocabulary.OriginalReportOutcome, "total_loss"));
+        var assessmentRefused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            harness.Services.GetRequiredService<ICaseAssessmentStore>().SaveAsync(assessment, default));
+        Assert.Equal(expected, assessmentRefused.Message);
 
-        var workspaceStore = harness.Services.GetRequiredService<ICaseWorkspaceStore>();
-        var (v2, t2) = await harness.ClaimAsync("workspace-current-scope-refused");
-        var workspaceRefused = await Assert.ThrowsAsync<InvalidOperationException>(() => workspaceStore.SaveAsync(
-            new SaveCaseWorkspaceRequest(
-                harness.CaseId,
-                v2,
-                harness.Actor,
-                "workspace-current-scope-refused",
-                "Try writing original report to current work",
-                t2)
-            {
-                Work = CaseWorkSelector.Current,
-                Report = new(
-                    new Dictionary<string, string?> { [AssessmentVocabulary.OriginalReportOutcome] = "total_loss" },
-                    harness.EngineerId,
-                    null)
-            },
-            default));
-        Assert.Equal(PrincipalAuditWorkflowPolicy.OriginalReportFirstAuditOnly, workspaceRefused.Message);
-
-        var (v3, t3) = await harness.ClaimAsync("workspace-primary-scope-ok");
-        await workspaceStore.SaveAsync(
-            new SaveCaseWorkspaceRequest(
-                harness.CaseId,
-                v3,
-                harness.Actor,
-                "workspace-primary-scope-ok",
-                "Record original report outcome on primary work",
-                t3)
-            {
-                Work = CaseWorkSelector.Primary,
-                Report = new(
-                    new Dictionary<string, string?> { [AssessmentVocabulary.OriginalReportOutcome] = "total_loss" },
-                    harness.EngineerId,
-                    null)
-            },
-            default);
+        var workspace = await WorkspaceSaveAsync(
+            harness, "detail-workspace", work, (AssessmentVocabulary.OriginalReportOutcome, "total_loss"));
+        var workspaceRefused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            harness.Services.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(workspace, default));
+        Assert.Equal(expected, workspaceRefused.Message);
 
         await using var context = await harness.ContextAsync();
-        Assert.Equal(
-            "total_loss",
-            await context.CaseAssessmentFields
-                .Where(item => item.WorkId == harness.CaseId && item.FieldPath == AssessmentVocabulary.OriginalReportOutcome)
-                .Select(item => item.Value)
-                .SingleAsync());
         Assert.False(await context.CaseAssessmentFields.AnyAsync(
-            item => item.WorkId == created.AuditWorkId && item.FieldPath == AssessmentVocabulary.OriginalReportOutcome));
+            item => item.FieldPath == AssessmentVocabulary.OriginalReportOutcome));
+    }
+
+    /// <summary>
+    /// A save recorded when the original report's details were the Case's own
+    /// fields still replays under its key, and the key with another value is
+    /// still a conflict.
+    /// </summary>
+    [Fact]
+    public async Task ARecordedOriginalReportSaveStillReplays()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31011-p");
+
+        var assessmentStore = harness.Services.GetRequiredService<ICaseAssessmentStore>();
+        var assessment = await AssessmentSaveAsync(harness, "recorded-assessment", (AssessmentVocabulary.AgreedFee, "120.00"));
+        await assessmentStore.SaveAsync(assessment, default);
+        var recorded = assessment with
+        {
+            Fields = new Dictionary<string, string?> { [AssessmentVocabulary.OriginalReportAssessor] = "Laird Assessors" }
+        };
+        await RecordAsAsync(
+            harness, "recorded-assessment", EfCaseAssessmentStore.RequestHash(AssessmentPolicy.ValidateAndNormalize(recorded)));
+        Assert.Equal(harness.CaseId, (await assessmentStore.SaveAsync(recorded, default)).CaseId);
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => assessmentStore.SaveAsync(
+            recorded with
+            {
+                Fields = new Dictionary<string, string?> { [AssessmentVocabulary.OriginalReportAssessor] = "Another Assessor" }
+            },
+            default));
+
+        var workspaceStore = harness.Services.GetRequiredService<ICaseWorkspaceStore>();
+        var workspace = await WorkspaceSaveAsync(
+            harness, "recorded-workspace", CaseWorkSelector.Primary, (AssessmentVocabulary.AgreedFee, "130.00"));
+        await workspaceStore.SaveAsync(workspace, default);
+        var recordedSave = WithReportField(workspace, "Laird Assessors");
+        await RecordAsAsync(
+            harness, "recorded-workspace", EfCaseWorkspaceStore.RequestHash(CaseWorkspacePolicy.ValidateAndNormalize(recordedSave)));
+        Assert.True((await workspaceStore.SaveAsync(recordedSave, default)).WasReplay);
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() =>
+            workspaceStore.SaveAsync(WithReportField(workspace, "Another Assessor"), default));
+
+        static SaveCaseWorkspaceRequest WithReportField(SaveCaseWorkspaceRequest request, string assessor) => request with
+        {
+            Report = request.Report! with
+            {
+                AssessmentFields = new Dictionary<string, string?> { [AssessmentVocabulary.OriginalReportAssessor] = assessor }
+            }
+        };
+    }
+
+    private static async Task<SaveAssessmentRequest> AssessmentSaveAsync(
+        Harness harness, string operationKey, (string Path, string Value) field)
+    {
+        var (version, token) = await harness.ClaimAsync(operationKey);
+        return new(
+            harness.CaseId, version, harness.Actor, operationKey, "Record one value.", token,
+            new Dictionary<string, string?> { [field.Path] = field.Value });
+    }
+
+    private static async Task<SaveCaseWorkspaceRequest> WorkspaceSaveAsync(
+        Harness harness, string operationKey, CaseWorkSelector work, (string Path, string Value) field)
+    {
+        var (version, token) = await harness.ClaimAsync(operationKey);
+        return new(harness.CaseId, version, harness.Actor, operationKey, "Record one value.", token)
+        {
+            Work = work,
+            Report = new(new Dictionary<string, string?> { [field.Path] = field.Value }, harness.EngineerId, null)
+        };
+    }
+
+    /// <summary>Gives the save recorded under the key the request it was recorded for.</summary>
+    private static async Task RecordAsAsync(Harness harness, string operationKey, string requestHash)
+    {
+        await using var context = await harness.ContextAsync();
+        (await context.CaseWorkflowEvents.SingleAsync(item => item.OperationKey == operationKey)).RequestHash = requestHash;
+        await context.SaveChangesAsync();
     }
 
     /// <summary>
@@ -1983,7 +2694,9 @@ public sealed class CreateAuditPersistenceTests
                 leaseToken,
                 occurrenceId,
                 versionId),
-            new OriginalReportReading(sha, "Connexus Assessors", "2031-05-03", "unroadworthy", "total_loss", false, 51234, "miles"),
+            new OriginalReportRead(
+                OriginalReportReadState.Read,
+                new(sha, "Connexus Assessors", "2031-05-03", "unroadworthy", "total_loss", false, 51234, "miles")),
             default);
 
         await using var verification = await harness.ContextAsync();
@@ -2016,6 +2729,125 @@ public sealed class CreateAuditPersistenceTests
                 .Where(item => item.Id == auditGenerationId)
                 .Select(item => item.State)
                 .SingleAsync());
+    }
+
+    /// <summary>
+    /// When the next marked report becomes the first of a standalone Audit
+    /// that has its later Audit, its date moves the primary work's Inspection
+    /// date and stales the primary report only.
+    /// </summary>
+    [Fact]
+    public async Task TheNextReportsDateMovesOnlyThePrimaryWork()
+    {
+        await using var harness = await Harness.CreateAsync(withDocumentStorage: true);
+        await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31012-p");
+        var created = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("pair-before-next-report"), default);
+        var now = DateTimeOffset.UtcNow;
+        var sha = new string('a', 64);
+        var reports = new[]
+        {
+            (OccurrenceId: Guid.NewGuid(), VersionId: Guid.NewGuid(), Date: "2031-05-03"),
+            (OccurrenceId: Guid.NewGuid(), VersionId: Guid.NewGuid(), Date: "2031-05-09")
+        };
+        await using (var context = await harness.ContextAsync())
+        {
+            for (var index = 0; index < reports.Length; index++)
+            {
+                var documentId = Guid.NewGuid();
+                context.AddRange(
+                    new CaseDocumentEntity
+                    {
+                        Id = documentId,
+                        CaseId = harness.CaseId,
+                        Ordinal = 10 + index,
+                        SourceOccurrenceIdentity = $"next-report-{documentId:N}"
+                    },
+                    new DocumentVersionEntity
+                    {
+                        Id = reports[index].VersionId,
+                        DocumentId = documentId,
+                        Version = 1,
+                        FileName = $"report-{index + 1}.pdf",
+                        MediaType = "application/pdf",
+                        ContentLength = 1234,
+                        Sha256 = sha,
+                        CustodyStatus = DocumentCustodyStatus.Confirmed,
+                        CreatedAtUtc = now,
+                        CreatedBy = "staff",
+                        IsCurrent = true
+                    },
+                    new DocumentOccurrenceEntity
+                    {
+                        Id = reports[index].OccurrenceId,
+                        CaseId = harness.CaseId,
+                        DocumentId = documentId,
+                        VersionId = reports[index].VersionId,
+                        Ordinal = 10 + index,
+                        SemanticRole = DocumentSemanticRole.Instruction,
+                        Source = DocumentSource.StaffUpload,
+                        SourceOccurrenceIdentity = $"next-report-{documentId:N}",
+                        RecordedAtUtc = now,
+                        OperationKey = $"next-report-op-{documentId:N}"
+                    });
+            }
+            await context.SaveChangesAsync();
+        }
+
+        var markStore = harness.Services.GetRequiredService<IMarkAsOriginalReportStore>();
+        foreach (var (occurrenceId, versionId, date) in reports)
+        {
+            var operationKey = $"next-report-mark-{date}";
+            var (version, token) = await harness.ClaimAsync(operationKey);
+            await markStore.MarkAsOriginalReportAsync(
+                new(harness.CaseId, version, harness.Actor, operationKey, token, occurrenceId, versionId),
+                new(OriginalReportReadState.Read,
+                    new(sha, "Connexus Assessors", date, "unroadworthy", "total_loss", false, 51234, "miles")),
+                default);
+        }
+
+        Guid[] generations = [Guid.NewGuid(), Guid.NewGuid()];
+        Guid[] works = [harness.CaseId, created.AuditWorkId];
+        await using (var context = await harness.ContextAsync())
+        {
+            for (var index = 0; index < works.Length; index++)
+            {
+                context.Add(new CaseReportGenerationEntity
+                {
+                    Id = generations[index],
+                    CaseId = harness.CaseId,
+                    WorkId = works[index],
+                    CaseVersion = 5 + index,
+                    SnapshotHash = new string((char)('1' + index), 64),
+                    SnapshotJson = ReportGenerationSnapshotFixture.Json(harness.CaseId, $"next-report-{index}"),
+                    TemplateVersion = "v1",
+                    RendererVersion = "v1",
+                    State = nameof(CaseReportGenerationState.Confirmed),
+                    GeneratedAtUtc = now.AddHours(-1),
+                    Version = 1
+                });
+            }
+            await context.SaveChangesAsync();
+        }
+
+        var (caseVersion, leaseToken) = await harness.ClaimAsync("next-report-away");
+        await harness.Services.GetRequiredService<ISetDocumentTypeStore>().SetDocumentTypeAsync(
+            new(harness.CaseId, reports[0].OccurrenceId, reports[0].VersionId, DocumentSemanticRole.Other, harness.Actor,
+                "Not an original report.", "next-report-away", caseVersion, leaseToken),
+            read: null,
+            default);
+
+        await using var verification = await harness.ContextAsync();
+        Assert.Equal("2031-05-09", await verification.CaseDataFields
+            .Where(item => item.WorkId == harness.CaseId && item.FieldName == CaseDataFieldNames.InspectionDate)
+            .Select(item => item.Value).SingleAsync());
+        Assert.False(await verification.CaseDataFields.AnyAsync(
+            item => item.WorkId == created.AuditWorkId && item.FieldName == CaseDataFieldNames.InspectionDate));
+        var states = await verification.Set<CaseReportGenerationEntity>()
+            .Where(item => generations.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, item => item.State);
+        Assert.Equal(nameof(CaseReportGenerationState.Stale), states[generations[0]]);
+        Assert.Equal(nameof(CaseReportGenerationState.Confirmed), states[generations[1]]);
     }
 
     /// <summary>
@@ -2211,8 +3043,8 @@ public sealed class CreateAuditPersistenceTests
     }
 
     /// <summary>
-    /// Operator, 5 November 2026 (replacing 13 October 2026): an Inspection +
-    /// Audit Case need not have an Audit, so the Inspection report's Sent item
+    /// Operator, 5 November 2026 (replacing 13 October 2026): an Inspection
+    /// need not have an Audit, so the Inspection report's Sent item
     /// with no Audit moves it to Report sent, where it takes a query. Create
     /// audit stays live there: it moves that evidence to the Inspection and
     /// returns the Case to With Engineer, and the Audit report's send reaches
@@ -2232,7 +3064,7 @@ public sealed class CreateAuditPersistenceTests
 
         Assert.Equal(CaseLifecycleState.ReportSent, linked.State);
         Assert.Equal(inspection.EvidenceId, linked.ReportSentEvidence?.EvidenceId);
-        Assert.Equal(CaseType.InspectionAndAudit, linked.CaseType);
+        Assert.Equal(CaseType.Inspection, linked.CaseType);
         Assert.True(CaseQueryRules.CanOpen(linked));
 
         await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("create-audit-after-inspection-send"), default);
@@ -2962,6 +3794,12 @@ public sealed class CreateAuditPersistenceTests
                 $"INSERT INTO Principals (Id, OrganizationId, Code, SequenceLineageId, PredecessorId, SuccessorId, IsActive, Version) VALUES ('{Guid.NewGuid():D}', '{organizationId:D}', N'{code}', '{lineageId:D}', NULL, NULL, 1, 0)");
         }
 
+        public async Task<UndoAuditRequest> UndoRequestAsync(Guid workId, string operationKey)
+        {
+            var (version, token) = await ClaimAsync(operationKey);
+            return new(CaseId, version, Actor, operationKey, "Created in error", token, workId);
+        }
+
         public async Task<CreateAuditRequest> RequestAsync(string operationKey)
         {
             var (version, token) = await ClaimAsync(operationKey);
@@ -3073,6 +3911,7 @@ public sealed class CreateAuditPersistenceTests
                     services.AddScoped<IGenerateCaseReport, RefusingReportGenerator>();
                     services.AddScoped<CaseReportActs>();
                     services.AddScoped<ICreateAudit, Pegasus.Core.Lifecycle.CreateAudit>();
+                    services.AddScoped<UndoAudit>();
                 });
             try
             {
@@ -3132,7 +3971,7 @@ public sealed class CreateAuditPersistenceTests
                     Year = 2031,
                     Sequence = 7,
                     Reference = Reference,
-                    Type = "inspection_and_audit",
+                    Type = "inspection",
                     InitialState = "review",
                     CustodyState = "confirmed",
                     CustodyRootRemoteId = "case-root",

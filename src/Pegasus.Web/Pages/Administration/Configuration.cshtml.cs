@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Workflow;
 using Pegasus.Web.WhatsApp;
 using Labels = Pegasus.Web.Presentation.OperatorLabels.WorkflowConfiguration;
@@ -18,20 +19,100 @@ namespace Pegasus.Web.Pages.Administration;
 /// them and saves under the version the page was drawn with, so a save made
 /// after another Administrator's is still refused. Send a photo link's
 /// settings are on Administration › Photo links and are kept as stored.
+/// Workflow profiles lists the requirements and prompts. Each row is a
+/// record of its own, saved under its own version, as is each recognised
+/// insurer's Audit reports setting.
 /// </summary>
 [Authorize(Policy = StaffRoleNames.Administrator)]
 public sealed class ConfigurationModel(
     GetWorkflowConfiguration getWorkflowConfiguration,
     UpdateWorkflowConfiguration updateWorkflowConfiguration,
+    ListWorkflowProfiles listWorkflowProfiles,
+    SaveWorkflowProfile saveWorkflowProfile,
+    RemoveWorkflowProfile removeWorkflowProfile,
+    InsurerAuditReportsAdministration insurerAuditReports,
     LabourRateCardAdministration rateCards,
     ICaseReferenceSuffixControl caseReferenceSuffix,
     WhatsAppBridgeSettings whatsApp) : AdministrationPageModel
 {
     /// <summary>The panel a post came from.</summary>
-    private enum Panel { Review, Reference, Targets, WhatsApp }
+    private enum Panel { Reference, Targets, WhatsApp }
+
+    /// <summary>One switch of a profile: the name it posts under, what staff read and how it stands.</summary>
+    public sealed record ProfileSwitch(string Field, string Label, Func<WorkflowProfileRequirements, bool> Asks);
+
+    /// <summary>The nine switches, in the order their items are asked for; Core owns each name.</summary>
+    public static IReadOnlyList<ProfileSwitch> ProfileSwitches { get; } =
+    [
+        Switch(nameof(WorkflowProfileRequirements.ClaimantName), CaseReadinessItemKey.ClaimantName, requires => requires.ClaimantName),
+        Switch(nameof(WorkflowProfileRequirements.ClaimNumber), CaseReadinessItemKey.ClaimNumber, requires => requires.ClaimNumber),
+        Switch(nameof(WorkflowProfileRequirements.VehicleRegistration), CaseReadinessItemKey.VehicleRegistration, requires => requires.VehicleRegistration),
+        Switch(nameof(WorkflowProfileRequirements.VehicleMake), CaseReadinessItemKey.VehicleMake, requires => requires.VehicleMake),
+        Switch(nameof(WorkflowProfileRequirements.VehicleModel), CaseReadinessItemKey.VehicleModel, requires => requires.VehicleModel),
+        Switch(nameof(WorkflowProfileRequirements.VehicleMileage), CaseReadinessItemKey.VehicleMileage, requires => requires.VehicleMileage),
+        Switch(nameof(WorkflowProfileRequirements.IncidentDate), CaseReadinessItemKey.IncidentDate, requires => requires.IncidentDate),
+        Switch(nameof(WorkflowProfileRequirements.InspectionAddress), CaseReadinessItemKey.InspectionAddress, requires => requires.InspectionAddress),
+        Switch(nameof(WorkflowProfileRequirements.Images), CaseReadinessItemKey.Images, requires => requires.Images)
+    ];
+
+    private static ProfileSwitch Switch(
+        string property, CaseReadinessItemKey key, Func<WorkflowProfileRequirements, bool> asks) =>
+        new($"Requires.{property}", CaseReadiness.Items.Single(item => item.Key == key).Name, asks);
+
+    /// <summary>One prompt of a profile: the name it posts under, what staff read and how it stands.</summary>
+    public sealed record ProfilePrompt(string Field, string Label, Func<WorkflowProfile, CreateAuditPrompt> Stands);
+
+    /// <summary>The two prompts: an Inspection's, then a standalone Audit's.</summary>
+    public static IReadOnlyList<ProfilePrompt> ProfilePrompts { get; } =
+    [
+        new("createAuditPrompt", Labels.CreateAuditPrompt, profile => profile.Prompt),
+        new("standaloneAuditPrompt", Labels.StandaloneAuditPrompt, profile => profile.StandaloneAuditPrompt)
+    ];
+
+    /// <summary>
+    /// One row of the table: a profile as stored, or as typed when its save
+    /// was refused. Version 0 is the last row, which adds one.
+    /// </summary>
+    public sealed record ProfileRow(WorkflowProfile Profile, int Principals, string OperationKey, bool NameRefused = false)
+    {
+        public bool IsNew => Profile.Version == 0;
+
+        /// <summary>The Default's name is fixed.</summary>
+        public bool IsDefault => Profile.Id == WorkflowProfile.DefaultId;
+
+        /// <summary>Only a profile no Principal uses is removed, and never the Default.</summary>
+        public bool MayRemove => !IsNew && !IsDefault && Principals == 0;
+    }
+
+    public IReadOnlyList<WorkflowProfileUse> Profiles { get; private set; } = [];
+
+    /// <summary>The row whose save was refused, as typed.</summary>
+    private ProfileRow? postedProfile;
+
+    /// <summary>Every profile, the Default first, then the empty row, which starts with the Default's answers as stored.</summary>
+    public IReadOnlyList<ProfileRow> ProfileRows =>
+    [
+        .. Profiles.Select(use => postedProfile is { } posted && posted.Profile.Id == use.Profile.Id
+            ? posted with { Principals = use.Principals }
+            : new ProfileRow(use.Profile, use.Principals, NewOperationKey())),
+        postedProfile is { IsNew: true } added && Profiles.All(use => use.Profile.Id != added.Profile.Id)
+            ? added
+            : new(
+                Profiles.Single(use => use.Profile.Id == WorkflowProfile.DefaultId).Profile with
+                {
+                    Id = Guid.NewGuid(),
+                    Name = string.Empty,
+                    Version = 0
+                },
+                Principals: 0,
+                NewOperationKey())
+    ];
 
     public CaseWorkflowConfiguration Configuration { get; private set; } = null!;
     public IReadOnlyList<LabourRateCard> RateCards { get; private set; } = [];
+
+    /// <summary>Every insurer Core recognises, with its Audit reports setting as stored.</summary>
+    public IReadOnlyList<InsurerAuditReports> Insurers { get; private set; } = [];
 
     /// <summary>Whether this deployment takes WhatsApp, and so shows its settings.</summary>
     public bool WhatsAppConfigured => whatsApp.IsConfigured;
@@ -41,8 +122,6 @@ public sealed class ConfigurationModel(
 
     [BindProperty] public long WorkflowExpectedVersion { get; set; }
     [BindProperty] public string WorkflowOperationKey { get; set; } = NewOperationKey();
-    [BindProperty] public bool RequireInstructions { get; set; }
-    [BindProperty] public bool RequireImages { get; set; }
     [BindProperty] public bool CaseReferenceSuffix { get; set; }
 
     /// <summary>The switch's own version the page was drawn with; posted by the Case/PO panel alone.</summary>
@@ -111,8 +190,145 @@ public sealed class ConfigurationModel(
         return Page();
     }
 
-    public Task<IActionResult> OnPostSaveReviewAsync(CancellationToken cancellationToken) =>
-        SavePanelAsync(Panel.Review, cancellationToken);
+    /// <summary>
+    /// Saves one row of the profiles, or adds one from the last row. Every
+    /// save states all nine switches, on or off, and both prompts.
+    /// </summary>
+    public Task<IActionResult> OnPostSaveProfileAsync(
+        Guid profileId,
+        string? profileName,
+        int? profileVersion,
+        string? profileOperationKey,
+        string? createAuditPrompt,
+        string? standaloneAuditPrompt,
+        [FromForm(Name = "Requires")] WorkflowProfileRequirements requires,
+        CancellationToken cancellationToken)
+    {
+        // The page always posts these, each one readable, and its box stops at
+        // the longest name. A switch that cannot be read is not its default.
+        if (profileId == Guid.Empty
+            || profileVersion is not >= 0
+            || !IsOperationKeyValid(profileOperationKey)
+            || createAuditPrompt is null || !CreateAuditPrompts.Codes.Contains(createAuditPrompt)
+            || standaloneAuditPrompt is null || !CreateAuditPrompts.Codes.Contains(standaloneAuditPrompt)
+            || ProfilePrompts.Any(item => Request.Form[item.Field].Count != 1)
+            || profileName?.Trim().Length > WorkflowProfile.MaximumNameLength
+            || ProfileSwitches.Any(item => !Request.Form.ContainsKey(item.Field)
+                || ModelState.GetFieldValidationState(item.Field) == ModelValidationState.Invalid))
+        {
+            return Task.FromResult<IActionResult>(BadRequest());
+        }
+
+        var version = profileVersion.Value;
+        var prompt = CreateAuditPrompts.Parse(createAuditPrompt);
+        var auditPrompt = CreateAuditPrompts.Parse(standaloneAuditPrompt);
+
+        return ChangeProfilesAsync(
+            actor => saveWorkflowProfile.ExecuteAsync(
+                new(
+                    profileId, profileName ?? string.Empty, requires, version, actor, profileOperationKey!,
+                    prompt, auditPrompt),
+                cancellationToken),
+            error => postedProfile = new(
+                new(profileId, profileName ?? string.Empty, requires, version, prompt, auditPrompt),
+                Principals: 0,
+                error == WorkflowProfileError.OperationConflict ? NewOperationKey() : profileOperationKey!,
+                NameRefused: error is WorkflowProfileError.NameMissing or WorkflowProfileError.DuplicateName),
+            cancellationToken);
+    }
+
+    public Task<IActionResult> OnPostRemoveProfileAsync(
+        Guid profileId,
+        int profileVersion,
+        string? profileOperationKey,
+        CancellationToken cancellationToken) =>
+        profileId == Guid.Empty || profileVersion < 1 || !IsOperationKeyValid(profileOperationKey)
+            ? Task.FromResult<IActionResult>(BadRequest())
+            : ChangeProfilesAsync(
+                actor => removeWorkflowProfile.ExecuteAsync(
+                    new(profileId, profileVersion, actor, profileOperationKey!), cancellationToken),
+                _ => { },
+                cancellationToken);
+
+    /// <param name="refused">Keeps what the refused row held, so it is drawn as typed.</param>
+    private async Task<IActionResult> ChangeProfilesAsync(
+        Func<ActionActor, Task> change,
+        Action<WorkflowProfileError> refused,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor)) return Forbid();
+        ModelState.Remove(nameof(WorkflowOperationKey));
+        try
+        {
+            await change(actor);
+            TempData["Confirmation"] = Labels.Saved;
+            return RedirectToPage();
+        }
+        catch (WorkflowProfileException exception) when (exception.Error is not WorkflowProfileError.DefaultIsFixed)
+        {
+            refused(exception.Error);
+            ModelState.AddModelError(string.Empty, exception.Error switch
+            {
+                WorkflowProfileError.NameMissing => Labels.NameMissing,
+                WorkflowProfileError.DuplicateName => Labels.NameTaken,
+                WorkflowProfileError.OperationConflict => Labels.FormUsed,
+                _ => Labels.Changed
+            });
+        }
+        catch (WorkflowProfileException)
+        {
+            // The page offers neither a new name for the Default nor its removal.
+            return BadRequest();
+        }
+
+        await LoadAsync(actor, cancellationToken);
+        DrawStored();
+        return Page();
+    }
+
+    /// <summary>Saves one recognised insurer's Audit reports setting.</summary>
+    public async Task<IActionResult> OnPostSaveInsurerAsync(
+        string? insurer,
+        string? auditReports,
+        int? insurerVersion,
+        string? insurerOperationKey,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor)) return Forbid();
+        // The page always posts these, each one readable.
+        if (insurer is null
+            || !ThirdPartyInsurers.Recognised.Contains(insurer)
+            || !ClaimSourceAuditReportsPolicy.IsKnown(auditReports)
+            || insurerVersion is not >= 1
+            || !IsOperationKeyValid(insurerOperationKey))
+        {
+            return BadRequest();
+        }
+
+        ModelState.Remove(nameof(WorkflowOperationKey));
+        try
+        {
+            await insurerAuditReports.SaveAsync(
+                new(
+                    insurer, ClaimSourceAuditReportsPolicy.Parse(auditReports!), insurerVersion.Value, actor,
+                    insurerOperationKey!),
+                cancellationToken);
+            TempData["Confirmation"] = Labels.Saved;
+            return RedirectToPage();
+        }
+        catch (WorkflowConfigurationVersionConflictException)
+        {
+            ModelState.AddModelError(string.Empty, Labels.Changed);
+        }
+        catch (WorkflowConfigurationOperationConflictException)
+        {
+            ModelState.AddModelError(string.Empty, Labels.FormUsed);
+        }
+
+        await LoadAsync(actor, cancellationToken);
+        DrawStored();
+        return Page();
+    }
 
     public Task<IActionResult> OnPostSaveReferenceAsync(CancellationToken cancellationToken) =>
         SavePanelAsync(Panel.Reference, cancellationToken);
@@ -132,7 +348,6 @@ public sealed class ConfigurationModel(
         // What this panel posted; every other setting is drawn as stored.
         var version = WorkflowExpectedVersion;
         var operationKey = WorkflowOperationKey;
-        var (instructions, images) = (RequireInstructions, RequireImages);
         var (suffix, suffixVersion) = (CaseReferenceSuffix, CaseReferenceSuffixVersion);
         var days = WorkflowSettings.Select(entry => entry.Posted).ToArray();
         var retention = WhatsAppRetentionDays;
@@ -143,9 +358,6 @@ public sealed class ConfigurationModel(
         WorkflowOperationKey = operationKey;
         switch (panel)
         {
-            case Panel.Review:
-                (RequireInstructions, RequireImages) = (instructions, images);
-                break;
             case Panel.Reference:
                 (CaseReferenceSuffix, CaseReferenceSuffixVersion) = (suffix, suffixVersion);
                 break;
@@ -189,8 +401,6 @@ public sealed class ConfigurationModel(
                 await updateWorkflowConfiguration.ExecuteAsync(
                     new(checked((int)WorkflowExpectedVersion), actor, WorkflowOperationKey)
                     {
-                        RequireInstructions = RequireInstructions,
-                        RequireImages = RequireImages,
                         ChaseIntervalDays = ChaseIntervalDays!.Value,
                         UnidentifiedTargetDays = UnidentifiedTargetDays!.Value,
                         TriageTargetDays = TriageTargetDays!.Value,
@@ -314,10 +524,14 @@ public sealed class ConfigurationModel(
         var configuration = getWorkflowConfiguration.ExecuteAsync(actor, cancellationToken);
         var cards = rateCards.ListAsync(actor, cancellationToken);
         var suffix = caseReferenceSuffix.ReadAsync(cancellationToken);
-        await Task.WhenAll(configuration, cards, suffix);
+        var profiles = listWorkflowProfiles.ExecuteAsync(actor, cancellationToken);
+        var insurers = insurerAuditReports.ListAsync(actor, cancellationToken);
+        await Task.WhenAll(configuration, cards, suffix, profiles, insurers);
         Configuration = await configuration;
         RateCards = await cards;
         CaseReferenceSuffixStored = await suffix;
+        Profiles = await profiles;
+        Insurers = await insurers;
     }
 
     /// <summary>Every panel's values as stored, with a fresh version and operation key.</summary>
@@ -325,8 +539,6 @@ public sealed class ConfigurationModel(
     {
         WorkflowExpectedVersion = Configuration.PolicyVersion;
         WorkflowOperationKey = NewOperationKey();
-        RequireInstructions = Configuration.RequireInstructions;
-        RequireImages = Configuration.RequireImages;
         CaseReferenceSuffix = CaseReferenceSuffixStored.Enabled;
         CaseReferenceSuffixVersion = CaseReferenceSuffixStored.Version;
         ChaseIntervalDays = Configuration.ChaseIntervalDays;

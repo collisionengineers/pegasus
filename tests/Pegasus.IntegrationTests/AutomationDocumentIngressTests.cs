@@ -149,6 +149,22 @@ public sealed class AutomationDocumentIngressTests
               AND Outcome = N'Succeeded'
               AND ActorSubjectId = N'pegasus-automation'
             """));
+
+        // Recreate a filing from before the type was withdrawn. The connector
+        // can still answer that original request, even with a lease token.
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var occurrence = await db.Set<DocumentOccurrenceEntity>().SingleAsync(item => item.Id == occurrenceId);
+            occurrence.SemanticRole = DocumentSemanticRole.EngineerReport;
+            await db.SaveChangesAsync();
+        }
+        using var previous = await AutomationMcpTestSupport.PostMcpAsync(
+            client, token, AddPayload(45, caseId, content, "EngineerReport", caseVersion, leaseToken, operationKey));
+        var earlier = await AutomationMcpTestSupport.ReadStructuredContentAsync(previous);
+        Assert.True(earlier.GetProperty("isReplay").GetBoolean());
+        Assert.Equal(occurrenceId, earlier.GetProperty("occurrenceId").GetGuid());
     }
 
     [Theory]

@@ -146,7 +146,7 @@ public static class GarageAuthorisationPolicy
         && initialReport
         && state == CaseLifecycleState.ReportPreparation
         && !isArchived
-        && garage is { Applies: true, RepairInvoiceFiled: false };
+        && garage is { Applies: true, RepairInvoiceFiled: false, InitialAndRealReportSent: false };
 
     /// <summary>
     /// Whether a Case Held on its automatic hold is released by its stored

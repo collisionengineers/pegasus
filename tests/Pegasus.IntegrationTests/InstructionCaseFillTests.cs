@@ -559,7 +559,6 @@ public sealed class InstructionCaseFillTests
                 CaseType.Inspection,
                 "DFD",
                 new(true, false),
-                new(false, "instruction-fill-order", 1),
                 new Pegasus.Core.Workflow.CaseWorkflowConfiguration("instruction-fill-order", 1),
                 CaseInspectionMode.PhysicalAddress),
             receipt.ReceivedAtUtc,

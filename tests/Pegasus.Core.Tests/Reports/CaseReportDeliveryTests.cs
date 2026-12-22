@@ -669,7 +669,7 @@ public sealed class CaseReportDeliveryTests
     }
 
     /// <summary>
-    /// One email carries both works' reports of an Inspection + Audit Case
+    /// One email carries both works' reports of an Inspection Case
     /// (operator, 12 October 2026): the other work's generation is read for
     /// delivery on its own work, its documents follow the viewed report's,
     /// each report is named by its own work's sends, and the mail and its
@@ -858,7 +858,7 @@ public sealed class CaseReportDeliveryTests
         var send = new RecordingSend();
         var facts = Facts() with
         {
-            CaseType = CaseType.InspectionAndAudit,
+            CaseType = CaseType.Inspection,
             HasAuditWork = true,
             ReportNames = new(
                 "{REG} OnlyInspection", "{REG} OnlyInspectionResend",

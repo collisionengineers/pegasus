@@ -37,7 +37,7 @@ public sealed class AutomationReportArtifactIngressTests
         }));
         using var client = host.CreateClient();
         var all = await RequestTokenAsync(client, AllScopes);
-        var caseId = await AutomationCaseLifecycleIngressTests.CreatePairedCaseAsync(host, client, all, CaseType.InspectionAndAudit);
+        var caseId = await AutomationCaseLifecycleIngressTests.CreatePairedCaseAsync(host, client, all, CaseType.Inspection);
         Guid auditId;
         await using (var scope = host.Services.CreateAsyncScope())
         await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())

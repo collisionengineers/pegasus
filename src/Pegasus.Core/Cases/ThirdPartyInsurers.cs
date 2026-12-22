@@ -4,8 +4,9 @@ namespace Pegasus.Core.Cases;
 /// The third party insurers a Case records (operator, 4 December 2026). Intake
 /// fills <see cref="CaseDataFieldNames.ThirdPartyInsurer"/> from an instruction
 /// and only with one of these names; an insurer not listed, or none, leaves it
-/// empty. Staff neither type nor change it. Create audit reads it on
-/// Inspection + Audit Cases.
+/// empty. Staff neither type nor change it. On an Inspection, Create audit reads
+/// that insurer's setting (<see cref="Lifecycle.InsurerAuditReports"/>), so a
+/// name added here needs its row in the same change.
 /// </summary>
 public static class ThirdPartyInsurers
 {

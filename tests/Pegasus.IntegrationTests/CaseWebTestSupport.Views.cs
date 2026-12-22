@@ -24,6 +24,9 @@ internal static partial class CaseWebTestSupport
 
         public ApprovedMailboxReportSentEvidence? ReportSentEvidence { get; set; }
 
+        /// <summary>The Case's own Box folder, as the Files section reads it.</summary>
+        public CaseCustodyState CustodyState { get; set; } = CaseCustodyState.Pending;
+
         /// <summary>The Audit's <c>a.</c> folder, present once the Case has its Audit.</summary>
         public CaseCustodyState? AuditCustodyState { get; set; }
 

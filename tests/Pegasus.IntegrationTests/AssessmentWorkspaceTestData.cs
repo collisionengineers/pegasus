@@ -26,7 +26,7 @@ internal static class AssessmentWorkspaceTestData
             assessment.State,
             new CaseCompletenessProjection(
                 new CaseCompleteness(false, false),
-                new CaseCompletenessEvaluation(false, "test", 1)),
+                new CaseReadinessEvaluation([], "test", 1)),
             new CasePrincipalData(emptyString),
             new CaseClaimantData(emptyString, emptyString, emptyString),
             new CaseClaimData(emptyString),

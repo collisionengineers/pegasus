@@ -67,7 +67,7 @@ internal sealed class CaseMutationGuard
                 Workflow = item,
                 HasActiveDeclaration = context.CaseDeclaredReportSends.Any(declaration =>
                     declaration.UndoneAtUtc == null
-                    && declaration.WorkId == (context.CaseWorks
+                    && declaration.WorkId == (context.ActiveCaseWorks
                         .Where(work => work.CaseId == caseId && work.Kind == CaseWorkKinds.Audit)
                         .Select(work => (Guid?)work.Id)
                         .SingleOrDefault() ?? caseId))

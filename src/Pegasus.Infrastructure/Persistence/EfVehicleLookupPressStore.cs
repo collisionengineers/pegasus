@@ -267,10 +267,7 @@ internal sealed class EfVehicleLookupPressStore(
         // Readiness belongs to the Case's own work and moves only while it has
         // no Audit (decision M).
         var movesCase = workId == command.CaseId;
-        var awaitsVehicle = movesCase && workflow.State == nameof(CaseLifecycleState.NotReady);
-        var vehicleBefore = awaitsVehicle
-            ? CaseInstructionCompleteness.VehicleGate(snapshot, CaseLifecycleState.NotReady, CaseGarageFacts.None)
-            : CaseVehicleGate.Open;
+        IReadOnlyList<string> blankBefore = movesCase ? CaseInstructionCompleteness.Missing(snapshot) : [];
         var changed = false;
 
         foreach (var (pick, fieldName) in new[]
@@ -371,10 +368,7 @@ internal sealed class EfVehicleLookupPressStore(
 
         if (movesCase
             && (CaseInstructionCompleteness.CompleteIfPresent(snapshot)
-                || (awaitsVehicle
-                    && !vehicleBefore.IsOpen
-                    && CaseInstructionCompleteness.VehicleGate(
-                        snapshot, CaseLifecycleState.NotReady, CaseGarageFacts.None).IsOpen)))
+                || blankBefore.Except(CaseInstructionCompleteness.Missing(snapshot)).Any()))
         {
             await CaseInstructionCompleteness.ApplyReadinessAsync(
                 context, workflow, snapshot, now, cancellationToken);

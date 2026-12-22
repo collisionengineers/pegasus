@@ -155,7 +155,6 @@ public sealed class VehicleDescriptionSnapshotTests
                 CaseType.Inspection,
                 "QDOS",
                 new(true, false),
-                new(false, "vehicle-description-probe", 1),
                 new Pegasus.Core.Workflow.CaseWorkflowConfiguration("vehicle-description-probe", 1),
                 CaseInspectionMode.PhysicalAddress),
             DateTimeOffset.UtcNow);
@@ -273,7 +272,6 @@ public sealed class VehicleMileageUnitSnapshotTests
                 CaseType.Inspection,
                 "QCL",
                 new(true, false),
-                new(false, "mileage-unit-probe", 1),
                 new Pegasus.Core.Workflow.CaseWorkflowConfiguration("mileage-unit-probe", 1),
                 CaseInspectionMode.PhysicalAddress),
             DateTimeOffset.UtcNow);

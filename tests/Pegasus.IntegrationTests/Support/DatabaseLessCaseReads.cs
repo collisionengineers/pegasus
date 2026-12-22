@@ -31,6 +31,7 @@ namespace Pegasus.IntegrationTests.Support;
 internal sealed class DatabaseLessCaseReads :
     ICaseKindQueries,
     ICaseAssetPreparationQueries,
+    IMarkedOriginalReportQueries,
     IInspectionAddressChoicesQueries,
     IAiJobQueries,
     IListCaseEstimates,
@@ -227,6 +228,10 @@ internal sealed class DatabaseLessCaseReads :
     Task<IReadOnlyList<CaseAssetPreparation>> ICaseAssetPreparationQueries.ListForCaseAsync(
         Guid caseId, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<CaseAssetPreparation>>([]);
+
+    Task<IReadOnlyList<MarkedOriginalReport>> IMarkedOriginalReportQueries.ListAsync(
+        Guid caseId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<MarkedOriginalReport>>([]);
 
     Task<IReadOnlyList<string>> IInspectionAddressChoicesQueries.GetPreviousAddressesAsync(
         Guid caseId, CancellationToken cancellationToken) =>

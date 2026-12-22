@@ -9,8 +9,8 @@ namespace Pegasus.Web.Pages.Cases;
 /// <summary>
 /// The two views of a Case once it has its Audit (v29 option 4): the default
 /// view is the work the Case is on, the Audit it created; the primary view
-/// reads and edits the first work (operator, 2 October 2026), which is the
-/// Inspection of an Inspection + Audit Case and the first Audit of a standalone
+/// reads and edits the first work (operator, 2 October 2026), the
+/// Inspection or the first Audit of a standalone
 /// Audit Case. Every read that depends on the view takes
 /// <see cref="WorkSelector"/>, and every write posted from a view carries it
 /// back (a hidden <c>view</c> field), writes that view's work and returns to it;
@@ -19,7 +19,7 @@ namespace Pegasus.Web.Pages.Cases;
 /// </summary>
 public sealed partial class DetailsModel
 {
-    /// <summary>The primary view's <c>view</c> value on an Inspection + Audit Case.</summary>
+    /// <summary>The primary view's <c>view</c> value on an Inspection Case.</summary>
     public const string InspectionViewKey = "inspection";
 
     /// <summary>The primary view's <c>view</c> value on a standalone Audit Case.</summary>

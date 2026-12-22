@@ -163,7 +163,7 @@ internal sealed class EfDashboardQueries(IDbContextFactory<PegasusDbContext> con
                             SELECT [auditWork].[Id]
                             FROM [CaseWorks] AS [auditWork]
                             WHERE [auditWork].[CaseId] = [workflow].[CaseId]
-                                AND [auditWork].[Kind] = @auditWork
+                                AND [auditWork].[Kind] = @auditWork AND [auditWork].[UndoneAtUtc] IS NULL
                         ), [workflow].[CaseId])
                 )
                 AND [workflow].[ArchivedAtUtc] IS NULL
@@ -294,7 +294,8 @@ internal sealed class EfDashboardQueries(IDbContextFactory<PegasusDbContext> con
                 task.Description,
                 task.AssigneeId,
                 task.CreatedAtUtc,
-                task.CreatedByStaffId
+                task.CreatedByStaffId,
+                task.TakesOverNextAction
             }).ToArrayAsync(cancellationToken);
         return rows
             .Select(row => new OpenCaseTask(
@@ -309,7 +310,8 @@ internal sealed class EfDashboardQueries(IDbContextFactory<PegasusDbContext> con
                 row.Description,
                 row.AssigneeId,
                 row.CreatedAtUtc,
-                row.CreatedByStaffId))
+                row.CreatedByStaffId,
+                row.TakesOverNextAction))
             .ToArray();
     }
 

@@ -37,13 +37,12 @@ public sealed class PrincipalAuditWorkflowPolicyTests
 
     /// <summary>
     /// Only a standalone Audit takes its Principal's workflow; an
-    /// Inspection, an Inspection + Audit and a Triage Case of the same
+    /// Inspection and a Triage Case of the same
     /// Principal keep the original engineer's report.
     /// </summary>
     [Theory]
     [InlineData(CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice)]
     [InlineData(CaseType.Inspection, AuditWorkflowKind.OriginalEngineerReport)]
-    [InlineData(CaseType.InspectionAndAudit, AuditWorkflowKind.OriginalEngineerReport)]
     [InlineData(CaseType.Triage, AuditWorkflowKind.OriginalEngineerReport)]
     public void OnlyAStandaloneAuditTakesItsPrincipalsWorkflow(CaseType caseType, AuditWorkflowKind taken)
     {

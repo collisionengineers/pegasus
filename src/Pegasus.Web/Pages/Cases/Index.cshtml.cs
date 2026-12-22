@@ -45,7 +45,7 @@ public sealed class IndexModel(
     ISearchCases searchCases,
     ICaseQueryStore caseQueryStore,
     IGetCaseSectionFrame getCaseSectionFrame,
-    INotReadyCaseQueries notReadyCases,
+    ICaseReadinessQueries caseReadiness,
     ICaseReportSnapshotSource reportSnapshotSource,
     ICaseReportGenerationStore reportGenerations,
     ICaseReportSendHistoryQueries reportSendHistory,
@@ -103,8 +103,8 @@ public sealed class IndexModel(
         caseQueryStore ?? throw new ArgumentNullException(nameof(caseQueryStore));
     private readonly IGetCaseSectionFrame _getCaseSectionFrame =
         getCaseSectionFrame ?? throw new ArgumentNullException(nameof(getCaseSectionFrame));
-    private readonly INotReadyCaseQueries _notReadyCases =
-        notReadyCases ?? throw new ArgumentNullException(nameof(notReadyCases));
+    private readonly ICaseReadinessQueries _caseReadiness =
+        caseReadiness ?? throw new ArgumentNullException(nameof(caseReadiness));
     private readonly ICaseReportSnapshotSource _reportSnapshotSource =
         reportSnapshotSource ?? throw new ArgumentNullException(nameof(reportSnapshotSource));
     private readonly ICaseReportGenerationStore _reportGenerations =
@@ -135,15 +135,13 @@ public sealed class IndexModel(
     private IReadOnlyDictionary<Guid, string> _engineerNames = new Dictionary<Guid, string>();
 
     /// <summary>
-    /// What holds each listed Not ready Case besides its instruction and
-    /// images, and the configuration its requirements are read against; read
-    /// once for the queue and kept for the selected row's detail.
+    /// What each listed Not ready Case is missing, read once for the queue and
+    /// kept for the selected row's detail.
     /// </summary>
-    private IReadOnlyDictionary<Guid, NotReadyCaseBlockers> _notReadyBlockers =
-        new Dictionary<Guid, NotReadyCaseBlockers>();
+    private IReadOnlyDictionary<Guid, CaseReadinessEvaluation> _readiness =
+        new Dictionary<Guid, CaseReadinessEvaluation>();
     private IReadOnlyDictionary<Guid, IReadOnlyList<ScheduledMail>> _openReportBookings =
         new Dictionary<Guid, IReadOnlyList<ScheduledMail>>();
-    private CaseWorkflowConfiguration? _notReadyConfiguration;
 
     /// <summary>One rail entry: its key, label and icon.</summary>
     public sealed record Tab(string Key, string Label, string Icon);
@@ -414,7 +412,7 @@ public sealed class IndexModel(
         string DetailHref,
         string OpenLabel,
         IReadOnlyList<(string Label, string Value)> Facts,
-        IReadOnlyList<OperatorLabels.CaseRequirement>? Outstanding = null,
+        IReadOnlyList<CaseRequirement>? Outstanding = null,
         Guid? OriginReceiptId = null,
         IReadOnlyList<(string Label, string Value)>? Work = null,
         string? StateChip = null,
@@ -740,8 +738,7 @@ public sealed class IndexModel(
 
         var items = result.Items.ToArray();
         _engineerNames = await EngineerNamesAsync(items, cancellationToken);
-        _notReadyConfiguration = await _workflowConfiguration.GetCurrentAsync(cancellationToken);
-        _notReadyBlockers = await _notReadyCases.GetBlockersAsync(
+        _readiness = await _caseReadiness.GetAsync(
             items.Select(item => item.CaseId).ToArray(),
             cancellationToken);
         var rows = items.Select(item => CaseRow(item, _engineerNames)).ToArray();
@@ -912,32 +909,18 @@ public sealed class IndexModel(
         // Current work is the Case's Next action, the one the Case page's
         // aside states (issue 896), read from the same facts. In Held it is
         // the reason the hold was placed with, which no outstanding
-        // requirement replaces. In Not ready it is the first outstanding
-        // requirement in the aside's order: Original report missing on an
-        // Audit without its report, then the completeness facts the
-        // configuration requires, behind a failed document storage. Other
-        // queues read the selected Case's blockers in the same way.
-        IReadOnlyList<string> missingRequirements = [];
-        string? firstRequirement = null;
-        if (CaseNextAction.ReadsTheRequirements(workflow))
+        // requirement replaces. In Not ready it is the first thing the Case
+        // is missing, which the Not ready queue has already read for each of
+        // its Cases.
+        CaseReadinessEvaluation? readiness = null;
+        if (CaseNextAction.ReadsTheRequirements(workflow)
+            && !_readiness.TryGetValue(caseId, out readiness))
         {
-            var listed = _notReadyBlockers.GetValueOrDefault(caseId);
-            var configuration = _notReadyConfiguration ?? await _workflowConfiguration.GetCurrentAsync(cancellationToken);
-            listed ??= (await _notReadyCases.GetBlockersAsync([caseId], cancellationToken)).GetValueOrDefault(caseId);
-            missingRequirements = configuration.MissingRequirements(
-                new(summary.InstructionComplete ?? false, summary.ImagesComplete ?? false),
-                listed?.VehicleGate ?? CaseVehicleGate.Open,
-                listed?.MissingInstructionItems);
-            var originalReportMissing = listed?.OriginalReportMissing == true;
-            firstRequirement = frame.CustodyState == CaseCustodyState.Failed
-                ? OperatorLabels.DocumentStorageFailed
-                : originalReportMissing
-                    ? OperatorLabels.OriginalReportMissing
-                    : missingRequirements is [var firstMissing, ..] ? OperatorLabels.RequirementMissing(firstMissing) : null;
+            readiness = (await _caseReadiness.GetAsync([caseId], cancellationToken)).GetValueOrDefault(caseId);
         }
-        var outstanding = workflow.State == CaseLifecycleState.NotReady
-            ? OperatorLabels.CaseRequirements(missingRequirements)
-            : [];
+        IReadOnlyList<CaseRequirement> outstanding = readiness is null
+            ? []
+            : CaseRequirement.Of(readiness, summary.CaseType, frame.Works?.HasAudit == true);
 
         // Once the report is the Case's concern: its readiness while the
         // assessment can open, the current report and whether a send of it
@@ -982,7 +965,7 @@ public sealed class IndexModel(
                 nextReportIsInitial = reportInputs.Projection.InitialReport;
             }
             currentReport = currentTask?.Result;
-            reportSent = historyTask?.Result.Accepted ?? false;
+            reportSent = historyTask?.Result.Accepted == true || frame.Works?.Current.DeclaredReportSent is not null;
             hasOpenTasks = openTasksTask?.Result ?? false;
         }
         var takesAuditStep = Pegasus.Core.Lifecycle.AuditPolicy.TakesAuditStep(frame);
@@ -990,7 +973,7 @@ public sealed class IndexModel(
             workflow,
             summary.CaseType,
             frame.Works,
-            firstRequirement,
+            outstanding is [var first, ..] ? first.Title : null,
             reportBlockers,
             _ => null,
             currentReport,
@@ -1118,41 +1101,6 @@ public sealed class IndexModel(
             ? $"{OperatorLabels.CaseStage(CaseLifecycleState.Held)} · review on {reviewOn.ToString("d MMM", CultureInfo.InvariantCulture)}"
             : OperatorLabels.CaseStage(item.State, item.HasOpenQuery);
 
-    /// <summary>What a Not ready Case reads when nothing it needs is outstanding: one staff reopened to Not ready.</summary>
-    public const string ReviewPending = "Review pending";
-
-    /// <summary>
-    /// What holds a Not ready Case, in the words the Case page uses: a failed document storage, then an
-    /// Audit's missing original report, then each requirement in asking order.
-    /// <see cref="ReviewPending"/> is left for a Case that lacks none of them.
-    /// </summary>
-    public static string MissingText(
-        CaseSearchItem item,
-        CaseWorkflowConfiguration configuration,
-        NotReadyCaseBlockers? blockers)
-    {
-        ArgumentNullException.ThrowIfNull(item);
-        ArgumentNullException.ThrowIfNull(configuration);
-        if (blockers is { CustodyFailed: true })
-        {
-            return OperatorLabels.DocumentStorageFailed;
-        }
-        if (blockers is { OriginalReportMissing: true })
-        {
-            return OperatorLabels.OriginalReportMissing;
-        }
-
-        var missing = configuration.MissingRequirements(
-            new(item.InstructionComplete ?? false, item.ImagesComplete ?? false),
-            blockers?.VehicleGate ?? CaseVehicleGate.Open, blockers?.MissingInstructionItems);
-        return missing.Count switch
-        {
-            0 => ReviewPending,
-            1 => missing[0],
-            _ => $"{missing[0]} and {string.Join(" and ", missing.Skip(1)).ToLowerInvariant()}"
-        };
-    }
-
     private QueueRow CaseRow(CaseSearchItem item, IReadOnlyDictionary<Guid, string> engineers)
     {
         var now = _timeProvider.GetUtcNow();
@@ -1206,11 +1154,8 @@ public sealed class IndexModel(
 
     private Cell NotReadyCell(CaseSearchItem item)
     {
-        var missing = MissingText(
-            item,
-            _notReadyConfiguration ?? throw new InvalidOperationException("The Not ready queue was not read."),
-            _notReadyBlockers.GetValueOrDefault(item.CaseId));
-        return new Cell(missing, CellKind.Lack, missing == ReviewPending ? "neutral" : "amber");
+        var missing = _readiness.GetValueOrDefault(item.CaseId)?.MissingText;
+        return new Cell(missing ?? CaseReadiness.NothingMissing, CellKind.Lack, missing is null ? "neutral" : "amber");
     }
 
     private QueueRow ImageRow(ImageIntakeSummary item, int chaseIntervalDays)

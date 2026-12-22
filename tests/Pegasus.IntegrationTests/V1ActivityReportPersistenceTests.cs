@@ -11,7 +11,7 @@ namespace Pegasus.IntegrationTests;
 /// each report counts once in Reports sent, at
 /// its first observed send, with the fee frozen in the report that send
 /// carried and its time from the instruction's receipt, or for an
-/// Inspection + Audit Case's Audit from Create audit; every later send of it
+/// Inspection Case's Audit from Create audit; every later send of it
 /// is a re-send, counted on its own.
 /// </summary>
 [Trait("Category", "SqlServer")]
@@ -138,7 +138,7 @@ public sealed class V1ActivityReportPersistenceTests
     }
 
     /// <summary>
-    /// One e-mail that carried both of an Inspection + Audit Case's
+    /// One e-mail that carried both of an Inspection Case's
     /// reports is two reports sent and no re-send, each with the fee frozen
     /// in its own report and its own time to send: the Inspection report's
     /// from the receipt, the Audit report's from Create audit.
@@ -157,7 +157,7 @@ public sealed class V1ActivityReportPersistenceTests
             var auditGenerationId = Guid.NewGuid();
             context.AddRange(
                 Receipt(receiptId),
-                Case(principal, caseId, receiptId, 1, "inspection_and_audit"),
+                Case(principal, caseId, receiptId, 1, "inspection"),
                 AuditWork(auditWorkId, caseId, From.AddDays(5)),
                 Generation(inspectionGenerationId, caseId, From.AddDays(2), "{\"agreedFee\":100.00}"),
                 Generation(auditGenerationId, caseId, From.AddDays(7), "{\"agreedFee\":40.00}", auditWorkId),
@@ -199,7 +199,7 @@ public sealed class V1ActivityReportPersistenceTests
             var auditGenerationId = Guid.NewGuid();
             context.AddRange(
                 Receipt(receiptId),
-                Case(principal, caseId, receiptId, 1, "inspection_and_audit"),
+                Case(principal, caseId, receiptId, 1, "inspection"),
                 AuditWork(auditWorkId, caseId, createAudit),
                 Generation(inspectionGenerationId, caseId, From.AddDays(1), "{\"agreedFee\":100.00}"),
                 Generation(auditGenerationId, caseId, createAudit.AddDays(1), "{\"agreedFee\":40.00}", auditWorkId),

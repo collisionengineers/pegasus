@@ -337,6 +337,14 @@
                         else
                         {
                             <span class="status @(custodyState == CaseCustodyState.Failed ? "status--red" : "status--amber") status--plain" data-custody-chip>@OperatorLabels.CustodyFolderState(custodyState)</span>
+                            @if (custodyState == CaseCustodyState.Failed)
+                            {
+                                <form method="post" asp-page-handler="TriageAction" asp-route-id="@record.CaseId" data-retry-storage>
+                                    <input type="hidden" name="expectedVersion" value="@record.Version" />
+                                    <input type="hidden" name="operationKey" value="@view.OperationKey" />
+                                    <button type="submit" name="actionName" value="retry_storage" class="btn btn--small" data-busy-label="@OperatorLabels.Busy.Retrying">@OperatorLabels.RetryStorage</button>
+                                </form>
+                            }
                         }
                         <div class="panel-actions">
                             <a class="btn btn--small btn--primary" asp-page="/Upload" asp-route-caseId="@record.CaseId" data-add-evidence>

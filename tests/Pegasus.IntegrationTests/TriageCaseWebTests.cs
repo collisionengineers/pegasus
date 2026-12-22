@@ -387,6 +387,65 @@ public sealed partial class TriageCaseWebTests
         Assert.Equal(TriageState.Open, detail.Record.State);
     }
 
+    /// <summary>
+    /// A Triage Case whose storage failed offers Retry storage in its Files
+    /// head: the press says nothing, the folder reads as being prepared and the
+    /// button goes; a second press from the old page changes nothing.
+    /// </summary>
+    [Fact]
+    public async Task ATriageCaseRetriesItsFailedStorage()
+    {
+        const string Button = "value=\"retry_storage\"";
+        using var factory = new IntakeWebApplicationFactory();
+        Guid caseId;
+        Guid workId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var services = scope.ServiceProvider;
+            caseId = (await CreateManualTriageAsync(services, "triage-storage-retry")).CaseId;
+            workId = await CustodyWorkIdAsync(services, caseId);
+            await services.GetRequiredService<IExternalWorkStore>().MarkPoisonedAsync(
+                workId, services.GetRequiredService<TimeProvider>().GetUtcNow(), CancellationToken.None);
+        }
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var failed = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        Assert.Contains("data-custody-chip>Document storage failed</span>", failed, StringComparison.Ordinal);
+        Assert.Contains(Button, failed, StringComparison.Ordinal);
+        var antiforgery = AntiforgeryValue(failed);
+        var version = (await GetTriageAsync(factory.Services, caseId)).Record.Version;
+
+        for (var press = 0; press < 2; press++)
+        {
+            using var pressed = await client.PostAsync(
+                $"/Cases/{caseId:D}?handler=TriageAction",
+                Form(
+                    antiforgery,
+                    [
+                        ("expectedVersion", version.ToString(CultureInfo.InvariantCulture)),
+                        ("operationKey", Guid.NewGuid().ToString("N")),
+                        ("actionName", "retry_storage")
+                    ]));
+            Assert.Equal(HttpStatusCode.Redirect, pressed.StatusCode);
+            Assert.EndsWith("#triage-files", pressed.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        }
+
+        var retrying = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        Assert.Contains("data-custody-chip>Box case folder: preparing</span>", retrying, StringComparison.Ordinal);
+        Assert.DoesNotContain(Button, retrying, StringComparison.Ordinal);
+        await AssertNoLiveScopeAsync(factory.Services, caseId);
+        await using var verification = factory.Services.CreateAsyncScope();
+        await using var context = await verification.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        Assert.Equal(
+            "Document storage retried",
+            (await context.CaseHistory.SingleAsync(item =>
+                item.CaseId == caseId && item.EventType == "custody_retry_requested")).Reason);
+
+        await verification.ServiceProvider.GetRequiredService<IProcessQueuedCustody>()
+            .ExecuteAsync(workId, CancellationToken.None);
+        Assert.Equal(CaseCustodyState.Confirmed, (await GetTriageAsync(factory.Services, caseId)).CustodyState);
+    }
+
     [Fact]
     [Trait("Category", "QdosAlphaAcceptance")]
     public async Task AnIntakeTriageCaseRetainsItsSourceInStandardCaseCustody()

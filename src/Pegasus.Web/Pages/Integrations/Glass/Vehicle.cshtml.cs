@@ -127,7 +127,8 @@ public sealed class VehicleModel(
             // hands back to the Case, whose next Glass's press proves current
             // authority and comes back to the picker.
             TempData["CaseError"] = GlassLabels.LaunchRefused;
-            return DetailsModel.GlassReturn(this, session.CaseId);
+            var target = await GlassWaitingView.ReadReturnAsync(caseFrames, actor, session, cancellationToken);
+            return DetailsModel.GlassReturn(this, session.CaseId, target.View);
         }
 
         if (step.Continuation == GlassRepairEstimateContinuation.None)

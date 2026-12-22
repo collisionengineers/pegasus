@@ -6,7 +6,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>
 /// The persisted vocabulary of <see cref="CaseCustodyFolder"/> and the one
 /// place a document's Box folder is chosen: the Case folder, the <c>a.</c>
-/// folder of an Inspection + Audit Case's Audit, or the Case folder's one
+/// folder of an Inspection's Audit, or the Case folder's one
 /// subfolder, <c>market-research</c>. Every managed-content address
 /// takes its root through here so a read, a write and the Box parent check
 /// agree on the folder; nothing else compares a folder code to choose one.

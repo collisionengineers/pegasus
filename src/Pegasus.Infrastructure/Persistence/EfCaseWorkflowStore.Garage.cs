@@ -96,7 +96,8 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
 
         // The initial report the send carried, and so its Case.
         var caseId = await context.Set<CaseReportGenerationEntity>().AsNoTracking()
-            .Where(item => (item.Id == send.ContextId || item.Id == send.SecondContextId) && item.IsInitial)
+            .Where(item => (item.Id == send.ContextId || item.Id == send.SecondContextId)
+                && item.WorkId == item.CaseId && item.IsInitial)
             .Select(item => (Guid?)item.CaseId)
             .FirstOrDefaultAsync(cancellationToken);
         if (caseId is not { } heldCaseId)
@@ -115,7 +116,9 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
             .ToListAsync(cancellationToken);
         var workflow = await WorkflowQuery(context, tracking: true)
             .SingleOrDefaultAsync(item => item.CaseId == heldCaseId, cancellationToken);
-        if (workflow is null)
+        // A delayed observation of the primary's initial send must not
+        // take a version or place a hold on a further Audit.
+        if (workflow is null || !CaseGarage.Applies(workflow.Case))
         {
             return false;
         }
@@ -244,8 +247,13 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
         var workflow = await WorkflowQuery(context, tracking: true)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
         var now = timeProvider.GetUtcNow();
+        // A Not ready Case that lacks an item its profile let go is the
+        // profile's reconciliation's, which records it so.
         if (workflow is null
             || workflow.EditLeaseExpiresAtUtc > now
+            || (workflow.State == nameof(CaseLifecycleState.NotReady)
+                && !await CaseReadinessReads.WaitedForTheirEstimate(context, now)
+                    .ContainsAsync(caseId, cancellationToken))
             || !await EndGarageWaitAsync(context, workflow, GarageWaitActor, null, now, cancellationToken))
         {
             return false;
@@ -336,7 +344,7 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
                 GarageAuthorisationPolicy.ReturnedEventType,
                 GarageAuthorisationPolicy.RepairInvoiceFiledReason);
         }
-        else if (await MoveOnFromNotReadyAsync(context, workflow, now, cancellationToken))
+        else if (await CaseInstructionCompleteness.MoveOnFromNotReadyAsync(context, workflow, now, cancellationToken))
         {
             (eventType, reason) = (
                 GarageAuthorisationPolicy.RequirementsCompletedEventType,
@@ -374,47 +382,5 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
             beforeJson,
             afterJson);
         return true;
-    }
-
-    /// <summary>
-    /// Applies a Not ready Case's stored facts to its state, writing no
-    /// history: a Case with no Engineer that lacks nothing enters Review.
-    /// Readiness is asked before anything is written, so a Case still missing
-    /// its mileage, say, keeps its chase as it stands.
-    /// </summary>
-    /// <returns>Whether the Case entered Review.</returns>
-    private static async Task<bool> MoveOnFromNotReadyAsync(
-        PegasusDbContext context,
-        CaseWorkflowEntity workflow,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        if (workflow.AssignedEngineerId is not null)
-        {
-            return false;
-        }
-
-        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
-            .SingleOrDefaultAsync(item => item.WorkId == workflow.CaseId, cancellationToken);
-        if (snapshot is null)
-        {
-            return false;
-        }
-
-        var garage = await CaseGarage.ReadAsync(
-            context, workflow.Case, workflow.GarageAuthorisedAtUtc, cancellationToken);
-        var configuration = await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken);
-        var ready = CaseCompletenessPolicy.Evaluate(
-            new CaseCompleteness(workflow.Case.InstructionComplete, workflow.Case.ImagesComplete),
-            configuration,
-            CaseInstructionCompleteness.VehicleGate(snapshot, CaseLifecycleState.NotReady, garage));
-        if (!ready.SatisfiesPolicy)
-        {
-            return false;
-        }
-
-        await CaseInstructionCompleteness.ApplyReadinessAsync(
-            context, workflow, snapshot, now, cancellationToken);
-        return workflow.State == nameof(CaseLifecycleState.Review);
     }
 }

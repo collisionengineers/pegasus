@@ -74,7 +74,7 @@ public sealed class PrincipalSubmissionTests
             id,
             PrincipalId,
             receivedAtUtc ?? Now - ReconcilePrincipalSubmissions.AcceptHistoryGracePeriod - TimeSpan.FromSeconds(1),
-            PrincipalInstructionJson.Parse(Encoding.UTF8.GetBytes(Body())).Instruction);
+            PrincipalInstructionJson.Serialize(PrincipalInstructionJson.Parse(Encoding.UTF8.GetBytes(Body())).Instruction));
 
     private static IntakeStagedReceipt StagedReceipt(Guid submissionId) =>
         new(
@@ -124,14 +124,15 @@ public sealed class PrincipalSubmissionTests
         // The declaration is retained with the submission, so processing never
         // has to re-read the body to know what was instructed.
         var stored = Assert.Single(store.Records.Values);
-        Assert.Equal("12345/1", stored.Instruction.Draft.ClaimNumber);
-        Assert.Equal(CaseType.Inspection, stored.Instruction.CaseType);
+        var instruction = PrincipalInstructionJson.Deserialize(stored.DeclaredInstructionJson);
+        Assert.NotNull(instruction);
+        Assert.Equal("12345/1", instruction.Draft.ClaimNumber);
+        Assert.Equal(CaseType.Inspection, instruction.CaseType);
         Assert.Equal(ActorKind.Principal, Assert.Single(history.Entries).Actor.Kind);
     }
 
     [Theory]
     [InlineData("inspection", null, CaseType.Inspection)]
-    [InlineData("auditreport", null, CaseType.InspectionAndAudit)]
     [InlineData("triage", null, CaseType.Triage)]
     [InlineData("audit", "repairable", CaseType.Audit)]
     public async Task AnInstructionIsAcceptedWithNoFiles(string caseType, string? verdict, CaseType expected)
@@ -146,7 +147,7 @@ public sealed class PrincipalSubmissionTests
             CancellationToken.None);
 
         Assert.Single(intake.Sources);
-        Assert.Equal(expected, Assert.Single(store.Records.Values).Instruction.CaseType);
+        Assert.Equal(expected, PrincipalInstructionJson.Deserialize(Assert.Single(store.Records.Values).DeclaredInstructionJson)?.CaseType);
     }
 
     [Fact]
@@ -163,6 +164,34 @@ public sealed class PrincipalSubmissionTests
 
         Assert.Equal("originalReportVerdict", error.Field);
         Assert.Empty(store.Records);
+        Assert.Empty(intake.Sources);
+    }
+
+    [Fact]
+    public async Task AnEarlierDeclarationRemainsReadableButNeitherRequestCanClaimItsKey()
+    {
+        var store = new FakeStore();
+        var intake = new FakeIntakeSubmission();
+        var submit = Submit(store, intake);
+        var id = PrincipalSubmissionPolicy.SubmissionId(PrincipalId, "order-1");
+        var record = Submission(id);
+        var evidence = record.DeclaredInstructionJson.Replace(
+            "\"Inspection\"", "\"InspectionAndAudit\"", StringComparison.Ordinal);
+        Assert.NotEqual(record.DeclaredInstructionJson, evidence);
+        store.Records[id] = record with { DeclaredInstructionJson = evidence };
+
+        var status = new FakeStatus();
+        var result = await new GetPrincipalSubmissionResult(store, status, status, new FakeTriageQueries())
+            .ExecuteAsync(Active, id, CancellationToken.None);
+        Assert.Equal("12345/1", result?.PrincipalReference);
+
+        var invalid = await Assert.ThrowsAsync<PrincipalInstructionValidationException>(
+            () => submit.ExecuteAsync(Request(Active, body: Body("auditreport")), CancellationToken.None));
+        Assert.Equal("caseType", invalid.Field);
+        var conflict = await Assert.ThrowsAsync<PrincipalSubmissionException>(
+            () => submit.ExecuteAsync(Request(Active), CancellationToken.None));
+        Assert.Equal(PrincipalSubmissionError.IdempotencyKeyConflict, conflict.Error);
+        Assert.Equal(evidence, store.Records[id].DeclaredInstructionJson);
         Assert.Empty(intake.Sources);
     }
 

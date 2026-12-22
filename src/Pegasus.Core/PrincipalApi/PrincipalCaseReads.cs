@@ -165,7 +165,6 @@ public static class PrincipalCaseReadPolicy
     public static string ReportKindWireName(CaseType caseType, CaseWorkKind workKind)
     {
         if (caseType == CaseType.Triage
-            || (caseType == CaseType.Inspection && workKind == CaseWorkKind.Audit)
             || !Enum.IsDefined(caseType)
             || !Enum.IsDefined(workKind))
         {

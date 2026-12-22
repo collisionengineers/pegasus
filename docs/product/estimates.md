@@ -66,10 +66,19 @@ work each have their own Current spec, feeding their own report. The Case
 page's Audit view and the [connector](automation.md) with `work` omitted
 or set to `current` read and write the created Audit's specs. To read or
 write the first report's specs, use `work` set to `inspection` on an
-Inspection + Audit Case or `primary` on a paired standalone Audit, as in
-the [primary view](case-workspace.md#inspection-and-audit-views).
-That view offers no Glass's. The connector's Glass's tools stay on the
-current work.
+Inspection or `primary` on a paired standalone Audit, as in the
+[primary view](case-workspace.md#inspection-and-audit-views).
+
+**Glass's** is available on either editable view. The launch records the
+work selected there. Its vehicle facts, build, latest refused return,
+reopen, import and return to the Case all follow that work. The two specs
+may reopen the same estimate at Glass's. Only the selected work's spec is
+updated on return. The Case's kept vehicle choice and the provider login
+are still shared. A login in use on another work can be closed from the
+Case. An undone Audit's session cannot land on a replacement Audit, even
+with the same registration, reference or export. A new Audit starts from
+the primary work's current specs. The
+connector's Glass's tools stay on the current work.
 
 ### What a spec holds
 

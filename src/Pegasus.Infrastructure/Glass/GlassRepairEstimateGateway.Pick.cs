@@ -77,7 +77,8 @@ public sealed partial class GlassRepairEstimateGateway
         // or after the Case moved on, makes nothing. A press records fresh
         // authority and comes back to the picker.
         var facts = await caseAuthority.RequireEditAuthorityAsync(
-            request.Actor, session.CaseId, provider.CaseVersion, provider.LeaseToken, cancellationToken);
+            request.Actor, session.CaseId, provider.CaseVersion, provider.LeaseToken, session.Work, cancellationToken);
+        GlassRepairEstimateSessionPolicy.RequireWork(session.WorkId, facts.WorkId);
         (provider.Registration, provider.MileageMiles) = GlassRepairEstimateSessionPolicy.RequireUnchangedVehicle(
             provider.Registration, provider.MileageMiles, provider.Placeholder,
             vehicleRecorded: provider.MvaVehicleId is not null, facts.Registration, facts.MileageMiles);
@@ -149,7 +150,7 @@ public sealed partial class GlassRepairEstimateGateway
     {
         // The current Case selects the tree, never a posted filter. If the
         // type changed to one without a picker, no old row may create a vehicle.
-        var facts = await caseAuthority.ReadVehicleFactsAsync(session.CaseId, provider.Registration, cancellationToken);
+        var facts = await caseAuthority.ReadVehicleFactsAsync(session.CaseId, session.WorkId, provider.Registration, cancellationToken);
         var vehicleType = GlassVehiclePick.VehicleTypeFor(facts.VehicleType, provider.CandidateMismatch)
             ?? throw new GlassMvaStageException(GlassFailure.TreeRequest, detail: "vehicle_type=unsupported");
         var cookies = new Dictionary<string, string>(provider.Cookies, StringComparer.Ordinal);

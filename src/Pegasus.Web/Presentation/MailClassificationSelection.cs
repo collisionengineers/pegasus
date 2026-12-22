@@ -48,28 +48,27 @@ public static class MailClassificationSelection
     public const string UnknownSelectionMessage = "Choose a valid type.";
 
     private static readonly CaseType[] WorkTypes =
-        [CaseType.Inspection, CaseType.Audit, CaseType.InspectionAndAudit];
+        [CaseType.Inspection, CaseType.Audit];
 
     /// <summary>
-    /// The seven Type options, in order. A New instruction's value is
-    /// <c>new-instruction:Inspection</c> and the same shape for the other work types.
+    /// The six Type options, in order. A New instruction's value is
+    /// <c>new-instruction:Inspection</c> and the same shape for Audit.
     /// </summary>
     public static IReadOnlyList<SelectionOption> TypeSelectOptions { get; } =
     [
         new(CorrespondenceKey, OperatorLabels.Inbox.Correspondence),
         new(Combined(MailCategory.NewInstruction, CaseType.Inspection), OperatorLabels.Inbox.NewInstructionInspection),
         new(Combined(MailCategory.NewInstruction, CaseType.Audit), OperatorLabels.Inbox.NewInstructionAudit),
-        new(Combined(MailCategory.NewInstruction, CaseType.InspectionAndAudit), OperatorLabels.Inbox.NewInstructionInspectionAndAudit),
         new(MailCategories.Code(MailCategory.TriageRequest), OperatorLabels.MailClassification(MailCategory.TriageRequest)),
         new(MailCategories.Code(MailCategory.Cancellation), OperatorLabels.MailClassification(MailCategory.Cancellation)),
         new(MailCategories.Code(MailCategory.PrePegasusCase), OperatorLabels.MailClassification(MailCategory.PrePegasusCase))
     ];
 
-    /// <summary>The three work types a New instruction may name, for a split input.</summary>
+    /// <summary>The two work types a New instruction may name, for a split input.</summary>
     public static IReadOnlyList<SelectionOption> WorkTypeOptions { get; } =
         [.. WorkTypes.Select(type => new SelectionOption(
             type.ToString(),
-            type == CaseType.InspectionAndAudit ? "Inspection and Audit" : OperatorLabels.CaseTypeName(type)))];
+            OperatorLabels.CaseTypeName(type)))];
 
     /// <summary>The Type options a message's select draws, the no-category option named by its destination state.</summary>
     public static IReadOnlyList<SelectionOption> TypeSelectOptionsFor(
@@ -143,9 +142,12 @@ public static class MailClassificationSelection
     /// <summary>Parses the case type a New instruction correction names.</summary>
     public static bool TryParseWorkType(string? value, out CaseType? caseType)
     {
-        caseType = Enum.TryParse<CaseType>(value, out var parsed) && WorkTypes.Contains(parsed)
-            ? parsed
-            : null;
+        caseType = value?.Trim() switch
+        {
+            nameof(CaseType.Inspection) => CaseType.Inspection,
+            nameof(CaseType.Audit) => CaseType.Audit,
+            _ => null
+        };
         return caseType is not null;
     }
 }

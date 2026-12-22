@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
@@ -296,6 +297,54 @@ public sealed class GlassRepairEstimatePersistenceTests
         Assert.False(replayCreated);
         Assert.Equal(first.Session.Id, replay.Session.Id);
         Assert.Equal(1, await harness.SessionCountAsync());
+    }
+
+    [Fact]
+    public async Task TheWorkOfALaunchNeverChangesEvenWhenAReplacementAuditUsesTheSameReference()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var caseId = harness.CaseId;
+        var primary = harness.Material(EngineerAccountKey, GlassRepairEstimateSessionState.Completed, "primary");
+        await harness.Store.CreateAsync(primary, default);
+        await using var db = await harness.Factory.CreateDbContextAsync();
+        var record = await db.Cases.SingleAsync(row => row.Id == caseId);
+        record.AuditReference = CaseReferenceFormat.AuditReport(record.Reference);
+        var first = new CaseWorkEntity
+        {
+            Id = Guid.NewGuid(), CaseId = caseId, Kind = CaseWorkKinds.Audit, CreatedAtUtc = Harness.StartUtc
+        };
+        db.CaseWorks.Add(first);
+        await db.SaveChangesAsync();
+
+        var source = harness.Material(EngineerAccountKey, GlassRepairEstimateSessionState.Completed, "audit-a");
+        var audit = new GlassRepairEstimateSessionMaterial(
+            source.Session with { WorkId = first.Id }, source.ProtectedProviderState, source.CallbackDigest, null);
+        var created = await harness.Store.CreateAsync(audit, default);
+        Assert.Equal(first.Id, created.Material.Session.WorkId);
+        Assert.Equal(first.Id, (await harness.Store.GetForCaseWithBuildAsync(
+            caseId, harness.UserId, CaseWorkSelector.Current, default))?.Session?.WorkId);
+        Assert.Equal(caseId, (await harness.Store.GetForCaseAsync(
+            caseId, harness.UserId, CaseWorkSelector.Primary, default))?.WorkId);
+        Assert.Equal(first.Id, Assert.Single(await harness.Store.GetReturnFactsForWorkAsync(first.Id, default)).Session.WorkId);
+        Assert.Equal(caseId, Assert.Single(await harness.Store.GetReturnFactsForWorkAsync(caseId, default)).Session.WorkId);
+
+        first.UndoneAtUtc = Harness.StartUtc.AddMinutes(1);
+        await db.SaveChangesAsync();
+        var replacement = new CaseWorkEntity
+        {
+            Id = Guid.NewGuid(), CaseId = caseId, Kind = CaseWorkKinds.Audit, CreatedAtUtc = Harness.StartUtc.AddMinutes(2)
+        };
+        db.CaseWorks.Add(replacement);
+        await db.SaveChangesAsync();
+        Assert.Null(await harness.Store.GetForCaseWithBuildAsync(caseId, harness.UserId, CaseWorkSelector.Current, default));
+        Assert.Empty(await harness.Store.GetReturnFactsForWorkAsync(replacement.Id, default));
+        var moved = new GlassRepairEstimateSessionMaterial(
+            audit.Session with { WorkId = replacement.Id }, audit.ProtectedProviderState, audit.CallbackDigest, null);
+        var conflict = await Assert.ThrowsAsync<GlassRepairEstimateSessionConflictException>(
+            () => harness.Store.CreateAsync(moved, default));
+        Assert.Equal(GlassRepairEstimateSessionConflict.OperationKey, conflict.Conflict);
+        await Assert.ThrowsAsync<ArgumentException>(() => harness.Store.SaveAsync(moved, audit.Session.Version, default));
+        Assert.Equal(first.Id, (await harness.Store.GetAsync(audit.Session.Id, default))?.Session.WorkId);
     }
 
     [Fact]
@@ -957,7 +1006,7 @@ public sealed class GlassRepairEstimatePersistenceTests
 
         AssertSameBuild(
             added,
-            (await harness.Store.GetForCaseAsync(harness.CaseId, harness.UserId, CancellationToken.None))?.Build);
+            (await harness.Store.GetForCaseAsync(harness.CaseId, harness.UserId, CaseWorkSelector.Current, CancellationToken.None))?.Build);
         var progress = await harness.Store.GetOwnProgressAsync(created.Session.Id, harness.UserId, CancellationToken.None);
         Assert.Equal(GlassRepairEstimateSessionState.Launching, progress?.State);
         AssertSameBuild(added, progress?.Build);
@@ -1060,7 +1109,7 @@ public sealed class GlassRepairEstimatePersistenceTests
         Assert.Null(await harness.Store.FindAutomationActSessionAsync(
             harness.CaseId, harness.OtherUserId, "mcp:add-1", CancellationToken.None));
         // Nothing of the Glass's window reads it, though its person is the same.
-        Assert.Null(await harness.Store.GetForCaseAsync(harness.CaseId, harness.UserId, CancellationToken.None));
+        Assert.Null(await harness.Store.GetForCaseAsync(harness.CaseId, harness.UserId, CaseWorkSelector.Current, CancellationToken.None));
         Assert.Null(await harness.Store.GetOwnAsync(created.Session.Id, harness.UserId, CancellationToken.None));
         Assert.Null(await harness.Store.GetOwnMaterialAsync(created.Session.Id, harness.UserId, CancellationToken.None));
         Assert.Null(await harness.Store.GetOwnProgressAsync(created.Session.Id, harness.UserId, CancellationToken.None));
@@ -1073,12 +1122,12 @@ public sealed class GlassRepairEstimatePersistenceTests
         Assert.Equal(ActorKind.Staff, staff.Session.OwnerKind);
         Assert.Null(staff.Session.Automation);
         Assert.Equal(staff.Session.Id, (await harness.Store.GetForCaseAsync(
-            harness.CaseId, harness.UserId, CancellationToken.None))?.Id);
-        var page = await harness.Store.GetForCaseWithBuildAsync(harness.CaseId, harness.UserId, CancellationToken.None);
+            harness.CaseId, harness.UserId, CaseWorkSelector.Current, CancellationToken.None))?.Id);
+        var page = await harness.Store.GetForCaseWithBuildAsync(harness.CaseId, harness.UserId, CaseWorkSelector.Current, CancellationToken.None);
         Assert.Equal(staff.Session.Id, page?.Session?.Id);
         Assert.Equal(created.Session.Id, page?.Automation?.Id);
         var otherViewer = await harness.Store.GetForCaseWithBuildAsync(
-            harness.CaseId, harness.OtherUserId, CancellationToken.None);
+            harness.CaseId, harness.OtherUserId, CaseWorkSelector.Current, CancellationToken.None);
         Assert.Null(otherViewer?.Session);
         Assert.Equal(created.Session.Id, otherViewer?.Automation?.Id);
         // Another person's connector has no session here.
@@ -1087,7 +1136,7 @@ public sealed class GlassRepairEstimatePersistenceTests
         Assert.Null(await harness.Store.GetAutomationForCaseAsync(
             harness.OtherCaseId, harness.UserId, CancellationToken.None));
         Assert.Null(await harness.Store.GetForCaseWithBuildAsync(
-            harness.OtherCaseId, harness.UserId, CancellationToken.None));
+            harness.OtherCaseId, harness.UserId, CaseWorkSelector.Current, CancellationToken.None));
     }
 
     /// <summary>

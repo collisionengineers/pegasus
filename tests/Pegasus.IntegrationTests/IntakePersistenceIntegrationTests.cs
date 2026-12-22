@@ -299,12 +299,14 @@ public sealed class IntakePersistenceIntegrationTests
                   N'Email', N'Telephone', N'Address',
                   N'Active', N'Postcode')
             """));
-        Assert.Equal(3, await database.ScalarAsync<int>(
+        Assert.Equal(1, await database.ScalarAsync<int>(
             """
             SELECT COUNT(*) FROM sys.columns
             WHERE object_id = OBJECT_ID(N'WorkflowConfigurations')
               AND name IN (N'RequireInstructions', N'RequireImages', N'ChaseIntervalDays')
             """));
+        Assert.Equal(9, await database.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID(N'WorkflowProfiles') AND name LIKE N'Require%'"));
         Assert.Equal(1, await database.ScalarAsync<int>(
             "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID(N'Principals') AND name = N'ReportSendingRulesJson' AND is_nullable = 0"));
         Assert.Equal(1, await database.ScalarAsync<int>(

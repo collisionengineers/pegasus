@@ -1015,6 +1015,43 @@ public sealed class CaseReportGenerationTests
     }
 
     /// <summary>
+    /// Undo audit came between the freeze and the retry: a file custody holds
+    /// is still confirmed, and one never drawn is not drawn now.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARetryOnAnUndoneWorkFinishesARecordedFileAndDrawsNothingNew(bool held)
+    {
+        var store = new FakeStore { WorkUndone = true };
+        var renderer = new RecordingRenderer();
+        var custody = new RecordingCustody();
+        var status = new RecordingCustodyStatus
+        {
+            Result = held
+                ? new CaseArtifactCustodyResult(
+                    CaseArtifactCustodyDisposition.Confirmed, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+                    "box-file", "box-version", Sha256Of([1, 2, 3]), 3, "application/pdf", null, null)
+                : null,
+        };
+        var generate = Use(store, renderer, custody, status);
+
+        if (held)
+        {
+            Assert.Equal(CaseReportGenerationOutcome.Generated, (await generate.ExecuteAsync(Request(), default)).Outcome);
+            Assert.Single(store.Confirmations);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => generate.ExecuteAsync(Request(), default));
+            Assert.Empty(store.Confirmations);
+        }
+        Assert.Empty(store.Outcomes);
+        Assert.Empty(renderer.Kinds);
+        Assert.Equal(0, custody.Calls);
+    }
+
+    /// <summary>
     /// A drawn file carries its own creation time, so drawing a file custody
     /// still holds as Pending could never match it. The retry records what
     /// custody says, with custody's identities, and draws nothing.
@@ -1552,6 +1589,42 @@ public sealed class CaseReportGenerationTests
             initial with { InitialReport = false });
         Assert.Equal(store.GenerationId, GenerateCaseReport.FeeNoteTargetOf(CaseReportArtifactKind.AssessmentReport, real));
         Assert.Equal(store.GenerationId, GenerateCaseReport.PrincipalInvoiceTargetOf(CaseReportArtifactKind.AssessmentReport, real));
+    }
+
+    [Fact]
+    public void ASecondEligibleAuditMakesItsOwnInvoiceAndFeeNoteEvenWithTheSameClaimReference()
+    {
+        var store = new FakeStore();
+        var report = AssessmentReportRenderingTests.Snapshot(AssessmentReportOutcome.Repairable) with
+        {
+            PrincipalInvoice = InvoiceFacts,
+            YourReference = "CLAIM-301"
+        };
+        var first = store.Generation(CaseReportGenerationState.Confirmed,
+            [store.Artifact(CaseReportArtifactKind.AssessmentReport, CaseReportArtifactStatus.Confirmed)], report)
+            with { WorkId = CaseId, WorkKind = CaseWorkKind.Primary };
+        var nextId = Guid.NewGuid();
+        var further = first with
+        {
+            Id = nextId,
+            WorkId = Guid.NewGuid(),
+            WorkKind = CaseWorkKind.Audit,
+            Snapshot = first.Snapshot with { CaseReference = "ap.ULA31007-p", OperationKey = "further" },
+            Artifacts = [first.Artifacts[0] with { Id = Guid.NewGuid(), GenerationId = nextId, OperationKey = "further" }]
+        };
+
+        const CaseReportArtifactKind invoice = CaseReportArtifactKind.PrincipalInvoice;
+        foreach (var generation in new[] { first, further })
+        {
+            Assert.Equal(generation.Id, GenerateCaseReport.FeeNoteTargetOf(CaseReportArtifactKind.AssessmentReport, generation));
+            Assert.Equal(generation.Id, GenerateCaseReport.PrincipalInvoiceTargetOf(CaseReportArtifactKind.AssessmentReport, generation));
+            Assert.Equal($"case-report:{generation.Id:D}:PrincipalInvoice", GenerateCaseReport.OccurrenceIdentityOf(generation.Id, invoice));
+            Assert.Equal($"case-report:{generation.WorkId:D}:PrincipalInvoice", GenerateCaseReport.SeriesIdentityOf(generation, invoice));
+        }
+
+        var regenerated = further with { Id = Guid.NewGuid() };
+        Assert.Equal(GenerateCaseReport.SeriesIdentityOf(further, invoice), GenerateCaseReport.SeriesIdentityOf(regenerated, invoice));
+        Assert.NotEqual(GenerateCaseReport.OccurrenceIdentityOf(further.Id, invoice), GenerateCaseReport.OccurrenceIdentityOf(regenerated.Id, invoice));
     }
 
     /// <summary>
@@ -2302,6 +2375,8 @@ public sealed class CaseReportGenerationTests
 
         public Exception? FreezeException { get; init; }
 
+        public bool WorkUndone { get; init; }
+
         public Guid? PendingDocumentId { get; init; }
 
         public Guid? PendingVersionId { get; init; }
@@ -2408,7 +2483,7 @@ public sealed class CaseReportGenerationTests
                 new CaseReportArtifactRecord(
                     ArtifactId, GenerationId, kind, CaseReportArtifactStatus.Pending, "operation-1",
                     PendingDocumentId, PendingVersionId, null, null, null, null, null, null, null, null),
-            ]);
+            ]) with { WorkUndone = WorkUndone };
 
         /// <summary>This store's generation in <paramref name="state"/> holding <paramref name="artifacts"/>.</summary>
         /// <remarks><paramref name="report"/> is the frozen report, a Repairable one by default.</remarks>

@@ -9,7 +9,7 @@ internal static class AutomationCaseWork
 {
     /// <summary>The <c>work</c> argument of every tool that acts on one work.</summary>
     internal const string WorkDescription =
-        "current (the default; the Audit once a Case has one), inspection (the Inspection report of an Inspection + Audit Case that has its Audit) or primary (the first report of a standalone Audit Case that has its second Audit).";
+        "current (the default; the Audit once a Case has one), inspection (the Inspection report of an Inspection Case that has its Audit) or primary (the first report of a standalone Audit Case that has its second Audit).";
 
     /// <summary>
     /// The work a tool's <c>work</c> argument names, and that name. The primary

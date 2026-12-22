@@ -15,7 +15,7 @@ namespace Pegasus.IntegrationTests;
 public sealed class WorkflowConfigurationPersistenceTests
 {
     [Fact]
-    public async Task ConfigurationPersistsRequirementsAndRejectsStaleOwnerWithoutPartialChanges()
+    public async Task ConfigurationPersistsItsSettingsAndRejectsStaleOwnerWithoutPartialChanges()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var factory = new PooledDbContextFactory<PegasusDbContext>(new DbContextOptionsBuilder<PegasusDbContext>()
@@ -24,9 +24,8 @@ public sealed class WorkflowConfigurationPersistenceTests
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
         var before = await store.GetCurrentAsync(default);
         var request = new UpdateWorkflowConfigurationRequest(before.PolicyVersion, actor, "save-config")
-        { RequireImages = false, ChaseIntervalDays = 12 };
+        { ChaseIntervalDays = 12 };
         var saved = await store.UpdateAsync(request, default);
-        Assert.True(CaseCompletenessPolicy.Evaluate(new(true, false), saved, CaseVehicleGate.Open).SatisfiesPolicy);
         Assert.Equal(12, (await store.GetCurrentAsync(default)).ChaseIntervalDays);
         await Assert.ThrowsAsync<WorkflowConfigurationVersionConflictException>(() =>
             store.UpdateAsync(request with { OperationKey = "stale-save", ChaseIntervalDays = 20 }, default));

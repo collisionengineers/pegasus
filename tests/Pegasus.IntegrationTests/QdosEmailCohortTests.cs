@@ -32,8 +32,8 @@ public sealed class QdosEmailCohortTests(ITestOutputHelper output)
     private static readonly (string Folder, MailCategory Category, CaseType[] CaseTypes)[] LabelledFolders =
     [
         ("audits", MailCategory.NewInstruction, [CaseType.Audit]),
-        ("inspections", MailCategory.NewInstruction, [CaseType.Inspection, CaseType.InspectionAndAudit]),
-        ("inspection-and-audit", MailCategory.NewInstruction, [CaseType.Inspection, CaseType.InspectionAndAudit]),
+        ("inspections", MailCategory.NewInstruction, [CaseType.Inspection]),
+        ("inspection-and-audit", MailCategory.NewInstruction, [CaseType.Inspection]),
         ("triage", MailCategory.TriageRequest, [])
     ];
 

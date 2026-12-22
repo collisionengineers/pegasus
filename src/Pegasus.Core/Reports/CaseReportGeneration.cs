@@ -284,7 +284,7 @@ public sealed record CaseReportGenerationSnapshot(
     /// <summary>
     /// The guide of the valuation card <see cref="AppliedValuationId"/>'s
     /// calculation was based on, as the report was frozen: the guide the
-    /// Original report card names beside the Engineer's Value.
+    /// Original report box names beside the Engineer's Value.
     /// Null for a typed value, and on a snapshot frozen before the guide was
     /// kept, where only <see cref="Guides"/> holds it.
     /// </summary>
@@ -373,6 +373,9 @@ public sealed record CaseReportGenerationRecord(
     public Guid WorkId { get; init; }
 
     public CaseWorkKind WorkKind { get; init; }
+
+    /// <summary>Undo audit retired the work: what was drawn for it stays, and nothing more is drawn.</summary>
+    public bool WorkUndone { get; init; }
 
     /// <summary>
     /// Whether this is a Garage authorisation and invoice Audit's initial
@@ -1227,6 +1230,13 @@ public sealed class GenerateCaseReport(
                 return await RecordOutcomeAsync(request, generation, artifact, status, cancellationToken)
                     .ConfigureAwait(false);
             }
+        }
+
+        // A retry finishes a file custody already holds, above, but draws
+        // nothing new for an Audit undone since its report was frozen.
+        if (generation.WorkUndone)
+        {
+            throw new InvalidOperationException("The case report generation is unavailable.");
         }
 
         var rendered = artifactKind == CaseReportArtifactKind.RepairSpecification

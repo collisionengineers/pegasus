@@ -39,6 +39,11 @@ public sealed class EfRepairSpecificationStore(
         var workflow = await RequiredWorkflowAsync(context, request.CaseId, cancellationToken);
         CaseMutationGuard.Require(workflow, request.Actor, request.ExpectedVersion, request.EditLeaseToken, Now());
         RequireAssessmentEditable(workflow);
+        if (request.ExpectedWorkId is { } expected
+            && !await CaseWorkScope.SelectedIds(context, request.CaseId, request.Work).ContainsAsync(expected, cancellationToken))
+        {
+            throw new CaseOperationConflictException(request.CaseId, request.OperationKey);
+        }
     }
 
     public async Task<EstimateImportResult?> ProbeSourceHashReplayAsync(
@@ -69,6 +74,7 @@ public sealed class EfRepairSpecificationStore(
         string operationKey,
         string sourceSha256,
         Guid estimateId,
+        Guid? expectedWorkId,
         ActionActor actor,
         CancellationToken cancellationToken)
     {
@@ -83,6 +89,12 @@ public sealed class EfRepairSpecificationStore(
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         _ = await RequiredWorkflowForUpdateAsync(context, caseId, cancellationToken);
         var workId = await CaseWorkScope.ResolveIdAsync(context, caseId, work, cancellationToken);
+        // A copied spec can have the same hash on both works. Bind a
+        // Glass's return only to the work its session actually opened.
+        if (expectedWorkId is { } expected && expected != workId)
+        {
+            throw new CaseOperationConflictException(caseId, operationKey);
+        }
         var existing = await context.ActionHistory
             .SingleOrDefaultAsync(
                 item => item.AggregateType == CaseAggregateType
@@ -433,6 +445,10 @@ public sealed class EfRepairSpecificationStore(
         {
             CaseMutationGuard.Require(workflow, request.Actor, request.ExpectedVersion, request.EditLeaseToken, now);
             RequireAssessmentEditable(workflow);
+            if (request.ExpectedWorkId is { } expected && expected != workId)
+            {
+                throw new CaseOperationConflictException(request.CaseId, request.OperationKey);
+            }
             // The workflow lock and source census share this transaction: two
             // concurrent completions cannot create two estimates for one
             // Case/hash. A discarded import is gone, so its source is free. A
@@ -916,7 +932,7 @@ public sealed class EfRepairSpecificationStore(
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var entity = await context.CaseRepairSpecifications.AsNoTracking().Include(item => item.Lines)
-            .SingleOrDefaultAsync(item => item.Work.CaseId == caseId && item.Id == specificationId, cancellationToken);
+            .SingleOrDefaultAsync(item => item.Work.UndoneAtUtc == null && item.Work.CaseId == caseId && item.Id == specificationId, cancellationToken);
         return entity is null ? null : Map(entity);
     }
 
@@ -1129,7 +1145,7 @@ public sealed class EfRepairSpecificationStore(
             ?? throw new InvalidOperationException("The estimate operation has no recorded result identity."));
         var estimateId = result.RootElement.GetProperty("id").GetGuid();
         return Map(await context.CaseRepairSpecifications.AsNoTracking().Include(item => item.Lines)
-            .SingleAsync(item => item.Work.CaseId == caseId && item.Id == estimateId, cancellationToken));
+            .SingleAsync(item => item.Work.UndoneAtUtc == null && item.Work.CaseId == caseId && item.Id == estimateId, cancellationToken));
     }
 
     private static async Task<EstimateImportResult> ReadSourceHashReplayAsync(

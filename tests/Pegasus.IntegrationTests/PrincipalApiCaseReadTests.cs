@@ -281,14 +281,14 @@ public sealed class PrincipalApiCaseReadTests
             workflowState: nameof(CaseLifecycleState.CollisionEngineersRejected),
             closureOutcome: nameof(CaseClosureOutcome.CollisionEngineersRejected));
 
-        // Paired Inspection + Audit (AuditReference a.QDOS26105-p) and paired standalone Audit (ap.QDOS26106-p).
+        // Paired Inspection (AuditReference a.QDOS26105-p) and paired standalone Audit (ap.QDOS26106-p).
         _ = await SeedCaseAsync(
             api.Services,
             qdosPrincipalId,
             qdosLineageId,
             5,
             "QDOS26105-p",
-            CaseTypeCodes.InspectionAndAudit,
+            CaseTypeCodes.Inspection,
             BaseTime.AddMinutes(4),
             auditReference: "a.QDOS26105-p");
 
@@ -331,7 +331,7 @@ public sealed class PrincipalApiCaseReadTests
             Assert.Equal("principal-cancelled", items[2].GetProperty("closed").GetString());
             Assert.Equal("audit", items[3].GetProperty("caseType").GetString());
             Assert.Equal("collision-engineers-rejected", items[3].GetProperty("closed").GetString());
-            Assert.Equal("auditreport", items[4].GetProperty("caseType").GetString());
+            Assert.Equal("inspection", items[4].GetProperty("caseType").GetString());
             Assert.Equal("a.QDOS26106-p", items[5].GetProperty("caseReference").GetString());
         }
 
@@ -341,7 +341,7 @@ public sealed class PrincipalApiCaseReadTests
             Assert.Equal(HttpStatusCode.OK, byAuditRef.StatusCode);
             var item = await ReadJsonAsync(byAuditRef);
             Assert.Equal("QDOS26105-p", item.GetProperty("caseReference").GetString());
-            Assert.Equal("auditreport", item.GetProperty("caseType").GetString());
+            Assert.Equal("inspection", item.GetProperty("caseType").GetString());
         }
 
         using (var bySecondAuditRef = await SendAsync(client, HttpMethod.Get, $"{CasesPath}/ap.qdos26106-p", qdosSecret))
@@ -445,7 +445,7 @@ public sealed class PrincipalApiCaseReadTests
             Assert.Equal(undoTime, item.GetProperty("lastActivityAtUtc").GetDateTimeOffset());
         }
 
-        // Case 5: Inspection + Audit with both works sent (inspection first, audit second),
+        // Case 5: Inspection and its Audit with both works sent (inspection first, audit second),
         // then an Audit-work undo with no stage change moves lastActivityAtUtc and qualifies for since.
         var iaCaseId = await SeedCaseAsync(
             api.Services,
@@ -453,7 +453,7 @@ public sealed class PrincipalApiCaseReadTests
             qdosLineageId,
             5,
             "QDOS26205-p",
-            CaseTypeCodes.InspectionAndAudit,
+            CaseTypeCodes.Inspection,
             BaseTime,
             auditReference: "a.QDOS26205-p");
         var iaAuditWorkId = await SeedAuditWorkAsync(api.Services, iaCaseId, BaseTime.AddHours(1));
@@ -563,7 +563,7 @@ public sealed class PrincipalApiCaseReadTests
         // whose two reports must stay together, and a reopened Case whose
         // StateEnteredAtUtc brings it into a later since window.
         var case1Id = await SeedCaseAsync(api.Services, qdosPrincipalId, qdosLineageId, 1, "QDOS26301-p", CaseTypeCodes.Inspection, BaseTime);
-        var case2Id = await SeedCaseAsync(api.Services, qdosPrincipalId, qdosLineageId, 2, "QDOS26302-p", CaseTypeCodes.InspectionAndAudit, BaseTime.AddMinutes(1), auditReference: "a.QDOS26302-p");
+        var case2Id = await SeedCaseAsync(api.Services, qdosPrincipalId, qdosLineageId, 2, "QDOS26302-p", CaseTypeCodes.Inspection, BaseTime.AddMinutes(1), auditReference: "a.QDOS26302-p");
         var case2AuditWork = await SeedAuditWorkAsync(api.Services, case2Id, BaseTime.AddMinutes(2));
         var gen2Primary = await SeedGenerationAsync(api.Services, case2Id, case2Id, BaseTime.AddMinutes(2), RepairableSnapshotJson(case2Id, "QDOS26302-p", 200m, 100m, 50m, 150m, 0m, 500m, 100m, 600m));
         var gen2Audit = await SeedGenerationAsync(api.Services, case2Id, case2AuditWork, BaseTime.AddMinutes(3), RepairableSnapshotJson(case2Id, "a.QDOS26302-p", 200m, 100m, 50m, 150m, 0m, 500m, 100m, 600m));

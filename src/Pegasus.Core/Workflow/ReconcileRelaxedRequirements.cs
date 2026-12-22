@@ -1,9 +1,10 @@
 namespace Pegasus.Core.Workflow;
 
 /// <summary>
-/// Moves on the Not ready Cases that a Workflow configuration save left with
-/// nothing missing: a requirement that held them is no longer required, and no
-/// write to the Case itself re-checks its readiness.
+/// Moves on the Not ready Cases that a change of workflow profile left with
+/// nothing missing: their profile no longer asks for what held them, or their
+/// Principal uses another one, and no write to the Case itself re-checks its
+/// readiness.
 /// </summary>
 public interface IRelaxedRequirementStore
 {

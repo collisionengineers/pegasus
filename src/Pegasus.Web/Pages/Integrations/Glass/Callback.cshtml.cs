@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Infrastructure.Glass;
 using Pegasus.Web.Background;
@@ -62,6 +63,7 @@ namespace Pegasus.Web.Pages.Integrations.Glass;
 public sealed class CallbackModel(
     IGlassRepairEstimateGateway glassEstimates,
     IGlassRepairEstimateSessionReader glassSessions,
+    IGetCaseSectionFrame caseFrames,
     GlassRepairEstimateAvailability glassAvailability,
     ProviderWorkQueue glassWork) : StaffPageModel, Pegasus.Web.Presentation.IShellFreeGet
 {
@@ -132,7 +134,7 @@ public sealed class CallbackModel(
                 // A full queue never drops an accepted return: the import runs
                 // here, as the request always ran it before.
                 await reservation.RunHereAsync(work, HttpContext.RequestServices, cancellationToken);
-                return Report(await glassSessions.GetOwnAsync(session.Id, session.PegasusUserId, cancellationToken) ?? step.Session);
+                return await ReportAsync(await glassSessions.GetOwnAsync(session.Id, session.PegasusUserId, cancellationToken) ?? step.Session);
             }
 
             // Only other work counts from here: this delivery owes none.
@@ -145,12 +147,12 @@ public sealed class CallbackModel(
 
             if (!GlassRepairEstimateSessionPolicy.AwaitsProviderWork(step.Session.State))
             {
-                return Report(step.Session);
+                return await ReportAsync(step.Session);
             }
 
             // A return that wrote nothing is settled from what this request
             // read; one that moved the session on is read afresh.
-            return Report(step.Session.Version == read.Session.Version
+            return await ReportAsync(step.Session.Version == read.Session.Version
                 ? await glassEstimates.SettleInterruptedAsync(actor, read, cancellationToken)
                 : await glassEstimates.SettleInterruptedAsync(actor, step.Session.Id, cancellationToken));
         }
@@ -166,18 +168,17 @@ public sealed class CallbackModel(
             // refusal the gateway has for a return is this one type; anything
             // else is a fault and surfaces as one.
             TempData["CaseError"] = GlassLabels.NotImported;
-            return DetailsModel.GlassReturn(this, session.CaseId);
+            var target = await GlassWaitingView.ReadReturnAsync(caseFrames, actor, session, cancellationToken);
+            return DetailsModel.GlassReturn(this, session.CaseId, target.View);
+        }
+
+        async Task<IActionResult> ReportAsync(GlassRepairEstimateSession settled)
+        {
+            var target = await GlassWaitingView.ReadReturnAsync(caseFrames, actor, settled, cancellationToken);
+            return DetailsModel.ReportSessionOutcome(
+                settled, TempData, () => DetailsModel.GlassReturn(this, settled.CaseId, target.View));
         }
     }
 
     private static bool IsStaff(ActionActor actor) => actor.Kind == ActorKind.Staff;
-
-    /// <summary>
-    /// The operator's browser arrives here in the window Glass's ran in, so
-    /// the Estimate section is handed back to the Case window rather than
-    /// rendered here.
-    /// </summary>
-    private IActionResult Report(GlassRepairEstimateSession session) =>
-        DetailsModel.ReportSessionOutcome(
-            session, TempData, () => DetailsModel.GlassReturn(this, session.CaseId));
 }

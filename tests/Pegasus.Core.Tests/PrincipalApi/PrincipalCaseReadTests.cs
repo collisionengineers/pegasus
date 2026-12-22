@@ -44,7 +44,7 @@ public sealed class PrincipalCaseReadTests
             SalvageValue: "746.1");
 
         var report = PrincipalCaseReadPolicy.MapReport(
-            CaseType.InspectionAndAudit,
+            CaseType.Inspection,
             CaseWorkKind.Audit,
             SentAt,
             snapshot);
@@ -221,11 +221,10 @@ public sealed class PrincipalCaseReadTests
 
     [Theory]
     [InlineData(CaseType.Inspection, CaseWorkKind.Primary, "inspection")]
-    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Primary, "inspection")]
-    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Audit, "audit")]
+    [InlineData(CaseType.Inspection, CaseWorkKind.Audit, "audit")]
     [InlineData(CaseType.Audit, CaseWorkKind.Primary, "audit")]
     [InlineData(CaseType.Audit, CaseWorkKind.Audit, "second-audit")]
-    public void ReportKindMapsAllFiveValidCaseTypeAndWorkPairs(
+    public void ReportKindMapsEveryValidCaseTypeAndWorkPair(
         CaseType caseType,
         CaseWorkKind workKind,
         string expectedKind)
@@ -234,7 +233,6 @@ public sealed class PrincipalCaseReadTests
     }
 
     [Theory]
-    [InlineData(CaseType.Inspection, CaseWorkKind.Audit)]
     [InlineData(CaseType.Triage, CaseWorkKind.Primary)]
     [InlineData(CaseType.Triage, CaseWorkKind.Audit)]
     public void ReportKindRejectsInvalidCaseTypeAndWorkPairs(CaseType caseType, CaseWorkKind workKind)
@@ -245,7 +243,6 @@ public sealed class PrincipalCaseReadTests
     [Theory]
     [InlineData(CaseType.Inspection, "inspection")]
     [InlineData(CaseType.Audit, "audit")]
-    [InlineData(CaseType.InspectionAndAudit, "auditreport")]
     public void CaseTypeWireNameReusesSubmissionVocabulary(CaseType caseType, string expected)
     {
         Assert.Equal(expected, PrincipalCaseReadPolicy.CaseTypeWireName(caseType));

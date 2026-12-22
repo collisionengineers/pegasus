@@ -182,6 +182,8 @@ public sealed partial class GlassSessionWork(
                         GlassRepairEstimateSessionPolicy.BuildReopenOperationKey(built),
                         sessionId)
                     {
+                        Work = built.Work,
+                        ExpectedWorkId = built.WorkId,
                         SpecificationId = specificationId,
                     },
                     cancellationToken);
