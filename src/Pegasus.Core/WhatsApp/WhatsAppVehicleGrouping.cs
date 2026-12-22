@@ -313,12 +313,8 @@ public static class WhatsAppVehicleGrouping
                 returnVehicle = null;
             }
 
-            if (current is null || vehicle is null || !string.Equals(vehicle, previousVehicle, StringComparison.Ordinal))
-            {
-                current = [];
-                sets.Add(current);
-            }
-            else if (album && albumAccepted.Length == 0)
+            var separateUnsureAlbum = false;
+            if (current is not null && album && albumAccepted.Length == 0)
             {
                 var accepted = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(
                     current.Select(index => members[index]), linkedRegistrations);
@@ -326,14 +322,23 @@ public static class WhatsAppVehicleGrouping
                     .Where(read => read.Outcome == VrmRecognitionOutcomeKind.Suggested && !string.IsNullOrEmpty(read.Registration))
                     .Select(read => read.Registration!)
                     .ToArray();
-                if (accepted is [var plate] && reads.Length > 0
-                    && !reads.Any(read => VrmRegistrationMatching.IsMatch(read, plate)))
-                {
-                    returnSet = current;
-                    returnVehicle = previousVehicle;
-                    current = [];
-                    sets.Add(current);
-                }
+                separateUnsureAlbum = accepted is [var plate] && reads.Length > 0
+                    && !reads.Any(read => VrmRegistrationMatching.IsMatch(read, plate));
+            }
+            if (separateUnsureAlbum)
+            {
+                returnSet = current;
+                returnVehicle = previousVehicle;
+                current = [];
+                sets.Add(current);
+                // The next accepted vehicle must not inherit this unsure album,
+                // even when it was the nearer accepted read.
+                vehicle = previousVehicle;
+            }
+            else if (current is null || vehicle is null || !string.Equals(vehicle, previousVehicle, StringComparison.Ordinal))
+            {
+                current = [];
+                sets.Add(current);
             }
             current.AddRange(unit);
             previousVehicle = vehicle;
