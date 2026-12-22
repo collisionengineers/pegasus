@@ -138,7 +138,8 @@ report's own, a Held Case included; otherwise the first that applies:
    [initial report](reports-and-sending.md#the-initial-report). On an eligible
    Case without Audit work, Create audit sits beside Generate when the
    Principal's grid would change the primary report; a colleague's lease
-   greys the control.
+   greys the control. Create audit pressed while that offer shows lands on the
+   first report's Report section.
 8. Stored or storing, not sent: on an Inspection + Audit Case with no Audit,
    or an unpaired PCH standalone Audit Case on the Original engineer report
    workflow whose primary original report or Collision Engineers' outcome is
@@ -221,7 +222,7 @@ report's own, a Held Case included; otherwise the first that applies:
 | Record chase | While editing, with a chase scheduled ([cases](cases.md)); recording it ends the edit session | Recipient, channel, content, outcome |
 | Place on Hold / Release Hold | Not closed | Reason; optional Review on date |
 | Correct principal | Not closed, where the Case's origin allows | |
-| Create audit | Inspection + Audit or Audit Case; lands on the Audit view. The dialog states the Case/PO, the [Audit reference](cases.md#create-audit) and the Engineer. When it will replace the unsent first report, it says "This replaces the unsent first report." | Nothing |
+| Create audit | Inspection + Audit or Audit Case; lands on the Audit view, or on the first report's Report section while it is offered beside Generate report. The dialog states the Case/PO, the [Audit reference](cases.md#create-audit) and the Engineer. When it will replace the unsent first report, it says "This replaces the unsent first report." | Nothing |
 | Close case | Outcomes Core permits | Outcome, reason; "E-mail the Principal" for Collision Engineers rejected |
 
 ## Editing and saving

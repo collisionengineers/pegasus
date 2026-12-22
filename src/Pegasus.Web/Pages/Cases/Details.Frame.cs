@@ -164,6 +164,17 @@ public sealed partial class DetailsModel
             ? report.Id : null;
 
     /// <summary>
+    /// The view Create audit comes back on while it is offered beside Generate
+    /// report: the first report's, so the next Generate report makes that
+    /// report and not the Audit's. Null when the offer is not showing, and
+    /// while the report readiness is unread.
+    /// </summary>
+    public string? CreateAuditReturnView =>
+        CanCreateAudit && ReportDraftPreparation is { CanGenerate: true }
+        && NextAction(ReportNotReadyRequirements)?.OffersCreateAudit == true
+            ? PrimaryViewRoute : null;
+
+    /// <summary>
     /// Assign Engineer is live: a Review or With Engineer Case (#1213) whose
     /// data the viewer may act on, with an eligible Engineer to choose. Its
     /// dialog renders, and the Actions menu and the Next action both open it
