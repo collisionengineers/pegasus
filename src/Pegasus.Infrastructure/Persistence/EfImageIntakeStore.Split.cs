@@ -77,8 +77,10 @@ public sealed partial class EfImageIntakeStore
         }
         else
         {
-            item = await context.UnidentifiedItems.SingleAsync(
-                row => row.Id == request.Source.UnidentifiedItemId, cancellationToken);
+            // A resolve or a close takes only the item's lock, so the item is
+            // held here too and its state cannot change before the split commits.
+            item = await EfUnidentifiedStore.LockItemAsync(
+                context, request.Source.UnidentifiedItemId!.Value, cancellationToken) ?? throw NotSplittable();
             if (item.State != nameof(UnidentifiedState.Open)
                 || await context.ImageIntakes.AnyAsync(row => row.SubmissionGroupId == sourceGroupId, cancellationToken))
             {

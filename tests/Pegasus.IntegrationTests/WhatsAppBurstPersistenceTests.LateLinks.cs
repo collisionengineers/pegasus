@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
@@ -214,6 +215,58 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var split = await EfImageSourceResolution.WindowAsync(db, [made.Record.Origin.SourceIdentity.ExternalReceiptToken], default);
         Assert.Equal(messages["shot-0"].Id, Assert.Single(split!.Members));
         Assert.Equal(nameof(UnidentifiedState.Open), await db.UnidentifiedItems.Select(row => row.State).SingleAsync());
+    }
+
+    /// <summary>
+    /// A close under way holds the item, so a split of it waits, then finds
+    /// the item closed and moves nothing.
+    /// </summary>
+    [Fact]
+    public async Task ASplitWaitsForACloseOfItsItemAndThenMovesNothing()
+    {
+        using var host = new IntakeWebApplicationFactory("Development", true, new SweepClock(),
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        await using var scope = host.Services.CreateAsyncScope();
+        var database = await host.DatabaseAsync;
+        await SettlePicturesAsync(database, scope.ServiceProvider);
+        await using var closing = await database.CreateContextAsync();
+        var receiptId = await closing.Set<RetainedWhatsAppMessageEntity>()
+            .Where(row => row.ProviderMessageId == "shot-0").Select(row => row.IntakeReceiptId!.Value).SingleAsync();
+        var itemId = await closing.UnidentifiedItems.Select(row => row.Id).SingleAsync();
+
+        await using var close = await closing.Database.BeginTransactionAsync();
+        var item = (await EfUnidentifiedStore.LockItemAsync(closing, itemId, default))!;
+        // The split locks the group, which is free, and then the item.
+        var gate = new LockStatementGate(expected: 2);
+        var store = new EfImageIntakeStore(new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>()
+                .UseSqlServer(database.ConnectionString)
+                .AddInterceptors(gate)
+                .Options));
+        var split = Task.Run(() => store.SplitAsync(new(
+            IntakeRecord.Unidentified(itemId), [receiptId], "XY34ZZZ", LinkActor(), "split-closing", "Another car."), default));
+        if (await Task.WhenAny(gate.Reached.Task, split, Task.Delay(TimeSpan.FromMinutes(2))) == split)
+        {
+            // A split that ended before it reached the lock reports its own failure.
+            await split;
+        }
+        Assert.True(gate.Reached.Task.IsCompleted, "The split never reached the item lock.");
+        item.State = nameof(UnidentifiedState.Resolved);
+        item.ResolvedAtUtc = At;
+        item.ResolvedByActorKind = nameof(ActorKind.Staff);
+        item.ResolvedByActorSubjectId = LinkActor().SubjectId;
+        item.ResolvedByActorRolesJson = "[]";
+        item.ResolutionReason = "Not needed.";
+        item.ResolutionTargetKind = nameof(UnidentifiedResolutionTargetKind.Closed);
+        item.ResolutionTargetId = CloseUnidentified.ClosedTargetId;
+        item.Version++;
+        await closing.SaveChangesAsync();
+        await close.CommitAsync();
+
+        Assert.Equal(ImageIntakeSplitRules.NotOffered,
+            (await Assert.ThrowsAsync<InvalidOperationException>(() => split)).Message);
+        Assert.Empty(await closing.ImageIntakes.ToListAsync());
+        Assert.Equal(2, (await closing.IntakeSubmissionGroups.AsNoTracking().Include(row => row.Members).SingleAsync()).Members.Count);
     }
 
     [Fact]
