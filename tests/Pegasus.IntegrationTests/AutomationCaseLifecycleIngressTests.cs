@@ -155,6 +155,36 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.Equal("Stored", replay.GetProperty("primaryReportResult").GetString());
         Assert.DoesNotContain(editLeaseToken, replay.GetRawText(), StringComparison.Ordinal);
         Assert.Equal(calls, generator.Calls);
+
+        // Undone and created again, the first act's retry still answers with
+        // its own work, version and state, not the second Audit's.
+        await using (var scope = host.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var principal = await db.Cases.Where(item => item.Id == caseId).Select(item => item.Principal).SingleAsync();
+            principal.CourtPartsOmissions = 0;
+            await db.SaveChangesAsync();
+        }
+        var auditWorkId = first.GetProperty("auditWorkId").GetGuid();
+        var undoArguments = new { caseId, expectedVersion = first.GetProperty("caseVersion").GetInt64(),
+            operationKey = "mcp:audit-explicit-undo", action = "undo_audit", reason = "Created in error",
+            auditWorkId, editLeaseToken };
+        using var undoing = await PostMcpAsync(client, token, ToolCallPayload(715, "pegasus_case_action", undoArguments));
+        var undone = await ReadStructuredContentAsync(undoing);
+        using var again = await PostMcpAsync(client, token, ToolCallPayload(716, "pegasus_case_action", new { caseId,
+            expectedVersion = undone.GetProperty("caseVersion").GetInt64(), operationKey = "mcp:audit-explicit-again",
+            action = "create_audit", editLeaseToken }));
+        var second = await ReadStructuredContentAsync(again);
+        Assert.NotEqual(auditWorkId, second.GetProperty("auditWorkId").GetGuid());
+        using var lateCreate = await PostMcpAsync(client, token, ToolCallPayload(717, "pegasus_case_action", arguments));
+        var createdFirst = await ReadStructuredContentAsync(lateCreate);
+        using var lateUndo = await PostMcpAsync(client, token, ToolCallPayload(718, "pegasus_case_action", undoArguments));
+        foreach (var (committed, retried) in new[] { (first, createdFirst), (undone, await ReadStructuredContentAsync(lateUndo)) })
+        {
+            Assert.Equal(committed.GetProperty("caseVersion").GetInt64(), retried.GetProperty("caseVersion").GetInt64());
+            Assert.Equal(committed.GetProperty("state").GetString(), retried.GetProperty("state").GetString());
+        }
+        Assert.Equal(auditWorkId, createdFirst.GetProperty("auditWorkId").GetGuid());
         await using var readScope = host.Services.CreateAsyncScope();
         await using var read = await readScope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
         var workflowAfter = await read.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId);

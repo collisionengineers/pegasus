@@ -468,8 +468,9 @@ and other Case work.
   filing, or null when no report was recorded under the replacement key.
   If the press fails as a whole, it says "The automation action failed."
   `primaryReportDocuments` lists each recorded or attempted document and
-  its readiness or filing. An explicit-lease retry reads the committed result; a
-  tokenless retry follows the one-command lease's released-claim rule.
+  its readiness or filing. An explicit-lease retry reads the committed result,
+  with the Case version and state that act committed; a tokenless retry
+  follows the one-command lease's released-claim rule.
 - The estimate, assessment, valuation and report tools (including report
   wording), `pegasus_case_get`, `pegasus_case_update_details` and
   `pegasus_image_prepare` take `work`. The default, `current`, selects the

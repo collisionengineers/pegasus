@@ -635,9 +635,10 @@ cancelled send leaves the choice open.
 
 Undo records "Audit {reference} undone by {name}" and the reason. The
 primary work resumes its previous stage and, if Not ready, its chase
-standing. Its own Sent evidence or current mark, including one added since
-Create audit, puts it at Report sent. If its earlier mark or evidence no
-longer stands it returns from Report sent to With Engineer.
+standing and reason; in any other stage nothing is chased. Its own Sent
+evidence or current mark, including one added since Create audit, puts it at
+Report sent. If its earlier mark or evidence no longer stands it returns
+from Report sent to With Engineer.
 
 If an unsent primary report left out parts because the Audit followed it,
 Undo stales it. If it was deliverable Undo also presses Generate report for

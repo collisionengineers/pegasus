@@ -254,16 +254,16 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     ON built.[Id] = TRY_CONVERT(uniqueidentifier, JSON_VALUE(s.[BuildJson], '$.builtSpecificationId'))
                 LEFT JOIN [dbo].[CaseRepairSpecifications] AS landed
                     ON landed.[Id] = TRY_CONVERT(uniqueidentifier, JSON_VALUE(s.[ResultArtifactsJson], '$.importedEstimateId'))
+                CROSS APPLY (VALUES (COALESCE(landed.[WorkId], built.[WorkId]))) AS filed([WorkId])
                 CROSS APPLY (VALUES (CASE
+                    WHEN filed.[WorkId] IS NOT NULL THEN filed.[WorkId]
                     WHEN a.[Id] IS NULL OR s.[CreatedAtUtc] < a.[CreatedAtUtc] THEN p.[Id]
                     WHEN s.[CreatedAtUtc] > a.[CreatedAtUtc] THEN a.[Id]
-                    ELSE COALESCE(original.[WorkId], built.[WorkId], landed.[WorkId])
+                    ELSE original.[WorkId]
                 END)) AS chosen([Id])
                 WHERE p.[CreatedAtUtc] <= s.[CreatedAtUtc]
                   AND chosen.[Id] IN (p.[Id], a.[Id])
-                  AND (original.[Id] IS NULL OR original.[WorkId] = chosen.[Id])
-                  AND (built.[Id] IS NULL OR built.[WorkId] = chosen.[Id])
-                  AND (landed.[Id] IS NULL OR landed.[WorkId] = chosen.[Id]);
+                  AND (filed.[WorkId] IS NOT NULL OR original.[Id] IS NULL OR original.[WorkId] = chosen.[Id]);
 
                 IF EXISTS (SELECT 1 FROM [dbo].[GlassRepairEstimateSessions] WHERE [WorkId] IS NULL)
                     THROW 51001, 'Cannot establish one work for every historical Glass session. Check launch times and specification ownership.', 1;

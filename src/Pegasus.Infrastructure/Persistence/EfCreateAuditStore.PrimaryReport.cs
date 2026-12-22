@@ -19,13 +19,8 @@ public sealed partial class EfCreateAuditStore
     private sealed record PrimaryReportChange(
         AuditPrimaryReportIntent Intent, Guid[] SendingOperationIds, Guid[] AffectedPrimaryGenerationIds)
     {
-        public string ResultJson(Guid auditWorkId) => JsonSerializer.Serialize(new
-        {
-            PrimaryReportIntent = Intent.ToString(),
-            AuditWorkId = auditWorkId,
-            SendingOperationIds,
-            AffectedPrimaryGenerationIds
-        });
+        public string ResultJson() =>
+            JsonSerializer.Serialize(new { SendingOperationIds, AffectedPrimaryGenerationIds });
     }
 
     /// <summary>

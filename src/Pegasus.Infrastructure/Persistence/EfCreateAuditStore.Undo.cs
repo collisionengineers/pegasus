@@ -14,7 +14,8 @@ public sealed partial class EfCreateAuditStore
         string? DueState,
         DateTimeOffset? NextChaseAtUtc,
         DateTimeOffset? HeldAtUtc,
-        long? RemainingChaseIntervalTicks);
+        long? RemainingChaseIntervalTicks,
+        string? MissingMaterialReason);
 
     public Task<UndoAuditResult> UndoAsync(UndoAuditRequest request, CancellationToken cancellationToken) =>
         StoreConcurrencyRetry.ExecuteAsync(token => UndoOnceAsync(request, token), cancellationToken);
@@ -110,14 +111,7 @@ public sealed partial class EfCreateAuditStore
             workflow.StateEnteredAtUtc = now;
         }
 
-        if (restored == CaseLifecycleState.NotReady && workflow.DueWork is { } due && standing.DueState is { } dueState)
-        {
-            due.State = dueState;
-            due.NextChaseAtUtc = standing.NextChaseAtUtc;
-            due.HeldAtUtc = standing.HeldAtUtc;
-            due.RemainingChaseIntervalTicks = standing.RemainingChaseIntervalTicks;
-            due.Version++;
-        }
+        await RestoreChaseAsync(context, workflow, restored, standing, now, cancellationToken);
         var actor = await ActorNameAsync(context, request.Actor, cancellationToken);
         var issuedToken = CompleteWrite(workflow, request, primaryReport.Intent, now);
         var result = new UndoAuditResult(caseId, audit.Id, reference, restored, IsReplay: false)
@@ -128,11 +122,42 @@ public sealed partial class EfCreateAuditStore
             context, workflow, request.Actor, request.OperationKey, request.Reason, UndoEventKind,
             fingerprint, beforeVersion, workflow.Version, beforeJson, JsonSerializer.Serialize(result),
             "undo-audit-v1", now, noteReason: AuditPolicy.UndoHistoryLine(reference, actor),
-            resultJson: primaryReport.ResultJson(audit.Id));
+            resultJson: primaryReport.ResultJson());
 
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return result;
+    }
+
+    /// <summary>
+    /// Only a Not ready Case is chased, for the reason and at the time it was
+    /// before Create audit. An Audit created before its history kept those is
+    /// chased as any Case entering Not ready is, for the reason its due work holds.
+    /// </summary>
+    private static async Task RestoreChaseAsync(
+        PegasusDbContext context, CaseWorkflowEntity workflow, CaseLifecycleState restored,
+        PrimaryStanding standing, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (restored != CaseLifecycleState.NotReady)
+        {
+            CaseChaseState.Stop(workflow);
+        }
+        else if (workflow.DueWork is { } due && standing.DueState is { } dueState)
+        {
+            due.State = dueState;
+            due.NextChaseAtUtc = standing.NextChaseAtUtc;
+            due.HeldAtUtc = standing.HeldAtUtc;
+            due.RemainingChaseIntervalTicks = standing.RemainingChaseIntervalTicks;
+            due.MissingMaterialReason = standing.MissingMaterialReason ?? due.MissingMaterialReason;
+            due.Version++;
+        }
+        else
+        {
+            var reason = workflow.DueWork?.MissingMaterialReason;
+            await CaseDueWorkScheduler.ScheduleAsync(
+                context, workflow, workflow.DueWork?.DueBy, now, cancellationToken);
+            workflow.DueWork!.MissingMaterialReason = reason ?? workflow.DueWork.MissingMaterialReason;
+        }
     }
 
     private static async Task<PrimaryStanding> ReadPrimaryStandingAsync(

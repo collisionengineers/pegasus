@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Identity;
@@ -1361,6 +1362,83 @@ public sealed class CreateAuditPersistenceTests
             row => row.CaseId == harness.CaseId && row.EventType == "audit_custody_confirmed"));
     }
 
+    /// <summary>
+    /// The chase the Case had before Create audit comes back whole, whatever
+    /// a close and reopen of the Audit wrote over it, and only a Not ready Case
+    /// has one. An Audit from before the history kept it is chased afresh.
+    /// </summary>
+    [Theory]
+    [InlineData(nameof(CaseLifecycleState.NotReady), true)]
+    [InlineData(nameof(CaseLifecycleState.NotReady), false)]
+    [InlineData(nameof(CaseLifecycleState.ReportPreparation), true)]
+    public async Task UndoRestoresTheChaseTheCaseHadBeforeTheAudit(string before, bool recorded)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var notReady = before == nameof(CaseLifecycleState.NotReady);
+        var chaseAt = DateTimeOffset.UtcNow.AddDays(2);
+        await harness.ResetToReportPreparationAsync(DateTimeOffset.UtcNow.AddHours(-3));
+        await using (var setup = await harness.ContextAsync())
+        {
+            var workflow = await setup.CaseWorkflows.Include(item => item.DueWork)
+                .SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.State = before;
+            if (workflow.DueWork is null)
+            {
+                setup.CaseDueWork.Add(new()
+                {
+                    CaseId = harness.CaseId, Workflow = workflow, MissingMaterialReason = "Images are missing",
+                    State = nameof(CaseDueWorkState.Stopped)
+                });
+            }
+            else
+            {
+                workflow.DueWork.MissingMaterialReason = "Images are missing";
+            }
+            await setup.SaveChangesAsync();
+            var due = await setup.CaseDueWork.SingleAsync(item => item.CaseId == harness.CaseId);
+            due.State = notReady ? nameof(CaseDueWorkState.Scheduled) : nameof(CaseDueWorkState.Stopped);
+            due.NextChaseAtUtc = notReady ? chaseAt : null;
+            await setup.SaveChangesAsync();
+        }
+        var created = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("chase-create"), default);
+        if (recorded)
+        {
+            var (closing, closeToken) = await harness.ClaimAsync("chase-close");
+            await harness.Workflows.CloseAsync(new(harness.CaseId, closing, harness.Actor, "chase-close",
+                "Closed for now.", closeToken, CaseClosureOutcome.PrincipalCancelled), default);
+            var (reopening, reopenToken) = await harness.ClaimAsync("chase-reopen");
+            await harness.Workflows.ReopenAsync(new(harness.CaseId, reopening, harness.Actor, "chase-reopen",
+                "The garage is asked again.", reopenToken, CaseReopenDestination.NotReady), default);
+        }
+        else
+        {
+            // The history Create audit wrote before the chase was kept in it.
+            await harness.ExecuteSqlAsync(
+                "UPDATE ActionHistory SET BeforeJson = N'{\"State\":\"NotReady\"}' "
+                + $"WHERE AggregateId = '{harness.CaseId:D}' AND CorrelationId = N'chase-create'");
+        }
+
+        var undone = await harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(
+            await harness.UndoRequestAsync(created.AuditWorkId, "chase-undo"), default);
+
+        Assert.Equal(before, undone.State.ToString());
+        await using var read = await harness.ContextAsync();
+        var chase = await read.CaseDueWork.AsNoTracking().SingleAsync(item => item.CaseId == harness.CaseId);
+        if (!notReady)
+        {
+            Assert.Equal(nameof(CaseDueWorkState.Stopped), chase.State);
+            Assert.Null(chase.NextChaseAtUtc);
+            return;
+        }
+        Assert.Equal((nameof(CaseDueWorkState.Scheduled), "Images are missing"),
+            (chase.State, chase.MissingMaterialReason));
+        Assert.NotNull(chase.NextChaseAtUtc);
+        if (recorded)
+        {
+            Assert.Equal(chaseAt, chase.NextChaseAtUtc);
+        }
+    }
+
     [Fact]
     public async Task UndoRestoresThePrimaryEvidenceLinkedAfterCreation()
     {
@@ -1837,6 +1915,114 @@ public sealed class CreateAuditPersistenceTests
         Assert.Contains(
             current,
             id => after.CaseValuations.Any(item => item.Id == id && item.WorkId == result.AuditWorkId));
+    }
+
+    /// <summary>
+    /// Research taken while the Audit held another registration stays that
+    /// vehicle's once the Audit is undone, though the Inspection has no change
+    /// of its own: it is not the Case's pending request, its answer never
+    /// replaces the Inspection's card, and asking again makes a new request.
+    /// </summary>
+    [Fact]
+    public async Task ResearchTakenForAnUndoneAuditsVehicleNeverBecomesTheInspections()
+    {
+        await using var harness = await Harness.CreateAsync(withDocumentStorage: true);
+        var jobs = harness.Services.GetRequiredService<IAiJobStore>();
+        var queries = harness.Services.GetRequiredService<IAiJobQueries>();
+        var complete = harness.Services.GetRequiredService<ICompleteMarketResearchAiJob>();
+        var researcher = ActionActor.Automation("pegasus-automation");
+        var inspections = await TakeAsync("inspection");
+        var card = (await AnswerAsync(inspections, "inspection", 9_000m)).Valuation.ValuationId;
+        Assert.Equal(card, Assert.Single(await ResearchAsync()).Id);
+
+        var audit = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-then-research"), default);
+        // Taken while the Audit still held the Inspection's vehicle.
+        var before = await TakeAsync("before-the-change");
+        await ChangeAuditsRegistrationAsync();
+        var another = await TakeAsync("another-vehicle");
+        Assert.Equal(another.JobId, (await queries.GetPendingMarketResearchAsync(harness.CaseId, default))?.JobId);
+
+        await harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(
+            await harness.UndoRequestAsync(audit.AuditWorkId, "undo-audit-then-research"), default);
+
+        // The Inspection's vehicle again: only the request taken for it counts.
+        Assert.Equal(before.JobId, (await queries.GetPendingMarketResearchAsync(harness.CaseId, default))?.JobId);
+        var late = (await AnswerAsync(another, "another-vehicle", 12_000m)).Valuation.ValuationId;
+        Assert.NotEqual(card, late);
+        var kept = Assert.Single(await ResearchAsync());
+        Assert.Equal((card, (decimal?)9_000m), (kept.Id, kept.RetailValue));
+
+        Assert.Equal(card, (await AnswerAsync(before, "before-the-change", 9_500m)).Valuation.ValuationId);
+        Assert.Null(await queries.GetPendingMarketResearchAsync(harness.CaseId, default));
+        var again = await TakeAsync("asked-again");
+        Assert.Equal(again.JobId, (await queries.GetPendingMarketResearchAsync(harness.CaseId, default))?.JobId);
+
+        // Research from Pegasus Desktop is judged by the registration it names.
+        Assert.NotEqual(card, await SubmitAsync("desktop-another", "BB22 BBB", 13_000m));
+        Assert.Equal(card, Assert.Single(await ResearchAsync()).Id);
+        Assert.Equal(again.JobId, (await queries.GetPendingMarketResearchAsync(harness.CaseId, default))?.JobId);
+        Assert.Equal(card, await SubmitAsync("desktop-inspection", "AB12 CDE", 9_750m));
+        kept = Assert.Single(await ResearchAsync());
+        Assert.Equal((card, (decimal?)9_750m), (kept.Id, kept.RetailValue));
+
+        async Task ChangeAuditsRegistrationAsync()
+        {
+            await using var context = await harness.ContextAsync();
+            VehicleRegistrationChanges.Record(
+                context, harness.CaseId, audit.AuditWorkId, harness.Actor,
+                "audit-research-plate-change", "AB12CDE", "BB22BBB", DateTimeOffset.UtcNow);
+            await context.SaveChangesAsync();
+        }
+
+        async Task<AiJobRecord> TakeAsync(string key)
+        {
+            var created = await jobs.CreateAsync(
+                new(
+                    AiJobKind.MarketResearch, AiJobSubjectKind.Case, harness.CaseId, Reference,
+                    "Research comparable vehicles.", null, null, harness.Actor, $"{key}-create",
+                    AiJobPolicy.DefaultExpiry),
+                default);
+            return await jobs.TransitionAsync(
+                new(
+                    created.JobId, created.Version, AiJobState.Taken, researcher, $"{key}-take",
+                    LeaseExpiresAtUtc: DateTimeOffset.UtcNow + AiJobPolicy.LeaseDuration),
+                default);
+        }
+
+        Task<MarketResearchAiJobCompletion> AnswerAsync(AiJobRecord job, string key, decimal retail) =>
+            complete.ExecuteAsync(
+                new(
+                    job.JobId, job.Version, harness.CaseId, researcher, $"{key}-complete", $"{key}.pdf",
+                    "application/pdf", Encoding.UTF8.GetBytes(key), new DateOnly(2031, 5, 6),
+                    new TimeOnly(10, 30), 42000, retail),
+                default);
+
+        async Task<Guid> SubmitAsync(string key, string registration, decimal proposed)
+        {
+            var record = new MarketResearchRecord(
+                MarketResearchSubmissionPolicy.SchemaVersion, null, null, registration, null, 42000,
+                null, null, null, [],
+                new MarketResearchRecordValue(1, null, null, null, null, null, proposed, "average", null),
+                null);
+            var command = new SubmitMarketResearchCommand(
+                harness.CaseId, harness.Actor, key, MarketResearchReview.Accepted,
+                new DateOnly(2031, 5, 1), record, [], "staff:research");
+            var recordJson = MarketResearchSubmissionPolicy.RecordJson(record);
+            return (await harness.Services.GetRequiredService<IMarketResearchSubmissionStore>().SubmitAsync(
+                new(command, MarketResearchSubmissionPolicy.InputHash(command, recordJson), recordJson, []),
+                default)).ValuationId;
+        }
+
+        // The Inspection's current research cards.
+        async Task<List<CaseValuationEntity>> ResearchAsync()
+        {
+            await using var context = await harness.ContextAsync();
+            return await VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations.AsNoTracking())
+                .Where(item => item.WorkId == harness.CaseId
+                    && item.Source == nameof(ValuationSource.AiMarketResearch))
+                .ToListAsync();
+        }
     }
 
     [Fact]

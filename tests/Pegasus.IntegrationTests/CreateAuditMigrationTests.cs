@@ -20,6 +20,7 @@ public sealed class CreateAuditMigrationTests
         await using var database = await LocalDbTestDatabase.CreateAsync(migrate: false);
         var work = Guid.NewGuid();
         var source = Guid.NewGuid();
+        var inspections = Guid.NewGuid();
         Guid caseId;
         await using (var context = await database.CreateContextAsync())
         {
@@ -27,6 +28,12 @@ public sealed class CreateAuditMigrationTests
             caseId = await BeforeAuditUndo.AddCaseAsync(context, Opened, work);
             // The office settings the profiles replace are not carried over.
             await context.Database.ExecuteSqlRawAsync("UPDATE WorkflowConfigurations SET RequireImages = 0");
+            context.CaseRepairSpecifications.Add(new()
+            {
+                Id = inspections, WorkId = caseId, Version = 1, Name = "From the garage",
+                State = "Draft", SourceRoute = "Manual", CreatedBy = "tester",
+                CreationOperationKey = "test-seed-inspection", CreatedAtUtc = Opened
+            });
             context.CaseRepairSpecifications.Add(new()
             {
                 Id = source, WorkId = work, Version = 1, Name = "From the garage",
@@ -37,6 +44,8 @@ public sealed class CreateAuditMigrationTests
             await SessionAsync(context, caseId, "before", CreatedAudit.AddMinutes(-1));
             await SessionAsync(context, caseId, "after", CreatedAudit.AddMinutes(1));
             await SessionAsync(context, caseId, "same-time", CreatedAudit, source);
+            // Opened on the Inspection, brought in after Create audit.
+            await SessionAsync(context, caseId, "landed-on-the-audit", CreatedAudit.AddMinutes(-1), inspections, source);
         }
 
         await database.MigrateAsync();
@@ -46,6 +55,7 @@ public sealed class CreateAuditMigrationTests
         Assert.Equal(caseId, sessions["before"]);
         Assert.Equal(work, sessions["after"]);
         Assert.Equal(work, sessions["same-time"]);
+        Assert.Equal(work, sessions["landed-on-the-audit"]);
         var assigned = await result.Principals.Where(p => p.Code == "PCH" || p.Code == "QDOS")
             .ToDictionaryAsync(p => p.Code, p => p.WorkflowProfileId);
         var profiles = await result.WorkflowProfiles.ToDictionaryAsync(p => p.Name);
@@ -100,15 +110,17 @@ public sealed class CreateAuditMigrationTests
     ];
 
     private static Task<int> SessionAsync(
-        PegasusDbContext context, Guid caseId, string operation, DateTimeOffset started, Guid? source = null)
+        PegasusDbContext context, Guid caseId, string operation, DateTimeOffset started, Guid? source = null,
+        Guid? landed = null)
     {
+        var results = landed.HasValue ? JsonSerializer.Serialize(new { importedEstimateId = landed }) : null;
         var build = source.HasValue ? JsonSerializer.Serialize(new { sourceSpecificationId = source, acts = Array.Empty<object>() }) : null;
         return context.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO GlassRepairEstimateSessions
                 (Id, CaseId, UserId, CredentialGeneration, NormalizedAccountKey, OperationKey, State, CreatedAtUtc,
-                 UpdatedAtUtc, CallbackDigest, ProtectedSession, BuildJson, Version, ConcurrencyToken)
+                 UpdatedAtUtc, CallbackDigest, ProtectedSession, BuildJson, ResultArtifactsJson, Version, ConcurrencyToken)
             VALUES (NEWID(), {caseId}, NEWID(), 1, N'test', {operation}, N'Cancelled', {started}, {started},
-                {Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N")}, N'held', {build}, 1, NEWID())
+                {Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N")}, N'held', {build}, {results}, 1, NEWID())
             """);
     }
 }

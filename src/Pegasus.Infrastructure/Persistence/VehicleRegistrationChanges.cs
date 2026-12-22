@@ -87,10 +87,10 @@ internal static class VehicleRegistrationChanges
 
     /// <summary>
     /// Whether research is another vehicle's than the work's, which is so only
-    /// of a work whose registration has changed: it names a registration the
+    /// on a Case whose registration has changed: it names a registration the
     /// work does not, or, naming none, answers a request begun (taken, else
-    /// asked) before the latest change. Its card is written beside the current
-    /// one, never over it.
+    /// asked) before the latest change or for an undone Audit's own vehicle.
+    /// Its card is written beside the current one, never over it.
     /// </summary>
     public static async Task<bool> IsForAnotherVehicleAsync(
         PegasusDbContext context,
@@ -101,10 +101,14 @@ internal static class VehicleRegistrationChanges
     {
         if (!NamesAVehicle(registration))
         {
-            return begunAtUtc is { } begun && await ChangedSinceAsync(context, workId, begun, cancellationToken);
+            return begunAtUtc is { } begun
+                && (await ChangedSinceAsync(context, workId, begun, cancellationToken)
+                    || await UndoneVehicles(context).AnyAsync(
+                        undone => undone.WorkId == workId && undone.FromUtc <= begun && begun < undone.ToUtc,
+                        cancellationToken));
         }
 
-        return await Marks(context).AnyAsync(change => change.WorkId == workId, cancellationToken)
+        return await CaseMarks(context).AnyAsync(change => change.WorkId == workId, cancellationToken)
             && !await ValuationRegistrationGuard.MatchesAsync(context, workId, registration!, cancellationToken);
     }
 
@@ -130,9 +134,10 @@ internal static class VehicleRegistrationChanges
 
     /// <summary>
     /// Those of <paramref name="jobs"/> that nobody held across the latest
-    /// registration change of the Case's current work. A research request taken
-    /// before it is being done for the previous vehicle: it is no longer the
-    /// Case's pending one. One still waiting, a lapsed taking included, is.
+    /// registration change of the Case's current work, or took for an undone
+    /// Audit's own vehicle. A research request taken then is being done for the
+    /// previous vehicle: it is no longer the Case's pending one. One still
+    /// waiting, a lapsed taking included, is.
     /// </summary>
     public static IQueryable<AiJobEntity> NotTakenBeforeTheLastChange(
         PegasusDbContext context,
@@ -142,35 +147,44 @@ internal static class VehicleRegistrationChanges
     {
         var works = CaseWorkScope.SelectedIds(context, caseId, CaseWorkSelector.Current);
         var changes = Marks(context);
+        var undoneVehicles = UndoneVehicles(context);
         var taken = nameof(AiJobState.Taken);
         return jobs.Where(job => !(job.State == taken
             && job.LeaseExpiresAtUtc > now
-            && changes.Any(change => works.Contains(change.WorkId) && change.OccurredAtUtc >= job.TakenAtUtc)));
+            && (changes.Any(change => works.Contains(change.WorkId) && change.OccurredAtUtc >= job.TakenAtUtc)
+                || undoneVehicles.Any(undone => works.Contains(undone.WorkId)
+                    && undone.FromUtc <= job.TakenAtUtc && job.TakenAtUtc < undone.ToUtc))));
     }
 
     /// <summary>
     /// The valuation cards that are the current vehicle's. A card counts from
     /// when it was last written. AI research belongs to the vehicle it was done
     /// for, since research begun on the previous vehicle can land after the
-    /// change: an AI job's counts from when it was taken, and a submission from
-    /// Pegasus Desktop naming a registration only where that was the work's
-    /// vehicle as it arrived. A work with no mark is filtered no further.
+    /// change: an AI job's counts from when it was taken, unless that was for an
+    /// undone Audit's own vehicle, and a submission from Pegasus Desktop naming
+    /// a registration only where that was the work's vehicle as it arrived. A
+    /// Case with no mark is filtered no further.
     /// </summary>
     public static IQueryable<CaseValuationEntity> CurrentValuations(
         PegasusDbContext context,
         IQueryable<CaseValuationEntity> valuations)
     {
         var changes = Marks(context);
+        var caseChanges = CaseMarks(context);
+        var undoneVehicles = UndoneVehicles(context);
         var research = nameof(ValuationSource.AiMarketResearch);
         return valuations.Where(item =>
-            !changes.Any(change => change.WorkId == item.WorkId)
+            !caseChanges.Any(change => change.WorkId == item.WorkId)
             || (item.Source != research
                 && !changes.Any(change => change.WorkId == item.WorkId
                     && change.OccurredAtUtc >= (item.LastEditedAtUtc ?? item.RecordedAtUtc)))
             || (item.Source == research
                 && (context.AiJobs.Any(job => job.MarketResearchValuationId == item.Id
                         && !changes.Any(change => change.WorkId == item.WorkId
-                            && change.OccurredAtUtc >= (job.TakenAtUtc ?? job.CreatedAtUtc)))
+                            && change.OccurredAtUtc >= (job.TakenAtUtc ?? job.CreatedAtUtc))
+                        && !undoneVehicles.Any(undone => undone.WorkId == item.WorkId
+                            && undone.FromUtc <= (job.TakenAtUtc ?? job.CreatedAtUtc)
+                            && (job.TakenAtUtc ?? job.CreatedAtUtc) < undone.ToUtc))
                     // A submission naming the work's vehicle counts from when it
                     // arrived; one naming another never does.
                     || context.MarketResearchSubmissions.Any(submission => submission.ValuationId == item.Id
@@ -186,7 +200,11 @@ internal static class VehicleRegistrationChanges
                             && change.OccurredAtUtc >= (context.AiJobs
                                 .Where(job => job.JobId == submission.ClosedAiJobId)
                                 .Select(job => (DateTimeOffset?)(job.TakenAtUtc ?? job.CreatedAtUtc))
-                                .FirstOrDefault() ?? submission.SubmittedAtUtc)))
+                                .FirstOrDefault() ?? submission.SubmittedAtUtc))
+                        && !context.AiJobs.Any(job => job.JobId == submission.ClosedAiJobId
+                            && undoneVehicles.Any(undone => undone.WorkId == item.WorkId
+                                && undone.FromUtc <= (job.TakenAtUtc ?? job.CreatedAtUtc)
+                                && (job.TakenAtUtc ?? job.CreatedAtUtc) < undone.ToUtc)))
                     // A card with no request of its own, such as an Audit's
                     // copy, counts from when it was written.
                     || (!context.AiJobs.Any(job => job.MarketResearchValuationId == item.Id)
@@ -225,9 +243,51 @@ internal static class VehicleRegistrationChanges
                     && change.OccurredAtUtc <= work.CreatedAtUtc))
         select new Mark { WorkId = work.Id, OccurredAtUtc = change.OccurredAtUtc };
 
+    /// <summary>Every mark of the work's Case, whichever of its works changed.</summary>
+    private static IQueryable<Mark> CaseMarks(PegasusDbContext context) =>
+        from work in context.CaseWorks
+        from change in context.ActionHistory
+        where change.AggregateType == AggregateType
+            && change.AggregateId == work.CaseId.ToString()
+            && (change.EventKind == PrimaryEvent || change.EventKind == AuditEvent)
+        select new Mark { WorkId = work.Id, OccurredAtUtc = change.OccurredAtUtc };
+
+    /// <summary>
+    /// When the Case's current work was an Audit, since undone, whose vehicle
+    /// was no longer its Inspection's: from the change that parted them to the
+    /// Undo. What was begun then is another vehicle's than each other work of
+    /// the Case, which holds no mark of that change.
+    /// </summary>
+    private static IQueryable<UndoneVehicle> UndoneVehicles(PegasusDbContext context) =>
+        from audit in context.CaseWorks
+        from work in context.CaseWorks
+        from change in context.ActionHistory
+        where audit.Kind == CaseWorkKinds.Audit
+            && audit.UndoneAtUtc != null
+            && work.CaseId == audit.CaseId
+            && work.Id != audit.Id
+            && change.AggregateType == AggregateType
+            && change.AggregateId == audit.CaseId.ToString()
+            && change.OccurredAtUtc < audit.UndoneAtUtc
+            && ((change.EventKind == AuditEvent && change.OccurredAtUtc >= audit.CreatedAtUtc)
+                || (change.EventKind == PrimaryEvent && change.OccurredAtUtc > audit.CreatedAtUtc))
+        select new UndoneVehicle
+        {
+            WorkId = work.Id,
+            FromUtc = change.OccurredAtUtc,
+            ToUtc = audit.UndoneAtUtc!.Value
+        };
+
     private sealed class Mark
     {
         public Guid WorkId { get; init; }
         public DateTimeOffset OccurredAtUtc { get; init; }
+    }
+
+    private sealed class UndoneVehicle
+    {
+        public Guid WorkId { get; init; }
+        public DateTimeOffset FromUtc { get; init; }
+        public DateTimeOffset ToUtc { get; init; }
     }
 }

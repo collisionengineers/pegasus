@@ -115,7 +115,8 @@ public sealed partial class EfCreateAuditStore(
             DueState = workflow.DueWork?.State,
             NextChaseAtUtc = workflow.DueWork?.NextChaseAtUtc,
             HeldAtUtc = workflow.DueWork?.HeldAtUtc,
-            RemainingChaseIntervalTicks = workflow.DueWork?.RemainingChaseIntervalTicks
+            RemainingChaseIntervalTicks = workflow.DueWork?.RemainingChaseIntervalTicks,
+            MissingMaterialReason = workflow.DueWork?.MissingMaterialReason
         });
 
         var auditWork = new CaseWorkEntity
@@ -219,7 +220,7 @@ public sealed partial class EfCreateAuditStore(
             }),
             "create-audit-v1",
             now,
-            resultJson: primaryReport.ResultJson(auditWork.Id));
+            resultJson: primaryReport.ResultJson());
 
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

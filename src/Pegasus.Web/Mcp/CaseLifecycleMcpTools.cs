@@ -13,9 +13,9 @@ namespace Pegasus.Web.Mcp;
 internal sealed record CaseActionToolResult(
     Guid CaseId,
     string Action,
-    long CaseVersion,
-    string State,
-    [property: Description("Whether the Case still holds an open query after the act.")] bool HasOpenQuery,
+    [property: Description("The Case's version after the act; for create_audit and undo_audit the version that act committed, also on a retry: read pegasus_case_get before the next write.")] long CaseVersion,
+    [property: Description("The Case's state after the act; for create_audit and undo_audit the state that act committed, also on a retry.")] string State,
+    [property: Description("Whether the Case holds an open query now, also on a retry.")] bool HasOpenQuery,
     Guid? ReplacementCaseId,
     string? ReplacementCaseReference,
     [property: Description("create_audit: the Audit work the Case gained.")] Guid? AuditWorkId,
@@ -229,10 +229,11 @@ internal sealed class CaseLifecycleMcpTools(
                                     ReplacementReference = replacement.Identity.Reference,
                                 };
                             case "undo_audit":
-                                return WithPrimaryReport(Created.None, caseId, await undoAudit.ExecuteAsync(
+                                var undone = await undoAudit.ExecuteAsync(
                                     new(caseId, expectedVersion, actor, key, reasonText, token, auditToUndo,
                                         RendersReplacement: rendersReplacement),
-                                    cancellationToken));
+                                    cancellationToken);
+                                return WithPrimaryReport(Created.None, caseId, undone, undone.State);
                             case "create_audit":
                                 CreateAuditResult audit;
                                 try
@@ -250,7 +251,8 @@ internal sealed class CaseLifecycleMcpTools(
                                 return WithPrimaryReport(
                                     Created.None with { AuditWorkId = audit.AuditWorkId, AuditReference = audit.AuditReference },
                                     caseId,
-                                    audit);
+                                    audit,
+                                    CaseLifecycleState.ReportPreparation);
                             case "vehicle_lookup":
                                 var lookup = await requestVehicleLookup.ExecuteAsync(
                                     new(caseId, expectedVersion, lookupRegistration, actor, key, token),
@@ -291,8 +293,8 @@ internal sealed class CaseLifecycleMcpTools(
                 return new CaseActionToolResult(
                     caseId,
                     verb,
-                    workflow.Version,
-                    workflow.State.ToString(),
+                    created.CommittedVersion ?? workflow.Version,
+                    (created.CommittedState ?? workflow.State).ToString(),
                     workflow.HasOpenQuery,
                     created.ReplacementCaseId,
                     created.ReplacementReference,
@@ -309,13 +311,17 @@ internal sealed class CaseLifecycleMcpTools(
     }
 
     /// <summary>What Create audit or Undo audit did to the first report, with each fault logged.</summary>
-    private Created WithPrimaryReport(Created created, Guid caseId, AuditPrimaryReportResult result)
+    private Created WithPrimaryReport(
+        Created created, Guid caseId, AuditPrimaryReportResult result, CaseLifecycleState committedState)
     {
         if (result.PressFailure is { } pressFailure) LogReplacementFailure(logger, caseId, pressFailure);
         foreach (var document in result.ReplacementDocuments)
             if (document.Failure is { } failure) LogReplacementFailure(logger, caseId, failure);
         return created with
         {
+            // The Case may have moved on since a retried act, even to another Audit.
+            CommittedVersion = result.CommittedVersion,
+            CommittedState = committedState,
             PrimaryReport = result.Intent.ToString().ToLowerInvariant(),
             PrimaryReportResult = result.PressFailure is not null ? AutomationMcpErrors.FaultSentence
                 : result.ReplacementDocuments
@@ -350,7 +356,9 @@ internal sealed class CaseLifecycleMcpTools(
         string? VehicleHistoryCheck,
         string? PrimaryReport,
         string? PrimaryReportResult,
-        IReadOnlyList<AuditReplacementToolDocument>? PrimaryReportDocuments)
+        IReadOnlyList<AuditReplacementToolDocument>? PrimaryReportDocuments,
+        long? CommittedVersion = null,
+        CaseLifecycleState? CommittedState = null)
     {
         public static readonly Created None = new(null, null, null, null, null, null, null, null, null);
     }
