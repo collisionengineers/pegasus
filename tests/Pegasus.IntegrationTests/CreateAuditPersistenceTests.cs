@@ -393,6 +393,94 @@ public sealed class CreateAuditPersistenceTests
         Assert.Equal(sendingFirst ? nameof(CaseReportGenerationState.Confirmed) : nameof(CaseReportGenerationState.Stale), generation.State);
     }
 
+    [Theory]
+    [InlineData("graph_rejected_403", false, false)]
+    [InlineData("report_not_ready", false, false)]
+    [InlineData("graph_rejected_403", true, false)]
+    [InlineData("report_not_ready", true, false)]
+    [InlineData("graph_rejected_403", false, true)]
+    public async Task ADefinitivelyFailedInFlightSendStalesOnlyAnUnsentChangedPrimary(
+        string failureCode, bool otherSentEvidence, bool alreadyOmitted)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var generationId = await SeedCourtReportAsync(harness, deliverable: true);
+        if (alreadyOmitted)
+        {
+            await using var setup = await harness.ContextAsync();
+            var row = await setup.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId);
+            var snapshot = JsonNode.Parse(row.SnapshotJson)!;
+            snapshot["report"]!["omittedCourtParts"] = 7;
+            row.SnapshotJson = snapshot.ToJsonString();
+            await setup.SaveChangesAsync();
+        }
+        var journal = new EfStaffMailSendStore(harness.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+        var command = new StaffMailSendCommand(harness.Actor, Guid.NewGuid(), 1, StaffMailPurpose.CaseReport,
+            generationId, 1, StaffMailComposeMode.New, null, [new("recipient@example.test", null)], [],
+            "Subject", "Body", [], "court-failed-inflight");
+        var send = await journal.PrepareAsync(command, new string('a', 64), DateTimeOffset.UtcNow, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null, default);
+        var audit = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-failed-audit"), default);
+        Assert.Equal(AuditPrimaryReportIntent.None, audit.Intent);
+        if (otherSentEvidence)
+        {
+            await using var setup = await harness.ContextAsync();
+            var primary = await setup.CaseWorks.SingleAsync(item => item.Id == harness.CaseId);
+            primary.ReportSentEvidenceId = harness.EvidenceId;
+            await setup.SaveChangesAsync();
+        }
+        var failed = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.Failed, StaffMailAttemptStage.Send, "draft", null, null, failureCode, default);
+        Assert.Equal(StaffMailState.Failed, failed.State);
+        await using var read = await harness.ContextAsync();
+        var generation = await read.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId);
+        Assert.Equal(otherSentEvidence || alreadyOmitted ? nameof(CaseReportGenerationState.Confirmed)
+            : nameof(CaseReportGenerationState.Stale), generation.State);
+    }
+
+    [Fact]
+    public async Task AFailedSendStartedAfterCreateAuditDoesNotApplyLaterGridChanges()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var generationId = await SeedCourtReportAsync(harness, deliverable: true);
+        await using (var setup = await harness.ContextAsync())
+        {
+            var workflow = await setup.CaseWorkflows.Include(item => item.Case).ThenInclude(item => item.Principal)
+                .SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.Case.Principal.CourtPartsOmissions = 0;
+            await setup.SaveChangesAsync();
+        }
+        var audit = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-prior-audit"), default);
+        Assert.Equal(AuditPrimaryReportIntent.None, audit.Intent);
+        await using (var setup = await harness.ContextAsync())
+        {
+            var principal = await setup.Cases.Where(item => item.Id == harness.CaseId)
+                .Select(item => item.Principal).SingleAsync();
+            principal.CourtPartsOmissions = 7;
+            await setup.SaveChangesAsync();
+        }
+        var journal = new EfStaffMailSendStore(harness.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+        var command = new StaffMailSendCommand(harness.Actor, Guid.NewGuid(), 1, StaffMailPurpose.CaseReport,
+            generationId, 1, StaffMailComposeMode.New, null, [new("recipient@example.test", null)], [],
+            "Subject", "Body", [], "court-send-after-audit");
+        var send = await journal.PrepareAsync(command, new string('a', 64), DateTimeOffset.UtcNow, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null, default);
+        await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.Failed, StaffMailAttemptStage.Send, "draft", null, null, "graph_rejected_403", default);
+        await using var read = await harness.ContextAsync();
+        Assert.Equal(nameof(CaseReportGenerationState.Confirmed),
+            (await read.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
+    }
+
     [Fact]
     public async Task APrimaryCarriedAsTheSecondReportCountsAsHavingLeft()
     {

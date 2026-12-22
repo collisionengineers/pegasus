@@ -140,6 +140,8 @@ public sealed class OrganizationAdministrationTests
         Assert.Equal(grid, updated.CourtPartsOmissions);
         Assert.Equal(4, OrganizationAdministrationPolicy.PlanPrincipalReportSettingsUpdate(
             updated, 4, true, null, courtPartsOmissions: grid).Version);
+        Assert.Equal(grid, OrganizationAdministrationPolicy.PlanPrincipalReportSettingsUpdate(
+            updated, 4, true, null).CourtPartsOmissions);
         var replacement = OrganizationAdministrationPolicy.PlanPrincipalReplacement(updated, 4, Guid.NewGuid(), "NEXT", false);
         Assert.Equal(grid, replacement.Successor.CourtPartsOmissions);
     }

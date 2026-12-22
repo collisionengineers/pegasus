@@ -1145,7 +1145,7 @@ public sealed class EfCaseReportGenerationStore(
         return [];
     }
 
-    private static void MarkGenerationStale(
+    internal static void MarkGenerationStale(
         PegasusDbContext context,
         Guid caseId,
         CaseReportGenerationEntity generation,
@@ -1706,7 +1706,7 @@ public sealed class EfCaseReportGenerationStore(
             IsInitial = generation.IsInitial,
         };
 
-    private static CaseReportGenerationSnapshot DeserializeSnapshot(CaseReportGenerationEntity generation) =>
+    internal static CaseReportGenerationSnapshot DeserializeSnapshot(CaseReportGenerationEntity generation) =>
         JsonSerializer.Deserialize<CaseReportGenerationSnapshot>(
             generation.SnapshotJson, SnapshotJsonOptions)
         ?? throw new InvalidDataException(
