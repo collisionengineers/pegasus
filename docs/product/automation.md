@@ -435,9 +435,10 @@ and other Case work.
   approved sending mailbox and can link the exact retained message. It does
   not send mail. `pegasus_report_list` includes the active mark's channel and
   time, and offers `link_sent_evidence` only unlinked e-mails that carried a
-  report of the selected work. `unlink_sent_evidence` removes a mark by its
-  listed `declarationId` with a reason after Return to Engineer, or removes
-  linked evidence as before.
+  report of the selected work, and an e-mail that carried both reports while
+  it is linked only to the other work. `unlink_sent_evidence` removes a mark
+  by its listed `declarationId` with a reason after Return to Engineer, or
+  removes linked evidence as before.
 - Two deliberate differences from the pages: an upload's discard call is
   its own confirmation, with no counterpart of the page's consequences tick;
   and a Claim source contact named with a newly chosen Claim source is that

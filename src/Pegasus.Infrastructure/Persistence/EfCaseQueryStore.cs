@@ -793,7 +793,14 @@ public sealed class EfCaseQueryStore(
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var workId = await CaseWorkScope.ResolveIdAsync(context, caseId, work, cancellationToken);
+        var currentId = await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
+        var workId = work == CaseWorkSelector.Primary ? caseId : currentId;
+        // The current work's link is on the workflow, a past work's on its own row.
+        var ofWorkflow = context.CaseWorkflows.Where(item => item.CaseId == caseId).Select(item => item.ReportSentEvidenceId);
+        var ofPastWorks = context.CaseWorks.Where(item => item.CaseId == caseId && item.Id != currentId)
+            .Select(item => item.ReportSentEvidenceId);
+        var ofThisWork = workId == currentId ? ofWorkflow : ofPastWorks;
+        var ofTheOtherWork = workId == currentId ? ofPastWorks : ofWorkflow;
         var rows = await (
                 from evidence in context.CaseReportSentEvidence.AsNoTracking()
                 join operation in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
@@ -806,7 +813,14 @@ public sealed class EfCaseQueryStore(
                     && (operation.ContextId == generation.Id || operation.SecondContextId == generation.Id)
                     && operation.Purpose == StaffMailPurpose.CaseReport
                     && operation.State == StaffMailState.Sent
-                    && evidence.CaseId == null
+                    && (evidence.CaseId == null
+                        // One send of both reports links to each work in turn.
+                        || (evidence.CaseId == caseId
+                            && ofTheOtherWork.Any(id => id == evidence.Id)
+                            && !ofThisWork.Any(id => id == evidence.Id)
+                            && context.Set<CaseReportGenerationEntity>().Any(other => other.CaseId == caseId
+                                && other.WorkId != workId
+                                && (operation.ContextId == other.Id || operation.SecondContextId == other.Id))))
                     && evidence.DiscoveredByKind == nameof(ActorKind.SystemWorker)
                     && evidence.MailboxIdentity == mailbox.Address
                 select evidence)

@@ -1400,7 +1400,10 @@ public interface INotReadyCaseQueries
 /// <summary>The retained report-Sent evidence staff can link to a work: the e-mails that carried its reports.</summary>
 public interface IAvailableReportSentEvidenceQueries
 {
-    /// <summary>The e-mails no Case has linked yet that carried any report of the work, newest first.</summary>
+    /// <summary>
+    /// The e-mails that carried any report of the work and can still link to it, newest first: those
+    /// no Case has linked yet, and one that carried both reports and is linked only to the other work.
+    /// </summary>
     Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ListForWorkAsync(
         Guid caseId,
         CaseWorkSelector work,
