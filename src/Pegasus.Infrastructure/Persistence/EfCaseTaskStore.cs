@@ -709,7 +709,7 @@ public sealed class EfCaseTaskStore(
         CaseLifecycleState? scheduledStage = null,
         bool takesOverNextAction = false)
     {
-        // An ordinary task's hash is the one it has always had; a scheduled one adds its schedule.
+        // The hash includes the request fields; scheduled tasks also include the schedule and next-action choice.
         var parts = new Dictionary<string, object?>
         {
             ["eventKind"] = eventKind,

@@ -27,6 +27,22 @@ public sealed class WhatsAppIngestPersistenceTests
     private static readonly WhatsAppOwnNumbers OwnNumbers = new("07700 900123;07700 900124".Split(';'));
 
     [Fact]
+    public async Task ADeadlockWritingABatchIsRetried()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var deadlock = new DeadlockOnceCommandInterceptor("INSERT INTO [WhatsAppChats]") { Armed = true };
+        var options = new DbContextOptionsBuilder<PegasusDbContext>();
+        PegasusSqlServer.Configure(options, database.ConnectionString);
+        options.AddInterceptors(deadlock);
+        var store = new EfWhatsAppStore(new PooledDbContextFactory<PegasusDbContext>(options.Options));
+        var result = await store.ApplyBatchAsync("default", Batch(messages: [Message("deadlock", GroupJid)]),
+            OwnNumbers, At, CancellationToken.None);
+        Assert.Equal(1, deadlock.Thrown);
+        Assert.Equal(new WhatsAppApplyResult(1, 0), result);
+        Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages"));
+    }
+
+    [Fact]
     public async Task ABatchStoresItsDirectoryMessagesReceiptsAndRosterAndTheSameBatchAgainStoresNothingNew()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
