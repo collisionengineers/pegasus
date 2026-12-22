@@ -608,9 +608,10 @@ public static class ReportDispatchPolicy
 
     /// <summary>
     /// "Rule {n}: {its conditions}", a group's conditions joined by ", " and
-    /// the groups by " or "; a Claim Source or Repairer condition the Case
-    /// meets reads the Case's own, one it does not meet reads the contacts the
-    /// rule names, and an "is not" condition reads "{fact} not {values}".
+    /// the groups by " or "; a Claim Source or Repairer "is" condition the
+    /// Case meets reads the Case's own, one it does not meet reads the
+    /// contacts the rule names, and an "is not" condition reads
+    /// "{fact} not {values}".
     /// </summary>
     private static string RuleLabel(int index, ReportSendingRule rule, ReportDispatchFacts facts)
     {
