@@ -509,6 +509,40 @@ public sealed class WhatsAppReadsPersistenceTests
     }
 
     [Fact]
+    public async Task ALongRunOfPicturesIsCutWhereTheChatCutsIt()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        // The chat opens on the newest 50 of 60 and cuts its sets from the oldest of those.
+        await ApplyAsync(
+            database,
+            [
+                .. Enumerable.Range(1, 60).Select(number =>
+                    Message($"run-{number}", ContactChat, At.AddSeconds(number), null) with
+                    {
+                        MessageType = "image",
+                        MimeType = "image/jpeg",
+                        FileName = $"run-{number}.jpg"
+                    })
+            ]);
+        var caseId = await SeedCaseAsync(database, 64);
+        for (var number = 1; number <= 60; number++)
+        {
+            await LinkAsync(database, caseId, $"run-{number}", automatic: true);
+        }
+
+        var chats = new ReadWhatsAppChats(new EfWhatsAppReads(Factory(database)));
+        var overview = await chats.OverviewAsync(
+            ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), At, CancellationToken.None);
+
+        Assert.Equal(
+            "run-51 10, run-31 20, run-11 20, run-1 10",
+            string.Join(", ", overview.LatestPictures.Select(set =>
+                $"{set.Pictures[0].ProviderMessageId} {set.Pictures.Count}")));
+        var linked = Assert.Single(overview.LatestLinked);
+        Assert.Equal("run-51 10 of 60", $"{linked.Latest.ProviderMessageId} {linked.LatestPictures} of {linked.Messages}");
+    }
+
+    [Fact]
     public async Task TheChatListIsSearchedByPhoneByRegistrationAndByContactName()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

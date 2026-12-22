@@ -48,7 +48,7 @@ public sealed class IndexModel(
     IWhatsAppBridgeStates? bridgeStates = null) : StaffPageModel
 {
     public const int DefaultChatTake = 50;
-    public const int DefaultMessageTake = 50;
+    public const int DefaultMessageTake = WhatsAppPage.DefaultTake;
     private const int MaximumCookieNoticeBytes = 1500;
 
     [BindProperty(SupportsGet = true)]
