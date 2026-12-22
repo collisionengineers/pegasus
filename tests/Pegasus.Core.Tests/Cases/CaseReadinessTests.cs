@@ -87,7 +87,7 @@ public sealed class CaseReadinessTests
     [Fact]
     public void ABlankCaseIsMissingEveryItemInAskingOrder()
     {
-        var asked = InstructionDraftFields.All.Where(field => field.Required).Select(field => field.Label);
+        var asked = InstructionDraftFields.All.Where(field => field.Required).Select(field => field.CaseLabel);
 
         Assert.Equal(asked.Append("Images"), Names(Blank));
         Assert.False(CaseReadiness.Evaluate(Blank).NothingHolds);
