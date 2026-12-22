@@ -104,7 +104,8 @@ public sealed class EfCaseAssessmentStore(
                 item => item.CaseId == request.CaseId && item.Registration == registration, cancellationToken);
             if (kept is not null)
             {
-                kept.RecordedCaseVersion = workflow.Version + 1;
+                // A waiting check recording it again does not make it newer.
+                kept.RecordedCaseVersion ??= workflow.Version + 1;
             }
         }
         AssessmentPolicy.RequireOriginalReportScope(

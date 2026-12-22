@@ -74,13 +74,14 @@ public interface IVehicleHistoryCheckAnswers
     Task<IAsyncDisposable> HoldAsync(Guid caseId, string registration, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The answer a check made against <paramref name="expectedVersion"/> uses:
-    /// one not yet recorded, or one recorded since that version.
+    /// The answer a check that began with the Case at
+    /// <paramref name="observedVersion"/> uses: one not yet recorded, or one
+    /// first recorded since that version.
     /// </summary>
     Task<VehicleHistoryCheckResult?> FindAsync(
         Guid caseId,
         string registration,
-        long expectedVersion,
+        long observedVersion,
         CancellationToken cancellationToken);
 
     /// <summary>
@@ -349,8 +350,10 @@ public sealed class RunVehicleHistoryCheck(
             return VehicleHistoryCheckOutcome.Recorded;
         }
 
+        // The version read as this check began, not the caller's: an assistant
+        // may still present an older one after the answer was recorded.
         var result = await _answers.FindAsync(
-            request.CaseId, registration, request.ExpectedVersion, cancellationToken);
+            request.CaseId, registration, data.Version, cancellationToken);
         if (result is null)
         {
             result = await provider.CheckAsync(registration, cancellationToken);

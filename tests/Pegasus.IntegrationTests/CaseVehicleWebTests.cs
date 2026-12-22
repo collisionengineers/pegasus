@@ -1226,7 +1226,7 @@ public sealed class CaseVehicleWebTests
             Task.FromResult(false);
 
         public Task<VehicleHistoryCheckResult?> FindAsync(
-            Guid caseId, string registration, long expectedVersion, CancellationToken cancellationToken) =>
+            Guid caseId, string registration, long observedVersion, CancellationToken cancellationToken) =>
             Task.FromResult<VehicleHistoryCheckResult?>(null);
 
         public Task KeepAsync(

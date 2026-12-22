@@ -18,7 +18,7 @@ internal sealed class VehicleHistoryCheckAnswerEntity
     public required string AnswerJson { get; set; }
     public DateTimeOffset AnsweredAtUtc { get; set; }
 
-    /// <summary>The Case version the save that recorded it made; none while it waits.</summary>
+    /// <summary>The Case version the first save that recorded it made; none while it waits.</summary>
     public long? RecordedCaseVersion { get; set; }
 }
 
@@ -59,13 +59,13 @@ internal sealed class EfVehicleHistoryCheckAnswers(
     public async Task<VehicleHistoryCheckResult?> FindAsync(
         Guid caseId,
         string registration,
-        long expectedVersion,
+        long observedVersion,
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var json = await context.VehicleHistoryCheckAnswers.AsNoTracking()
             .Where(item => item.CaseId == caseId && item.Registration == registration
-                && (item.RecordedCaseVersion == null || item.RecordedCaseVersion > expectedVersion))
+                && (item.RecordedCaseVersion == null || item.RecordedCaseVersion > observedVersion))
             .Select(item => item.AnswerJson)
             .SingleOrDefaultAsync(cancellationToken);
         return json is null

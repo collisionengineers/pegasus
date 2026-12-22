@@ -384,7 +384,7 @@ internal sealed class KeptHistoryAnswers : IVehicleHistoryCheckAnswers
         Task.FromResult(false);
 
     public Task<VehicleHistoryCheckResult?> FindAsync(
-        Guid caseId, string registration, long expectedVersion, CancellationToken cancellationToken) =>
+        Guid caseId, string registration, long observedVersion, CancellationToken cancellationToken) =>
         Task.FromResult(kept.GetValueOrDefault((caseId, registration)));
 
     public Task KeepAsync(

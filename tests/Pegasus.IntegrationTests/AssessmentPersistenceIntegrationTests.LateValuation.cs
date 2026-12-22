@@ -219,6 +219,11 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         await Assert.ThrowsAsync<CaseOperationConflictException>(() => check.ExecuteAsync(
             request with { ExpectedVersion = lease.Version + 1 }, CancellationToken.None));
         Assert.Equal(1, provider.Calls);
+        // A new check begun after the record asks again, though the assistant
+        // still presents the version it had before.
+        await check.ExecuteAsync(
+            request with { OperationKey = "repeated-history-later" }, CancellationToken.None);
+        Assert.Equal(2, provider.Calls);
 
         // A later check refused as stale leaves its answer waiting; the repeat
         // still answers as recorded and does not consume it.
@@ -226,18 +231,18 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             request with { ExpectedVersion = lease.Version + 5, OperationKey = "repeated-history-stale" },
             CancellationToken.None));
         Assert.Equal(VehicleHistoryCheckOutcome.Recorded, await check.ExecuteAsync(request, CancellationToken.None));
-        Assert.Equal(2, provider.Calls);
+        Assert.Equal(3, provider.Calls);
         Assert.NotNull(await answers.FindAsync(caseId, "AB12CDE", long.MaxValue, CancellationToken.None));
 
         // A fresh check records the waiting answer; the one after that asks again.
         await check.ExecuteAsync(
-            request with { ExpectedVersion = lease.Version + 1, OperationKey = "repeated-history-waiting" },
-            CancellationToken.None);
-        Assert.Equal(2, provider.Calls);
-        await check.ExecuteAsync(
-            request with { ExpectedVersion = lease.Version + 2, OperationKey = "repeated-history-fresh" },
+            request with { ExpectedVersion = lease.Version + 2, OperationKey = "repeated-history-waiting" },
             CancellationToken.None);
         Assert.Equal(3, provider.Calls);
+        await check.ExecuteAsync(
+            request with { ExpectedVersion = lease.Version + 3, OperationKey = "repeated-history-fresh" },
+            CancellationToken.None);
+        Assert.Equal(4, provider.Calls);
     }
 
     /// <summary>
@@ -254,7 +259,8 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         var actor = harness.AutomationActor;
         var lease = await harness.AcquireLeaseAsync(caseId, 0, actor, "overlapping-history-lease");
         var provider = new PausedHistory();
-        var answers = new EfVehicleHistoryCheckAnswers(harness.Factory, harness.Clock);
+        var answers = new SignallingHistoryAnswers(
+            new EfVehicleHistoryCheckAnswers(harness.Factory, harness.Clock));
         var check = new RunVehicleHistoryCheck(
             [provider], new EfCaseDataStore(harness.Factory), harness.SaveAssessment, answers);
         var request = new RunVehicleHistoryCheckRequest(
@@ -267,10 +273,8 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             await provider.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
             second = check.ExecuteAsync(
                 request with { OperationKey = "overlapping-history-second" }, CancellationToken.None);
-            // Time for the second to reach Experian, were nothing holding it back.
-            await Task.WhenAny(second, Task.Delay(TimeSpan.FromSeconds(2)));
-            Assert.False(second.IsCompleted);
-            Assert.Equal(1, provider.Calls);
+            // The second has read the Case and is now waiting for the first.
+            await answers.SecondHold.Task.WaitAsync(TimeSpan.FromSeconds(30));
         }
         finally
         {
@@ -278,17 +282,41 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         }
 
         Assert.Equal(VehicleHistoryCheckOutcome.Recorded, await first);
-        // The second may then be refused as stale; either way it asks nothing.
-        try
+        Assert.Equal(VehicleHistoryCheckOutcome.Recorded, await second);
+        Assert.Equal(1, provider.Calls);
+        // The second recording it again did not make the answer newer.
+        Assert.Null(await answers.FindAsync(caseId, "AB12CDE", lease.Version + 1, CancellationToken.None));
+    }
+
+    /// <summary>The real store, saying when a second check has reached the hold.</summary>
+    private sealed class SignallingHistoryAnswers(IVehicleHistoryCheckAnswers inner) : IVehicleHistoryCheckAnswers
+    {
+        private int holds;
+
+        public TaskCompletionSource<bool> SecondHold { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<IAsyncDisposable> HoldAsync(
+            Guid caseId, string registration, CancellationToken cancellationToken)
         {
-            await second;
-        }
-        catch (CaseVersionConflictException)
-        {
+            var holding = inner.HoldAsync(caseId, registration, cancellationToken);
+            if (Interlocked.Increment(ref holds) == 2)
+            {
+                SecondHold.TrySetResult(true);
+            }
+
+            return holding;
         }
 
-        Assert.Equal(1, provider.Calls);
-        Assert.Null(await answers.FindAsync(caseId, "AB12CDE", long.MaxValue, CancellationToken.None));
+        public Task<VehicleHistoryCheckResult?> FindAsync(
+            Guid caseId, string registration, long observedVersion, CancellationToken cancellationToken) =>
+            inner.FindAsync(caseId, registration, observedVersion, cancellationToken);
+
+        public Task<bool> IsRecordedAsync(SaveAssessmentRequest check, CancellationToken cancellationToken) =>
+            inner.IsRecordedAsync(check, cancellationToken);
+
+        public Task KeepAsync(
+            Guid caseId, string registration, VehicleHistoryCheckResult answer, CancellationToken cancellationToken) =>
+            inner.KeepAsync(caseId, registration, answer, cancellationToken);
     }
 
     [Theory]
