@@ -1358,7 +1358,7 @@ public sealed partial class DetailsModel
         StaffMailOperations.IsActive(operation);
 
     private static string TriageReplySubject(RetainedMailSummary summary) =>
-        StaffMailReplySubject.For(summary.Subject);
+        StaffMailReplySubject.For(summary.Subject, summary.SenderAddress, summary.EffectiveSenderAddress);
 
     private static bool IsExpectedTriageRefusal(Exception exception) => exception is
         ArgumentException or InvalidOperationException or KeyNotFoundException;

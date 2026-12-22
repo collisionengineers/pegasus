@@ -47,6 +47,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     private const long MaximumDocxUncompressedBytes = 50L * 1024 * 1024;
     private const long MaximumDocxXmlPartBytes = 10L * 1024 * 1024;
     private const long MaximumDocxImageBytes = 25L * 1024 * 1024;
+    private const string StaffTransportDomain = "collisionengineers.co.uk";
 
     /// <summary>
     /// The largest video or archive a message may carry and still be kept
@@ -97,7 +98,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         string sourceLabel,
         ReadAccumulator result,
         CancellationToken cancellationToken,
-        bool isRoot = false)
+        bool isRoot = false,
+        IntakeSenderIdentityKind? emailSenderIdentityKind = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var format = DetectFormat(fileName, mediaType);
@@ -110,7 +112,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                     bytes,
                     sourceLabel,
                     result,
-                    isRoot ? IntakeSenderIdentityKind.Transport : null,
+                    emailSenderIdentityKind
+                        ?? (isRoot ? IntakeSenderIdentityKind.Transport : null),
                     isRoot,
                     cancellationToken);
             case SourceFormat.Docx:
@@ -147,7 +150,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                     bytes,
                     sourceLabel,
                     result,
-                    isRoot ? IntakeSenderIdentityKind.Transport : null,
+                    emailSenderIdentityKind
+                        ?? (isRoot ? IntakeSenderIdentityKind.Transport : null),
                     cancellationToken);
             default:
                 if (isRoot)
@@ -1317,6 +1321,20 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             // a profile, can then tell what this sender wrote from what an
             // earlier sender wrote.
             AddMessageBodyFragments(body, sourceLabel, result);
+
+            if (senderIdentityKind == IntakeSenderIdentityKind.Transport
+                && HasSingleStaffTransportSender(message)
+                && TryReadInlineForwardedOriginalSenders(body, out var forwardedSenders))
+            {
+                foreach (var forwardedSender in forwardedSenders)
+                {
+                    AddSenderTransportEvidence(
+                        forwardedSender,
+                        IntakeSenderIdentityKind.InlineForwardedOriginal,
+                        $"{sourceLabel}, inline forwarded-message header",
+                        result);
+                }
+            }
         }
 
         if (message.Body is not null)
@@ -1327,6 +1345,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                 result,
                 limits,
                 nestedDepth,
+                senderIdentityKind == IntakeSenderIdentityKind.Transport,
                 cancellationToken);
         }
     }
@@ -1336,7 +1355,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         string sourceLabel,
         ReadAccumulator result)
     {
-        var current = MailBodyText.FreshBody(body);
+        var current = StaffForwardBodyCleaner.FreshBody(body, isStaffForward: false);
         var hasQuotedHistory = current.Length < body.Length;
         var quotedStart = current.Length;
         while (hasQuotedHistory
@@ -1385,6 +1404,77 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         }
     }
 
+    private static bool HasSingleStaffTransportSender(MimeMessage message)
+    {
+        var addresses = message.From.Mailboxes
+            .Select(mailbox => mailbox.Address)
+            .Append(message.Sender?.Address)
+            .Where(address => !string.IsNullOrWhiteSpace(address))
+            .Select(address => address!.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        return addresses.Length == 1
+            && TryGetMailboxDomain(addresses[0], out var domain)
+            && string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryReadInlineForwardedOriginalSenders(string body, out string[] senders)
+    {
+        senders = [];
+        // MAIL-011: Core owns the forwarded-header shape. Route evidence keeps
+        // its own bar on top of it, because an ambiguous body must not prove a
+        // route. The shape and the bar are different rules.
+        //
+        // A name-only block after an outside address has been proved is
+        // history. Before one, as after a colleague's own header, it may be
+        // the original sender's and nothing is proved. Address-shaped values
+        // still have to be unambiguous.
+        var blocks = StaffForwardBodyCleaner.ForwardedHeaderPattern.Matches(body);
+        if (blocks.Count == 0)
+        {
+            return false;
+        }
+
+        var blockSenders = new List<string>();
+        var skippedName = false;
+        var outsideProved = false;
+        for (var index = 0; index < blocks.Count; index++)
+        {
+            var from = blocks[index].Groups["from"].Value;
+            if (string.IsNullOrWhiteSpace(from)) return false;
+            if (!from.Contains('@'))
+            {
+                if (!outsideProved) return false;
+                skippedName = true;
+                continue;
+            }
+            var addresses = StaffForwardBodyCleaner.HeaderAddresses(from);
+            if (addresses.Count != 1 || !TryGetMailboxDomain(addresses[0], out _))
+            {
+                return false;
+            }
+            blockSenders.Add(addresses[0]);
+            outsideProved |= IsOutsideAddress(addresses[0]);
+        }
+
+        var distinctSenders = blockSenders
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var multipleOutside = distinctSenders.Count(IsOutsideAddress) > 1;
+        if ((skippedName || multipleOutside) && StaffForwardBodyCleaner.HasUnreadForwardedHeader(body, blocks))
+        {
+            return false;
+        }
+        senders = distinctSenders.Length == 1
+            ? distinctSenders
+            : distinctSenders.Where(IsOutsideAddress).ToArray();
+        return senders.Length > 0;
+    }
+
+    private static bool IsOutsideAddress(string address) =>
+        TryGetMailboxDomain(address, out var domain)
+        && !string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase);
+
     private static bool TryGetMailboxDomain(string address, out string domain)
     {
         domain = string.Empty;
@@ -1409,6 +1499,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         ReadAccumulator result,
         MimeLimitState limits,
         int nestedDepth,
+        bool allowAttachedOriginal,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -1429,6 +1520,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                     result,
                     limits,
                     nestedDepth,
+                    allowAttachedOriginal,
                     cancellationToken);
                 if (limits.EntityCount > MaximumMimeEntities || limits.DecodedBytes > MaximumDecodedMimeBytes)
                 {
@@ -1491,7 +1583,9 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                     result,
                     limits,
                     nestedDepth + 1,
-                    senderIdentityKind: null,
+                    allowAttachedOriginal && nestedDepth == 0
+                        ? IntakeSenderIdentityKind.AttachedOriginal
+                        : null,
                     cancellationToken);
             }
             catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
@@ -1609,6 +1703,9 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                 attachmentLabel,
                 format,
                 isInlineImage,
+                allowAttachedOriginal && nestedDepth == 0
+                    ? IntakeSenderIdentityKind.AttachedOriginal
+                    : null,
                 result,
                 limits,
                 cancellationToken);
@@ -1816,6 +1913,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         string attachmentLabel,
         SourceFormat format,
         bool isInlineImage,
+        IntakeSenderIdentityKind? senderIdentityKind,
         ReadAccumulator result,
         MimeLimitState limits,
         CancellationToken cancellationToken)
@@ -1845,7 +1943,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         }
 
         await KeepDecodedAttachmentAsync(
-            payload, fileName, mediaType, attachmentLabel, format, isInlineImage, result, cancellationToken);
+            payload, fileName, mediaType, attachmentLabel, format, isInlineImage, senderIdentityKind, result, cancellationToken);
     }
 
     /// <summary>
@@ -1859,6 +1957,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         string attachmentLabel,
         SourceFormat format,
         bool isInlineImage,
+        IntakeSenderIdentityKind? senderIdentityKind,
         ReadAccumulator result,
         CancellationToken cancellationToken)
     {
@@ -1880,7 +1979,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             mediaType,
             attachmentLabel,
             result,
-            cancellationToken);
+            cancellationToken,
+            emailSenderIdentityKind: senderIdentityKind);
     }
 
     /// <summary>
@@ -1980,7 +2080,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                 {
                     await KeepDecodedAttachmentAsync(
                         content, entryName, entryMediaType, entryLabel, entryFormat,
-                        isInlineImage: false, result, cancellationToken);
+                        isInlineImage: false, senderIdentityKind: null, result, cancellationToken);
                 }
                 catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
                 {

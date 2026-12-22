@@ -57,8 +57,20 @@ settings ([administration](administration.md)).
 - The Inbox copy of a mailbox's own e-mail (staff put desk@ in To or Cc of
   desk@'s own reply, say) is dropped only when the mailbox is also Outgoing,
   because its Sent copy is the record, and each drop writes one log line. On an
-  Incoming-only mailbox that copy goes to intake like any other e-mail.
+  Incoming-only mailbox that copy goes to intake like any other e-mail. A
+  staff forward from one approved mailbox into another is unaffected.
 - desk@, info@ and engineers@ are the ordinary intake mailboxes.
+  instructions@ takes staff forwards of Principal mail from them, a temporary
+  route until those three are fully switched on; copies of replies staff send
+  also arrive there. Its forwards are
+  recognised per message from the message's own recipients: a message from a
+  Collision Engineers address is a staff forward only when the mailbox it
+  arrived in is in its own To. A staff message that names the mailbox only in
+  Cc or Bcc, To holding someone else (a reply sent in Outlook and copied to
+  instructions@ to log it), is our own message: it shows as sent by its staff
+  sender with its whole text, and nothing calls it forwarded. Forwards are
+  answered from the mailbox that forwarded them
+  ([reports-and-sending](reports-and-sending.md)).
 - The Brego valuation account's mailbox is read only for Brego's sign-in
   mail and is not an approved mailbox
   ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md)).
@@ -224,6 +236,9 @@ recipients, attachments and times are evidence, not identity.
 - A thread is evidence only: the conversation id, `In-Reply-To` and
   `References` help classify and correlate, but a thread never reaches into
   another mailbox or fetches an unretained item.
+- Until a message has yielded its original effective sender, the Inbox shows
+  it as Processing. It never shows the forwarding desk as the sender and then
+  swaps it.
 
 ## Mail categories
 
@@ -385,7 +400,8 @@ these is true:
 
 - A Sent item Pegasus retains from an approved mailbox names it in
   `In-Reply-To` or `References` and is addressed, To or Cc, to the person who
-  wrote it: its From or Reply-To.
+  wrote it: its From or Reply-To, or the original sender of a staff forward.
+  A reply to the original of a staff forward answers the forward too.
 - A Pegasus Reply or Reply all on it has been observed Sent. A report send
   counts whoever it is addressed to; any other send must go to the person who
   wrote.
@@ -415,6 +431,8 @@ classification, association, read state, Case state or custody.
   Sent. The opened message is unfolded with its files under it; every other
   message is one line that unfolds in place without a request. A reply sent
   from another mailbox is not joined.
+- A staff forward names its original sender; the member of staff who
+  forwarded it sits with the recipients.
 - **Quoted messages.** A message quoted inside an e-mail is taken out of its
   text. One Pegasus also retains is not repeated; one it does not retain is a
   folded row of its own, marked Quoted, which opens as text and keeps its
@@ -426,7 +444,8 @@ classification, association, read state, Case state or custody.
   wherever it has formatting. A small icon button switches it to plain text
   (exactly what intake read) and back. The formatted view is made on each
   view and not stored. It shows the sender's own words, cut at the first
-  quoted message, or the whole e-mail where no cut is found. It runs in a frame that runs no script,
+  quoted message (for a staff forward, the forwarded message), or the whole
+  e-mail where no cut is found. It runs in a frame that runs no script,
   submits no form and loads nothing but pictures; scripts, forms, frames,
   embedded objects and refreshes are removed first. Links open a new tab,
   and pictures on the sender's servers load.
@@ -561,6 +580,17 @@ instruction tidy.
   request e-mail a Triage Case was opened from) that Pegasus held when the
   send was prepared and that sit in a mailbox a move may run in. A
   dismissed message is among them. Mail arriving after the send stays.
+- A staff forward held in instructions@, or in the hosted test instance's
+  own mailbox, takes its original with it, linked to the Case or not: the one
+  message it was made from (its `In-Reply-To`, else the last of its
+  `References`). Earlier messages of that thread go only when themselves
+  linked to the Case.
+- Where Pegasus holds no copy of the original, the Worker finds it in the
+  forwarding mailbox by that Message-ID, in whatever folder, and moves it,
+  provided a move may run in that mailbox. Its Sent Items copy is left.
+- An original that stands linked to another Case is left as that Case's open
+  work; it goes with a ticked send on that Case.
+- A forward sent as an attachment names no original, so it is moved alone.
 - A retained message whose stored identity no longer resolves is looked up in
   its mailbox by the Message-ID Pegasus retained, in whatever folder. Found
   in Deleted Items it counts as already moved; found elsewhere it is moved; it

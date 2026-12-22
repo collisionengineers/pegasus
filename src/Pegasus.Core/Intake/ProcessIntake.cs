@@ -200,6 +200,9 @@ public sealed class ProcessIntake(
                 ReaderVersion: "1");
         }
 
+        // Where the message arrived decides whether a staff message forwards anything.
+        readResult = PrincipalMailRoutePolicy.AsReceived(readResult, safeSource.ArrivedInMailbox);
+
         // One capture designation per reading: retention keeps its photographs
         // and the assessment reads from it that a capture PDF is no document.
         var capture = VehicleCaptureImages.Designate(readResult);
@@ -268,7 +271,7 @@ public sealed class ProcessIntake(
             assessment.MailClassificationDecision,
             assessment.CaseMatchDecision,
             safeSource.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
-                ? IntakeSearchProjection.Create(readResult)
+                ? IntakeSearchProjection.Create(readResult, assessment.MailRouteDecision)
                 : [],
             safeSource.DeclaredCaseId,
             safeSource.DeclaredDocumentType);
@@ -1182,10 +1185,14 @@ public sealed class ProcessIntake(
                 Companions = CompanionContent(readResult, instructionSelection.InstructionContent)
             }
             : principalContext?.PrincipalCode == QdosInstructionExtractionPolicy.SupportedPrincipalCode
+                && !PrincipalMailRoutePolicy.HasMultipleInlineOriginals(readResult.TransportEvidence)
                 ? readResult
                 : readResult with
                 {
-                    Content = PrincipalMailRoutePolicy.CurrentInstructionContent(readResult).ToArray()
+                    Content = PrincipalMailRoutePolicy.CurrentInstructionContent(readResult).ToArray(),
+                    Companions = PrincipalMailRoutePolicy.HasMultipleInlineOriginals(readResult.TransportEvidence)
+                        ? PrincipalMailRoutePolicy.CurrentInstructionContent(readResult with { Content = readResult.CompanionContent }).ToArray()
+                        : readResult.Companions
                 };
         // Every mail message leaves with a decision, so staff can correct one no
         // policy classified; an uploaded or API file without a route keeps none.
@@ -1658,7 +1665,10 @@ public sealed class ProcessIntake(
             return null;
         }
 
+        // Multi-sender forwards must also rule out every other sender's
+        // intermediary route, even when no instruction profile was selected.
         var intermediaries = instruction.Outcome == InstructionPolicySelectionOutcome.Selected
+            || PrincipalMailRoutePolicy.HasMultipleInlineOriginals(readResult.TransportEvidence)
             ? await intermediaryRegistry.LoadAsync(cancellationToken)
             : null;
         var result = mailRoutePolicy.Evaluate(readResult, instruction, intermediaries);

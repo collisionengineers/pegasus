@@ -1019,9 +1019,9 @@ public sealed class ImageIntakeAutomation(
 
         if (isPrinted && receipt.SourceIdentity.Channel == IntakeSourceChannel.Mailbox)
         {
-            // A vehicle-capture document on mail is images for an existing
-            // Case, never new work: with no Case holding its printed
-            // registration the e-mail stays No Case Found
+            // A vehicle-capture document on mail, or a staff forward of it, is
+            // images for an existing Case, never new work: with no Case
+            // holding its printed registration the e-mail stays No Case Found
             // with its photographs, for staff to link or register and for the
             // classifier agent to read; no Image Intake is made for it and it
             // is not registered Unidentified either. A capture document staff
