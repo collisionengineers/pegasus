@@ -2,8 +2,6 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Intake;
@@ -11,10 +9,14 @@ using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.IntegrationTests;
 
+/// <summary>
+/// The conversion of the retired type, run as the migration holds it over
+/// today's schema: the allocator and its fixtures need the current columns.
+/// <see cref="CreateAuditMigrationTests"/> runs the whole migration.
+/// </summary>
 [Trait("Category", "SqlServer")]
 public sealed class InstructedCaseTypeMigrationTests
 {
-    private const string Previous = "20261214031919_AddCreateAuditAndUndo";
     private const string Retired = "inspection_and_audit";
     private static readonly DateTimeOffset Opened = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
 
@@ -24,15 +26,14 @@ public sealed class InstructedCaseTypeMigrationTests
         // The allocator resolves the standalone Audit evidence store even for Inspections.
         var artifactRoot = Path.Combine(Path.GetTempPath(), $"pegasus-case-type-migration-{Guid.NewGuid():N}");
         await using var database = await LocalDbTestDatabase.CreateAsync(
-            migrate: false,
             localArtifactRootFactory: _ => artifactRoot);
+        var constraints = await DropTypeConstraintsAsync(database);
         var work = Guid.NewGuid();
         var standalone = Guid.NewGuid();
         var second = Guid.NewGuid();
         Guid paired;
         await using (var before = await database.CreateContextAsync())
         {
-            await before.Database.GetService<IMigrator>().MigrateAsync(Previous);
             paired = await BeforeAuditUndo.AddCaseAsync(before, Opened, work);
 
             var qdos = await SeededPrincipals.QdosAsync(before);
@@ -90,7 +91,9 @@ public sealed class InstructedCaseTypeMigrationTests
             hashes = await before.IntakeAllocationAttempts.ToDictionaryAsync(row => row.Id, row => row.CommandHash);
         }
 
-        await database.MigrateAsync();
+        await ConvertAsync(database);
+        // Every converted row satisfies the constraints the migration ends with.
+        await RunAsync(database, constraints);
 
         await using (var after = await database.CreateContextAsync())
         {
@@ -150,20 +153,14 @@ public sealed class InstructedCaseTypeMigrationTests
         Assert.Equal(5, await check.Cases.CountAsync());
         Assert.Equal(3, await check.IntakeAllocationAttempts.CountAsync());
         Assert.Equal(2, await check.CaseIntakeLinks.CountAsync());
-        Assert.Equal(4, await database.ScalarAsync<int>("""
-            SELECT COUNT(*) FROM sys.check_constraints
-            WHERE [name] IN (N'CK_Cases_Type', N'CK_Cases_AuditReference',
-                             N'CK_IntakeMailClassificationDecisions_CaseType', N'CK_IntakeAllocationAttempts_CaseType')
-              AND is_not_trusted = 0 AND is_disabled = 0
-            """));
     }
 
     [Fact]
     public async Task AnUnresolvedChoiceStopsBeforeAnyConversion()
     {
-        await using var database = await LocalDbTestDatabase.CreateAsync(migrate: false);
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await DropTypeConstraintsAsync(database);
         await using var context = await database.CreateContextAsync();
-        await context.Database.GetService<IMigrator>().MigrateAsync(Previous);
         var paired = await BeforeAuditUndo.AddCaseAsync(context, Opened, Guid.NewGuid());
         var principal = await context.Principals.SingleAsync(row => row.Code == "PCH");
         await using var scope = database.CreateAsyncScope();
@@ -172,7 +169,7 @@ public sealed class InstructedCaseTypeMigrationTests
 
         async Task StopsBeforeWritingAsync(int error)
         {
-            var failure = await Assert.ThrowsAsync<SqlException>(() => database.MigrateAsync());
+            var failure = await Assert.ThrowsAsync<SqlException>(() => ConvertAsync(database));
             Assert.Equal(error, failure.Number);
             var original = await context.Cases.AsNoTracking().SingleAsync(row => row.Id == paired);
             Assert.Equal(Retired, original.Type);
@@ -222,5 +219,40 @@ public sealed class InstructedCaseTypeMigrationTests
         });
         await context.SaveChangesAsync();
         await StopsBeforeWritingAsync(51603);
+    }
+
+    private static async Task ConvertAsync(LocalDbTestDatabase database)
+    {
+        await using var context = await database.CreateContextAsync();
+        await RunAsync(database, LifecycleMigration.ConversionSql(context));
+    }
+
+    /// <summary>Drops the four constraints that refuse the retired type, and answers the statements that add them back.</summary>
+    private static async Task<string[]> DropTypeConstraintsAsync(LocalDbTestDatabase database)
+    {
+        await using var context = await database.CreateContextAsync();
+        var statements = await context.Database.SqlQueryRaw<string>("""
+            SELECT CONCAT(N'ALTER TABLE ', QUOTENAME(OBJECT_NAME([parent_object_id])), change.[Body]) AS [Value]
+            FROM sys.check_constraints
+            CROSS APPLY (VALUES
+                (CONCAT(N' DROP CONSTRAINT ', QUOTENAME([name]))),
+                (CONCAT(N' WITH CHECK ADD CONSTRAINT ', QUOTENAME([name]), N' CHECK ', [definition]))) AS change([Body])
+            WHERE [name] IN (N'CK_Cases_Type', N'CK_Cases_AuditReference',
+                             N'CK_IntakeMailClassificationDecisions_CaseType', N'CK_IntakeAllocationAttempts_CaseType')
+              AND [is_not_trusted] = 0 AND [is_disabled] = 0
+            """).ToArrayAsync();
+        var drops = statements.ToLookup(statement => statement.Contains("] DROP CONSTRAINT [", StringComparison.Ordinal));
+        Assert.Equal(4, drops[true].Count());
+        await RunAsync(database, drops[true]);
+        return [.. drops[false]];
+    }
+
+    private static async Task RunAsync(LocalDbTestDatabase database, IEnumerable<string> statements)
+    {
+        await using var context = await database.CreateContextAsync();
+        foreach (var statement in statements)
+        {
+            await context.Database.ExecuteSqlRawAsync(statement);
+        }
     }
 }

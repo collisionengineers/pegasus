@@ -3,6 +3,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.IntegrationTests;
@@ -14,7 +15,7 @@ public sealed class CreateAuditMigrationTests
     private static readonly DateTimeOffset CreatedAudit = Opened.AddHours(1);
 
     [Fact]
-    public async Task ExistingSessionsKeepTheWorkAtLaunchAndEachPrincipalKeepsItsRequirements()
+    public async Task ExistingSessionsKeepTheWorkAtLaunchAndEveryProfileStartsWithAllNineRequirements()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync(migrate: false);
         var work = Guid.NewGuid();
@@ -22,18 +23,10 @@ public sealed class CreateAuditMigrationTests
         Guid caseId;
         await using (var context = await database.CreateContextAsync())
         {
-            await context.Database.GetService<IMigrator>().MigrateAsync("20261213112920_AddOriginalReportValues");
+            await context.Database.GetService<IMigrator>().MigrateAsync(LifecycleMigration.Previous(context));
             caseId = await BeforeAuditUndo.AddCaseAsync(context, Opened, work);
-            var profile = Guid.NewGuid();
-            await context.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE WorkflowProfiles SET RequireImages = 0 WHERE Name = N'Default';
-                INSERT INTO WorkflowProfiles
-                    (Id, Name, Version, RequireClaimantName, RequireClaimNumber, RequireVehicleRegistration,
-                     RequireVehicleMake, RequireVehicleModel, RequireVehicleMileage, RequireIncidentDate,
-                     RequireInspectionAddress, RequireImages)
-                VALUES ({profile}, N'Partial', 3, 0, 1, 0, 1, 0, 1, 0, 1, 1);
-                UPDATE Principals SET WorkflowProfileId = {profile} WHERE Code = N'PCH';
-                """);
+            // The office settings the profiles replace are not carried over.
+            await context.Database.ExecuteSqlRawAsync("UPDATE WorkflowConfigurations SET RequireImages = 0");
             context.CaseRepairSpecifications.Add(new()
             {
                 Id = source, WorkId = work, Version = 1, Name = "From the garage",
@@ -58,28 +51,35 @@ public sealed class CreateAuditMigrationTests
         var profiles = await result.WorkflowProfiles.ToDictionaryAsync(p => p.Name);
         Assert.Equal(profiles["PCH"].Id, assigned["PCH"]);
         Assert.Equal(profiles["QDOS"].Id, assigned["QDOS"]);
-        Assert.Equal("always", profiles["QDOS"].CreateAuditPrompt);
-        Assert.Equal("on_total_loss", profiles["PCH"].CreateAuditPrompt);
-        Assert.Equal("never", profiles["Partial"].CreateAuditPrompt);
-        Assert.Equal(Switches(profiles["Partial"]), Switches(profiles["PCH"]));
-        Assert.Equal(Switches(profiles["Default"]), Switches(profiles["QDOS"]));
-        Assert.False(profiles["QDOS"].RequireImages);
+        Assert.Equal(("always", "never"), Prompts("QDOS"));
+        Assert.Equal(("on_total_loss", "on_total_loss"), Prompts("PCH"));
+        Assert.Equal(("never", "never"), Prompts("Default"));
+        Assert.Equal(3, profiles.Count);
+        Assert.All(profiles.Values, profile => Assert.True(Array.TrueForAll(Switches(profile), on => on)));
+
+        var converted = await result.Cases.SingleAsync(item => item.Id == caseId);
+        Assert.Equal("inspection", converted.Type);
+        Assert.Equal("a.QDOS31001", converted.AuditReference);
+        Assert.Equal(2, await result.ActiveCaseWorks.CountAsync(item => item.CaseId == caseId));
+
+        (string Inspection, string StandaloneAudit) Prompts(string name) =>
+            (profiles[name].CreateAuditPrompt, profiles[name].StandaloneAuditPrompt);
     }
 
     [Theory]
     [InlineData(false, 51001)]
-    [InlineData(true, 51002)]
-    public async Task UnresolvedOwnershipOrNameCollisionStopsTheWholeMigration(bool collision, int error)
+    [InlineData(true, 51003)]
+    public async Task UnresolvedOwnershipOrAMissingPrincipalStopsTheWholeMigration(bool missingPrincipal, int error)
     {
         await using var database = await LocalDbTestDatabase.CreateAsync(migrate: false);
         await using (var context = await database.CreateContextAsync())
         {
-            await context.Database.GetService<IMigrator>().MigrateAsync("20261213112920_AddOriginalReportValues");
+            await context.Database.GetService<IMigrator>().MigrateAsync(LifecycleMigration.Previous(context));
             var caseId = await BeforeAuditUndo.AddCaseAsync(context, Opened, Guid.NewGuid());
-            await SessionAsync(context, caseId, "retained", collision ? Opened : CreatedAudit);
-            if (collision)
+            await SessionAsync(context, caseId, "retained", missingPrincipal ? Opened : CreatedAudit);
+            if (missingPrincipal)
             {
-                await context.Database.ExecuteSqlRawAsync("UPDATE WorkflowProfiles SET Name = N'QDOS' WHERE Name = N'Default'");
+                await context.Database.ExecuteSqlRawAsync("UPDATE Principals SET Code = N'ZZPCH' WHERE Code = N'PCH'");
             }
         }
 
@@ -88,6 +88,8 @@ public sealed class CreateAuditMigrationTests
         Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM GlassRepairEstimateSessions"));
         Assert.Equal(0, await database.ScalarAsync<int>(
             "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID(N'GlassRepairEstimateSessions') AND name = N'WorkId'"));
+        Assert.Equal(0, await database.ScalarAsync<int>("SELECT COUNT(*) FROM sys.tables WHERE name = N'WorkflowProfiles'"));
+        Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM Cases WHERE Type = N'inspection_and_audit'"));
     }
 
     private static bool[] Switches(WorkflowProfileEntity profile) =>
@@ -108,6 +110,39 @@ public sealed class CreateAuditMigrationTests
             VALUES (NEWID(), {caseId}, NEWID(), 1, N'test', {operation}, N'Cancelled', {started}, {started},
                 {Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N")}, N'held', {build}, 1, NEWID())
             """);
+    }
+}
+
+/// <summary>The one migration that brings the Case lifecycle in.</summary>
+internal static class LifecycleMigration
+{
+    private const string Suffix = "_CaseLifecycle";
+
+    /// <summary>The schema it starts from: the migration before it.</summary>
+    public static string Previous(PegasusDbContext context)
+    {
+        var migrations = context.Database.GetMigrations().ToArray();
+        var index = Array.FindIndex(migrations, id => id.EndsWith(Suffix, StringComparison.Ordinal));
+        Assert.True(index > 0, "The Case lifecycle migration is missing.");
+        return migrations[index - 1];
+    }
+
+    /// <summary>
+    /// Its two guards and its conversion of the stored types, in the order it
+    /// runs them. The guards are its first two operations.
+    /// </summary>
+    public static string[] ConversionSql(PegasusDbContext context)
+    {
+        var assembly = context.Database.GetService<IMigrationsAssembly>();
+        var type = assembly.Migrations.Single(item => item.Key.EndsWith(Suffix, StringComparison.Ordinal)).Value;
+        var operations = assembly.CreateMigration(type, context.Database.ProviderName!).UpOperations;
+        var guard = Assert.IsType<SqlOperation>(operations[0]).Sql;
+        var pendingGuard = Assert.IsType<SqlOperation>(operations[1]).Sql;
+        Assert.Contains("THROW 51601", guard, StringComparison.Ordinal);
+        Assert.Contains("THROW 51604", pendingGuard, StringComparison.Ordinal);
+        var conversion = operations.OfType<SqlOperation>().Single(operation =>
+            operation.Sql.Contains("UPDATE [dbo].[Cases] SET [Type]", StringComparison.Ordinal)).Sql;
+        return [guard, pendingGuard, conversion];
     }
 }
 
