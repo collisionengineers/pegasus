@@ -75,10 +75,11 @@ public interface IVehicleHistoryCheckAnswers
     Task<VehicleHistoryCheckResult?> FindAsync(Guid caseId, string registration, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Whether this operation key has already recorded a history check on the
-    /// Case; a key that recorded anything else is a conflict.
+    /// Whether <paramref name="check"/> is already recorded under its operation
+    /// key; a key that recorded a different request is a conflict. The fields
+    /// the provider's answer fills are not part of the comparison.
     /// </summary>
-    Task<bool> IsRecordedAsync(Guid caseId, string operationKey, CancellationToken cancellationToken);
+    Task<bool> IsRecordedAsync(SaveAssessmentRequest check, CancellationToken cancellationToken);
 
     /// <summary>Keeps the answer; one already kept for the Case and registration stands.</summary>
     Task KeepAsync(
@@ -315,22 +316,34 @@ public sealed class RunVehicleHistoryCheck(
             throw new AcceptedVehicleRegistrationConflictException(request.CaseId);
         }
 
+        // The save this check makes, less what the answer fills.
+        var save = new SaveAssessmentRequest(
+            request.CaseId,
+            request.ExpectedVersion,
+            request.Actor,
+            request.OperationKey,
+            Reason,
+            request.EditLeaseToken,
+            new Dictionary<string, string?>(StringComparer.Ordinal))
+        {
+            HistoryCheckRegistration = registration,
+        };
         VehicleHistoryCheckResult? result;
         // One paid ask at a time for a Case and registration: a second check
         // waits, then finds the answer the first one kept.
         await using (await _answers.HoldAsync(request.CaseId, registration, cancellationToken))
         {
             result = await _answers.FindAsync(request.CaseId, registration, cancellationToken);
+            // A repeat of a check already recorded asks and writes nothing, and
+            // leaves any answer still waiting. Read after the kept answer: a save
+            // removes that and records the operation in one transaction.
+            if (await _answers.IsRecordedAsync(save, cancellationToken))
+            {
+                return VehicleHistoryCheckOutcome.Recorded;
+            }
+
             if (result is null)
             {
-                // A repeat of a check already recorded asks and writes nothing.
-                // Read after the kept answer: a save removes that and records
-                // the operation in one transaction.
-                if (await _answers.IsRecordedAsync(request.CaseId, request.OperationKey, cancellationToken))
-                {
-                    return VehicleHistoryCheckOutcome.Recorded;
-                }
-
                 result = await provider.CheckAsync(registration, cancellationToken);
                 ArgumentNullException.ThrowIfNull(result);
                 if (!result.VehicleFound)
@@ -344,20 +357,13 @@ public sealed class RunVehicleHistoryCheck(
         }
 
         await _saveAssessment.ExecuteAsync(
-            new(
-                request.CaseId,
-                request.ExpectedVersion,
-                request.Actor,
-                request.OperationKey,
-                Reason,
-                request.EditLeaseToken,
-                new Dictionary<string, string?>(StringComparer.Ordinal)
+            save with
+            {
+                Fields = new Dictionary<string, string?>(StringComparer.Ordinal)
                 {
                     [AssessmentVocabulary.HistoryCheck] = VehicleHistoryCheckNarrative.Compose(result),
-                })
-            {
+                },
                 HistoryCheckPreviousTotalLoss = result.WriteOffs.Count > 0,
-                HistoryCheckRegistration = registration,
             },
             cancellationToken);
         return VehicleHistoryCheckOutcome.Recorded;

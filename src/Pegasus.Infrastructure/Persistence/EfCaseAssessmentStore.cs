@@ -373,7 +373,12 @@ public sealed class EfCaseAssessmentStore(
         return now.Offset == TimeSpan.Zero ? now : now.ToUniversalTime();
     }
 
-    private static string RequestHash(SaveAssessmentRequest request)
+    /// <summary>
+    /// What makes a save the same operation under its key. A history check is
+    /// identified by what was asked, never by the provider's answer, so a
+    /// repeat can be recognised before anything is asked again.
+    /// </summary>
+    internal static string RequestHash(SaveAssessmentRequest request)
     {
         var roles = request.Actor.Roles
             .OrderBy(role => role)
@@ -393,8 +398,6 @@ public sealed class EfCaseAssessmentStore(
                 request.OperationKey,
                 request.Reason,
                 request.EditLeaseToken,
-                Fields = fields,
-                request.HistoryCheckPreviousTotalLoss,
                 HistoryCheckRegistration = registration
             }, JsonOptions)
             : request.HistoryCheckPreviousTotalLoss is { } previousTotalLoss

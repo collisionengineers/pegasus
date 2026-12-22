@@ -195,7 +195,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests
     }
 
     [Fact]
-    public async Task ARepeatOfARecordedExperianCheckAsksNothingAndAFreshOneAsksAgain()
+    public async Task ARepeatOfARecordedExperianCheckAsksNothingAndLeavesAWaitingAnswer()
     {
         await using var harness = await Harness.CreateAsync(shared);
         var accepted = await harness.AcceptAsync("repeated-history");
@@ -215,11 +215,29 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         Assert.Equal(VehicleHistoryCheckOutcome.Recorded, repeat);
         Assert.Equal(1, provider.Calls);
         Assert.Null(await answers.FindAsync(caseId, "AB12CDE", CancellationToken.None));
+        // The same key over different inputs is a conflict, and asks nothing.
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => check.ExecuteAsync(
+            request with { ExpectedVersion = lease.Version + 1 }, CancellationToken.None));
+        Assert.Equal(1, provider.Calls);
 
+        // A later check refused as stale leaves its answer waiting; the repeat
+        // still answers as recorded and does not consume it.
+        await Assert.ThrowsAsync<CaseVersionConflictException>(() => check.ExecuteAsync(
+            request with { ExpectedVersion = lease.Version + 5, OperationKey = "repeated-history-stale" },
+            CancellationToken.None));
+        Assert.Equal(VehicleHistoryCheckOutcome.Recorded, await check.ExecuteAsync(request, CancellationToken.None));
+        Assert.Equal(2, provider.Calls);
+        Assert.NotNull(await answers.FindAsync(caseId, "AB12CDE", CancellationToken.None));
+
+        // A fresh check records the waiting answer; the one after that asks again.
         await check.ExecuteAsync(
-            request with { ExpectedVersion = lease.Version + 1, OperationKey = "repeated-history-fresh" },
+            request with { ExpectedVersion = lease.Version + 1, OperationKey = "repeated-history-waiting" },
             CancellationToken.None);
         Assert.Equal(2, provider.Calls);
+        await check.ExecuteAsync(
+            request with { ExpectedVersion = lease.Version + 2, OperationKey = "repeated-history-fresh" },
+            CancellationToken.None);
+        Assert.Equal(3, provider.Calls);
     }
 
     /// <summary>

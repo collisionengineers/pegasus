@@ -1222,7 +1222,7 @@ public sealed class CaseVehicleWebTests
             Guid caseId, string registration, CancellationToken cancellationToken) =>
             Task.FromResult<IAsyncDisposable>(new MemoryStream());
 
-        public Task<bool> IsRecordedAsync(Guid caseId, string operationKey, CancellationToken cancellationToken) =>
+        public Task<bool> IsRecordedAsync(SaveAssessmentRequest check, CancellationToken cancellationToken) =>
             Task.FromResult(false);
 
         public Task<VehicleHistoryCheckResult?> FindAsync(

@@ -1,8 +1,8 @@
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Vehicle;
-using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -71,23 +71,17 @@ internal sealed class EfVehicleHistoryCheckAnswers(
     }
 
     public async Task<bool> IsRecordedAsync(
-        Guid caseId,
-        string operationKey,
+        SaveAssessmentRequest check,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(check);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var recorded = await context.CaseWorkflowEvents.AsNoTracking()
-            .Where(item => item.CaseId == caseId && item.OperationKey == operationKey)
-            .Select(item => new { item.Reason })
-            .SingleOrDefaultAsync(cancellationToken);
-        if (recorded is null)
-        {
-            return false;
-        }
-
-        return recorded.Reason == RunVehicleHistoryCheck.Reason
-            ? true
-            : throw new CaseOperationConflictException(caseId, operationKey);
+        return await CaseOperationReplay.FindAsync(
+            context,
+            check.CaseId,
+            check.OperationKey,
+            EfCaseAssessmentStore.RequestHash(check),
+            cancellationToken);
     }
 
     public async Task KeepAsync(
