@@ -351,7 +351,9 @@ recorded under that person's name, writes together or not at all:
   market research space ([documents](documents.md));
 - one AI market research card for the guide month, its retail the proposed
   value and no trade, replacing an earlier research card for that month (the
-  earlier figures stay in history);
+  earlier figures stay in history), except that research for a
+  [previous vehicle](vehicle-checks-and-valuations.md#registration-changes) is
+  filed beside the current card;
 - the Case history line "Market research submitted from Pegasus Desktop".
 
 Rules for a submission:

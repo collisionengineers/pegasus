@@ -119,7 +119,7 @@ internal sealed class EfMarketResearchSubmissionStore(
 
             var recordedAt = LondonCalendar.TimeAt(now);
             var answered = await CompleteWaitingRequestAsync(context, command, operationKey, now, cancellationToken);
-            var valuation = await MarketResearchFiling.WriteCardAsync(
+            var (valuation, previousVehicle) = await MarketResearchFiling.WriteCardAsync(
                 context,
                 workflow,
                 MarketResearchSubmissionPolicy.Card(
@@ -147,7 +147,8 @@ internal sealed class EfMarketResearchSubmissionStore(
                 Review = command.Review.ToString(),
                 GuideMonth = command.GuideMonth,
                 ProposedValue = valuation.Details.RetailValue!.Value,
-                RecordJson = filing.RecordJson,
+                RecordJson = VehicleRegistrationChanges.KeptRecord(
+                    filing.RecordJson, command.Record.Registration, previousVehicle),
                 ValuationId = valuation.ValuationId,
                 ClosedAiJobId = answered?.JobId
             });

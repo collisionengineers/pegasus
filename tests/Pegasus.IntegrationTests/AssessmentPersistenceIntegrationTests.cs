@@ -4261,6 +4261,59 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         Assert.Equal(9000m, listed.Details.RetailValue);
     }
 
+    /// <summary>
+    /// A submission as Pegasus Desktop sends it: the registration it names is
+    /// judged once, as it arrives, whatever spacing or punctuation it has.
+    /// </summary>
+    [Fact]
+    public async Task ADesktopSubmissionIsReadByTheVehicleItWasFiledFor()
+    {
+        await using var harness = await Harness.CreateAsync(shared);
+        var outcome = await harness.AcceptAsync("research-submitted-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        await SetReportPreparationAsync(harness.Factory, caseId);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            VehicleRegistrationChanges.Record(
+                context, caseId, caseId, harness.EngineerActor,
+                "research-submitted-change", "ZZ99ZZZ", "AB12CDE", harness.Clock.GetUtcNow());
+            await context.SaveChangesAsync();
+        }
+        var store = new EfMarketResearchSubmissionStore(
+            harness.Factory, new MarketResearchDocumentContentStore(), harness.Clock);
+        async Task<Guid> SubmitAsync(string key, string registration, decimal proposed)
+        {
+            harness.Advance(TimeSpan.FromMinutes(1));
+            var record = new MarketResearchRecord(
+                MarketResearchSubmissionPolicy.SchemaVersion, null, null, registration, null, 42000,
+                null, null, null, [],
+                new MarketResearchRecordValue(1, null, null, null, null, null, proposed, "average", null),
+                null);
+            var command = new SubmitMarketResearchCommand(
+                caseId, harness.EngineerActor, key, MarketResearchReview.Accepted,
+                new DateOnly(2031, 5, 1), record, [], "staff:research");
+            MarketResearchSubmissionPolicy.Validate(command);
+            var recordJson = MarketResearchSubmissionPolicy.RecordJson(record);
+            var submission = await store.SubmitAsync(
+                new(command, MarketResearchSubmissionPolicy.InputHash(command, recordJson), recordJson, []),
+                CancellationToken.None);
+            return submission.ValuationId;
+        }
+        async Task<Guid> ListedAsync() => Assert.Single(await harness.Valuations.ListForCaseAsync(
+            caseId, CaseWorkSelector.Current, CancellationToken.None)).ValuationId;
+
+        var works = await SubmitAsync("research-works", "ab12.\tcde", 9000m);
+        Assert.Equal(works, await ListedAsync());
+
+        var another = await SubmitAsync("research-another", "BB22 BBB", 12000m);
+        Assert.NotEqual(works, another);
+        Assert.Equal(works, await ListedAsync());
+
+        // Only blank space names no vehicle, to the writer and the reader alike.
+        Assert.Equal(works, await SubmitAsync("research-unnamed", "\t", 9500m));
+        Assert.Equal(works, await ListedAsync());
+    }
+
     [Fact]
     public async Task MarketResearchCompletionTreatsALapsedLeaseAsQueuedAndWritesNothing()
     {

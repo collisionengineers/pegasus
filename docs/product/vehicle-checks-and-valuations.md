@@ -184,10 +184,10 @@ recorded it (typed values included):
   vehicle and counts as its own. One taken before the change is the previous
   vehicle's: it is no longer the Case's pending request, so asking again makes a
   new one, and its result is not current whenever it arrives, filed beside the
-  current card and never over it. A Pegasus Desktop submission naming a
-  registration counts from when it arrives, and only while the work names that
-  registration; one naming another is not current and is not written over the
-  current card. One naming none counts from when the newest request it answered
+  current card and never over it. A Pegasus Desktop submission naming the
+  work's registration, spaces and punctuation aside, counts from when it
+  arrives; one naming another is not current then or later and is not written
+  over the current card. One naming none counts from when the newest request it answered
   was taken, or asked if nobody took it, and with no request from when it
   arrived. Each work keeps its own boundary; an Audit starts from the
   Inspection's as it stood when the Audit was created.

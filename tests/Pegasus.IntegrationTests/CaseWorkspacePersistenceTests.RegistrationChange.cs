@@ -219,8 +219,8 @@ public sealed partial class CaseWorkspacePersistenceTests
             takenBefore = Worked(before, before);
             // A submission closes whatever request was waiting; its record
             // names the vehicle it researched.
-            namingTheCurrentVehicle = Research(Job(before), after, $$"""{"registration":"{{current}}"}""");
-            namingThePreviousVehicle = Research(null, after, """{"registration":"ZZ99 ZZZ"}""");
+            namingTheCurrentVehicle = Research(Job(before), after, """{"researchedVehicle":"works"}""");
+            namingThePreviousVehicle = Research(null, after, """{"researchedVehicle":"another"}""");
             await context.SaveChangesAsync();
             Assert.False(await VehicleRegistrationChanges.IsForAnotherVehicleAsync(
                 context, harness.CaseId, current, null, CancellationToken.None));

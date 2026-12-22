@@ -93,7 +93,7 @@ internal sealed class EfMarketResearchAiJobCompletionStore(
         MarketResearchAiJobCompletion completed;
         try
         {
-            var valuation = await MarketResearchFiling.WriteCardAsync(
+            var (valuation, _) = await MarketResearchFiling.WriteCardAsync(
                 context,
                 workflow,
                 details,

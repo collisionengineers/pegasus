@@ -50,7 +50,7 @@ internal static class MarketResearchFiling
     /// touched. <paramref name="eventType"/> is one the per-version history
     /// index leaves out, since the Case's version does not move.
     /// </summary>
-    public static async Task<CaseValuation> WriteCardAsync(
+    public static async Task<(CaseValuation Card, bool PreviousVehicle)> WriteCardAsync(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
         ValuationDetails details,
@@ -66,8 +66,9 @@ internal static class MarketResearchFiling
         CancellationToken cancellationToken)
     {
         var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
-        var replaced = await VehicleRegistrationChanges.IsForAnotherVehicleAsync(
-                context, workId, researchedRegistration, begunAtUtc, cancellationToken)
+        var previousVehicle = await VehicleRegistrationChanges.IsForAnotherVehicleAsync(
+            context, workId, researchedRegistration, begunAtUtc, cancellationToken);
+        var replaced = previousVehicle
             ? null
             : await EfValuationStore.FindReplacedAsync(context, workId, details, cancellationToken);
         var before = replaced is null ? null : EfValuationStore.Map(replaced);
@@ -97,7 +98,7 @@ internal static class MarketResearchFiling
             valuation,
             before,
             now);
-        return valuation;
+        return (valuation, previousVehicle);
     }
 
     /// <summary>
