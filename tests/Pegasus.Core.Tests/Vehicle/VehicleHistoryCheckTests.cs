@@ -195,6 +195,37 @@ public sealed class VehicleHistoryCheckTests
     }
 
     [Fact]
+    public async Task AReleaseFailureAfterARecordedCheckDoesNotHideTheAnswer()
+    {
+        var store = new RecordingAssessmentStore();
+        var provider = new AnsweringProvider(VehicleHistoryCheckResult.Found([]));
+        var check = new RunVehicleHistoryCheck(
+            [provider], new FixedCaseData("AB12CDE"), new SaveAssessment(store), new FailingReleaseAnswers());
+
+        Assert.Equal(VehicleHistoryCheckOutcome.Recorded, await check.ExecuteAsync(Request(), default));
+        Assert.Single(store.Saves);
+        Assert.Equal(1, provider.Calls);
+    }
+
+    private sealed class FailingReleaseAnswers : IVehicleHistoryCheckAnswers
+    {
+        private readonly KeptHistoryAnswers inner = new();
+        public Task<IAsyncDisposable> HoldAsync(Guid caseId, string registration, CancellationToken cancellationToken) =>
+            Task.FromResult<IAsyncDisposable>(new FailingRelease());
+        public Task<bool> IsRecordedAsync(SaveAssessmentRequest check, CancellationToken cancellationToken) =>
+            inner.IsRecordedAsync(check, cancellationToken);
+        public Task<VehicleHistoryCheckResult?> FindAsync(Guid caseId, string registration, long observedVersion, CancellationToken cancellationToken) =>
+            inner.FindAsync(caseId, registration, observedVersion, cancellationToken);
+        public Task KeepAsync(Guid caseId, string registration, VehicleHistoryCheckResult answer, CancellationToken cancellationToken) =>
+            inner.KeepAsync(caseId, registration, answer, cancellationToken);
+    }
+
+    private sealed class FailingRelease : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync() => ValueTask.FromException(new InvalidOperationException("release failed"));
+    }
+
+    [Fact]
     public async Task AVehicleExperianDoesNotHoldWritesNothing()
     {
         var store = new RecordingAssessmentStore();

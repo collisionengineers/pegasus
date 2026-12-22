@@ -201,6 +201,23 @@ public sealed partial class ToolsPageWebTests
         Assert.Equal(1, host.History.Calls);
     }
 
+    [Theory]
+    [InlineData("History")]
+    [InlineData("Value")]
+    public async Task ANoScriptPaidAnswerRemainsVisibleWhenTheLookupHasNoEvidence(string handler)
+    {
+        using var host = new ToolsHost();
+        var token = await host.TokenAsync();
+        host.Lookup.Outcome = VehicleLookupOutcome.NotFound;
+        using var answer = handler == "History"
+            ? await host.PostAsync(handler, token, false, ("registration", Registration))
+            : await host.PostAsync(handler, token, false, ("registration", Registration),
+                ("source", "Brego"), ("mileage", "42000"), ("guideMonth-Brego", "2031-03"));
+        var html = WebUtility.HtmlDecode(await answer.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        Assert.Contains(handler == "History" ? VehicleHistoryCheckNarrative.Clean : "2,450.00", html, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task GetValuationAnswersTheScriptWithTheFigureItsRowIsChosenBy()
     {

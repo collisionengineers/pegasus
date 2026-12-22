@@ -10,13 +10,13 @@ namespace Pegasus.Infrastructure.Persistence;
 /// </summary>
 internal sealed class SqlSessionAppLock : IAsyncDisposable
 {
-    private readonly PegasusDbContext context;
+    private readonly SqlConnection connection;
     private readonly string resource;
     private readonly string name;
 
-    private SqlSessionAppLock(PegasusDbContext context, string resource, string name)
+    private SqlSessionAppLock(SqlConnection connection, string resource, string name)
     {
-        this.context = context;
+        this.connection = connection;
         this.resource = resource;
         this.name = name;
     }
@@ -28,11 +28,13 @@ internal sealed class SqlSessionAppLock : IAsyncDisposable
         string name,
         CancellationToken cancellationToken)
     {
-        var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var connectionString = new SqlConnectionStringBuilder(context.Database.GetConnectionString()) { Pooling = false };
+        var connection = new SqlConnection(connectionString.ConnectionString);
         try
         {
-            await context.Database.OpenConnectionAsync(cancellationToken);
-            await using var command = context.Database.GetDbConnection().CreateCommand();
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
             command.CommandTimeout = 0;
             command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Session', @DbPrincipal = 'public'; SELECT @result;";
             Add(command, resource);
@@ -42,17 +44,13 @@ internal sealed class SqlSessionAppLock : IAsyncDisposable
                 throw new InvalidOperationException($"Could not acquire the {name}.");
             }
 
-            return new SqlSessionAppLock(context, resource, name);
+            return new SqlSessionAppLock(connection, resource, name);
         }
         catch
         {
             // A cancelled acquire can have reached SQL before its response was lost.
-            // Discard the physical session rather than returning a possible lock to the pool.
-            if (context.Database.GetDbConnection() is SqlConnection connection)
-            {
-                SqlConnection.ClearPool(connection);
-            }
-            await context.DisposeAsync();
+            // This connection is not pooled, so disposing it ends that session alone.
+            await connection.DisposeAsync();
             throw;
         }
     }
@@ -61,7 +59,7 @@ internal sealed class SqlSessionAppLock : IAsyncDisposable
     {
         try
         {
-            await using var command = context.Database.GetDbConnection().CreateCommand();
+            await using var command = connection.CreateCommand();
             command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_releaseapplock @Resource = @resource, @LockOwner = 'Session', @DbPrincipal = 'public'; SELECT @result;";
             Add(command, resource);
             var result = Convert.ToInt32(await command.ExecuteScalarAsync(CancellationToken.None), System.Globalization.CultureInfo.InvariantCulture);
@@ -70,17 +68,9 @@ internal sealed class SqlSessionAppLock : IAsyncDisposable
                 throw new InvalidOperationException($"Could not release the {name}.");
             }
         }
-        catch
-        {
-            if (context.Database.GetDbConnection() is SqlConnection connection)
-            {
-                SqlConnection.ClearPool(connection);
-            }
-            throw;
-        }
         finally
         {
-            await context.DisposeAsync();
+            await connection.DisposeAsync();
         }
     }
 

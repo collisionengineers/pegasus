@@ -342,41 +342,58 @@ public sealed class RunVehicleHistoryCheck(
         };
         // One check at a time for a Case and registration, to the end of its
         // save: a second waits, then finds what the first left.
-        await using var held = await _answers.HoldAsync(request.CaseId, registration, cancellationToken);
-        // A repeat of a check already recorded asks and writes nothing, and
-        // leaves any answer still waiting.
-        if (await _answers.IsRecordedAsync(save, cancellationToken))
+        var held = await _answers.HoldAsync(request.CaseId, registration, cancellationToken);
+        var recorded = false;
+        try
         {
-            return VehicleHistoryCheckOutcome.Recorded;
-        }
-
-        // The version read as this check began, not the caller's: an assistant
-        // may still present an older one after the answer was recorded.
-        var result = await _answers.FindAsync(
-            request.CaseId, registration, data.Version, cancellationToken);
-        if (result is null)
-        {
-            result = await provider.CheckAsync(registration, cancellationToken);
-            ArgumentNullException.ThrowIfNull(result);
-            if (!result.VehicleFound)
+            // A repeat of a check already recorded asks and writes nothing, and
+            // leaves any answer still waiting.
+            if (await _answers.IsRecordedAsync(save, cancellationToken))
             {
-                return VehicleHistoryCheckOutcome.NotFound;
+                recorded = true;
+                return VehicleHistoryCheckOutcome.Recorded;
             }
 
-            // The answer is paid for: it is kept even if the request is abandoned here.
-            await _answers.KeepAsync(request.CaseId, registration, result, CancellationToken.None);
-        }
-
-        await _saveAssessment.ExecuteAsync(
-            save with
+            // The version read as this check began, not the caller's: an assistant
+            // may still present an older one after the answer was recorded.
+            var result = await _answers.FindAsync(
+                request.CaseId, registration, data.Version, cancellationToken);
+            if (result is null)
             {
-                Fields = new Dictionary<string, string?>(StringComparer.Ordinal)
+                result = await provider.CheckAsync(registration, cancellationToken);
+                ArgumentNullException.ThrowIfNull(result);
+                if (!result.VehicleFound)
                 {
-                    [AssessmentVocabulary.HistoryCheck] = VehicleHistoryCheckNarrative.Compose(result),
+                    return VehicleHistoryCheckOutcome.NotFound;
+                }
+
+                // The answer is paid for: it is kept even if the request is abandoned here.
+                await _answers.KeepAsync(request.CaseId, registration, result, CancellationToken.None);
+            }
+
+            await _saveAssessment.ExecuteAsync(
+                save with
+                {
+                    Fields = new Dictionary<string, string?>(StringComparer.Ordinal)
+                    {
+                        [AssessmentVocabulary.HistoryCheck] = VehicleHistoryCheckNarrative.Compose(result),
+                    },
+                    HistoryCheckPreviousTotalLoss = result.WriteOffs.Count > 0,
                 },
-                HistoryCheckPreviousTotalLoss = result.WriteOffs.Count > 0,
-            },
-            cancellationToken);
-        return VehicleHistoryCheckOutcome.Recorded;
+                cancellationToken);
+            recorded = true;
+            return VehicleHistoryCheckOutcome.Recorded;
+        }
+        finally
+        {
+            try
+            {
+                await held.DisposeAsync();
+            }
+            catch (Exception) when (recorded)
+            {
+                // A release failure cannot undo an already recorded answer.
+            }
+        }
     }
 }
