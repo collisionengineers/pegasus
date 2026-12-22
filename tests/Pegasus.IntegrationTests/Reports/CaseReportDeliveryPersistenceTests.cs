@@ -540,7 +540,7 @@ public sealed class CaseReportDeliveryPersistenceTests
 
         var operation = await harness.SendThroughJournalAsync(harness.Request(), reader, transport);
 
-        Assert.Null(operation.LastError);
+        Assert.Null(operation.FailureCode);
         Assert.Equal(StaffMailState.Submitted, operation.State);
         Assert.Equal(harness.ArtifactVersionId, Assert.Single(transport.Attached).VersionId);
         Assert.True(Assert.Single(reader.Requests).PendingCopy);
@@ -562,7 +562,7 @@ public sealed class CaseReportDeliveryPersistenceTests
             new EchoingVersionReader(),
             transport);
 
-        Assert.Null(operation.LastError);
+        Assert.Null(operation.FailureCode);
         Assert.Equal(StaffMailState.Submitted, operation.State);
         Assert.Collection(
             transport.Attached,

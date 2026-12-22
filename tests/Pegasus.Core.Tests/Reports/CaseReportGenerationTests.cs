@@ -1233,11 +1233,6 @@ public sealed class CaseReportGenerationTests
         Assert.Empty(store.Freezes);
     }
 
-    /// <summary>
-    /// The report and its fee note of one press are filed inside the one
-    /// custody batch the press opens, so the Case folder is proved once for
-    /// both (#1952).
-    /// </summary>
     [Theory]
     [InlineData(CaseArtifactCustodyDisposition.Pending, true, System.Diagnostics.ActivityStatusCode.Ok)]
     [InlineData(CaseArtifactCustodyDisposition.Pending, false, System.Diagnostics.ActivityStatusCode.Error)]
@@ -1263,6 +1258,11 @@ public sealed class CaseReportGenerationTests
         Assert.Equal(expected, artifact.Status);
     }
 
+    /// <summary>
+    /// The report and its fee note of one press are filed inside the one
+    /// custody batch the press opens, so the Case folder is proved once for
+    /// both (#1952).
+    /// </summary>
     [Fact]
     public async Task BeginBatchIsCustodysDocumentBatch()
     {

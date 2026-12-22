@@ -1575,8 +1575,8 @@ public sealed class EfCaseReportGenerationStore(
     /// shared lock on the row is not left waiting to convert it against the
     /// confirmation's: the confirmation waits for it instead, and neither
     /// is a deadlock victim. The read is held to the clustered key: left to
-    /// itself it is answered from an index on the Id, and locks that index's
-    /// key instead of the row the change updates.
+    /// itself it can be answered from an index on the Id, which locks that
+    /// index's key instead of the row the change updates.
     /// </summary>
     private static async Task LockGenerationAsync(
         PegasusDbContext context, Guid generationId, CancellationToken cancellationToken)
