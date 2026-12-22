@@ -2909,9 +2909,12 @@
         var action = (submitter && submitter.getAttribute('formaction')) || form.getAttribute('action') || window.location.href;
         var method = ((submitter && submitter.getAttribute('formmethod')) || form.getAttribute('method') || 'get').toUpperCase();
         var pin = pinAct(form, body);
-        // Create audit starts on our own report, whatever was shown before it.
+        // Create audit starts on our own report, whatever was shown before it,
+        // and on the Audit: an Undo leaves the first report's view in the address.
         if (form.hasAttribute('data-create-audit-form')) {
-            window.history.replaceState(window.history.state, '', chooseReport(new URL(window.location.href), null));
+            var started = new URL(window.location.href);
+            started.searchParams.delete('view');
+            window.history.replaceState(window.history.state, '', chooseReport(started, null));
         }
         var request = { method: method, credentials: 'same-origin', redirect: 'follow', headers: inPlaceHeaders() };
         if (isCommit) { request.headers.Accept = 'application/json'; }

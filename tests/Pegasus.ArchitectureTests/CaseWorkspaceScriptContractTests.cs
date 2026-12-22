@@ -1503,6 +1503,7 @@ public sealed class CaseWorkspaceScriptContractTests
 
         Assert.Contains("headers['X-Pegasus-Original-Report'] = chosen;", script, StringComparison.Ordinal);
         Assert.Contains("if (form.hasAttribute('data-create-audit-form')) {", script, StringComparison.Ordinal);
+        Assert.Contains("started.searchParams.delete('view');", script, StringComparison.Ordinal);
     }
 
     /// <summary>
