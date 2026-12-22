@@ -20,11 +20,12 @@ namespace Pegasus.Core.Intake;
 public static partial class StaffForwardBodyCleaner
 {
     /// <summary>
-    /// The shape of a forwarded message's own header block. The single owner:
-    /// intake's source reader matches route evidence with it, and this class
-    /// finds the display boundary with it. It was written out twice, in two
-    /// projects, held equal only by a comment — which is how a header carrying
-    /// a Cc line came to be unreadable in both at once.
+    /// The shape of a forwarded or quoted message's own header block. The
+    /// single owner: this class finds the display boundary with it, and the
+    /// quoted-mail splitter and the as-sent renderer read it too. It was once
+    /// written out twice, in two projects, held equal only by a comment —
+    /// which is how a header carrying a Cc line came to be unreadable in both
+    /// at once.
     /// </summary>
     public static Regex ForwardedHeaderPattern => ForwardedHeaderRegex();
 
@@ -115,14 +116,6 @@ public static partial class StaffForwardBodyCleaner
         var addresses = HeaderAddresses(boundary.Groups["from"].Value);
         return addresses.Count == 1 ? addresses[0] : null;
     }
-
-    /// <summary>Whether a sender-like line is outside every readable forwarded header.</summary>
-    public static bool HasUnreadForwardedHeader(string body, MatchCollection blocks) =>
-        SenderHeaderLineRegex().Matches(body).Any(line =>
-            !blocks.Any(block => line.Index >= block.Index && line.Index < block.Index + block.Length));
-
-    [GeneratedRegex(@"(?im)^[^\S\r\n>*]*(?:[>*][^\S\r\n]*)*(?:(?:from|von|de)[^\S\r\n]*:|on\b[^\r\n]*(?:\r?\n[^\r\n]*)?\bwrote[^\S\r\n]*:)", RegexOptions.CultureInvariant)]
-    private static partial Regex SenderHeaderLineRegex();
 
     /// <summary>
     /// The distinct addresses on one header line, in first-seen order. It

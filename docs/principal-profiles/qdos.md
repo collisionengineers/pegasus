@@ -17,11 +17,6 @@ Owner: `src/Pegasus.Core/Intake/PrincipalMailRoutePolicy.cs`
 - **Accepted direct domains** (operator decision 2026-08-03, exact
   whole-domain equality — no suffix or subdomain widening):
   `qdosassist.co.uk`, `qdoslaw.co.uk`, `qdosassists.co.uk`.
-- **Staff forward unwrapping**: when the single transport sender is on
-  `collisionengineers.co.uk` (a desk forward), the effective sender is the
-  single **external** original sender proved from attached-original or
-  inline-forwarded-original evidence. Zero or multiple original senders, or a
-  staff-domain original, yields no effective sender — the route fails closed.
 - Route identity is a separate fact from classification and case association;
   each has its own policy (below).
 

@@ -43,21 +43,15 @@ public sealed class PrincipalMailRoutePolicyTests
     [InlineData("WIL", "office@williamsinjurylaw.co.uk")]
     [InlineData("WLS", "handler@woodlands-solicitors.com")]
     [InlineData("YML", "networkhduk@gmail.com")]
-    public void EvidencedIdentityHasTheSamePrincipalDirectAndStaffForwarded(string principal, string address)
+    public void EvidencedIdentityResolvesItsPrincipal(string principal, string address)
     {
         // Structural identity probes, not invented instruction emails.
-        foreach (var forwarded in new[] { false, true })
-        {
-            IntakeTransportEvidence[] transport = forwarded
-                ? [new(IntakeEvidenceSource.Sender, "digital@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "outer"),
-                   new(IntakeEvidenceSource.Sender, address, IntakeSenderIdentityKind.AttachedOriginal, "original")]
-                : [new(IntakeEvidenceSource.Sender, address, IntakeSenderIdentityKind.Transport, "outer")];
-            var result = new PrincipalMailRoutePolicy().Evaluate(Readable(transport: transport));
-            Assert.Equal(MailRouteDisposition.Accepted, result.Disposition);
-            Assert.Equal(principal, result.SelectedRoute?.PrincipalCode);
-            Assert.Equal(MailRouteKind.DirectPrincipal, result.SelectedRoute?.Kind);
-            Assert.Equal(address.ToLowerInvariant(), result.EffectiveSender?.Address.ToLowerInvariant());
-        }
+        var result = new PrincipalMailRoutePolicy().Evaluate(Readable(transport:
+            [new(IntakeEvidenceSource.Sender, address, IntakeSenderIdentityKind.Transport, "outer")]));
+        Assert.Equal(MailRouteDisposition.Accepted, result.Disposition);
+        Assert.Equal(principal, result.SelectedRoute?.PrincipalCode);
+        Assert.Equal(MailRouteKind.DirectPrincipal, result.SelectedRoute?.Kind);
+        Assert.Equal(address.ToLowerInvariant(), result.EffectiveSender?.Address.ToLowerInvariant());
     }
 
     [Theory]
@@ -147,20 +141,13 @@ public sealed class PrincipalMailRoutePolicyTests
         Assert.Null(result.SelectedRoute);
     }
 
-    [Theory]
-    [InlineData("direct", false)]
-    [InlineData("forwarded", true)]
-    public void AnIntermediaryMatchesInAnyCaseDirectOrStaffForwarded(string row, bool forwarded)
+    [Fact]
+    public void AnIntermediaryMatchesInAnyCase()
     {
-        Assert.NotEmpty(row);
         const string address = "Instructions@Connexus.CO.UK";
-        IntakeTransportEvidence[] transport = forwarded
-            ? [new(IntakeEvidenceSource.Sender, "desk@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "outer"),
-               new(IntakeEvidenceSource.Sender, address, IntakeSenderIdentityKind.AttachedOriginal, "original")]
-            : [new(IntakeEvidenceSource.Sender, address, IntakeSenderIdentityKind.Transport, "outer")];
 
         var result = new PrincipalMailRoutePolicy().Evaluate(
-            Readable(transport: transport),
+            Readable(transport: [new(IntakeEvidenceSource.Sender, address, IntakeSenderIdentityKind.Transport, "outer")]),
             InstructionPolicySelection.Selected(new PchInstructionExtractionPolicy()),
             PchIntermediaries);
 
@@ -222,32 +209,6 @@ public sealed class PrincipalMailRoutePolicyTests
         Assert.Equal(MailRouteKind.DirectPrincipal, route.Kind);
         Assert.Equal("QDOS", route.PrincipalCode);
         Assert.Equal(1, result.PolicyVersion);
-    }
-
-    [Theory]
-    [InlineData("qdosassist.co.uk")]
-    [InlineData("qdoslaw.co.uk")]
-    [InlineData("qdosassists.co.uk")]
-    public void EachAcceptedDomainIsAcceptedThroughAStaffForward(string domain)
-    {
-        var result = new PrincipalMailRoutePolicy().Evaluate(
-            Readable(
-                transport:
-                [
-                    new(
-                        IntakeEvidenceSource.Sender,
-                        "staff@collisionengineers.co.uk",
-                        IntakeSenderIdentityKind.Transport,
-                        "outer message"),
-                    new(
-                        IntakeEvidenceSource.Sender,
-                        $"instructions@{domain}",
-                        IntakeSenderIdentityKind.AttachedOriginal,
-                        "attached original")
-                ]));
-
-        Assert.Equal(MailRouteDisposition.Accepted, result.Disposition);
-        Assert.Equal($"instructions@{domain}", result.EffectiveSender?.Address);
     }
 
     [Fact]
@@ -331,116 +292,16 @@ public sealed class PrincipalMailRoutePolicyTests
     }
 
     [Fact]
-    public void StaffForwardUsesUnambiguousAttachedOriginalAndRetainsTransportIdentity()
+    public void CurrentContentExcludesAnAttachedEmailAndQuotedHistory()
     {
-        var result = new PrincipalMailRoutePolicy().Evaluate(
-            Readable(
-                transport:
-                [
-                    new(
-                        IntakeEvidenceSource.Sender,
-                        "staff@collisionengineers.co.uk",
-                        IntakeSenderIdentityKind.Transport,
-                        "outer message"),
-                    new(
-                        IntakeEvidenceSource.Sender,
-                        "instructions@qdosassist.co.uk",
-                        IntakeSenderIdentityKind.AttachedOriginal,
-                        "attached original")
-                ]));
-
-        Assert.Equal(MailRouteDisposition.Accepted, result.Disposition);
-        var route = Assert.IsType<MailRouteSelection>(result.SelectedRoute);
-        Assert.Equal(MailRouteKind.DirectPrincipal, route.Kind);
-        Assert.Equal("QDOS", route.RouteOwnerCode);
-        Assert.Equal("QDOS", route.PrincipalCode);
-        Assert.Equal("staff@collisionengineers.co.uk", Assert.Single(result.TransportIdentities).Address);
-        Assert.Equal("instructions@qdosassist.co.uk", Assert.Single(result.OriginalIdentities).Address);
-        Assert.Equal("instructions@qdosassist.co.uk", result.EffectiveSender?.Address);
-        Assert.Equal(PrincipalMailRoutePolicy.Version, result.PolicyVersion);
-    }
-
-    [Fact]
-    public void StaffForwardUsesUnambiguousInlineOriginalAndRetainsTransportIdentity()
-    {
-        var result = new PrincipalMailRoutePolicy().Evaluate(
-            Readable(
-                transport:
-                [
-                    new(
-                        IntakeEvidenceSource.Sender,
-                        "staff@collisionengineers.co.uk",
-                        IntakeSenderIdentityKind.Transport,
-                        "outer message"),
-                    new(
-                        IntakeEvidenceSource.Sender,
-                        "instructions@qdosassist.co.uk",
-                        IntakeSenderIdentityKind.InlineForwardedOriginal,
-                        "inline forwarded-message header")
-                ]));
-
-        Assert.Equal(MailRouteDisposition.Accepted, result.Disposition);
-        Assert.Equal("staff@collisionengineers.co.uk", Assert.Single(result.TransportIdentities).Address);
-        var original = Assert.Single(result.OriginalIdentities);
-        Assert.Equal("instructions@qdosassist.co.uk", original.Address);
-        Assert.Equal("inline forwarded-message header", original.SourceLabel);
-        Assert.Equal("instructions@qdosassist.co.uk", result.EffectiveSender?.Address);
-        Assert.Equal(PrincipalMailRoutePolicy.Version, result.PolicyVersion);
-    }
-
-    /// <summary>
-    /// A staff inline forward's header names the
-    /// original; an e-mail the forwarded message carried is an attachment,
-    /// not a second original (the Tawqir Ahmed audit e-mail).
-    /// </summary>
-    [Fact]
-    public void StaffForwardInlineOriginalWinsOverACarriedAttachedEmail()
-    {
-        var result = new PrincipalMailRoutePolicy().Evaluate(
-            Readable(
-                transport:
-                [
-                    new(
-                        IntakeEvidenceSource.Sender,
-                        "staff@collisionengineers.co.uk",
-                        IntakeSenderIdentityKind.Transport,
-                        "message"),
-                    new(
-                        IntakeEvidenceSource.Sender,
-                        "first@qdosassist.co.uk",
-                        IntakeSenderIdentityKind.AttachedOriginal,
-                        "message, attached email 1"),
-                    new(
-                        IntakeEvidenceSource.Sender,
-                        "second@qdosassist.co.uk",
-                        IntakeSenderIdentityKind.InlineForwardedOriginal,
-                        "message, inline forwarded-message header")
-                ]));
-
-        Assert.Equal(MailRouteDisposition.Accepted, result.Disposition);
-        Assert.Equal("QDOS", result.SelectedRoute?.PrincipalCode);
-        Assert.Equal("second@qdosassist.co.uk", Assert.Single(result.OriginalIdentities).Address);
-        Assert.Equal("second@qdosassist.co.uk", result.EffectiveSender?.Address);
-        Assert.Contains(
-            result.Predicates,
-            predicate => predicate.Key == "forward.original-exactly-one" && predicate.Matched);
-    }
-
-    [Fact]
-    public void StaffInlineForwardCurrentContentExcludesTheCarriedAttachedEmail()
-    {
-        var read = Readable(
-            transport:
-            [
-                new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "message"),
-                new(IntakeEvidenceSource.Sender, "first@qdosassist.co.uk", IntakeSenderIdentityKind.AttachedOriginal, "message, attached email 1"),
-                new(IntakeEvidenceSource.Sender, "second@qdosassist.co.uk", IntakeSenderIdentityKind.InlineForwardedOriginal, "message, inline forwarded-message header")
-            ]) with
+        var read = Readable() with
         {
             Content =
             [
                 new(IntakeEvidenceSource.DocumentContent, "message, attachment 1: LtrtoAuditEngin.pdf, page 1", "Audit instruction"),
-                new(IntakeEvidenceSource.EmailBody, "message, attached email 1, message body", "New claim")
+                new(IntakeEvidenceSource.EmailBody, "message, attached email 1, message body", "New claim"),
+                new(IntakeEvidenceSource.EmailBody, "message, quoted history", "Older claim",
+                    IntakeSourceLocator.ForMessagePart(IntakeMessagePart.QuotedHistory))
             ]
         };
 
@@ -448,110 +309,9 @@ public sealed class PrincipalMailRoutePolicyTests
         Assert.Equal("message, attachment 1: LtrtoAuditEngin.pdf, page 1", current.SourceLabel);
     }
 
-    [Fact]
-    public void StaffForwardWithConflictingAttachedOriginalsFailsClosed()
-    {
-        var result = new PrincipalMailRoutePolicy().Evaluate(
-            Readable(
-                transport:
-                [
-                    new(
-                        IntakeEvidenceSource.Sender,
-                        "staff@collisionengineers.co.uk",
-                        IntakeSenderIdentityKind.Transport,
-                        "outer message"),
-                    new(
-                        IntakeEvidenceSource.Sender,
-                        "first@qdosassist.co.uk",
-                        IntakeSenderIdentityKind.AttachedOriginal,
-                        "attached original one"),
-                    new(
-                        IntakeEvidenceSource.Sender,
-                        "second@qdosassist.co.uk",
-                        IntakeSenderIdentityKind.AttachedOriginal,
-                        "attached original two")
-                ]));
-
-        Assert.Equal(MailRouteDisposition.NeedsSorting, result.Disposition);
-        Assert.Null(result.SelectedRoute);
-        Assert.Null(result.EffectiveSender);
-        Assert.Equal(2, result.OriginalIdentities.Count);
-        Assert.Contains(
-            result.Predicates,
-            predicate => predicate.Key == "forward.original-exactly-one" && !predicate.Matched);
-    }
-
     // The two PCH intermediaries as the Contacts directory links them (synthetic mailboxes).
     private static readonly IntermediaryDomains PchIntermediaries = new(
         [("desk@connexus.co.uk", "PCH"), ("desk@ensurance-claims.co.uk", "PCH")]);
-
-    [Theory]
-    [InlineData("handler@qdosassist.co.uk", "other@example.invalid", true, "handler@qdosassist.co.uk")]
-    [InlineData("other@example.invalid", "handler@qdosassist.co.uk", true, "handler@qdosassist.co.uk")]
-    [InlineData("handler@qdosassist.co.uk", "handler@pch-ltd.com", false, null)]
-    [InlineData("first@qdosassist.co.uk", "second@qdosassist.co.uk", false, null)]
-    [InlineData("first@example.invalid", "second@example.invalid", false, null)]
-    public void MultipleInlineSendersNeedExactlyOneMatchingAddress(
-        string first, string second, bool accepted, string? expectedSender)
-    {
-        var read = Readable([
-            new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "message"),
-            new(IntakeEvidenceSource.Sender, first, IntakeSenderIdentityKind.InlineForwardedOriginal, "message, inline forwarded-message header"),
-            new(IntakeEvidenceSource.Sender, second, IntakeSenderIdentityKind.InlineForwardedOriginal, "message, inline forwarded-message header")
-        ]);
-        var route = new PrincipalMailRoutePolicy().Evaluate(read);
-        Assert.Equal(accepted ? MailRouteDisposition.Accepted : MailRouteDisposition.NeedsSorting, route.Disposition);
-        Assert.Equal(expectedSender, route.EffectiveSender?.Address);
-        Assert.Equal(2, route.OriginalIdentities.Count);
-        Assert.Contains(route.Predicates, item => item.Key == "forward.original-single-direct-match" && item.Matched == accepted);
-    }
-
-    [Fact]
-    public void MultipleSendersWithOnlyAnIntermediaryRouteStillNeedSorting()
-    {
-        var read = Readable([
-            new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "message"),
-            new(IntakeEvidenceSource.Sender, "instructions@connexus.co.uk", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline"),
-            new(IntakeEvidenceSource.Sender, "other@example.invalid", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline")
-        ]);
-        var route = new PrincipalMailRoutePolicy().Evaluate(read,
-            InstructionPolicySelection.Selected(new PchInstructionExtractionPolicy()), PchIntermediaries);
-        Assert.Equal(MailRouteDisposition.NeedsSorting, route.Disposition);
-        Assert.Null(route.EffectiveSender);
-    }
-
-    [Theory]
-    [InlineData("desk@connexus.co.uk")]
-    [InlineData("malformed")]
-    [InlineData(" ")]
-    public void ASecondIntermediaryOrMalformedSenderRefusesTheDirectMatch(string other)
-    {
-        var read = Readable([
-            new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "message"),
-            new(IntakeEvidenceSource.Sender, "handler@qdosassist.co.uk", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline"),
-            new(IntakeEvidenceSource.Sender, other, IntakeSenderIdentityKind.InlineForwardedOriginal, "inline")
-        ]);
-        var route = new PrincipalMailRoutePolicy().Evaluate(read, null, PchIntermediaries);
-        Assert.Equal(MailRouteDisposition.NeedsSorting, route.Disposition);
-        Assert.Null(route.EffectiveSender);
-    }
-
-    [Theory]
-    [InlineData("unknown@example.invalid")]
-    [InlineData("handler@pch-ltd.com")]
-    public void AnAttachedOriginalStillOwnsTheRouteWhenInlineThreadHasMultipleSenders(string first)
-    {
-        var read = Readable([
-            new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "message"),
-            new(IntakeEvidenceSource.Sender, first, IntakeSenderIdentityKind.InlineForwardedOriginal, "inline"),
-            new(IntakeEvidenceSource.Sender, "other@example.invalid", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline"),
-            new(IntakeEvidenceSource.Sender, "handler@qdosassist.co.uk", IntakeSenderIdentityKind.AttachedOriginal, "attached")
-        ]);
-        var route = new PrincipalMailRoutePolicy().Evaluate(read);
-        Assert.Equal(MailRouteDisposition.Accepted, route.Disposition);
-        Assert.Equal("handler@qdosassist.co.uk", route.EffectiveSender?.Address);
-        Assert.Equal("QDOS", route.SelectedRoute?.PrincipalCode);
-    }
 
     private static IntakeSourceReadResult Readable(
         IReadOnlyList<IntakeTransportEvidence>? transport = null) =>

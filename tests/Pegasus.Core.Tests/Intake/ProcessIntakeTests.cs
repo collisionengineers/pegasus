@@ -1337,51 +1337,6 @@ public sealed class ProcessIntakeTests
         Assert.Contains(result.Evidence, item => item.Signal == "additional-scanned-content");
     }
 
-    [Fact]
-    public async Task MailboxStaffForwardUsesOriginalSenderAndPersistsCompleteRouteDecision()
-    {
-        var readResult = Readable(
-            transportEvidence:
-            [
-                new(
-                    IntakeEvidenceSource.Sender,
-                    "staff@collisionengineers.co.uk",
-                    IntakeSenderIdentityKind.Transport,
-                    "outer message"),
-                new(
-                    IntakeEvidenceSource.Sender,
-                    "instructions@qdosassist.co.uk",
-                    IntakeSenderIdentityKind.AttachedOriginal,
-                    "attached original")
-            ],
-            content:
-            [
-                new(
-                    IntakeEvidenceSource.EmailBody,
-                    "attached original body",
-                    "QDOS instruction\nClaimant Name: Review Claimant\nClaim Number: Q-ROUTE")
-            ]);
-        var store = new RecordingStore();
-        var sut = CreateSut(new StubReader(readResult), store);
-        var source = CreateSource() with
-        {
-            FileName = "mailbox-message.eml",
-            MediaType = "message/rfc822",
-            SourceIdentity = new(IntakeSourceChannel.Mailbox, "mailbox-route-accepted")
-        };
-
-        var result = await sut.ExecuteAsync(source);
-
-        Assert.Equal(IntakeDecision.NeedsSorting, result.Decision);
-        var route = Assert.IsType<MailRouteEvaluationResult>(result.MailRouteDecision);
-        Assert.Equal(MailRouteDisposition.Accepted, route.Disposition);
-        Assert.Equal("staff@collisionengineers.co.uk", Assert.Single(route.TransportIdentities).Address);
-        Assert.Equal("instructions@qdosassist.co.uk", Assert.Single(route.OriginalIdentities).Address);
-        Assert.Equal("instructions@qdosassist.co.uk", route.EffectiveSender?.Address);
-        Assert.NotEmpty(route.Predicates);
-        Assert.Same(route, Assert.Single(store.Drafts).MailRouteDecision);
-    }
-
     [Theory]
     [InlineData("qdosassist.co.uk")]
     [InlineData("qdosassists.co.uk")]
@@ -1404,69 +1359,21 @@ public sealed class ProcessIntakeTests
                 new(IntakeEvidenceSource.DocumentContent, "attachment", "Claim Number: DIRECT-1")
             ]);
 
-        var result = await CreateSut(new StubReader(readResult), new RecordingStore())
+        var store = new RecordingStore();
+        var result = await CreateSut(new StubReader(readResult), store)
             .ExecuteAsync(CreateSource());
 
         Assert.Equal(IntakeDecision.CaseCreated, result.Decision);
+        Assert.Same(result.MailRouteDecision, Assert.Single(store.Drafts).MailRouteDecision);
         Assert.Equal("QDOS", Assert.IsType<InstructionDraft>(result.InstructionDraft).SuggestedPrincipalCode);
         Assert.DoesNotContain(result.Evidence, item =>
             item.Signal is "qdos-content-marker" or "qdos-transport-marker" or "instruction-structure");
     }
 
-    [Fact]
-    public async Task StaffForwardPriorSenderEstablishesQdosWithoutContentMarker()
-    {
-        var readResult = Readable(
-            transportEvidence:
-            [
-                new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "outer message"),
-                new(IntakeEvidenceSource.Sender, "prior@qdoslaw.co.uk", IntakeSenderIdentityKind.InlineForwardedOriginal, "prior message")
-            ],
-            content:
-            [
-                new(IntakeEvidenceSource.EmailBody, "forward body", "Please process the attached instruction."),
-                new(IntakeEvidenceSource.DocumentContent, "attachment one", "ENGINEER NOTIFICATION\nClaimant Name: Forwarded Claimant"),
-                new(IntakeEvidenceSource.DocumentContent, "attachment two", "Claim Number: FORWARD-1")
-            ]);
-
-        var result = await CreateSut(new StubReader(readResult), new RecordingStore())
-            .ExecuteAsync(CreateSource());
-
-        Assert.Equal(IntakeDecision.CaseCreated, result.Decision);
-        Assert.Equal("prior@qdoslaw.co.uk", result.MailRouteDecision?.EffectiveSender?.Address);
-        Assert.Equal("QDOS", Assert.IsType<InstructionDraft>(result.InstructionDraft).SuggestedPrincipalCode);
-    }
-
-    [Fact]
-    public async Task MultiSenderForwardExcludesTheOtherSendersTextFromMatchingAndExtraction()
-    {
-        const string body = "From: garage@example.invalid\nSent: today\nTo: desk@collisionengineers.co.uk\nSubject: Reply\n\nRegistration: AB12 CDE\n\n"
-            + "From: handler@qdosassist.co.uk\nSent: yesterday\nTo: desk@collisionengineers.co.uk\nSubject: Request\n\nPlease inspect.";
-        var read = Readable(transportEvidence:
-        [
-            new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "outer"),
-            new(IntakeEvidenceSource.Sender, "garage@example.invalid", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline"),
-            new(IntakeEvidenceSource.Sender, "handler@qdosassist.co.uk", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline")
-        ], content: [new(IntakeEvidenceSource.EmailBody, "message, quoted history", body,
-            IntakeSourceLocator.ForMessagePart(IntakeMessagePart.QuotedHistory))]);
-        var matchPolicy = new CapturingMatchPolicy();
-        var sut = CreateSut(new StubReader(read), new RecordingStore(),
-            caseMatchEvaluator: new EvaluateIntakeCaseMatch([matchPolicy], new NoCaseMatchCandidates()));
-        var result = await sut.ExecuteAsync(CreateSource() with
-        {
-            FileName = "forward.eml", MediaType = "message/rfc822",
-            SourceIdentity = new(IntakeSourceChannel.Mailbox, "multi-forward")
-        });
-        Assert.Equal("handler@qdosassist.co.uk", result.MailRouteDecision?.EffectiveSender?.Address);
-        Assert.DoesNotContain("AB12 CDE", matchPolicy.Content, StringComparison.Ordinal);
-        Assert.Contains("Please inspect.", matchPolicy.Content, StringComparison.Ordinal);
-        Assert.Null(result.InstructionDraft?.VehicleRegistration);
-    }
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task AForwardWithTwoOutsideSendersIsImageOnlyMaterialOnlyWithoutAnInstructionInItsBody(
+    public async Task AnUnroutedEmailIsImageOnlyMaterialOnlyWithoutAnInstructionInItsQuotedBody(
         bool instructionInBody)
     {
         const string header = "From: handler@example.invalid\nSent: today\nTo: desk@collisionengineers.co.uk\nSubject: Request\n\n";
@@ -1475,9 +1382,7 @@ public sealed class ProcessIntakeTests
         var read = Readable(
             transportEvidence:
             [
-                new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "message"),
-                new(IntakeEvidenceSource.Sender, "handler@example.invalid", IntakeSenderIdentityKind.InlineForwardedOriginal, "message"),
-                new(IntakeEvidenceSource.Sender, "claimant@example.test", IntakeSenderIdentityKind.InlineForwardedOriginal, "message")
+                new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "message")
             ],
             content:
             [
@@ -1492,11 +1397,11 @@ public sealed class ProcessIntakeTests
             .ExecuteAsync(CreateSource() with
             {
                 FileName = "forward.eml", MediaType = "message/rfc822",
-                SourceIdentity = new(IntakeSourceChannel.Mailbox, "two-sender-forward")
+                SourceIdentity = new(IntakeSourceChannel.Mailbox, "unrouted-forward")
             });
 
         Assert.Equal(IntakeDecision.NeedsSorting, receipt.Decision);
-        Assert.Equal(MailRouteDisposition.NeedsSorting, receipt.MailRouteDecision?.Disposition);
+        Assert.Equal(MailRouteDisposition.NoMatch, receipt.MailRouteDecision?.Disposition);
         Assert.Null(receipt.InstructionDraft);
         Assert.Empty(receipt.Fields);
         Assert.Equal(6, InstructionEvidenceImages.Select(receipt.AssetRecords).Count);
@@ -1556,20 +1461,6 @@ public sealed class ProcessIntakeTests
                     HeightPixels: 650);
             })
             .ToArray();
-
-    private sealed class CapturingMatchPolicy : IPrincipalCaseMatchPolicy
-    {
-        public string PrincipalCode => "QDOS";
-        public string PolicyKey => "qdos_case_match";
-        public int PolicyVersion => 1;
-        public string Content { get; private set; } = string.Empty;
-        public CaseMatchKeys ExtractMatchKeys(IntakeSourceReadResult readResult)
-        {
-            Content = string.Join("\n", readResult.Content.Select(item => item.Text));
-            return new(null, null, null, null, null);
-        }
-        public CaseMatchIndexKeys DeriveIndexKeys(CaseMatchSourceData data) => new(null, null, null, null, null);
-    }
 
     [Theory]
     [InlineData(IntakeSourceChannel.ManualUpload)]
@@ -1644,23 +1535,6 @@ public sealed class ProcessIntakeTests
     }
 
     [Fact]
-    public async Task SeveralForwardedSendersLoadIntermediariesWithoutAProfile()
-    {
-        var registry = new FixedIntermediaryRegistry(new IntermediaryDomains([("desk@connexus.co.uk", "PCH")]));
-        var read = Readable(transportEvidence:
-        [
-            new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "outer"),
-            new(IntakeEvidenceSource.Sender, "desk@connexus.co.uk", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline"),
-            new(IntakeEvidenceSource.Sender, "handler@qdosassist.co.uk", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline")
-        ], content: [new(IntakeEvidenceSource.EmailBody, "body", "Please see attached.")]);
-        var result = await CreateSut(new StubReader(read), new RecordingStore(), intermediaryRegistry: registry)
-            .ExecuteAsync(CreateSource() with { FileName = "forward.eml", MediaType = "message/rfc822",
-                SourceIdentity = new(IntakeSourceChannel.Mailbox, "multi-intermediary") });
-        Assert.Equal(1, registry.Loads);
-        Assert.Equal(IntakeDecision.NeedsSorting, result.Decision);
-    }
-
-    [Fact]
     public async Task WithoutASelectedProfileTheIntermediariesAreNotRead()
     {
         var registry = new FixedIntermediaryRegistry(IntermediaryDomains.Empty);
@@ -1681,7 +1555,6 @@ public sealed class ProcessIntakeTests
 
     [Theory]
     [InlineData("direct-pch")]
-    [InlineData("proved-forward")]
     [InlineData("connexus-linked-pch")]
     public async Task PchHeadingRequiresAcceptedSender(string scenario)
     {
@@ -1691,11 +1564,6 @@ public sealed class ProcessIntakeTests
             "direct-pch" => new IntakeTransportEvidence[]
             {
                 new(IntakeEvidenceSource.Sender, "claims@pch-ltd.com", IntakeSenderIdentityKind.Transport, "outer")
-            },
-            "proved-forward" => new IntakeTransportEvidence[]
-            {
-                new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "outer"),
-                new(IntakeEvidenceSource.Sender, "claims@pch-ltd.com", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline")
             },
             _ => new IntakeTransportEvidence[]
             {
@@ -2505,57 +2373,6 @@ public sealed class ProcessIntakeTests
             Guid caseId,
             CancellationToken cancellationToken) =>
             Task.FromResult(candidates.FirstOrDefault(item => item.CaseId == caseId));
-    }
-
-    [Fact]
-    public async Task MailboxStaffForwardWithAmbiguousOriginalsFailsBeforeInstructionExtraction()
-    {
-        var readResult = Readable(
-            transportEvidence:
-            [
-                new(
-                    IntakeEvidenceSource.Sender,
-                    "staff@collisionengineers.co.uk",
-                    IntakeSenderIdentityKind.Transport,
-                    "outer message"),
-                new(
-                    IntakeEvidenceSource.Sender,
-                    "first@qdosassist.co.uk",
-                    IntakeSenderIdentityKind.AttachedOriginal,
-                    "attached original one"),
-                new(
-                    IntakeEvidenceSource.Sender,
-                    "second@qdosassist.co.uk",
-                    IntakeSenderIdentityKind.AttachedOriginal,
-                    "attached original two")
-            ],
-            content:
-            [
-                new(
-                    IntakeEvidenceSource.EmailBody,
-                    "attached original body",
-                    "QDOS instruction\nClaimant Name: Review Claimant\nClaim Number: Q-AMBIGUOUS")
-            ]);
-        var store = new RecordingStore();
-        var sut = CreateSut(new StubReader(readResult), store);
-        var source = CreateSource() with
-        {
-            FileName = "ambiguous-mailbox-message.eml",
-            MediaType = "message/rfc822",
-            SourceIdentity = new(IntakeSourceChannel.Mailbox, "mailbox-route-ambiguous")
-        };
-
-        var result = await sut.ExecuteAsync(source);
-
-        Assert.Equal(IntakeDecision.NeedsSorting, result.Decision);
-        Assert.Null(result.InstructionDraft);
-        var route = Assert.IsType<MailRouteEvaluationResult>(result.MailRouteDecision);
-        Assert.Equal(MailRouteDisposition.NeedsSorting, route.Disposition);
-        Assert.Null(route.SelectedRoute);
-        Assert.Equal(2, route.OriginalIdentities.Count);
-        var draft = Assert.Single(store.Drafts);
-        Assert.Null(draft.ExtractionPolicyKey);
-        Assert.Same(route, draft.MailRouteDecision);
     }
 
     [Fact]

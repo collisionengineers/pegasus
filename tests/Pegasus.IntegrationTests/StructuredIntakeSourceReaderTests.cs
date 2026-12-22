@@ -629,12 +629,10 @@ public sealed class StructuredIntakeSourceReaderTests
                 && evidence.SenderIdentityKind == IntakeSenderIdentityKind.Transport);
         Assert.Equal("desk@collisionengineers.co.uk", transport.Value);
 
-        // The original sender the forwarded header names is separate evidence,
-        // and is not confused with the desk that forwarded it.
-        var inlineOriginal = Assert.Single(
+        // The sender a forwarded header names is quoted text, not a sender.
+        Assert.Single(
             result.TransportEvidence,
-            evidence => evidence.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal);
-        Assert.Equal("original@a-work-provider.example", inlineOriginal.Value);
+            evidence => evidence.Source == IntakeEvidenceSource.Sender);
 
         var bodies = result.Content
             .Where(fragment => fragment.Source == IntakeEvidenceSource.EmailBody)

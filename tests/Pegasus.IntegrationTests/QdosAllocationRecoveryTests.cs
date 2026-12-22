@@ -393,43 +393,6 @@ public sealed class QdosAllocationRecoveryTests
     }
 
     [Fact]
-    public async Task PersistedStaffForwardRetainsOuterTransportAndOriginalQdosIdentity()
-    {
-        using var factory = new IntakeWebApplicationFactory();
-        var route = new PrincipalMailRoutePolicy().Evaluate(new(
-            IntakeSourceReadStatus.Readable,
-            [],
-            [
-                new(
-                    IntakeEvidenceSource.Sender,
-                    "staff@collisionengineers.co.uk",
-                    IntakeSenderIdentityKind.Transport,
-                    "outer message"),
-                new(
-                    IntakeEvidenceSource.Sender,
-                    "instructions@qdosassist.co.uk",
-                    IntakeSenderIdentityKind.AttachedOriginal,
-                    "attached original")
-            ],
-            [],
-            false));
-        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
-            factory.Services,
-            CaseType.Inspection,
-            "QDOS",
-            route);
-
-        await using var scope = factory.Services.CreateAsyncScope();
-        var persisted = Assert.IsType<IntakeReceipt>(
-            await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
-                .GetAsync(receipt.Id, CancellationToken.None));
-        Assert.Equal("staff@collisionengineers.co.uk", Assert.Single(persisted.MailRouteDecision!.TransportIdentities).Address);
-        Assert.Equal("instructions@qdosassist.co.uk", Assert.Single(persisted.MailRouteDecision.OriginalIdentities).Address);
-        Assert.Equal("instructions@qdosassist.co.uk", persisted.MailRouteDecision.EffectiveSender?.Address);
-        Assert.Equal(PrincipalMailRoutePolicy.Version, persisted.MailRouteDecision.PolicyVersion);
-    }
-
-    [Fact]
     public async Task AtomicSuccessSurvivesAnExceptionAfterAcceptanceWithoutAFalseFailure()
     {
         using var factory = new IntakeWebApplicationFactory();
@@ -2013,18 +1976,14 @@ public sealed class QdosAllocationRecoveryTests
 
     /// <summary>
     /// A copy of the second instruction replies into the first instruction's
-    /// thread too: sent again, forwarded by the Principal, or forwarded by a
-    /// member of staff to instructions@. Once the second instruction's Case
-    /// exists its keys match it, so the recorded case match joins the copy to
-    /// that Case, files it there, and nothing is allocated; a staff forward
-    /// that arrives first creates the second instruction's own Case.
+    /// thread too: sent again, or forwarded by the Principal. Once the second
+    /// instruction's Case exists its keys match it, so the recorded case match
+    /// joins the copy to that Case, files it there, and nothing is allocated.
     /// </summary>
     [Theory]
     [InlineData("re-sent-after")]
     [InlineData("ordinary-forward-after")]
-    [InlineData("staff-forward-after")]
-    [InlineData("staff-forward-before")]
-    public async Task RepeatedOrStaffForwardedInstructionUsesRecordedCaseMatch(string copy)
+    public async Task RepeatedOrForwardedInstructionUsesRecordedCaseMatch(string copy)
     {
         using var factory = NewInstructionReplyFactory();
         await AllocationTestData.SeedPrincipalAsync(factory.Services, "QDOS");
@@ -2034,27 +1993,17 @@ public sealed class QdosAllocationRecoveryTests
         var firstCaseId = Assert.IsType<Guid>(first.CurrentCaseId);
         var firstRoot = await mail.FileCaseAsync(firstCaseId);
         mail.WorkStore.ReplyIdentities = [AllocationTestData.ReplyHeaderIdentity(first.Id)];
-        Guid? secondCaseId = null;
-        if (copy != "staff-forward-before")
-        {
-            var second = await mail.ProcessAsync(await mail.ReceiveAsync(InstructionEmail("second-instruction.eml", SecondInstructionBody)));
-            secondCaseId = Assert.IsType<Guid>(second.CurrentCaseId);
-            await mail.FileCaseAsync(secondCaseId.Value);
-        }
+        var second = await mail.ProcessAsync(await mail.ReceiveAsync(InstructionEmail("second-instruction.eml", SecondInstructionBody)));
+        var existingCaseId = Assert.IsType<Guid>(second.CurrentCaseId);
+        await mail.FileCaseAsync(existingCaseId);
 
         var firstMaterial = await CaseMaterialAsync(factory.Services, firstCaseId);
-        var copyEmail = copy switch
-        {
-            "re-sent-after" => InstructionEmail("second-instruction-again.eml", SecondInstructionBody),
-            "ordinary-forward-after" => ForwardEmail(
+        var copyEmail = copy == "re-sent-after"
+            ? InstructionEmail("second-instruction-again.eml", SecondInstructionBody)
+            : ForwardEmail(
                 "second-instruction-forward.eml",
                 "instructions@qdosassist.co.uk",
-                "instructions@collisionengineers.co.uk"),
-            _ => ForwardEmail(
-                "second-instruction-staff-forward.eml",
-                "desk@collisionengineers.co.uk",
-                "instructions@collisionengineers.co.uk")
-        };
+                "instructions@collisionengineers.co.uk");
         var received = await mail.ProcessAsync(await mail.ReceiveAsync(copyEmail));
 
         Assert.Equal(IntakeDecision.CaseCreated, received.Decision);
@@ -2062,25 +2011,15 @@ public sealed class QdosAllocationRecoveryTests
         Assert.Equal("QDOS", received.MailRouteDecision?.SelectedRoute?.PrincipalCode);
         var decision = Assert.IsType<CaseMatchEvaluationResult>(received.CaseMatchDecision);
         Assert.Equal(new CaseMatchKeys("71204/1", "XY21ABC", "SAMPLE", "R", IncidentDate), decision.Keys);
-        if (secondCaseId is { } existingCaseId)
-        {
-            Assert.Equal(CaseMatchOutcome.UniqueMatch, decision.Outcome);
-            Assert.Equal(existingCaseId, decision.MatchedCaseId);
-            Assert.Equal(existingCaseId, received.CurrentCaseId);
-            Assert.Null(received.AcceptedCaseId);
-            // Allocation saw the copy already on that Case, so it allocated nothing.
-            Assert.Equal(existingCaseId, mail.Allocation.Seen[received.Id].CurrentCaseId);
-            Assert.Equal(2, await AllocationTestData.CountAsync(factory.Services, "Cases"));
-            await AssertFiledOnAsync(factory.Services, received.Id, existingCaseId, firstCaseId);
-            Assert.Equal(firstMaterial, await CaseMaterialAsync(factory.Services, firstCaseId));
-            return;
-        }
-
-        Assert.Equal(CaseMatchOutcome.NoMatch, decision.Outcome);
-        Assert.Empty(decision.Candidates);
-        var ownCaseId = Assert.IsType<Guid>(received.AcceptedCaseId);
-        Assert.Equal(ownCaseId, received.CurrentCaseId);
-        await AssertOwnCaseAsync(mail, first.Id, firstCaseId, firstRoot, firstMaterial, received.Id, ownCaseId);
+        Assert.Equal(CaseMatchOutcome.UniqueMatch, decision.Outcome);
+        Assert.Equal(existingCaseId, decision.MatchedCaseId);
+        Assert.Equal(existingCaseId, received.CurrentCaseId);
+        Assert.Null(received.AcceptedCaseId);
+        // Allocation saw the copy already on that Case, so it allocated nothing.
+        Assert.Equal(existingCaseId, mail.Allocation.Seen[received.Id].CurrentCaseId);
+        Assert.Equal(2, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+        await AssertFiledOnAsync(factory.Services, received.Id, existingCaseId, firstCaseId);
+        Assert.Equal(firstMaterial, await CaseMaterialAsync(factory.Services, firstCaseId));
     }
 
     /// <summary>

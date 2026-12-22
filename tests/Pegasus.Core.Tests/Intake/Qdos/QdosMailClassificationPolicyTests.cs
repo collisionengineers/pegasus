@@ -164,12 +164,7 @@ public sealed class PrincipalMailClassificationPolicyTests
     }
 
     /// <summary>
-    /// Every QDOS message reaches the mailbox as a staff forward, so the tell
-    /// sits behind a Fw: prefix in practice — as it did on U34.
-    /// </summary>
-    /// <summary>
-    /// Every QDOS message reaches the mailbox as a staff forward, so the tell
-    /// sits behind a Fw: prefix in practice — as it did on U34. Leading
+    /// The tell can sit behind a Fw: prefix, as it did on U34. Leading
     /// whitespace, with or without a prefix, is a transport artefact and not a
     /// human sentence, so it does not hide the tell either.
     /// </summary>
@@ -601,9 +596,8 @@ public sealed class PrincipalMailClassificationPolicyTests
     [Fact]
     public void ForwardedReplyCarriesReplyContext()
     {
-        // The ordinary shape of a reply in this mailbox: every QDOS message
-        // reaches us as a staff forward, so the reply prefix sits behind the
-        // forward rather than in front of it.
+        // A forwarded reply: the reply prefix sits behind the forward rather
+        // than in front of it.
         var result = Classify(
             subject: "FW: RE: (EREF9) RTA on 18/06/2026 : Mrs Jane Example",
             document: "AUDIT REPORT NOTIFICATION\nOur Ref: 12345/1");
@@ -712,45 +706,6 @@ public sealed class PrincipalMailClassificationPolicyTests
         Assert.Equal(MailClassificationOutcome.Unclassified, result.Outcome);
         Assert.Null(result.Category);
         Assert.Null(result.CaseType);
-    }
-
-    [Theory]
-    [InlineData(true, "ENGINEER NOTIFICATION", CaseType.InspectionAndAudit)]
-    [InlineData(true, "AUDIT REPORT NOTIFICATION", CaseType.Audit)]
-    [InlineData(false, "ENGINEER NOTIFICATION", null)]
-    public void QdosClassificationUsesOnlyTheProvedAttachedOriginal(
-        bool staffForward, string title, CaseType? expected)
-    {
-        // Structural envelope evidence over the existing generated tells;
-        // this is not represented as another genuine corpus email.
-        var read = new IntakeSourceReadResult(IntakeSourceReadStatus.Readable,
-            [new(IntakeEvidenceSource.PdfContent,
-                "message, attached email 1, attachment 1: instruction.pdf, page 1", title),
-             new(IntakeEvidenceSource.PdfContent,
-                "message, attached email 1, attachment 2: original-report.pdf, page 1", "Repairable")],
-            [
-                new(IntakeEvidenceSource.Sender,
-                    staffForward ? "digital@collisionengineers.co.uk" : "instructions@qdosassist.co.uk",
-                    IntakeSenderIdentityKind.Transport, "message"),
-                new(IntakeEvidenceSource.Sender, "instructions@qdosassist.co.uk",
-                    IntakeSenderIdentityKind.AttachedOriginal, "message, attached email 1")
-            ], [], false);
-        var policy = new PrincipalMailClassificationPolicy("QDOS");
-        var classification = policy.Classify(read);
-        Assert.Equal(expected, classification.CaseType);
-        if (expected == CaseType.Audit)
-        {
-            Assert.NotNull(classification.StandaloneAuditReport);
-        }
-        else
-        {
-            Assert.Null(classification.StandaloneAuditReport);
-        }
-        Assert.Null(policy.Classify(read with
-        {
-            Content = [read.Content[0] with
-                { SourceLabel = "message, attached email 1, attached email 2, attachment 1: instruction.pdf" }]
-        }).CaseType);
     }
 
     [Fact]

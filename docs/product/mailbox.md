@@ -57,18 +57,8 @@ settings ([administration](administration.md)).
 - The Inbox copy of a mailbox's own e-mail (staff put desk@ in To or Cc of
   desk@'s own reply, say) is dropped only when the mailbox is also Outgoing,
   because its Sent copy is the record, and each drop writes one log line. On an
-  Incoming-only mailbox that copy goes to intake like any other e-mail. A
-  staff forward from one approved mailbox into another is unaffected.
+  Incoming-only mailbox that copy goes to intake like any other e-mail.
 - desk@, info@ and engineers@ are the ordinary intake mailboxes.
-  instructions@ takes staff forwards of Principal mail from them, a temporary
-  route until those three are fully switched on; copies of replies staff send
-  also arrive there. Its forwards are
-  recognised per message from the message's own recipients: a message from a
-  Collision Engineers address is a staff forward only when the mailbox it
-  arrived in is in its own To. A staff message that names the mailbox only in
-  Cc or Bcc, To holding someone else (a reply sent in Outlook and copied to
-  instructions@ to log it), is our own message: it shows as sent by its staff
-  sender with its whole text, and nothing calls it forwarded.
 - The Brego valuation account's mailbox is read only for Brego's sign-in
   mail and is not an approved mailbox
   ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md)).

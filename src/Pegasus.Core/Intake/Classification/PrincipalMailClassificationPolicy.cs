@@ -119,10 +119,10 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         var hasTriagePhrase = bodyTexts.Any(text =>
             text.Contains(TriagePhrase, StringComparison.Ordinal));
         // The second template's tell is its generated subject line. Anchored
-        // past any forward or reply prefix, because every QDOS message reaches
-        // us as a staff forward — and because a human writing "about your
-        // Engineer Triage query" mid-subject is not the tell, exactly as a
-        // human sentence mentioning the body phrase is not.
+        // past any forward or reply prefix, because a Principal may forward it
+        // or answer on it — and because a human writing "about your Engineer
+        // Triage query" mid-subject is not the tell, exactly as a human
+        // sentence mentioning the body phrase is not.
         var hasTriageSubject = TriageSubjectRegex().IsMatch(subject);
         var attachmentTriageCandidates = documentFragments
             .Where(fragment => IsAttachmentTriageLetter(fragment.Text))
@@ -615,14 +615,11 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
     [GeneratedRegex(@"^\s*Automatic reply\s*:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AutomaticReplyRegex();
 
-    // A reply reaches us behind the forward, not in front of it. The comment
-    // on TriageSubjectRegex already records why — "every QDOS message reaches
-    // us as a staff forward" — so the ordinary shape of a reply in this
-    // mailbox is "FW: RE: ...", and an anchor that only accepts a leading
-    // "RE:" reads that as a brand-new message. For a Triage request the
-    // consequence was a second Triage opened for ordinary thread
-    // correspondence: reply context is what makes Triage opening ask whether
-    // the thread already holds a Case or Triage.
+    // A reply can reach us behind a forward prefix, as "FW: RE: ...", and an
+    // anchor that only accepts a leading "RE:" reads that as a brand-new
+    // message. For a Triage request the consequence was a second Triage opened
+    // for ordinary thread correspondence: reply context is what makes Triage
+    // opening ask whether the thread already holds a Case or Triage.
     //
     // Matching a reply anywhere in the chain needs no new anchor shape: any
     // chain containing "RE:" either opens with it, or reaches it past
