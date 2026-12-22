@@ -795,10 +795,10 @@ from the contact of the chats its messages stand linked from.
     sent to Collision Engineers and not deleted by its sender, collected or
     not, on the day it was sent. **Messages linked to Cases** counts each
     message with a standing Case link, made by Pegasus or by staff, on the day
-    it was linked; a message linked to two Cases counts once. A message with
-    no Case link that [retention](#retention) has deleted is not counted, so
-    with fewer than 7 retention days the longer figure covers only what is
-    still kept.
+    it was linked; a message linked to two Cases counts once. Messages with
+    no Case link are deleted after the days set in Administration
+    ([retention](#retention)) and are then no longer counted; the longer
+    figure is always the last 7 days.
   - Beneath, **Pictures received** shows the latest twelve sets of pictures
     of those days, a set being what the thread groups as one album: its chat,
     sender and time, the number of photos, the Vehicle images or Unidentified
