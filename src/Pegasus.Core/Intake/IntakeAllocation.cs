@@ -546,6 +546,7 @@ public sealed class AllocateIntake(
                 receipt.InstructionDraft is { } draft && InstructionDraftCompleteness.IsComplete(draft),
                 asked.Completeness.ImagesComplete)
         };
+
     private static IntakeAllocationCommand WithPrincipalWorkType(
         IntakeAllocationCommand command,
         IntakeReceipt receipt,

@@ -124,7 +124,7 @@ internal sealed partial class EfDocumentCustodyStore(
         var normalized = command with { OperationKey = command.OperationKey.Trim() };
         try
         {
-            return await AwaitImageClaimAsync(token => AddOnceAsync(normalized, token), cancellationToken);
+            return await AwaitImageClaimAsync(token => AddOnceAsync(normalized, read, token), cancellationToken);
         }
         catch (CaseImagePendingException) when (command.FromWhatsApp)
         {
@@ -133,7 +133,7 @@ internal sealed partial class EfDocumentCustodyStore(
     }
 
     private async Task<AddCaseDocumentResult> AddOnceAsync(
-        AddCaseDocumentCommand command, CancellationToken cancellationToken)
+        AddCaseDocumentCommand command, OriginalReportRead? read, CancellationToken cancellationToken)
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);

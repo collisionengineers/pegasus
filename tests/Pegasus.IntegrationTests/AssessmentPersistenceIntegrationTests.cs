@@ -1289,7 +1289,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             .ListHistoryAsync(caseId, default);
         await Assert.ThrowsAsync<CaseOperationConflictException>(() =>
             harness.RepairSpecifications.BindSourceHashReplayAsync(
-                caseId, "wrong-work-return", hash, imported.SpecificationId, Guid.NewGuid(), engineer, default));
+                caseId, CaseWorkSelector.Current, "wrong-work-return", hash, imported.SpecificationId, Guid.NewGuid(), engineer, default));
         var bound = await harness.RepairSpecifications.BindSourceHashReplayAsync(
             caseId,
             CaseWorkSelector.Current,
