@@ -850,6 +850,8 @@ internal sealed partial class EfDocumentCustodyStore(
         var beforeVersion = workflow.Version;
         CaseMutationGuard.Complete(workflow);
         AddRemovalNote(context, workflow, command, beforeVersion, timeProvider.GetUtcNow());
+        await ReopenImagesAfterLastRemovalAsync(
+            context, workflow, occurrence, timeProvider.GetUtcNow(), cancellationToken);
         await EfCaseReportGenerationStore.SourceDocumentChangedAsync(
             context, command.CaseId, occurrence.OperationKey, timeProvider.GetUtcNow(), cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
@@ -1875,6 +1877,51 @@ internal sealed partial class EfDocumentCustodyStore(
                 ? parsedState
                 : throw new InvalidDataException(
                     $"Case '{workflow.CaseId}' has an unrecognized lifecycle state.");
+
+    /// <summary>
+    /// A Review Case with no Engineer whose last image file is removed has its
+    /// images incomplete again, and readiness decides the rest: Not ready with
+    /// its chase scheduled. Any other Case stays where it is. The removal's own
+    /// History line shows the move.
+    /// </summary>
+    private static async Task ReopenImagesAfterLastRemovalAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        DocumentOccurrenceEntity removed,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (removed.SemanticRole != DocumentSemanticRole.Image
+            || !workflow.Case.ImagesComplete
+            || workflow.State != nameof(CaseLifecycleState.Review)
+            || workflow.AssignedEngineerId is not null)
+        {
+            return;
+        }
+
+        // Read before the save, so the removed version still reads current here.
+        var imageRemains = await (
+                from occurrence in context.Set<DocumentOccurrenceEntity>()
+                join version in context.Set<DocumentVersionEntity>()
+                    on occurrence.VersionId equals version.Id
+                where occurrence.CaseId == workflow.CaseId
+                    && occurrence.SemanticRole == DocumentSemanticRole.Image
+                    && version.Id != removed.VersionId
+                    && version.IsCurrent
+                    && !version.IsLogicallyRemoved
+                select occurrence.Id)
+            .AnyAsync(cancellationToken);
+        if (imageRemains)
+        {
+            return;
+        }
+
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+            .SingleOrDefaultAsync(item => item.WorkId == workflow.CaseId, cancellationToken)
+            ?? throw new InvalidDataException("The Case has no data snapshot.");
+        snapshot.Work.Case.ImagesComplete = false;
+        await CaseInstructionCompleteness.ApplyReadinessAsync(context, workflow, snapshot, now, cancellationToken);
+    }
 
     /// <summary>
     /// Puts the removal on the case's Notes tab, in the same transaction, so a

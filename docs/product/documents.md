@@ -689,9 +689,12 @@ Staff remove a file logically from either the **Documents** tab or the
 and Case version guards. Removing an image returns to the Images tab and drops
 the image from the Images tab, the Pop out window and the report image lists,
 marking any current generated report stale. The version stays in SQL and in
-Box; nothing in Box is touched, the Case's images-complete state is unchanged, and the removed
+Box; nothing in Box is touched, and the removed
 image's bytes still count for duplicate suppression
-([Images already on the Case](#images-already-on-the-case)). A removed document
+([Images already on the Case](#images-already-on-the-case)). Removing the last
+image of a Case in Review with no Engineer marks its images incomplete
+([cases](cases.md#readiness-not-ready-to-review)); any other removal leaves the
+images-complete state unchanged. A removed document
 that was the newest of its series stays the series file's current Box version
 until the next regeneration, which goes on the same file.
 

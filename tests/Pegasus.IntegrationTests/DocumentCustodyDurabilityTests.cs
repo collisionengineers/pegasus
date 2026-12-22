@@ -1669,6 +1669,117 @@ public sealed partial class DocumentCustodyDurabilityTests
     }
 
     /// <summary>
+    /// #2968: a Review Case stays in Review while it holds an image, and goes
+    /// back to Not ready with its chase scheduled when the last one is removed.
+    /// </summary>
+    [Fact]
+    public async Task RemovingAReviewCasesLastImageReturnsItToNotReadyWithAChaseScheduled()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var database = await LocalDbTestDatabase.CreateAsync(localArtifactRootFactory: _ => root);
+            var caseId = await SeedCaseAsync(database);
+            await SeedCompleteInStateAsync(database, caseId, CaseLifecycleState.Review);
+            var first = await SeedCurrentImageAsync(database, caseId);
+            var last = await SeedCurrentImageAsync(database, caseId);
+
+            var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+
+            await RemoveImageAsync(database, caseId, first, actor, version: 0);
+
+            await using (var kept = await database.CreateContextAsync())
+            {
+                Assert.True((await kept.Cases.SingleAsync(item => item.Id == caseId)).ImagesComplete);
+                Assert.Equal(nameof(CaseLifecycleState.Review),
+                    (await kept.CaseWorkflows.SingleAsync(item => item.CaseId == caseId)).State);
+            }
+
+            await RemoveImageAsync(database, caseId, last, actor, version: 1);
+
+            await using var verification = await database.CreateContextAsync();
+            Assert.False((await verification.Cases.SingleAsync(item => item.Id == caseId)).ImagesComplete);
+            var workflow = await verification.CaseWorkflows
+                .Include(item => item.DueWork)
+                .SingleAsync(item => item.CaseId == caseId);
+            Assert.Equal(nameof(CaseLifecycleState.NotReady), workflow.State);
+            Assert.Equal(nameof(CaseDueWorkState.Scheduled), workflow.DueWork!.State);
+            Assert.NotNull(workflow.DueWork.NextChaseAtUtc);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task RemovingTheLastImageOfACaseWithEngineerLeavesItWhereItIs()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var database = await LocalDbTestDatabase.CreateAsync(localArtifactRootFactory: _ => root);
+            var caseId = await SeedCaseAsync(database);
+            await SeedCompleteInStateAsync(database, caseId, CaseLifecycleState.ReportPreparation);
+            var only = await SeedCurrentImageAsync(database, caseId);
+
+            await RemoveImageAsync(
+                database, caseId, only, ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]), version: 0);
+
+            await using var verification = await database.CreateContextAsync();
+            Assert.True((await verification.Cases.SingleAsync(item => item.Id == caseId)).ImagesComplete);
+            Assert.Equal(nameof(CaseLifecycleState.ReportPreparation),
+                (await verification.CaseWorkflows.SingleAsync(item => item.CaseId == caseId)).State);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    private static async Task SeedCompleteInStateAsync(
+        LocalDbTestDatabase database,
+        Guid caseId,
+        CaseLifecycleState state)
+    {
+        await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: 28136);
+        await using var context = await database.CreateContextAsync();
+        await context.CaseWorkflows.Where(item => item.CaseId == caseId).ExecuteUpdateAsync(
+            updates => updates.SetProperty(item => item.State, state.ToString()));
+    }
+
+    private static async Task RemoveImageAsync(
+        LocalDbTestDatabase database,
+        Guid caseId,
+        Guid occurrenceId,
+        ActionActor actor,
+        long version)
+    {
+        await using var scope = database.CreateAsyncScope();
+        var lease = await scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>()
+            .ClaimAsync(
+                new(caseId, version, actor, $"remove-image-lease:{Guid.NewGuid():N}"),
+                CancellationToken.None);
+        await scope.ServiceProvider.GetRequiredService<ILogicallyRemoveDocument>()
+            .ExecuteAsync(
+                new(
+                    caseId,
+                    occurrenceId,
+                    actor,
+                    "Not a vehicle image",
+                    $"remove-image:{Guid.NewGuid():N}",
+                    lease.Version,
+                    lease.Token),
+                CancellationToken.None);
+    }
+
+    /// <summary>
     /// Tagging an image is a Case mutation like any other: it carries the
     /// lease, the expected version and an operation key, moves the version,
     /// and replays exactly. The tag row keeps who applied it and when.
