@@ -1,8 +1,11 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Identity;
+using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Presentation;
 
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
@@ -245,6 +248,17 @@ public sealed partial class CaseValuationSectionWebTests
         // A record that cannot be read: the line and the links stand, the table does not.
         await (await factory.DatabaseAsync).ExecuteAsync(
             $"UPDATE MarketResearchSubmissions SET RecordJson = N'{{\"schemaVersion\":1,\"adverts\":[' WHERE Id = '{second.SubmissionId:D}'");
+        // Nor does the card read after a registration change parse it.
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            VehicleRegistrationChanges.Record(
+                context, caseId, caseId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]),
+                "space-registration-change", "ZZ99ZZZ", "AB12CDE", DateTimeOffset.UtcNow);
+            await context.SaveChangesAsync();
+        }
         var space = Space(await GetHtmlAsync(viewer, sectionPage));
         var unreadable = SubmissionBlock(space, second.SubmissionId);
         Assert.Contains(

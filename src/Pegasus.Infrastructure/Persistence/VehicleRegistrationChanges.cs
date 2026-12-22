@@ -24,11 +24,14 @@ internal static class VehicleRegistrationChanges
     private const string AuditEvent = "audit_vehicle_registration_changed";
 
     // What a kept market research record that names a registration is marked
-    // with: whether that was the work's vehicle as it arrived.
+    // with: whether that was the work's vehicle as it arrived. The read looks
+    // for the mark's own text, as KeptRecord writes it: a card read never
+    // parses a record, which need not be readable.
     private const string ResearchedVehicleMember = "researchedVehicle";
-    private const string ResearchedVehiclePath = "$." + ResearchedVehicleMember;
     private const string WorksVehicle = "works";
     private const string AnotherVehicle = "another";
+    private const string WorksVehicleMark = "\"" + ResearchedVehicleMember + "\":\"" + WorksVehicle + "\"";
+    private const string AnotherVehicleMark = "\"" + ResearchedVehicleMember + "\":\"" + AnotherVehicle + "\"";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     /// <summary>
@@ -171,13 +174,14 @@ internal static class VehicleRegistrationChanges
                     // A submission naming the work's vehicle counts from when it
                     // arrived; one naming another never does.
                     || context.MarketResearchSubmissions.Any(submission => submission.ValuationId == item.Id
-                        && SqlJson.Value(submission.RecordJson, ResearchedVehiclePath) == WorksVehicle
+                        && submission.RecordJson.Contains(WorksVehicleMark)
                         && !changes.Any(change => change.WorkId == item.WorkId
                             && change.OccurredAtUtc >= submission.SubmittedAtUtc))
                     // One naming none counts from when the job it answered was
                     // taken (else asked), and with no job, when it arrived.
                     || context.MarketResearchSubmissions.Any(submission => submission.ValuationId == item.Id
-                        && SqlJson.Value(submission.RecordJson, ResearchedVehiclePath) == null
+                        && !submission.RecordJson.Contains(WorksVehicleMark)
+                        && !submission.RecordJson.Contains(AnotherVehicleMark)
                         && !changes.Any(change => change.WorkId == item.WorkId
                             && change.OccurredAtUtc >= (context.AiJobs
                                 .Where(job => job.JobId == submission.ClosedAiJobId)

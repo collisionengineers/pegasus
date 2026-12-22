@@ -487,6 +487,12 @@ public sealed class FetchGuideValuation(
         if (await _ledger.FindClearedAnswerAsync(key, request.Work, now, cancellationToken)
             is { RetailValue: { } retail, TradeValue: { } trade } cleared)
         {
+            // The registration may have moved on since it was read above.
+            if (!await _vins.FillAsync(request.Actor, request.CaseId, request.Work, null, registration, cancellationToken))
+            {
+                throw new StaleVehicleAnswerException(request.CaseId);
+            }
+
             return new(retail, trade, cleared.GuideMonth, mileage) { AnswerId = cleared.Id };
         }
 

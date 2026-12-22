@@ -242,6 +242,15 @@ public sealed class FetchGuideValuationTests
         Assert.Equal(first.TradeValue, again.TradeValue);
         Assert.Equal(first.GuideMonth, again.GuideMonth);
         Assert.Equal(1, provider.Calls);
+
+        // The registration moved on again while the press was read: the stored
+        // figures are refused, and nothing is asked.
+        var movedOn = Fetch(
+            [provider], new RecordingCaseData(Valued(request.CaseId, "KY12CAB", 69000)),
+            new RecordingSchedule(), new RecordingVins { Matches = false }, ledger);
+        await Assert.ThrowsAsync<Pegasus.Core.Vehicle.StaleVehicleAnswerException>(
+            () => movedOn.ExecuteAsync(request with { OperationKey = "get-valuation-moved-on" }, default));
+        Assert.Equal(1, provider.Calls);
     }
 
     /// <summary>
