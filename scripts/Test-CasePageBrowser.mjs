@@ -2479,7 +2479,7 @@ try {
     // question opens as the button goes down, so the browser gives the button no click.
     const spotOf = selector => evaluate(`(function () { var box = document.querySelector('${selector}').getBoundingClientRect();`
         + ' return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; })()');
-    const mouseAt = (type, spot) => send('Input.dispatchMouseEvent', { type, x: spot.x, y: spot.y, button: 'left', clickCount: 1 });
+    const mouseAt = (type, spot, clickCount = 1) => send('Input.dispatchMouseEvent', { type, x: spot.x, y: spot.y, button: 'left', clickCount });
     const clickOn = async selector => {
         const spot = await spotOf(selector);
         await mouseAt('mousePressed', spot); await delay(60); await mouseAt('mouseReleased', spot);
@@ -2535,6 +2535,25 @@ try {
         assert.deepEqual(seen.cancelled, []);
         assert.equal(seen.box, 'AB12CDE');
         assert.deepEqual(seen.later, ['lookup AB12CDE'], 'A later press looks up the saved registration');
+        return seen;
+    });
+
+    await scenario('A double click on the lookup leaves the question open and the typed registration in its box (2991)', async seen => {
+        await typeRegistration('CD34EFG');
+        const spot = await spotOf('#lookup');
+        await clickOn('#lookup');
+        await asked();
+        seen.under = await evaluate(`document.elementFromPoint(${spot.x}, ${spot.y}).id`);
+        await mouseAt('mousePressed', spot, 2); await delay(60); await mouseAt('mouseReleased', spot, 2);
+        await delay(600);
+        seen.open = await evaluate("shown('case-registration-change-dialog')");
+        seen.box = await evaluate("document.getElementById('edit-registration').value");
+        seen.sent = await vehicleTrace();
+
+        assert.equal(seen.under, 'case-registration-change-dialog', 'The second press lands on the backdrop');
+        assert.equal(seen.open, true);
+        assert.equal(seen.box, 'CD34EFG');
+        assert.deepEqual(seen.sent, []);
         return seen;
     });
 

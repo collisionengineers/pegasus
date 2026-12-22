@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -25,6 +26,22 @@ public sealed class WhatsAppIngestPersistenceTests
     private static readonly DateTimeOffset At = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
 
     private static readonly WhatsAppOwnNumbers OwnNumbers = new("07700 900123;07700 900124".Split(';'));
+
+    [Fact]
+    public async Task ADeadlockWritingABatchIsRetried()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var deadlock = new DeadlockOnceCommandInterceptor("INSERT INTO [WhatsAppChats]") { Armed = true };
+        var options = new DbContextOptionsBuilder<PegasusDbContext>();
+        PegasusSqlServer.Configure(options, database.ConnectionString);
+        options.AddInterceptors(deadlock);
+        var store = new EfWhatsAppStore(new PooledDbContextFactory<PegasusDbContext>(options.Options));
+        var result = await store.ApplyBatchAsync("default", Batch(messages: [Message("deadlock", GroupJid)]),
+            OwnNumbers, At, CancellationToken.None);
+        Assert.Equal(1, deadlock.Thrown);
+        Assert.Equal(new WhatsAppApplyResult(1, 0), result);
+        Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages"));
+    }
 
     [Fact]
     public async Task ABatchStoresItsDirectoryMessagesReceiptsAndRosterAndTheSameBatchAgainStoresNothingNew()
@@ -632,6 +649,39 @@ public sealed class WhatsAppIngestPersistenceTests
             "edge,new-shared,old-intake,old-linked",
             await database.ScalarAsync<string>(
                 "SELECT STRING_AGG(ProviderMessageId, N',') WITHIN GROUP (ORDER BY ProviderMessageId) FROM RetainedWhatsAppMessages"));
+    }
+
+    [Fact]
+    public async Task ACanceledSessionLockWaitDoesNotClearTheConnectionPool()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var connectionString = new SqlConnectionStringBuilder(database.ConnectionString)
+        {
+            ApplicationName = "lock-test-" + Guid.NewGuid().ToString("N")
+        }.ConnectionString;
+        var factory = new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(connectionString).Options);
+        int originalSession;
+        await using (var pooled = new SqlConnection(connectionString))
+        {
+            await pooled.OpenAsync();
+            await using var command = pooled.CreateCommand();
+            command.CommandText = "SELECT @@SPID";
+            originalSession = Convert.ToInt32(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+        }
+        await using var held = await SqlSessionAppLock.AcquireAsync(factory, "test-lock", "test lock", CancellationToken.None);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        var failure = await Record.ExceptionAsync(async () =>
+        {
+            await using var same = await SqlSessionAppLock.AcquireAsync(factory, "test-lock", "test lock", timeout.Token);
+        });
+        Assert.NotNull(failure);
+        Assert.True(timeout.IsCancellationRequested);
+        await using var reopened = new SqlConnection(connectionString);
+        await reopened.OpenAsync();
+        await using var check = reopened.CreateCommand();
+        check.CommandText = "SELECT @@SPID";
+        Assert.Equal(originalSession, Convert.ToInt32(await check.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture));
     }
 
     [Fact]

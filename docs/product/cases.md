@@ -254,7 +254,12 @@ received item; creation from a received item is [intake](intake.md)'s.
 **Cleared once.** Supplying the last required field completes the
 instruction, including when it comes from a photo link, a vehicle capture
 or a registration supplied by linking images. Clearing a field later does
-not reopen it. Complete images stay complete.
+not reopen it. Complete images stay complete, with one exception: removing
+the last image file from a Case in Review with no Engineer marks its images
+incomplete, and readiness applies as for any Case without images: where
+images are required it returns to Not ready with Images missing and a chase
+scheduled, shown by the removal's own History line. Any other Case stays
+where it is.
 
 **The vehicle gate.** A Case entering Review needs its registration, make,
 model and mileage whatever the switches say, even if it has already met

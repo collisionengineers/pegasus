@@ -102,6 +102,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 ActionActor.SystemWorker("approved-mailbox-evidence-ingestion"),
                 "retain-evidence-1"),
             default);
+        await SeedReportSendAsync(harness, actor, "immutable-item-1", []);
         var sentLease = await harness.Store.ClaimAsync(
             new(harness.CaseId, started.Version, actor, "claim-sent"),
             default);
@@ -2748,6 +2749,10 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             await new UnlinkReportEvidence(harness.Store).ExecuteAsync(
                 new(harness.CaseId, reopened.Version, staff, "poll-unlink", "Correct the retained evidence",
                     unlinkLease.Token, retainedId), default);
+            // Staff can relink it only to a Case whose report it carried.
+            await SeedReportSendAsync(
+                harness, staff, immutableItemId, [],
+                await SeedConfirmedReportGenerationAsync(harness, harness.SecondCaseId));
             var target = secondStarted ?? throw new InvalidOperationException("The relink target was not prepared.");
             var targetLease = await harness.Store.ClaimAsync(
                 new(harness.SecondCaseId, target.Version, staff, "claim-poll-relink"), default);
@@ -3037,6 +3042,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 ActionActor.SystemWorker("approved-mailbox-evidence-ingestion"),
                 "retain-after-approval"),
             default);
+        await SeedReportSendAsync(harness, actor, "immutable-item-after-approval", []);
         var linkedResult = await linkEvidence.ExecuteAsync(
             new(
                 harness.CaseId,
@@ -3282,6 +3288,10 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             default);
         Assert.Null(unlinked.ReportSentEvidence);
 
+        // The e-mail carried the second Case's report.
+        await SeedReportSendAsync(
+            harness, staff, "immutable-item-auto-link-staff-relink", [],
+            await SeedConfirmedReportGenerationAsync(harness, harness.SecondCaseId));
         var staffLinkedResult = await new LinkReportEvidence(harness.Store).ExecuteAsync(
             new(
                 harness.SecondCaseId,
@@ -3391,6 +3401,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             "concurrent-staff-worker-link",
             harness.TimeProvider.GetUtcNow().AddMinutes(-2),
             harness.TimeProvider.GetUtcNow().AddMinutes(-1));
+        await SeedReportSendAsync(harness, staff, "immutable-item-concurrent-staff-worker-link", []);
         const string staffOperationKey = "concurrent-staff-evidence-link";
         const string autoOperationKey = "concurrent-worker-evidence-link";
 
@@ -3568,6 +3579,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         harness.TimeProvider.Advance(TimeSpan.FromMinutes(3));
         var later = await RetainReportEvidenceAsync(
             harness, "after-native-handoff", handoffAt.AddMinutes(1), handoffAt.AddMinutes(2));
+        await SeedReportSendAsync(harness, actor, "immutable-item-after-native-handoff", []);
         var linked = (await link.ExecuteAsync(
             new(harness.CaseId, assigned.Version, actor, "native-after-sent",
                 "Retained Sent item after handoff", sentLease.Token, later.EvidenceId), default)).Workflow;
@@ -3679,6 +3691,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 ActionActor.SystemWorker("approved-mailbox-evidence-ingestion"),
                 "retain-exclusive-evidence"),
             default);
+        await SeedReportSendAsync(harness, actor, "immutable-item-exclusive", []);
         var linkRequest = new LinkReportEvidenceRequest(
             harness.CaseId,
             started.Version,
@@ -3875,6 +3888,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 ActionActor.SystemWorker("approved-mailbox-evidence-ingestion"),
                 "retain-unlink-evidence"),
             default);
+        await SeedReportSendAsync(harness, actor, "immutable-item-unlink", []);
         var linkedResult = await new LinkReportEvidence(harness.Store).ExecuteAsync(
             new(
                 harness.CaseId,
@@ -6858,11 +6872,15 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     /// <summary>
-    /// Mark report sent on evidence that is not a Pegasus report send, one with no Sent staff-mail
-    /// operation behind it, creates no task, even when another send of the Case froze a list.
+    /// An e-mail belongs to the report it carried (#3011). A link by hand of one that carried no
+    /// report, another Case's report or the Case's other report is refused: the Case stays With
+    /// Engineer at its version, the e-mail stays unlinked and no task is created.
     /// </summary>
-    [Fact]
-    public async Task StaffMarkReportSentOfEvidenceThatIsNotAPegasusReportSendCreatesNoTasks()
+    [Theory]
+    [InlineData("no-report")]
+    [InlineData("another-case")]
+    [InlineData("another-work")]
+    public async Task StaffCannotLinkAnEmailThatDidNotCarryTheReport(string carried)
     {
         await using var harness = await WorkflowHarness.CreateIsolatedAsync();
         var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
@@ -6871,40 +6889,192 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 harness.CaseId,
                 0,
                 staff,
-                "start-after-send-foreign",
+                "start-link-not-carried",
                 "Inspection work started",
                 (await harness.Store.ClaimAsync(
-                    new(harness.CaseId, 0, staff, "claim-start-after-send-foreign"),
+                    new(harness.CaseId, 0, staff, "claim-start-link-not-carried"),
                     default)).Token),
             default);
         harness.TimeProvider.Advance(TimeSpan.FromMinutes(3));
         var retained = await RetainReportEvidenceAsync(
             harness,
-            "after-send-foreign",
+            "not-carried",
             harness.TimeProvider.GetUtcNow().AddMinutes(-2),
             harness.TimeProvider.GetUtcNow().AddMinutes(-1));
-        // A Pegasus send of this Case recorded a list, but a different Sent item carried it.
-        await SeedReportSendAsync(
-            harness, staff, "immutable-item-someone-else", AfterSendTasks);
+        const string itemIdentity = "immutable-item-not-carried";
+        switch (carried)
+        {
+            case "no-report":
+                // A Pegasus send of this Case recorded a list, but a different Sent item carried it.
+                await SeedReportSendAsync(harness, staff, "immutable-item-someone-else", AfterSendTasks);
+                break;
+            case "another-case":
+                await SeedReportSendAsync(
+                    harness, staff, itemIdentity, AfterSendTasks,
+                    await SeedConfirmedReportGenerationAsync(harness, harness.SecondCaseId));
+                break;
+            default:
+                await SeedReportSendAsync(
+                    harness, staff, itemIdentity, AfterSendTasks,
+                    await SeedConfirmedReportGenerationAsync(
+                        harness, harness.CaseId, await SeedAuditWorkAsync(harness), documentOrdinal: 901));
+                break;
+        }
 
-        var linked = await new LinkReportEvidence(harness.Store).ExecuteAsync(
-            new(
-                harness.CaseId,
-                started.Version,
-                staff,
-                "link-after-send-foreign",
-                "Exact approved-mailbox Sent item linked",
-                (await harness.Store.ClaimAsync(
-                    new(harness.CaseId, started.Version, staff, "claim-link-after-send-foreign"),
-                    default)).Token,
-                retained.EvidenceId),
-            default);
+        var lease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, started.Version, staff, "claim-link-not-carried"), default);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new LinkReportEvidence(harness.Store).ExecuteAsync(
+                new LinkReportEvidenceRequest(
+                    harness.CaseId,
+                    started.Version,
+                    staff,
+                    "link-not-carried",
+                    "Exact approved-mailbox Sent item linked",
+                    lease.Token,
+                    retained.EvidenceId,
+                    CaseWorkSelector.Primary),
+                default));
 
-        Assert.Equal(CaseLifecycleState.ReportSent, linked.Workflow.State);
-        Assert.Empty(linked.TasksCreated);
-        Assert.Equal(started.Version + 1, linked.Workflow.Version);
+        Assert.Equal("That e-mail is no longer available for this report.", refused.Message);
+        var unchanged = Assert.IsType<CaseWorkflowRecord>(await harness.Store.GetAsync(harness.CaseId, default));
+        Assert.Equal(CaseLifecycleState.ReportPreparation, unchanged.State);
+        Assert.Equal(started.Version, unchanged.Version);
+        Assert.Null(unchanged.ReportSentEvidence);
+        Assert.Null(await harness.ReadReportEvidenceCaseIdAsync(retained.EvidenceId));
+        Assert.Equal(0L, await harness.WorkflowEventCountAsync("link-not-carried"));
         await using var context = await harness.Factory.CreateDbContextAsync();
+        Assert.Null(await context.CaseWorks.Where(work => work.Id == harness.CaseId)
+            .Select(work => work.ReportSentEvidenceId).SingleAsync());
         Assert.Empty(await context.CaseTasks.Where(task => task.CaseId == harness.CaseId).ToListAsync());
+    }
+
+    /// <summary>
+    /// The e-mails offered to link are the selected work's own, newest first: one that carried both
+    /// reports is offered on both works, and another Case's or one that carried no report on neither.
+    /// </summary>
+    [Fact]
+    public async Task TheEmailsOfferedToLinkAreThoseThatCarriedAReportOfTheSelectedWork()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var sender = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var now = harness.TimeProvider.GetUtcNow();
+        var inspectionGenerationId = await SeedConfirmedReportGenerationAsync(harness, harness.CaseId);
+        var auditGenerationId = await SeedConfirmedReportGenerationAsync(
+            harness, harness.CaseId, await SeedAuditWorkAsync(harness), documentOrdinal: 901);
+        var otherGenerationId = await SeedConfirmedReportGenerationAsync(harness, harness.SecondCaseId);
+
+        async Task<Guid> RetainAsync(string suffix, int minutesAgo) =>
+            (await RetainReportEvidenceAsync(harness, suffix, now.AddMinutes(-minutesAgo), now.AddMinutes(-1))).EvidenceId;
+
+        var inspection = await RetainAsync("offered-inspection", 6);
+        await SeedReportSendAsync(harness, sender, "immutable-item-offered-inspection", [], inspectionGenerationId);
+        var both = await RetainAsync("offered-both", 5);
+        var (_, bothSendId) = await SeedReportSendAsync(
+            harness, sender, "immutable-item-offered-both", [], inspectionGenerationId);
+        var audit = await RetainAsync("offered-audit", 4);
+        await SeedReportSendAsync(harness, sender, "immutable-item-offered-audit", [], auditGenerationId);
+        var other = await RetainAsync("offered-other-case", 3);
+        await SeedReportSendAsync(harness, sender, "immutable-item-offered-other-case", [], otherGenerationId);
+        await RetainAsync("offered-no-report", 2);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var send = await context.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == bothSendId);
+            send.SecondContextId = auditGenerationId;
+            send.SecondContextVersion = 1;
+            await context.SaveChangesAsync();
+        }
+        IAvailableReportSentEvidenceQueries queries = harness.QueryStore;
+
+        async Task<Guid[]> OfferedAsync(Guid caseId, CaseWorkSelector work) =>
+            [.. (await queries.ListForWorkAsync(caseId, work, default)).Select(item => item.EvidenceId)];
+
+        Assert.Equal(new[] { both, inspection }, await OfferedAsync(harness.CaseId, CaseWorkSelector.Primary));
+        Assert.Equal(new[] { audit, both }, await OfferedAsync(harness.CaseId, CaseWorkSelector.Current));
+        Assert.Equal(new[] { other }, await OfferedAsync(harness.SecondCaseId, CaseWorkSelector.Current));
+    }
+
+    /// <summary>
+    /// An e-mail that carried both reports links to each work in turn: linked to the Inspection, it
+    /// is still offered on the Audit until it links there too.
+    /// </summary>
+    [Fact]
+    public async Task AnEmailThatCarriedBothReportsIsOfferedOnTheOtherWorkAfterItsFirstLink()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var started = await new StartCaseWork(harness.Store).ExecuteAsync(
+            new ChangeCaseStateRequest(
+                harness.CaseId,
+                0,
+                staff,
+                "start-offered-in-turn",
+                "Inspection work started",
+                (await harness.Store.ClaimAsync(
+                    new(harness.CaseId, 0, staff, "claim-start-offered-in-turn"),
+                    default)).Token),
+            default);
+        var auditWorkId = await SeedAuditWorkAsync(harness);
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(3));
+        var inspectionGenerationId = await SeedConfirmedReportGenerationAsync(harness, harness.CaseId);
+        var auditGenerationId = await SeedConfirmedReportGenerationAsync(
+            harness, harness.CaseId, auditWorkId, documentOrdinal: 901);
+        var (_, sendId) = await SeedReportSendAsync(
+            harness, staff, "immutable-item-offered-in-turn", [], inspectionGenerationId);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var send = await context.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == sendId);
+            send.SecondContextId = auditGenerationId;
+            send.SecondContextVersion = 1;
+            await context.SaveChangesAsync();
+        }
+        var evidence = await RetainReportEvidenceAsync(
+            harness,
+            "offered-in-turn",
+            harness.TimeProvider.GetUtcNow().AddMinutes(-2),
+            harness.TimeProvider.GetUtcNow().AddMinutes(-1));
+        IAvailableReportSentEvidenceQueries queries = harness.QueryStore;
+
+        async Task<Guid[]> OfferedAsync(CaseWorkSelector work) =>
+            [.. (await queries.ListForWorkAsync(harness.CaseId, work, default)).Select(item => item.EvidenceId)];
+
+        async Task<CaseWorkflowRecord> LinkAsync(long version, CaseWorkSelector work) =>
+            (await new LinkReportEvidence(harness.Store).ExecuteAsync(
+                new LinkReportEvidenceRequest(
+                    harness.CaseId,
+                    version,
+                    staff,
+                    $"link-offered-in-turn-{work}",
+                    "Exact approved-mailbox Sent item linked",
+                    (await harness.Store.ClaimAsync(
+                        new(harness.CaseId, version, staff, $"claim-offered-in-turn-{work}"), default)).Token,
+                    evidence.EvidenceId,
+                    work),
+                default)).Workflow;
+
+        var first = await LinkAsync(started.Version, CaseWorkSelector.Primary);
+        Assert.Empty(await OfferedAsync(CaseWorkSelector.Primary));
+        Assert.Equal(evidence.EvidenceId, Assert.Single(await OfferedAsync(CaseWorkSelector.Current)));
+
+        var second = await LinkAsync(first.Version, CaseWorkSelector.Current);
+        Assert.Equal(CaseLifecycleState.ReportSent, second.State);
+        Assert.Empty(await OfferedAsync(CaseWorkSelector.Primary));
+        Assert.Empty(await OfferedAsync(CaseWorkSelector.Current));
+    }
+
+    private static async Task<Guid> SeedAuditWorkAsync(WorkflowHarness harness)
+    {
+        var auditWorkId = Guid.NewGuid();
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        context.CaseWorks.Add(new CaseWorkEntity
+        {
+            Id = auditWorkId,
+            CaseId = harness.CaseId,
+            Kind = CaseWorkKinds.Audit,
+            CreatedAtUtc = harness.TimeProvider.GetUtcNow()
+        });
+        await context.SaveChangesAsync();
+        return auditWorkId;
     }
 
     /// <summary>

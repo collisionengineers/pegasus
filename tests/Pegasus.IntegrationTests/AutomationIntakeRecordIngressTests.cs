@@ -484,6 +484,53 @@ public sealed class AutomationIntakeRecordIngressTests
     }
 
     /// <summary>
+    /// A grouped Unidentified item's file downloads with the id its get returns
+    /// (#2990): the processed receipt's, not the staged one.
+    /// </summary>
+    [Fact]
+    public async Task AGroupedItemsFileDownloadsWithTheIdItsGetReturns()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine("AB12CDE", confidence: 0.5));
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var staff = IntakeWebDriver.CreateClient(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.IntakeScope);
+        var png = Convert.FromBase64String(MultiFormatFixture.TinyPngBase64);
+        var form = await IntakeWebDriver.GetUploadFormTokensAsync(staff);
+        var upload = await IntakeWebDriver.PostUploadManyAsync(
+            staff,
+            form.AntiforgeryToken,
+            form.ExternalReceiptToken,
+            [
+                ("first.png", "image/png", png),
+                ("second.png", "image/png", png)
+            ]);
+        var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
+        await IntakeWebDriver.ProcessQueuedAsync(mcpFactory, upload);
+        string reference;
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
+            var item = Assert.IsType<UnidentifiedItem>(await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>()
+                .GetByOriginAsync(UnidentifiedOrigin.SubmissionGroup(groupId), CancellationToken.None));
+            reference = item.Reference;
+        }
+
+        Guid memberReceiptId;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_unidentified_get", new { reference })))
+        {
+            var sources = (await ReadStructuredContentAsync(response)).GetProperty("sources");
+            Assert.Equal(2, sources.GetArrayLength());
+            memberReceiptId = sources[0].GetProperty("receiptId").GetGuid();
+        }
+
+        using var download = await PostMcpAsync(client, token, ToolCallPayload(
+            2, "pegasus_unidentified_source_download", new { reference, memberReceiptId }));
+        Assert.Equal(memberReceiptId, (await ReadStructuredContentAsync(download)).GetProperty("receiptId").GetGuid());
+    }
+
+    /// <summary>
     /// An Unidentified group's History lists every member's registration
     /// readings in member order, as its record does.
     /// </summary>

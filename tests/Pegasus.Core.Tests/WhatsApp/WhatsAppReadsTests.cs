@@ -306,6 +306,46 @@ public sealed class WhatsAppReadsTests
     }
 
     [Fact]
+    public async Task TheOverviewIsReadInOfficeDaysOverSevenDaysWithTodayIncluded()
+    {
+        var reads = new RecordingReads();
+        var chats = new ReadWhatsAppChats(reads);
+
+        await Assert.ThrowsAsync<StaffAuthorizationException>(() =>
+            chats.OverviewAsync(ActionActor.Principal(Guid.NewGuid()), At, CancellationToken.None));
+        Assert.Null(reads.Overview);
+
+        // 00:30 on 7 May in the office is still 6 May in UTC.
+        await chats.OverviewAsync(
+            ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
+            new DateTimeOffset(2031, 5, 6, 23, 30, 0, TimeSpan.Zero),
+            CancellationToken.None);
+        Assert.Equal(new DateTimeOffset(2031, 5, 6, 23, 0, 0, TimeSpan.Zero), reads.Overview!.Value.Today);
+        Assert.Equal(new DateTimeOffset(2031, 4, 30, 23, 0, 0, TimeSpan.Zero), reads.Overview.Value.Period);
+    }
+
+    [Fact]
+    public void ASetOfPicturesIsOneSendersOnOneDayWithTheSameCasesAndNoWordsAfterTheFirst()
+    {
+        var first = new WhatsAppPictureSetPart(true, "me", At, true, "Undecided", [CaseId]);
+        var next = first with { TimestampUtc = At + WhatsAppBurstIntake.Gap, CarriesWords = false };
+
+        Assert.True(WhatsAppPictureSets.Continues(first, first, next, 1));
+        Assert.False(WhatsAppPictureSets.Continues(first, first, next, WhatsAppPictureSets.MaximumPictures));
+        Assert.False(WhatsAppPictureSets.Continues(first with { IsPicture = false }, first, next, 1));
+        Assert.False(WhatsAppPictureSets.Continues(first, first, next with { IsPicture = false }, 1));
+        Assert.False(WhatsAppPictureSets.Continues(first, first, next with { CarriesWords = true }, 1));
+        Assert.False(WhatsAppPictureSets.Continues(first, first, next with { SenderKey = "ce" }, 1));
+        Assert.False(WhatsAppPictureSets.Continues(first, first, next with { Decision = "NoCaseNeeded" }, 1));
+        Assert.False(WhatsAppPictureSets.Continues(first, first, next with { CaseIds = [] }, 1));
+        Assert.False(WhatsAppPictureSets.Continues(
+            first, first, next with { TimestampUtc = next.TimestampUtc.AddSeconds(1) }, 1));
+        // The gap runs from the last picture of the set, not the first.
+        Assert.True(WhatsAppPictureSets.Continues(
+            first, next, next with { TimestampUtc = next.TimestampUtc.AddSeconds(1) }, 2));
+    }
+
+    [Fact]
     public async Task AContactsChatsNeedAContactAndABlankNameOrNoContactsReadNothing()
     {
         var reads = new RecordingReads();
@@ -346,6 +386,15 @@ public sealed class WhatsAppReadsTests
         {
             SuggestedLinks = query;
             return Task.FromResult(new WhatsAppSuggestedLinkPage([], 0));
+        }
+
+        public (DateTimeOffset Today, DateTimeOffset Period)? Overview { get; private set; }
+
+        public Task<WhatsAppOverview> ReadOverviewAsync(
+            DateTimeOffset todayStartUtc, DateTimeOffset periodStartUtc, CancellationToken cancellationToken)
+        {
+            Overview = (todayStartUtc, periodStartUtc);
+            return Task.FromResult(WhatsAppOverview.NoChats);
         }
 
         public Task<WhatsAppChatHeader?> ReadChatAsync(Guid chatId, CancellationToken cancellationToken) =>

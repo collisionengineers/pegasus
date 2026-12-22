@@ -377,7 +377,7 @@ public sealed class CaseSectionQueryValidationTests
     }
 
     private static CasePageFrameData PageFrame(Guid caseId) =>
-        new(Frame(caseId), [], [], new CaseRecordNotes(null, null));
+        new(Frame(caseId), [], new CaseRecordNotes(null, null));
 
     private static CaseTaskRecord CaseTask(Guid caseId, Guid? assigneeId, CaseTaskState state) =>
         new(Guid.NewGuid(), caseId, "Collect the keys", assigneeId, state, 0, 1);
@@ -467,7 +467,7 @@ public sealed class CaseSectionQueryValidationTests
                 ?? throw new InvalidOperationException("A direct section must reuse its supplied frame.");
         }
 
-        public Task<CasePageFrameData?> GetPageFrameAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
+        public Task<CasePageFrameData?> GetPageFrameAsync(Guid caseId, CancellationToken cancellationToken) =>
             PageFrame?.Invoke() ?? throw new NotSupportedException();
 
         public Task<CaseTimeline> ListTimelineAsync(

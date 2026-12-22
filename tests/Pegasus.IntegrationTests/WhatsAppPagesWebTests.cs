@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Cases;
@@ -72,6 +74,9 @@ public sealed class WhatsAppPagesWebTests
         using var waPage = await client.GetAsync("/WhatsApp");
         Assert.Equal(HttpStatusCode.NotFound, waPage.StatusCode);
 
+        using var landing = await client.GetAsync("/WhatsApp/Overview");
+        Assert.Equal(HttpStatusCode.NotFound, landing.StatusCode);
+
         using var media = await client.GetAsync($"/WhatsApp/Media/{Guid.NewGuid():D}");
         Assert.Equal(HttpStatusCode.NotFound, media.StatusCode);
 
@@ -131,13 +136,14 @@ public sealed class WhatsAppPagesWebTests
         defaultPage.EnsureSuccessStatusCode();
         var defaultHtml = await defaultPage.Content.ReadAsStringAsync();
 
-        Assert.DoesNotContain("data-nav-whatsapp", defaultHtml, StringComparison.Ordinal);
-        Assert.Matches(
-            @"<a\b[^>]*class=""nav-link""[^>]*aria-current=""page""[^>]*href=""/Administration""|<a\b[^>]*href=""/Administration""[^>]*aria-current=""page""",
-            defaultHtml);
-        Assert.Contains($"<p class=\"eyebrow\">{OperatorLabels.Nav.Administration}</p>", defaultHtml, StringComparison.Ordinal);
-        Assert.Contains("data-wa-back-integrations", defaultHtml, StringComparison.Ordinal);
-        Assert.Contains("href=\"/Administration/Integrations\"", defaultHtml, StringComparison.Ordinal);
+        var currentLink = Assert.Single(Regex.Matches(defaultHtml, @"<a\b[^>]*class=""nav-link""[^>]*>"), link =>
+            link.Value.Contains("aria-current=\"page\"", StringComparison.Ordinal)).Value;
+        Assert.Contains("data-nav-whatsapp", currentLink, StringComparison.Ordinal);
+        Assert.Contains("href=\"/WhatsApp/Overview\"", currentLink, StringComparison.Ordinal);
+        Assert.Contains("<p class=\"eyebrow\">WhatsApp</p>", defaultHtml, StringComparison.Ordinal);
+        Assert.Contains("<h1>Chats</h1>", defaultHtml, StringComparison.Ordinal);
+        Assert.Matches(@"<a\b(?=[^>]*data-wa-back)(?=[^>]*href=""/WhatsApp/Overview"")[^>]*>[\s\S]*?<span>Back to WhatsApp</span>", defaultHtml);
+        Assert.DoesNotContain("Back to Integrations", defaultHtml, StringComparison.Ordinal);
         Assert.Contains("data-whatsapp-workbench", defaultHtml, StringComparison.Ordinal);
         Assert.Contains("Current &#xB7; Last report", defaultHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("kept 14 days", defaultHtml, StringComparison.Ordinal);
@@ -154,7 +160,7 @@ public sealed class WhatsAppPagesWebTests
         using var commandDialog = await client.GetAsync("/Notifications?handler=ShellDialog&name=command");
         commandDialog.EnsureSuccessStatusCode();
         var commandHtml = await commandDialog.Content.ReadAsStringAsync();
-        Assert.DoesNotContain("data-command-whatsapp", commandHtml, StringComparison.Ordinal);
+        Assert.Contains("data-command-whatsapp", commandHtml, StringComparison.Ordinal);
 
         using var integrationsPage = await client.GetAsync("/Administration/Integrations");
         integrationsPage.EnsureSuccessStatusCode();
@@ -176,7 +182,7 @@ public sealed class WhatsAppPagesWebTests
             RegexOptions.Singleline).Value;
         Assert.Contains("Not recorded", office2Row, StringComparison.Ordinal);
         Assert.Contains("No recorded activity", integrationsHtml, StringComparison.Ordinal);
-        Assert.Contains("href=\"/WhatsApp\"", integrationsHtml, StringComparison.Ordinal);
+        Assert.Matches(@"<a\b(?=[^>]*data-integrations-whatsapp-open)(?=[^>]*href=""/WhatsApp/Overview"")", integrationsHtml);
         Assert.Contains("Current &#xB7; Last report", integrationsHtml, StringComparison.Ordinal);
 
         using var healthPage = await client.GetAsync("/Administration/Health");
@@ -711,7 +717,7 @@ public sealed class WhatsAppPagesWebTests
         Assert.Contains("id=\"wa-link-contact-dialog\"", engHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("data-wa-file-collection-form", engHtml, StringComparison.Ordinal);
         Assert.DoesNotContain($"/Administration/Contacts/Edit/{orgId:D}", engHtml, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-wa-back-integrations", engHtml, StringComparison.Ordinal);
+        Assert.Contains("data-wa-back", engHtml, StringComparison.Ordinal);
 
         using var engOptions = await engClient.GetAsync($"/WhatsApp?handler=ContactOptions&chatId={chatId:D}&q=QDOS");
         Assert.Equal(HttpStatusCode.OK, engOptions.StatusCode);
@@ -3073,6 +3079,266 @@ public sealed class WhatsAppPagesWebTests
         }
     }
 
+    [Fact]
+    public async Task TheLandingPageShowsWhatArrivedAndWhatIsWaitingAndLeavesOutPrivateChats()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        var emptyHtml = await IntakeWebDriver.GetHtmlAsync(client, "/WhatsApp/Overview");
+        Assert.Contains(OperatorLabels.WhatsApp.NoChatsYet, emptyHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-section=", emptyHtml, StringComparison.Ordinal);
+
+        var caseId = await CreateLandingCaseAsync(factory.Services, "wa-landing");
+        var garage = Assert.Single(await SeedLandingChatsAsync(factory.Services, caseId, 1, "wa-landing"));
+        var family = Assert.Single(await SeedLandingChatsAsync(
+            factory.Services, caseId, 1, "wa-family", WhatsAppAuditCategories.Private));
+
+        var html = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, "/WhatsApp/Overview"));
+        Assert.DoesNotContain(family.ChatName, html, StringComparison.Ordinal);
+        Assert.DoesNotContain(family.ChatId.ToString("D"), html, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(1, WaitingFigure(html, "suggested"));
+        Assert.Equal(1, WaitingFigure(html, "needs"));
+        Assert.Equal(1, WaitingFigure(html, "unread"));
+        Assert.Matches(@"data-figure=""pictures"">[\s\S]*?<strong class=""wc-act-today"">3</strong>\s*<small class=""wc-act-week"">Last 7 days: 3</small>", html);
+        Assert.Matches(@"data-figure=""linked"">[\s\S]*?<strong class=""wc-act-today"">1</strong>\s*<small class=""wc-act-week"">Last 7 days: 1</small>", html);
+        Assert.Contains("Showing 1–1 of 1 suggested link", html, StringComparison.Ordinal);
+        Assert.Contains("Showing 1 of 1 chats", html, StringComparison.Ordinal);
+
+        // The three pictures sent together are one tile, opening the first in the chat view.
+        var tile = Assert.Single(Regex.Matches(html, @"<div class=""gallery-item""[\s\S]*?</li>")).Value;
+        Assert.Contains($"data-wa-picture=\"{garage.FirstPictureId:D}\"", tile, StringComparison.Ordinal);
+        Assert.Contains($"messageId={garage.FirstPictureId:D}", tile, StringComparison.Ordinal);
+        Assert.Contains("3 photos", tile, StringComparison.Ordinal);
+        Assert.Contains("Not on office PC", tile, StringComparison.Ordinal);
+
+        var row = Assert.Single(Regex.Matches(html, @"<tr data-linked=[\s\S]*?</tr>")).Value;
+        Assert.Contains($"messageId={garage.LinkedMessageId:D}", row, StringComparison.Ordinal);
+        Assert.Contains($"/Cases/{caseId:D}", row, StringComparison.Ordinal);
+
+        // Confirm acts on the page and comes back to it, refused or not.
+        async Task<string> ConfirmAsync(string expectedVersion)
+        {
+            var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+            using var response = await client.PostAsync("/WhatsApp?handler=ConfirmContact", new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", token),
+                new("chatId", garage.ChatId.ToString("D")),
+                new("organizationId", garage.OrganizationId.ToString("D")),
+                new("expectedVersion", expectedVersion),
+                new("contactName", "Garage contact"),
+                new("contactRole", "repairer"),
+                new("scope", nameof(WhatsAppChatScope.SuggestedLinks)),
+                new("fromOverview", "true"),
+                new("operationKey", "wa-landing-confirm-" + expectedVersion)
+            ]));
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.Equal("/WhatsApp/Overview", response.Headers.Location?.ToString());
+            return WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, "/WhatsApp/Overview"));
+        }
+
+        Assert.Contains("name=\"fromOverview\" value=\"true\"", html, StringComparison.Ordinal);
+        var refused = await ConfirmAsync("7");
+        Assert.Contains("Another change was saved first. Refresh and try again.", refused, StringComparison.Ordinal);
+        Assert.Equal(1, WaitingFigure(refused, "suggested"));
+        var confirmed = await ConfirmAsync("1");
+        Assert.Contains("Confirmed Repairer: Garage contact.", confirmed, StringComparison.Ordinal);
+        Assert.Equal(0, WaitingFigure(confirmed, "suggested"));
+        Assert.Contains(OperatorLabels.WhatsApp.NoSuggestedLinks, confirmed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EachWaitingNumberEqualsTheListItOpens()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await CreateLandingCaseAsync(factory.Services, "wa-waiting");
+        await SeedLandingChatsAsync(factory.Services, caseId, 6, "wa-waiting");
+        await SeedLandingChatsAsync(factory.Services, caseId, 1, "wa-waiting-private", WhatsAppAuditCategories.Private);
+
+        var html = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, "/WhatsApp/Overview"));
+        Assert.Contains("Showing 1–5 of 6 suggested links", html, StringComparison.Ordinal);
+        Assert.Contains("Showing 5 of 6 chats", html, StringComparison.Ordinal);
+        foreach (var (value, rowMark) in new[]
+        {
+            ("suggested", "data-wa-suggested-row="), ("needs", "data-wa-chat-row="), ("unread", "data-wa-chat-row=")
+        })
+        {
+            var href = Regex.Match(html, $@"<a\b(?=[^>]*data-value=""{value}"")[^>]*href=""([^""]+)""").Groups[1].Value;
+            Assert.StartsWith("/WhatsApp?scope=", href, StringComparison.Ordinal);
+            var list = await IntakeWebDriver.GetHtmlAsync(client, href);
+            Assert.Equal(6, WaitingFigure(html, value));
+            Assert.Equal(6, Regex.Count(list, rowMark));
+        }
+    }
+
+    [Fact]
+    public async Task TheLandingPageSendsTheSameStatementsForSixChatsAsForThree()
+    {
+        var counter = new SqlStatementCounter();
+        using var baseFactory = new IntakeWebApplicationFactory("Development", true, commandInterceptor: counter);
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await CreateLandingCaseAsync(factory.Services, "wa-statements");
+
+        async Task<int> StatementsAsync()
+        {
+            counter.Reset();
+            _ = await IntakeWebDriver.GetHtmlAsync(client, "/WhatsApp/Overview");
+            return WhatsAppStatements(counter);
+        }
+
+        await SeedLandingChatsAsync(factory.Services, caseId, 3, "wa-three");
+        _ = await StatementsAsync();
+        var three = await StatementsAsync();
+        await SeedLandingChatsAsync(factory.Services, caseId, 3, "wa-six");
+        var six = await StatementsAsync();
+        Assert.True(three > 0 && three == six, $"{three} statements for three chats, {six} for six: {counter.Describe()}");
+    }
+
+    [Fact]
+    public async Task AFailedReadOfTheLandingPageSaysSoAndTheOtherHalfStillShows()
+    {
+        var reads = new FailingReads();
+        using var baseFactory = new IntakeWebApplicationFactory("Development", true, commandInterceptor: reads);
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await CreateLandingCaseAsync(factory.Services, "wa-failed");
+        await SeedLandingChatsAsync(factory.Services, caseId, 1, "wa-failed");
+
+        reads.Fails = text => text.Contains("[LinkedAtUtc] >= ", StringComparison.Ordinal);
+        var noActivity = await IntakeWebDriver.GetHtmlAsync(client, "/WhatsApp/Overview");
+        Assert.Equal(1, WaitingFigure(noActivity, "suggested"));
+        Assert.DoesNotContain("data-figure=", noActivity, StringComparison.Ordinal);
+        Assert.Equal(3, Regex.Count(noActivity, Regex.Escape(OperatorLabels.WhatsApp.MessagesNotLoaded)));
+
+        reads.Fails = text => text.Contains("COUNT(", StringComparison.Ordinal)
+            && text.Contains("[WhatsAppChatContactLinks]", StringComparison.Ordinal);
+        var noWaiting = await IntakeWebDriver.GetHtmlAsync(client, "/WhatsApp/Overview");
+        Assert.DoesNotContain("wc-queue-val", noWaiting, StringComparison.Ordinal);
+        Assert.Contains("data-figure=\"pictures\"", noWaiting, StringComparison.Ordinal);
+        Assert.Equal(3, Regex.Count(noWaiting, Regex.Escape(OperatorLabels.WhatsApp.MessagesNotLoaded)));
+    }
+
+    /// <summary>Fails the queries a test names.</summary>
+    private sealed class FailingReads : DbCommandInterceptor
+    {
+        public Func<string, bool>? Fails { get; set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default) =>
+            Fails?.Invoke(command.CommandText) == true
+                ? throw new InvalidOperationException("The test fails this read.")
+                : ValueTask.FromResult(result);
+    }
+
+    private static int WaitingFigure(string html, string value) =>
+        int.Parse(
+            Regex.Match(html, $@"data-value=""{value}""[\s\S]*?<strong class=""wc-queue-val"">(\d+)</strong>").Groups[1].Value,
+            System.Globalization.CultureInfo.InvariantCulture);
+
+    private static async Task<Guid> CreateLandingCaseAsync(IServiceProvider services, string key)
+    {
+        await using var scope = services.CreateAsyncScope();
+        return (await scope.ServiceProvider.GetRequiredService<ICreateManualCase>().ExecuteAsync(
+            new(ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]), key, "QDOS",
+                CaseType.Inspection,
+                new(ClaimantName: "Jane Doe", ClaimNumber: key, VehicleRegistration: "XY12ZZZ")),
+            CancellationToken.None)).CaseId;
+    }
+
+    private sealed record LandingChat(
+        Guid ChatId, string ChatName, Guid OrganizationId, Guid FirstPictureId, Guid LinkedMessageId);
+
+    /// <summary>
+    /// Unread chats, each with a suggested Repairer, three pictures sent
+    /// together that no office PC holds, and a message linked to the Case.
+    /// </summary>
+    private static async Task<IReadOnlyList<LandingChat>> SeedLandingChatsAsync(
+        IServiceProvider services, Guid caseId, int chats, string key, string? category = null)
+    {
+        await using var scope = services.CreateAsyncScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var seeded = new List<LandingChat>();
+        for (var number = 1; number <= chats; number++)
+        {
+            var chat = new WhatsAppChatEntity
+            {
+                Id = Guid.NewGuid(),
+                ChatJid = $"{key}-{number}@g.us",
+                DisplayName = $"Garage {key} {number}",
+                IsGroup = true,
+                UnreadCount = 1,
+                LastActivityUtc = At,
+                AuditSeedCategory = category,
+                UpdatedAtUtc = At
+            };
+            var organization = new OrganizationEntity
+            {
+                Id = Guid.NewGuid(), Name = $"Contact {key} {number}", Role = "repairer", Active = true, Version = 0
+            };
+            context.AddRange(chat, organization);
+            context.Add(new WhatsAppChatContactLinkEntity
+            {
+                Id = Guid.NewGuid(),
+                ChatId = chat.Id,
+                OrganizationId = organization.Id,
+                State = WhatsAppLinkStates.Suggested,
+                EvidenceKind = WhatsAppLinkEvidence.Phone,
+                EvidenceSummary = "phone=447700900310",
+                CreatedAtUtc = At,
+                OperationKey = $"{key}-suggested-{number}",
+                Version = 1
+            });
+
+            RetainedWhatsAppMessageEntity Add(string name, int seconds, string type)
+            {
+                var message = new RetainedWhatsAppMessageEntity
+                {
+                    Id = Guid.NewGuid(),
+                    ChatId = chat.Id,
+                    ProviderMessageId = $"{key}-{number}-{name}",
+                    SenderDisplayName = "Sam",
+                    TimestampUtc = At.AddMinutes(-10).AddSeconds(seconds),
+                    MessageType = type,
+                    Body = type == "chat" ? "Here is the car" : null,
+                    FileName = type == "image" ? $"{name}.jpg" : null,
+                    MimeType = type == "image" ? "image/jpeg" : null,
+                    TriageDisposition = "Undecided",
+                    RetainedAtUtc = At,
+                    UpdatedAtUtc = At
+                };
+                context.Add(message);
+                return message;
+            }
+
+            var first = Add("one", 0, "image");
+            Add("two", 5, "image");
+            Add("three", 10, "image");
+            var linked = Add("words", 20, "chat");
+            context.Add(new WhatsAppMessageCaseLinkEntity
+            {
+                Id = Guid.NewGuid(),
+                MessageId = linked.Id,
+                CaseId = caseId,
+                LinkedByActor = "staff-1",
+                LinkedAtUtc = At.AddMinutes(-5),
+                LinkReason = "staff",
+                OperationKey = $"{key}-linked-{number}"
+            });
+            seeded.Add(new(chat.Id, chat.DisplayName, organization.Id, first.Id, linked.Id));
+        }
+
+        await context.SaveChangesAsync();
+        return seeded;
+    }
+
     /// <summary>
     /// Every WhatsApp table, by its bracketed name. A column of another table may
     /// carry the name too (WorkflowConfigurations holds WhatsAppRetentionDays), so a
@@ -3185,7 +3451,7 @@ public sealed class WhatsAppPagesWebTests
         return match.Groups[1].Value;
     }
 
-    private static async Task<HttpClient> SignInAsync(WebApplicationFactory<Program> factory, string userName, string password)
+    internal static async Task<HttpClient> SignInAsync(WebApplicationFactory<Program> factory, string userName, string password)
     {
         var client = IntakeWebDriver.CreateClient(factory);
         using var getSignIn = await client.GetAsync("/Account/SignIn");

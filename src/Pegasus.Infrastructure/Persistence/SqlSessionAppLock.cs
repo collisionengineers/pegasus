@@ -1,5 +1,7 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Logging;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -8,17 +10,19 @@ namespace Pegasus.Infrastructure.Persistence;
 /// connection until disposed, so work outside a transaction can be coordinated.
 /// A caller waits until the holder releases it or its token is cancelled.
 /// </summary>
-internal sealed class SqlSessionAppLock : IAsyncDisposable
+internal sealed partial class SqlSessionAppLock : IAsyncDisposable
 {
-    private readonly PegasusDbContext context;
+    private readonly SqlConnection connection;
     private readonly string resource;
     private readonly string name;
+    private readonly ILogger logger;
 
-    private SqlSessionAppLock(PegasusDbContext context, string resource, string name)
+    private SqlSessionAppLock(SqlConnection connection, string resource, string name, ILogger logger)
     {
-        this.context = context;
+        this.connection = connection;
         this.resource = resource;
         this.name = name;
+        this.logger = logger;
     }
 
     /// <summary>Takes the lock; <paramref name="name"/> says what it is in a failure.</summary>
@@ -28,11 +32,14 @@ internal sealed class SqlSessionAppLock : IAsyncDisposable
         string name,
         CancellationToken cancellationToken)
     {
-        var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var logger = context.GetService<ILoggerFactory>().CreateLogger<SqlSessionAppLock>();
+        var connectionString = new SqlConnectionStringBuilder(context.Database.GetConnectionString()) { Pooling = false };
+        var connection = new SqlConnection(connectionString.ConnectionString);
         try
         {
-            await context.Database.OpenConnectionAsync(cancellationToken);
-            await using var command = context.Database.GetDbConnection().CreateCommand();
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
             command.CommandTimeout = 0;
             command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Session', @DbPrincipal = 'public'; SELECT @result;";
             Add(command, resource);
@@ -42,47 +49,51 @@ internal sealed class SqlSessionAppLock : IAsyncDisposable
                 throw new InvalidOperationException($"Could not acquire the {name}.");
             }
 
-            return new SqlSessionAppLock(context, resource, name);
+            return new SqlSessionAppLock(connection, resource, name, logger);
         }
         catch
         {
             // A cancelled acquire can have reached SQL before its response was lost.
-            // Discard the physical session rather than returning a possible lock to the pool.
-            if (context.Database.GetDbConnection() is SqlConnection connection)
-            {
-                SqlConnection.ClearPool(connection);
-            }
-            await context.DisposeAsync();
+            // This connection is not pooled, so disposing it ends that session alone.
+            await connection.DisposeAsync();
             throw;
         }
     }
 
     public async ValueTask DisposeAsync()
     {
+        int? releaseResult = null;
         try
         {
-            await using var command = context.Database.GetDbConnection().CreateCommand();
+            await using var command = connection.CreateCommand();
             command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_releaseapplock @Resource = @resource, @LockOwner = 'Session', @DbPrincipal = 'public'; SELECT @result;";
             Add(command, resource);
-            var result = Convert.ToInt32(await command.ExecuteScalarAsync(CancellationToken.None), System.Globalization.CultureInfo.InvariantCulture);
-            if (result < 0)
+            releaseResult = Convert.ToInt32(await command.ExecuteScalarAsync(CancellationToken.None), System.Globalization.CultureInfo.InvariantCulture);
+            if (releaseResult < 0)
             {
                 throw new InvalidOperationException($"Could not release the {name}.");
             }
         }
-        catch
+        catch (Exception exception)
         {
-            if (context.Database.GetDbConnection() is SqlConnection connection)
+            try
             {
-                SqlConnection.ClearPool(connection);
+                LogReleaseFailure(logger, name, releaseResult, exception);
+            }
+            catch (Exception)
+            {
+                // Diagnostics must not replace the release failure.
             }
             throw;
         }
         finally
         {
-            await context.DisposeAsync();
+            await connection.DisposeAsync();
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to release SQL session lock {LockName}; SQL result {SqlResult}.")]
+    private static partial void LogReleaseFailure(ILogger logger, string lockName, int? sqlResult, Exception exception);
 
     private static void Add(System.Data.Common.DbCommand command, string resource)
     {

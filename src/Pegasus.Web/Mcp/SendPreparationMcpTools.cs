@@ -118,7 +118,6 @@ internal sealed record SendStatusToolResult(
 [McpServerToolType]
 internal sealed class SendPreparationMcpTools(
     IGetCaseHeader getCaseHeader,
-    ISearchCases searchCases,
     CaseReportActs reportActs,
     ICaseReportGenerationStore reportGenerations,
     IReportRecipientSuggestionQueries dispatchFacts,
@@ -203,7 +202,9 @@ internal sealed class SendPreparationMcpTools(
                 }
 
                 var header = await getCaseHeader.ExecuteAsync(new(caseId, actor), cancellationToken)
-                    ?? throw new McpException("The case was not found.");
+                    ?? throw (verb == "report"
+                        ? new McpException("The case was not found.")
+                        : await SendMcpTools.NoInstructionCaseAsync(getTriage, actor, caseId, cancellationToken));
                 if (verb == "report")
                 {
                     // The send's own gate: the report can be sent in the Case's state.
@@ -213,15 +214,6 @@ internal sealed class SendPreparationMcpTools(
                     }
 
                     return ToResult(verb, caseId, await ReportAsync(actor, header, work, generationId, MayReadMail(context), cancellationToken));
-                }
-
-                // Correspondence is filed against the instruction Case the caller names, as the mail send requires.
-                var matches = await searchCases.ExecuteAsync(
-                    new(actor, new CaseSearchFilters(CaseReference: header.Summary.Reference), PageSize: 2),
-                    cancellationToken);
-                if (!matches.Items.Any(item => item.CaseId == header.Summary.CaseId))
-                {
-                    throw new McpException("Correspondence is filed against an instruction Case; a Triage Case is answered with triage_reply.");
                 }
 
                 return verb == "chaser"

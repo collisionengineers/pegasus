@@ -1,0 +1,76 @@
+@model Pegasus.Web.Presentation.WhatsAppSuggestedRowView
+@using Wa = Pegasus.Web.Presentation.OperatorLabels.WhatsApp
+@{
+    var sug = Model.Link;
+    var route = Model.Route;
+    var contact = route.Contact;
+}
+<div class="wa-suggest-row @(Model.IsSelected ? "is-selected" : null)"
+     data-wa-suggested-row="@sug.ChatId"
+     data-wa-suggested-org="@sug.OrganizationId">
+    <a class="wa-suggest-main"
+       asp-page="/WhatsApp/Index"
+       asp-route-scope="@route.Scope"
+       asp-route-contact="@contact"
+       asp-route-category="@route.Category"
+       asp-route-search="@route.Search"
+       asp-route-chatId="@sug.ChatId"
+       asp-route-chatSkip="@(route.ChatSkip > 0 ? route.ChatSkip : null)"
+       aria-current="@(Model.IsSelected ? "true" : null)">
+        <div><span class="wa-suggest-chat">@sug.ChatName</span><span class="wa-suggest-type">@(sug.ChatIsGroup ? Wa.GroupChat : Wa.DirectChat)</span></div>
+        <div class="wa-suggest-contact">
+            <span class="wa-dot wa-dot--amber" aria-hidden="true"></span>
+            <span>@sug.ContactName · @Wa.ContactRoleLabel(sug.ContactRole)</span>
+        </div>
+        <div class="wa-suggest-evidence">@Wa.SuggestionEvidence(sug.EvidenceKind, sug.EvidenceSummary)</div>
+    </a>
+    <div class="wa-suggest-actions">
+        @if (sug.RoleAlreadyConfirmed)
+        {
+            <span class="wa-suggest-conflict">@Wa.UnlinkExistingRoleFirst(sug.ContactRole)</span>
+        }
+        else
+        {
+            <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="ConfirmContact" class="inline-form">
+                <input type="hidden" name="chatId" value="@sug.ChatId" />
+                <input type="hidden" name="organizationId" value="@sug.OrganizationId" />
+                <input type="hidden" name="expectedVersion" value="@sug.Version" />
+                <input type="hidden" name="contactName" value="@sug.ContactName" />
+                <input type="hidden" name="contactRole" value="@sug.ContactRole" />
+                <input type="hidden" name="scope" value="@route.Scope" />
+                @if (contact is not null)
+                {
+                    <input type="hidden" name="contact" value="@contact" />
+                }
+                <input type="hidden" name="category" value="@route.Category" />
+                <input type="hidden" name="search" value="@route.Search" />
+                <input type="hidden" name="chatSkip" value="@route.ChatSkip" />
+                @if (route.FromOverview)
+                {
+                    <input type="hidden" name="fromOverview" value="true" />
+                }
+                <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                <button type="submit" class="btn btn--small btn--primary" data-wa-suggested-confirm="@sug.OrganizationId" data-busy-label="@OperatorLabels.Busy.Confirming">@Wa.Confirm</button>
+            </form>
+        }
+        <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="DismissContact" class="inline-form">
+            <input type="hidden" name="chatId" value="@sug.ChatId" />
+            <input type="hidden" name="organizationId" value="@sug.OrganizationId" />
+            <input type="hidden" name="expectedVersion" value="@sug.Version" />
+            <input type="hidden" name="scope" value="@route.Scope" />
+            @if (contact is not null)
+            {
+                <input type="hidden" name="contact" value="@contact" />
+            }
+            <input type="hidden" name="category" value="@route.Category" />
+            <input type="hidden" name="search" value="@route.Search" />
+            <input type="hidden" name="chatSkip" value="@route.ChatSkip" />
+            @if (route.FromOverview)
+            {
+                <input type="hidden" name="fromOverview" value="true" />
+            }
+            <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+            <button type="submit" class="btn btn--small" data-wa-suggested-dismiss="@sug.OrganizationId" data-busy-label="@OperatorLabels.Busy.Dismissing">@Wa.Dismiss</button>
+        </form>
+    </div>
+</div>

@@ -9,7 +9,7 @@ internal sealed class EfActionLogQueries(IDbContextFactory<PegasusDbContext> con
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var offset = (filter.Page - 1) * filter.PageSize;
-        var actionQuery = context.ActionHistory.AsNoTracking().Where(item =>
+        var actionQuery = ActionHistory(context, filter).AsNoTracking().Where(item =>
             item.OccurredAtUtc >= filter.FromUtc
             && item.OccurredAtUtc < filter.ToUtc
             && item.EventKind != EfRepairSpecificationStore.SourceHashReplayEventType);
@@ -128,4 +128,16 @@ internal sealed class EfActionLogQueries(IDbContextFactory<PegasusDbContext> con
         return new(hasMore ? rows[..filter.PageSize] : rows, hasMore);
     }
 
+    /// <summary>
+    /// A text search has to read every entry of its period, and left alone it
+    /// read them from the table itself, whose rows carry each act's before and
+    /// after JSON. The hint reads the actor index instead: it holds every
+    /// column the log shows and searches, in a tenth of the pages. A record or
+    /// correlation filter has its own index and is left to the optimiser.
+    /// </summary>
+    private static IQueryable<ActionHistoryEntity> ActionHistory(PegasusDbContext context, ActionLogFilter filter) =>
+        filter is { SearchText: not null, Record: null, CorrelationId: null }
+            ? context.ActionHistory.FromSqlRaw(
+                "SELECT * FROM [ActionHistory] WITH (INDEX([IX_ActionHistory_ActorSubjectId_OccurredAtUtc_Id]))")
+            : context.ActionHistory;
 }
