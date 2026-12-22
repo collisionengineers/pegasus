@@ -2017,26 +2017,90 @@ public sealed class CreateAuditPersistenceTests
         Assert.Equal((card, 9_500m), await research.CurrentAsync());
     }
 
+    /// <summary>
+    /// A request taken while an Undo is in progress is ordered with it by the
+    /// Case's lock: taken first it is the Audit's vehicle's, taken after it is
+    /// the Inspection's.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ATakeAndAnUndoAtTheSameTimeAgreeOnWhichCameFirst(bool takeFirst)
+    {
+        await using var harness = await Harness.CreateAsync(withDocumentStorage: true);
+        var research = new ResearchRun(harness);
+        var card = await research.AnswerAsync(await research.TakeAsync("inspection"), 9_000m);
+        var audit = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-overlap"), default);
+        await research.ChangeAsync(audit.AuditWorkId, "AB12CDE", "BB22BBB");
+        var asked = await research.AskAsync("overlap");
+        var undo = await harness.UndoRequestAsync(audit.AuditWorkId, "undo-audit-overlap");
+        await using var undoScope = harness.Services.CreateAsyncScope();
+        var undoAudit = undoScope.ServiceProvider.GetRequiredService<UndoAudit>();
+
+        Task<AiJobRecord>? taking = null;
+        Task<UndoAuditResult>? undoing = null;
+        await using (var holder = await harness.ContextAsync())
+        await using (var transaction = await holder.Database.BeginReadCommittedAsync(default))
+        {
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(holder, harness.CaseId, default);
+            for (var started = 0; started < 2; started++)
+            {
+                if (takeFirst == (started == 0))
+                {
+                    taking = research.TakeAsync(asked, "overlap");
+                }
+                else
+                {
+                    undoing = undoAudit.ExecuteAsync(undo, default);
+                }
+                await WaitForBlockedAsync(harness, started + 1);
+            }
+            await transaction.CommitAsync();
+        }
+        var taken = await taking!.WaitAsync(TimeSpan.FromSeconds(30));
+        await undoing!.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(takeFirst ? (Guid?)null : taken.JobId, await research.PendingAsync());
+        var answered = await research.AnswerAsync(taken, 12_000m);
+        Assert.Equal(takeFirst, answered != card);
+        Assert.Equal((card, takeFirst ? 9_000m : 12_000m), await research.CurrentAsync());
+
+        static async Task WaitForBlockedAsync(Harness harness, int requests)
+        {
+            await using var context = await harness.ContextAsync();
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
+            while (await context.Database.SqlQuery<int>($"""
+                SELECT COUNT(*) AS [Value] FROM sys.dm_exec_requests
+                WHERE database_id = DB_ID() AND blocking_session_id <> 0
+                """).SingleAsync() < requests)
+            {
+                Assert.True(DateTimeOffset.UtcNow < deadline, "The act did not wait for the Case's lock.");
+                await Task.Delay(20);
+            }
+        }
+    }
+
     /// <summary>Market research on the harness's Case, asked, taken, answered and submitted.</summary>
     private sealed class ResearchRun(Harness harness)
     {
         private static readonly ActionActor Researcher = ActionActor.Automation("pegasus-automation");
         private readonly IAiJobStore jobs = harness.Services.GetRequiredService<IAiJobStore>();
 
-        public async Task<AiJobRecord> TakeAsync(string key)
-        {
-            var created = await jobs.CreateAsync(
-                new(
-                    AiJobKind.MarketResearch, AiJobSubjectKind.Case, harness.CaseId, Reference,
-                    "Research comparable vehicles.", null, null, harness.Actor, $"{key}-create",
-                    AiJobPolicy.DefaultExpiry),
-                default);
-            return await jobs.TransitionAsync(
-                new(
-                    created.JobId, created.Version, AiJobState.Taken, Researcher, $"{key}-take",
-                    LeaseExpiresAtUtc: DateTimeOffset.UtcNow + AiJobPolicy.LeaseDuration),
-                default);
-        }
+        public Task<AiJobRecord> AskAsync(string key) => jobs.CreateAsync(
+            new(
+                AiJobKind.MarketResearch, AiJobSubjectKind.Case, harness.CaseId, Reference,
+                "Research comparable vehicles.", null, null, harness.Actor, $"{key}-create",
+                AiJobPolicy.DefaultExpiry),
+            default);
+
+        public Task<AiJobRecord> TakeAsync(AiJobRecord asked, string key) => jobs.TransitionAsync(
+            new(
+                asked.JobId, asked.Version, AiJobState.Taken, Researcher, $"{key}-take",
+                LeaseExpiresAtUtc: DateTimeOffset.UtcNow + AiJobPolicy.LeaseDuration),
+            default);
+
+        public async Task<AiJobRecord> TakeAsync(string key) => await TakeAsync(await AskAsync(key), key);
 
         /// <summary>Files the answer and gives the card it was written on.</summary>
         public async Task<Guid> AnswerAsync(AiJobRecord job, decimal retail)
