@@ -3492,7 +3492,9 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     {
         await using (var seed = await harness.Factory.CreateDbContextAsync())
         {
-            var workflow = await seed.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            var workflow = await seed.CaseWorkflows.Include(item => item.Case)
+                .SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.Case.Type = CaseTypeCodes.InspectionAndAudit;
             workflow.AssignedEngineerId = harness.SignatoryId;
             seed.CaseDataSnapshots.Add(new()
             {

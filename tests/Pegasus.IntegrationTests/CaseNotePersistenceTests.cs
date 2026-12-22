@@ -778,7 +778,14 @@ public sealed class CaseNotePersistenceTests
                 Version = 1,
                 ConcurrencyToken = Guid.NewGuid()
             });
-        await context.SaveChangesAsync();
+        if (historicalSchema)
+        {
+            await HistoricalCaseWorks.SaveWithPrimaryWorkAsync(context, caseId, FixedUtcNow);
+        }
+        else
+        {
+            await context.SaveChangesAsync();
+        }
         return caseId;
     }
 }
