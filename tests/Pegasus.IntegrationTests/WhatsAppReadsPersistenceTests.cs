@@ -478,17 +478,19 @@ public sealed class WhatsAppReadsPersistenceTests
     public async Task ALinkedRowShowsTheWholeSetOfPicturesWhenEachWasLinkedAtItsOwnTime()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
-        static WhatsAppMessageInput Picture(string id, DateTimeOffset at) =>
-            Message(id, ContactChat, at, null) with { MessageType = "image", MimeType = "image/jpeg", FileName = id + ".jpg" };
+        static WhatsAppMessageInput Picture(string id, DateTimeOffset at, string chat = ContactChat) =>
+            Message(id, chat, at, null) with { MessageType = "image", MimeType = "image/jpeg", FileName = id + ".jpg" };
         await ApplyAsync(
             database,
             Message("before", ContactChat, At.AddSeconds(-10), "the car"),
             Picture("set-1", At),
             Picture("set-2", At.AddSeconds(5)),
             Picture("set-3", At.AddSeconds(10)),
-            Message("elsewhere", OtherChat, At, "another chat"));
+            Message("elsewhere", OtherChat, At, "another chat"),
+            Picture("part-1", At, GroupChat),
+            Picture("part-2", At.AddSeconds(5), GroupChat));
         var caseId = await SeedCaseAsync(database, 63);
-        foreach (var id in new[] { "before", "set-1", "set-2", "set-3", "elsewhere" })
+        foreach (var id in new[] { "before", "set-1", "set-2", "set-3", "elsewhere", "part-2" })
         {
             await LinkAsync(database, caseId, id, automatic: true);
         }
@@ -497,13 +499,15 @@ public sealed class WhatsAppReadsPersistenceTests
         await LinkedAtAsync(database, "set-1", At.AddDays(-8));
         await LinkedAtAsync(database, "set-2", At.AddMinutes(1));
         await LinkedAtAsync(database, "set-3", At.AddMinutes(2));
+        // Only the second picture of this set is linked; the first is still the one shown.
+        await LinkedAtAsync(database, "part-2", At.AddMinutes(3));
 
         var chats = new ReadWhatsAppChats(new EfWhatsAppReads(Factory(database)));
         var overview = await chats.OverviewAsync(
             ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), At, CancellationToken.None);
 
         Assert.Equal(
-            "set-1 3 of 3, elsewhere 1 of 1",
+            "part-1 2 of 1, set-1 3 of 3, elsewhere 1 of 1",
             string.Join(", ", overview.LatestLinked.Select(row =>
                 $"{row.Latest.ProviderMessageId} {row.LatestPictures} of {row.Messages}")));
     }

@@ -425,7 +425,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                 .ThenBy(pair => pair.CaseId)
                 .Take(WhatsAppOverview.MaximumLinkedRows)
                 .ToListAsync(cancellationToken);
-        var latest = new List<(Guid CaseId, DateTimeOffset LinkedAtUtc, int Messages, List<SetHead> Set)>(pairs.Count);
+        var latest = new List<(Guid CaseId, DateTimeOffset LinkedAtUtc, int Messages, Guid LinkedMessageId, List<SetHead> Set)>(pairs.Count);
         if (pairs.Count > 0)
         {
             var oldestUtc = pairs[^1].LinkedAtUtc;
@@ -479,13 +479,13 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                 if (message is not null
                     && linkedSets.SingleOrDefault(set => set.Any(head => head.Id == message.MessageId)) is { } found)
                 {
-                    latest.Add((pair.CaseId, pair.LinkedAtUtc, pair.Messages, found));
+                    latest.Add((pair.CaseId, pair.LinkedAtUtc, pair.Messages, message.MessageId, found));
                 }
             }
         }
 
         var rowIds = pictureSets.SelectMany(set => set).Select(head => head.Id)
-            .Concat(latest.Select(item => item.Set[0].Id))
+            .Concat(latest.SelectMany(item => new[] { item.Set[0].Id, item.LinkedMessageId }))
             .Distinct()
             .ToList();
         Dictionary<Guid, WhatsAppMessageRow> rows = rowIds.Count == 0
@@ -497,12 +497,14 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                     cancellationToken))
                 .ToDictionary(row => row.MessageId);
 
-        // A message deleted, or unlinked, between the reads is left out.
+        // A message deleted, or unlinked, between the reads is left out. The set's
+        // first picture is shown; the Case stands on the message linked to it.
         var latestLinked = new List<WhatsAppLinkedMessages>(latest.Count);
         foreach (var item in latest)
         {
             if (rows.TryGetValue(item.Set[0].Id, out var row)
-                && row.Cases.FirstOrDefault(chip => chip.CaseId == item.CaseId) is { } standing)
+                && rows.TryGetValue(item.LinkedMessageId, out var linkedRow)
+                && linkedRow.Cases.FirstOrDefault(chip => chip.CaseId == item.CaseId) is { } standing)
             {
                 latestLinked.Add(new(
                     item.CaseId, standing.CaseReference, item.LinkedAtUtc, item.Messages, row, item.Set.Count));
