@@ -1,6 +1,7 @@
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Support;
 using Pegasus.Core.WhatsApp;
 
 namespace Pegasus.Core.Assessment;
@@ -274,7 +275,7 @@ public sealed class RecogniseFiledEstimates(
                 // A read that failed is not an answer: the version is read
                 // again later and the sweep carries on.
                 failures++;
-                firstFailure ??= exception.GetType().Name;
+                firstFailure ??= ExceptionLogText.TypeOrSql(exception);
                 await NotReadAsync(candidate, IsPermanentlyUnreadable(exception), cancellationToken);
                 continue;
             }
@@ -294,7 +295,7 @@ public sealed class RecogniseFiledEstimates(
                 // fail the same way, so the version waits rather than being
                 // recorded as no estimate.
                 failures++;
-                firstFailure ??= exception.GetType().Name;
+                firstFailure ??= ExceptionLogText.TypeOrSql(exception);
                 await NotReadAsync(candidate, permanently: false, cancellationToken);
                 continue;
             }
@@ -319,7 +320,7 @@ public sealed class RecogniseFiledEstimates(
                 catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
                 {
                     failures++;
-                    firstFailure ??= exception.GetType().Name;
+                    firstFailure ??= ExceptionLogText.TypeOrSql(exception);
                     candidates.Defer(candidate.VersionId);
                     continue;
                 }
