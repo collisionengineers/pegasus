@@ -26,10 +26,11 @@ public sealed class EfInsurerAuditReportsStore(
         ArgumentNullException.ThrowIfNull(request);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        // A second save, or a repeat of this one, waits here and reads what the first did.
+        // One save at a time across every insurer, because an operation key is
+        // looked up across them all. A second save, or a repeat of this one,
+        // waits here and reads what the first did.
         await context.Database.ExecuteSqlAsync(
-            $"SELECT 1 FROM [ThirdPartyInsurers] WITH (UPDLOCK, HOLDLOCK) WHERE [Name] = {request.Insurer}",
-            cancellationToken);
+            $"SELECT 1 FROM [ThirdPartyInsurers] WITH (UPDLOCK, HOLDLOCK)", cancellationToken);
         var history = await context.ActionHistory.AsNoTracking().SingleOrDefaultAsync(
             item => item.AggregateType == AggregateType && item.CorrelationId == request.OperationKey,
             cancellationToken);
