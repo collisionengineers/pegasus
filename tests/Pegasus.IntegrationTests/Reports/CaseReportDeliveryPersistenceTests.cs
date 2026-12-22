@@ -39,6 +39,15 @@ public sealed class CaseReportDeliveryPersistenceTests
     private const string HoldText = "Authorise the garage.";
     private const string StopText = "Images must come from the assessor.";
 
+    [Fact]
+    public async Task ACaseWithoutAWorkRowHasNoReportSendHistory()
+    {
+        await using var harness = await Harness.CreateAsync(PreviousJobRules);
+        var history = await new EfCaseReportSendHistoryQueries(harness.Factory)
+            .GetAsync(Guid.NewGuid(), CaseWorkSelector.Current, CancellationToken.None);
+        Assert.Equal(CaseReportSendHistory.None, history);
+    }
+
     /// <summary>
     /// A Principal whose rules hold every send until the garage is
     /// authorised, remind staff to send the WhatsApp, and stop the send of an

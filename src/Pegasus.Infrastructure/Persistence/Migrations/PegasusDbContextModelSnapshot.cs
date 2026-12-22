@@ -7510,6 +7510,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<int>("CourtPartsOmissions")
+                        .HasColumnType("int")
+                        .HasDefaultValue(7);
+
                     b.Property<decimal>("DefaultFee")
                         .ValueGeneratedOnAdd()
                         .HasPrecision(18, 2)
@@ -7686,6 +7690,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_Principals_AuditWorkflow", "[AuditWorkflow] IN ('original_engineer_report', 'garage_authorisation_and_invoice')");
 
                             t.HasCheckConstraint("CK_Principals_Code", "[Code] <> ''");
+
+                            t.HasCheckConstraint("CK_Principals_CourtPartsOmissions", "[CourtPartsOmissions] BETWEEN 0 AND 4095");
 
                             t.HasCheckConstraint("CK_Principals_DefaultFee", "[DefaultFee] > 0");
 

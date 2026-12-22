@@ -391,10 +391,19 @@ public static class AssessmentReportWording
     public static IReadOnlyList<string> ReportForBlock(AssessmentReportSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        return snapshot.ReportFaoTheCourt
-            ? [FaoTheCourt, .. snapshot.ReportFor]
-            : snapshot.ReportFor;
+        var lines = ImagePackAddressee(snapshot);
+        return snapshot.ReportFaoTheCourt && !OmitsCourtLine(snapshot)
+            ? [FaoTheCourt, .. lines]
+            : lines;
     }
+
+    private static bool OmitsCourtLine(AssessmentReportSnapshot snapshot) =>
+        (snapshot.OmittedCourtParts & Cases.ReportCourtParts.FaoTheCourt) != 0;
+
+    public static IReadOnlyList<string> ImagePackAddressee(AssessmentReportSnapshot snapshot) =>
+        OmitsCourtLine(snapshot) && snapshot.TypedAddressee
+            ? snapshot.ReportFor.Where(line => !CourtPartsPolicy.IsCourtLine(line)).ToArray()
+            : snapshot.ReportFor;
 
     public const string Valediction = "Yours faithfully,";
     public const string SignatoryRole = "Independent Automotive Engineer, " + CompanyName;
@@ -461,8 +470,10 @@ public static class AssessmentReportWording
     public const string ThankYou = "Thank you for your business.";
 
     /// <summary>The two paragraphs of terms, in print order.</summary>
-    public static IReadOnlyList<string> Terms { get; } =
-        [AssessmentReportContract.FeeTerms, AssessmentReportContract.AdditionalFeeTerms];
+    public static IReadOnlyList<string> Terms(AssessmentReportSnapshot snapshot) =>
+        (snapshot.OmittedCourtParts & Cases.ReportCourtParts.AddendumFeeTerms) != 0
+            ? [AssessmentReportContract.FeeTerms]
+            : [AssessmentReportContract.FeeTerms, AssessmentReportContract.AdditionalFeeTerms];
 
     /// <summary>
     /// The fee's own line, printed in bold above the recorded fee description
@@ -568,8 +579,8 @@ public static class AssessmentReportWording
     /// left over stands alone beneath the first.
     /// </summary>
     public static IReadOnlyList<string> FeeNoteBillTo(AssessmentReportSnapshot snapshot) =>
-        snapshot.TypedAddressee ? snapshot.ReportFor :
-        snapshot.FeeNoteFaoTheCourt ? [FaoTheCourt, .. BillTo(snapshot.ReportFor)] : BillTo(snapshot.ReportFor);
+        snapshot.TypedAddressee ? ImagePackAddressee(snapshot) :
+        snapshot.FeeNoteFaoTheCourt && !OmitsCourtLine(snapshot) ? [FaoTheCourt, .. BillTo(snapshot.ReportFor)] : BillTo(snapshot.ReportFor);
 
     public static IReadOnlyList<string> BillTo(IReadOnlyList<string> reportFor)
     {

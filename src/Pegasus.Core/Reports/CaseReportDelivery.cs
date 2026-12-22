@@ -141,6 +141,9 @@ public sealed record CaseReportSendHistory(
 {
     public static CaseReportSendHistory None { get; } = new(0, null);
 
+    /// <summary>Whether any version of the work's report was sent or may have left.</summary>
+    public bool AnySend { get; init; }
+
     /// <summary>Whether the work counts as sent for Next action.</summary>
     public bool Accepted => AcceptedCount > 0;
 

@@ -547,10 +547,25 @@ third-party original report's outcome or Collision Engineers' outcome,
 **Create audit** is the Next action at the same moment and in the same way
 as an Inspection + Audit Case — once the first report is stored or storing
 and unsent, with **Send report** beside it
-([case-workspace](case-workspace.md#next-action)). Before the first report is
-stored or storing, Next action says nothing about Create audit, and once a send is accepted it leaves Next action. This rule never
+([case-workspace](case-workspace.md#next-action)). Once a send is accepted
+Create audit leaves Next action. This rule never
 reads vehicle-history previous total loss. An Inspection + Audit Case
 already takes that step whatever its outcome.
+
+Before the first report is made or when it is stale, an eligible Case offers
+Create audit beside Generate report when the Principal's grid would change
+the primary report. The Case's recorded outcome decides the grid row.
+
+If Create audit would change an unsent primary report, it stales that work's
+current generation. If the report was deliverable it also presses Generate
+report for the primary work; a failed press leaves the Audit created and the
+old report stale. Once any version of the primary report has been sent or may
+have left, Create audit leaves it alone. An approval stays with the primary;
+the replacement bytes are not approved by that earlier approval.
+If a send that was Sending at Create audit later definitively fails and no
+other send evidence counts, the first report Create audit left alone goes
+stale when the Principal's grid at Create audit would have omitted a part it
+printed. The next Generate follows the settings then in force.
 
 In one operation, under the lease and current version, it:
 

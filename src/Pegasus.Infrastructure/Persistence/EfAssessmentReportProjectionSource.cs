@@ -83,6 +83,7 @@ internal sealed class EfAssessmentReportProjectionSource(
                 PrincipalFeeNoteVatNumber = item.Case.Principal.FeeNoteVatNumber,
                 // Whether its fee notes print the Payment Details grid.
                 PrincipalFeeNoteBankDetails = item.Case.Principal.FeeNoteBankDetails,
+                PrincipalCourtPartsOmissions = item.Case.Principal.CourtPartsOmissions,
                 // Whether Generate report also makes the Principal's own
                 // invoice, and the two values it prints.
                 PrincipalInvoiceCode = item.Case.Principal.PrincipalInvoice,
@@ -284,7 +285,9 @@ internal sealed class EfAssessmentReportProjectionSource(
             ReportFaoTheCourt: addressee.Mode == PrincipalReportAddresseeMode.PrincipalNameAndAddress && addressee.ReportFaoTheCourt,
             FeeNoteFaoTheCourt: addressee.Mode == PrincipalReportAddresseeMode.PrincipalNameAndAddress && addressee.FeeNoteFaoTheCourt,
             TypedAddressee: addressee.Mode == PrincipalReportAddresseeMode.TypedLines,
-            FeeNoteBankDetails: workflow.PrincipalFeeNoteBankDetails);
+            FeeNoteBankDetails: workflow.PrincipalFeeNoteBankDetails,
+            CourtPartsOmissions: CourtPartsOmissions.FromStorage(workflow.PrincipalCourtPartsOmissions),
+            IsPrimaryOfAuditedCase: selectedWork.Kind == CaseWorkKind.Primary && works.HasAudit);
 
         var readiness = new CaseReportReadinessInput(
             workspace.Assessment,
