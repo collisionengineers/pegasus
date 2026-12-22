@@ -453,8 +453,8 @@ public sealed class WhatsAppReadsPersistenceTests
         await LinkAsync(database, caseB, "too-old", automatic: true);
         await LinkAsync(database, caseB, "words", automatic: true);
         await LinkAsync(database, caseB, "midnight", automatic: false, ended: true);
-        await LinkedAtAsync("first-day", todayStart.AddSeconds(-1));
-        await LinkedAtAsync("yesterday", periodStart.AddSeconds(-1));
+        await LinkedAtAsync(database, "first-day", todayStart.AddSeconds(-1));
+        await LinkedAtAsync(database, "yesterday", periodStart.AddSeconds(-1));
 
         var chats = new ReadWhatsAppChats(new EfWhatsAppReads(Factory(database)));
         var overview = await chats.OverviewAsync(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), At, CancellationToken.None);
@@ -472,15 +472,40 @@ public sealed class WhatsAppReadsPersistenceTests
             overview.LatestLinked
                 .Select(row => $"{row.CaseReference} {row.Latest.ProviderMessageId} {row.Messages} {row.LatestPictures}")
                 .Order(StringComparer.Ordinal));
+    }
 
-        async Task LinkedAtAsync(string providerMessageId, DateTimeOffset at)
+    [Fact]
+    public async Task ALinkedRowShowsTheWholeSetOfPicturesWhenEachWasLinkedAtItsOwnTime()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        static WhatsAppMessageInput Picture(string id, DateTimeOffset at) =>
+            Message(id, ContactChat, at, null) with { MessageType = "image", MimeType = "image/jpeg", FileName = id + ".jpg" };
+        await ApplyAsync(
+            database,
+            Message("before", ContactChat, At.AddSeconds(-10), "the car"),
+            Picture("set-1", At),
+            Picture("set-2", At.AddSeconds(5)),
+            Picture("set-3", At.AddSeconds(10)),
+            Message("elsewhere", OtherChat, At, "another chat"));
+        var caseId = await SeedCaseAsync(database, 63);
+        foreach (var id in new[] { "before", "set-1", "set-2", "set-3", "elsewhere" })
         {
-            var messageId = await MessageIdAsync(database, providerMessageId);
-            await using var context = await database.CreateContextAsync();
-            await context.Set<WhatsAppMessageCaseLinkEntity>()
-                .Where(link => link.MessageId == messageId)
-                .ExecuteUpdateAsync(setters => setters.SetProperty(link => link.LinkedAtUtc, at));
+            await LinkAsync(database, caseId, id, automatic: true);
         }
+
+        // One picture was linked before the seven days, one a minute before the last.
+        await LinkedAtAsync(database, "set-1", At.AddDays(-8));
+        await LinkedAtAsync(database, "set-2", At.AddMinutes(1));
+        await LinkedAtAsync(database, "set-3", At.AddMinutes(2));
+
+        var chats = new ReadWhatsAppChats(new EfWhatsAppReads(Factory(database)));
+        var overview = await chats.OverviewAsync(
+            ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), At, CancellationToken.None);
+
+        Assert.Equal(
+            "set-1 3 of 3, elsewhere 1 of 1",
+            string.Join(", ", overview.LatestLinked.Select(row =>
+                $"{row.Latest.ProviderMessageId} {row.LatestPictures} of {row.Messages}")));
     }
 
     [Fact]
@@ -2151,6 +2176,15 @@ public sealed class WhatsAppReadsPersistenceTests
             PromotedCaseDocumentId = promotedDocument
         });
         await context.SaveChangesAsync();
+    }
+
+    private static async Task LinkedAtAsync(LocalDbTestDatabase database, string providerMessageId, DateTimeOffset at)
+    {
+        var messageId = await MessageIdAsync(database, providerMessageId);
+        await using var context = await database.CreateContextAsync();
+        await context.Set<WhatsAppMessageCaseLinkEntity>()
+            .Where(link => link.MessageId == messageId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(link => link.LinkedAtUtc, at));
     }
 
     private static async Task<Guid> AddContactAsync(LocalDbTestDatabase database, string name, string role = "repairer")

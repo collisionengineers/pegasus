@@ -384,7 +384,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
             join message in messages on link.MessageId equals message.Id
             join chat in shown on message.ChatId equals chat.Id
             where link.UnlinkedAtUtc == null && link.LinkedAtUtc >= periodStartUtc
-            select new { link.MessageId, message.ChatId, link.CaseId, link.LinkedAtUtc };
+            select new { link.MessageId, message.ChatId, link.CaseId, link.LinkedAtUtc, message.TimestampUtc };
 
         var picturesReceived = await FigureAsync(
             pictures.Select(message => message.TimestampUtc), todayStartUtc, cancellationToken);
@@ -429,28 +429,40 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         if (pairs.Count > 0)
         {
             var oldestUtc = pairs[^1].LinkedAtUtc;
+            var chatIds = pairs.Select(pair => pair.ChatId).Distinct().ToList();
             var caseIds = pairs.Select(pair => pair.CaseId).Distinct().ToList();
-            var candidates = await linked
-                .Where(item => item.LinkedAtUtc >= oldestUtc && caseIds.Contains(item.CaseId))
+            // One message for each pair: of those linked last, the one sent last.
+            var newest = await linked
+                .Where(item => item.LinkedAtUtc >= oldestUtc
+                    && chatIds.Contains(item.ChatId)
+                    && caseIds.Contains(item.CaseId)
+                    && !linked.Any(later => later.ChatId == item.ChatId
+                        && later.CaseId == item.CaseId
+                        && (later.LinkedAtUtc > item.LinkedAtUtc
+                            || (later.LinkedAtUtc == item.LinkedAtUtc
+                                && (later.TimestampUtc > item.TimestampUtc
+                                    || (later.TimestampUtc == item.TimestampUtc
+                                        && later.MessageId.CompareTo(item.MessageId) > 0))))))
                 .ToListAsync(cancellationToken);
-            var candidateIds = candidates.Select(item => item.MessageId).Distinct().ToList();
+            var newestIds = newest.Select(item => item.MessageId).Distinct().ToList();
+            // Its set is what the chat shows, whenever each picture was linked:
+            // no member is sent further from it than a full set reaches.
+            var reach = (WhatsAppPictureSets.MaximumPictures - 1) * WhatsAppBurstIntake.Gap.TotalSeconds;
             var linkedSets = SetsOf(await SetHeadsAsync(
-                context, messages.Where(message => candidateIds.Contains(message.Id)), cancellationToken));
+                context,
+                messages.Where(message => chatIds.Contains(message.ChatId)
+                    && messages.Any(near => newestIds.Contains(near.Id)
+                        && near.ChatId == message.ChatId
+                        && message.TimestampUtc >= near.TimestampUtc.AddSeconds(-reach)
+                        && message.TimestampUtc <= near.TimestampUtc.AddSeconds(reach))),
+                cancellationToken));
             foreach (var pair in pairs)
             {
-                // Of the messages linked last, the one sent last.
-                var ids = candidates
-                    .Where(item => item.ChatId == pair.ChatId
-                        && item.CaseId == pair.CaseId
-                        && item.LinkedAtUtc == pair.LinkedAtUtc)
-                    .Select(item => item.MessageId)
-                    .ToHashSet();
-                var set = linkedSets
-                    .Where(item => item.Any(head => ids.Contains(head.Id)))
-                    .MinBy(item => item.Where(head => ids.Contains(head.Id)).Min(head => head.Order));
-                if (set is not null)
+                var message = newest.SingleOrDefault(item => item.ChatId == pair.ChatId && item.CaseId == pair.CaseId);
+                if (message is not null
+                    && linkedSets.SingleOrDefault(set => set.Any(head => head.Id == message.MessageId)) is { } found)
                 {
-                    latest.Add((pair.CaseId, pair.LinkedAtUtc, pair.Messages, set));
+                    latest.Add((pair.CaseId, pair.LinkedAtUtc, pair.Messages, found));
                 }
             }
         }
