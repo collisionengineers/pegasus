@@ -705,7 +705,7 @@ public sealed class CreateAuditPersistenceTests
         Assert.Null(await ReadLimitAsync(harness));
 
         await harness.NameClaimSourceAsync("Alder Direct", ClaimSourceAuditReportsPolicy.NeverCode);
-        Assert.Equal("Alder Direct", (await ReadLimitAsync(harness))?.Name);
+        Assert.Equal("Alder Direct", (await ReadLimitAsync(harness))?.ClaimSourceName);
     }
 
     [Fact]

@@ -185,7 +185,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
 
         if (directFirst)
         {
-            Assert.False((await documents.ExecuteAsync(direct)).AlreadyHeld);
+            Assert.False((await documents.AddAsync(direct, read: null)).AlreadyHeld);
             Assert.Equal(CaseArtifactCustodyDisposition.AlreadyHeld, (await RetainAsync()).Disposition);
         }
         else
@@ -195,15 +195,15 @@ public sealed class CaseArtifactCustodyRecoveryTests
             try
             {
                 // Pending with verified retained bytes is already held.
-                Assert.True((await documents.ExecuteAsync(direct)).AlreadyHeld);
+                Assert.True((await documents.AddAsync(direct, read: null)).AlreadyHeld);
             }
             finally
             {
                 resume.TrySetResult();
             }
             Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, (await receiving).Disposition);
-            Assert.True((await documents.ExecuteAsync(direct)).AlreadyHeld);
-            Assert.True((await documents.ExecuteAsync(direct)).IsReplay);
+            Assert.True((await documents.AddAsync(direct, read: null)).AlreadyHeld);
+            Assert.True((await documents.AddAsync(direct, read: null)).IsReplay);
         }
 
         Assert.Equal(1, content.WriteCount);
