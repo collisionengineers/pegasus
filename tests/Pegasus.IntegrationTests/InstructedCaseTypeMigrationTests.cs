@@ -221,6 +221,72 @@ public sealed class InstructedCaseTypeMigrationTests
         await StopsBeforeWritingAsync(51603);
     }
 
+    /// <summary>
+    /// A declaration of the retired type is settled by the Case its own
+    /// submission finished as, and by nothing short of that.
+    /// </summary>
+    [Fact]
+    public async Task ARetiredDeclarationPassesOnlyOnceItsOwnCaseStands()
+    {
+        var artifactRoot = Path.Combine(Path.GetTempPath(), $"pegasus-case-type-migration-{Guid.NewGuid():N}");
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            localArtifactRootFactory: _ => artifactRoot);
+        await DropTypeConstraintsAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
+            scope.ServiceProvider, CaseType.Inspection, "PCH");
+        await scope.ServiceProvider.GetRequiredService<IAllocateIntake>()
+            .AttemptAutomaticAsync(scope.ServiceProvider, receipt.Id, Guid.NewGuid());
+
+        await using var context = await database.CreateContextAsync();
+        var accepted = await context.CaseIntakeLinks.Include(row => row.Case)
+            .SingleAsync(row => row.IntakeReceiptId == receipt.Id);
+        accepted.Case.Type = Retired;
+        var principalId = accepted.Case.PrincipalId;
+        var otherPrincipalId = (await SeededPrincipals.QdosAsync(context)).Id;
+        var submission = new PrincipalSubmissionEntity
+        {
+            Id = Guid.NewGuid(), PrincipalId = principalId, ReceivedAtUtc = Opened,
+            DeclaredInstructionJson = """{"caseType":"InspectionAndAudit","draft":{"claimNumber":"123"}}"""
+        };
+        var token = submission.Id.ToString("N");
+        var staged = new IntakeStagedReceiptEntity
+        {
+            Id = Guid.NewGuid(), SourceFileName = "instruction.json", MediaType = "application/json", SourceLength = 50,
+            SourceHash = new string('c', 64), SourceChannel = "principal_api", ExternalReceiptToken = token,
+            ReceivedAtUtc = Opened, Actor = "system-worker:test", StorageKey = $"staged/{token}", StagedAtUtc = Opened
+        };
+        var item = new IntakeWorkItemEntity
+        {
+            Id = Guid.NewGuid(), StagedReceiptId = staged.Id, OperationKey = $"intake-work:{token}",
+            State = "completed", AttemptCount = 1, DueAtUtc = Opened,
+            ProcessedReceiptId = receipt.Id, CompletedAtUtc = Opened
+        };
+        context.AddRange(submission, staged, item);
+        await context.SaveChangesAsync();
+
+        await GuardAsync();
+        await StopsWhileAsync(() => staged.SourceChannel = "mailbox", () => staged.SourceChannel = "principal_api");
+        await StopsWhileAsync(() => staged.ExternalReceiptToken = "another", () => staged.ExternalReceiptToken = token);
+        await StopsWhileAsync(() => item.State = "failed", () => item.State = "completed");
+        await StopsWhileAsync(() => item.ProcessedReceiptId = null, () => item.ProcessedReceiptId = receipt.Id);
+        await StopsWhileAsync(() => submission.PrincipalId = otherPrincipalId, () => submission.PrincipalId = principalId);
+        await StopsWhileAsync(
+            () => accepted.Case.Type = CaseTypeCodes.Inspection, () => accepted.Case.Type = Retired);
+        await GuardAsync();
+
+        Task GuardAsync() => RunAsync(database, LifecycleMigration.ConversionSql(context).Take(1));
+
+        async Task StopsWhileAsync(Action breaks, Action restores)
+        {
+            breaks();
+            await context.SaveChangesAsync();
+            Assert.Equal(51603, (await Assert.ThrowsAsync<SqlException>(GuardAsync)).Number);
+            restores();
+            await context.SaveChangesAsync();
+        }
+    }
+
     private static async Task ConvertAsync(LocalDbTestDatabase database)
     {
         await using var context = await database.CreateContextAsync();

@@ -842,25 +842,33 @@ public sealed class GetCaseEditBasis(
             throw new ArgumentException("A case identifier is required.", nameof(query));
         }
 
-        // The data read needs only the identity and the work, not the frame,
-        // and each store opens its own context, so the two overlap.
-        var frameTask = store.GetSectionFrameAsync(query.CaseId, cancellationToken);
-        var dataTask = caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken);
-        await Task.WhenAll(frameTask, dataTask);
-        var frame = frameTask.Result;
-        if (frame is null)
+        while (true)
         {
-            return null;
-        }
+            // The data read needs only the identity and the work, not the frame,
+            // and each store opens its own context, so the two overlap.
+            var frameTask = store.GetSectionFrameAsync(query.CaseId, cancellationToken);
+            var dataTask = caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken);
+            await Task.WhenAll(frameTask, dataTask);
+            var frame = frameTask.Result;
+            if (frame is null)
+            {
+                return null;
+            }
 
-        var data = dataTask.Result
-            ?? throw new InvalidDataException("The accepted case is missing its typed data projection.");
-        if (data.Identity.CaseId != frame.Workflow.CaseId)
-        {
-            throw new InvalidDataException("A composed case projection belongs to another case.");
-        }
+            var data = dataTask.Result
+                ?? throw new InvalidDataException("The accepted case is missing its typed data projection.");
+            if (data.Identity.CaseId != frame.Workflow.CaseId)
+            {
+                throw new InvalidDataException("A composed case projection belongs to another case.");
+            }
 
-        return new(frame, data);
+            // A change that landed between the two is read again: an undone
+            // Audit's data never stands beside the Case's next version.
+            if (data.Version == frame.Workflow.Version)
+            {
+                return new(frame, data);
+            }
+        }
     }
 }
 

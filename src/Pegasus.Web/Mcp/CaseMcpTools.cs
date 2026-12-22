@@ -382,15 +382,14 @@ internal sealed class CaseMcpTools(
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
                 var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
                     getCaseHeader, caseId, context.Actor, work, cancellationToken);
-                // The frame and data are the Case save's own read; the
-                // marked original reports are their own. Each opens its own
-                // context, so they run side by side.
-                var basisRead = getCaseEditBasis.ExecuteAsync(
-                    new(caseId, context.Actor, selector), cancellationToken);
-                var originalReportsRead = originalReports.ListAsync(caseId, cancellationToken);
-                await Task.WhenAll(basisRead, originalReportsRead);
-                var header = await basisRead
+                // The frame and data are the Case save's own read. The marked
+                // original reports are read after it: a save between the two
+                // leaves the version returned behind, so a write at it is
+                // refused and never replaces a value the caller has not seen.
+                var header = await getCaseEditBasis.ExecuteAsync(
+                    new(caseId, context.Actor, selector), cancellationToken)
                     ?? throw new McpException("The case was not found.");
+                var markedReports = await originalReports.ListAsync(caseId, cancellationToken);
                 var data = header.Data;
                 var readiness = data.Completeness.RequiredEvaluation;
                 var claimSource = data.Workspace?.ClaimSource;
@@ -479,7 +478,7 @@ internal sealed class CaseMcpTools(
                     ThirdPartyInsurer = Accepted(data.Claim.ThirdPartyInsurer),
                     OriginalReports =
                     [
-                        .. (await originalReportsRead).Select(report => new CaseOriginalReportToolItem(
+                        .. markedReports.Select(report => new CaseOriginalReportToolItem(
                             report.OccurrenceId,
                             report.FileName,
                             report.ReadState?.ToString(),

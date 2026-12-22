@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
@@ -802,6 +803,90 @@ public sealed class AutomationCaseDetailsParityIngressTests
         var adjustment = Assert.Single(report.GetProperty("adjustments").EnumerateArray());
         Assert.Equal("Condition", adjustment.GetProperty("label").GetString());
         Assert.Equal("-100.00", adjustment.GetProperty("amount").GetString());
+    }
+
+    /// <summary>
+    /// A value corrected while the Case is being read comes back with the
+    /// version the Case had before it, so a write at that version is refused
+    /// and the correction stands.
+    /// </summary>
+    [Fact]
+    public async Task ACorrectionLandingDuringTheReadIsNeverPairedWithItsOwnVersion()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        var between = new BetweenReads();
+        using var mcpFactory = WithAutomationMcp(factory).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IGetCaseEditBasis>();
+                services.AddScoped<IGetCaseEditBasis>(provider => new BasisThenAct(
+                    ActivatorUtilities.CreateInstance<GetCaseEditBasis>(provider), between));
+            }));
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        var occurrenceId = await SeedOriginalReportAsync(mcpFactory, caseId);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var before = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        between.Next = async () =>
+        {
+            using var corrected = await SaveAsync(1, before, "2200");
+            _ = await ReadStructuredContentAsync(corrected);
+        };
+
+        var read = await ReadAsync(2);
+
+        Assert.Null(between.Next);
+        Assert.True(await GetWorkflowVersionAsync(mcpFactory, caseId) > before);
+        Assert.Equal(before, read.GetProperty("caseVersion").GetInt64());
+        Assert.Equal("2200.00", RepairCost(read));
+        using (var refused = await SaveAsync(3, before, "1900"))
+        {
+            Assert.Contains("changed since it was read", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+        Assert.Equal("2200.00", RepairCost(await ReadAsync(4)));
+
+        Task<HttpResponseMessage> SaveAsync(int id, long expectedVersion, string repairCost) =>
+            PostMcpAsync(client, token, ToolCallPayload(id, "pegasus_case_update_details", new
+            {
+                caseId,
+                expectedVersion,
+                operationKey = $"mcp:correction-{id}",
+                reason = "Automation corrected the original report.",
+                originalReportOccurrenceId = occurrenceId,
+                originalReportValues = new Dictionary<string, string?> { [OriginalReportFields.RepairCostIncVat] = repairCost }
+            }));
+
+        async Task<JsonElement> ReadAsync(int id)
+        {
+            using var response = await PostMcpAsync(
+                client, token, ToolCallPayload(id, "pegasus_case_get", new { caseId, limit = 1 }));
+            return await ReadStructuredContentAsync(response);
+        }
+
+        static string? RepairCost(JsonElement read) =>
+            Assert.Single(read.GetProperty("originalReports").EnumerateArray())
+                .GetProperty("values").GetProperty(OriginalReportFields.RepairCostIncVat).GetString();
+    }
+
+    private sealed class BetweenReads
+    {
+        public Func<Task>? Next { get; set; }
+    }
+
+    /// <summary>The Case's own basis read, and then once whatever the test does before the next read.</summary>
+    private sealed class BasisThenAct(IGetCaseEditBasis inner, BetweenReads between) : IGetCaseEditBasis
+    {
+        public async Task<CaseEditBasis?> ExecuteAsync(GetCaseQuery query, CancellationToken cancellationToken)
+        {
+            var basis = await inner.ExecuteAsync(query, cancellationToken);
+            if (between.Next is { } act)
+            {
+                between.Next = null;
+                await act();
+            }
+
+            return basis;
+        }
     }
 
     /// <summary>A filed report marked as an original report, with one printed adjustment.</summary>

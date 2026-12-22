@@ -985,7 +985,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await EfExternalWorkStore.LockWithCaseAsync(context, workId, cancellationToken);
+        await EfExternalWorkStore.LockWithCaseAsync(context, root.CaseId, workId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         var work = await TakeCompletableWorkAsync(context, workId, leaseToken, now, cancellationToken);
         if (work is null)
@@ -993,12 +993,13 @@ internal sealed partial class EfQueuedCustodyProcessor(
             return;
         }
 
-        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, root.CaseId, cancellationToken);
         // A Triage Case has no workflow: its Triage is the authority, and
         // custody completing neither moves its state nor its version.
         var authority = await CaseMutationGuard.LoadAsync(
             context,
-            work.CaseId ?? throw new InvalidDataException("The case custody work item has no owning case."),
+            work.CaseId == root.CaseId
+                ? root.CaseId
+                : throw new InvalidDataException("The case custody work item has no owning case."),
             cancellationToken)
             ?? throw new InvalidOperationException("The custody work item's Case is unavailable.");
         // A closed Case may finish the first filing it owes: it stays closed.
@@ -1089,7 +1090,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await EfExternalWorkStore.LockWithCaseAsync(context, workId, cancellationToken);
+        await EfExternalWorkStore.LockWithCaseAsync(context, root.CaseId, workId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         var work = await TakeCompletableWorkAsync(context, workId, leaseToken, now, cancellationToken);
         if (work is null)
@@ -1099,7 +1100,9 @@ internal sealed partial class EfQueuedCustodyProcessor(
 
         var authority = await CaseMutationGuard.LoadAsync(
             context,
-            work.CaseId ?? throw new InvalidDataException("The case custody work item has no owning case."),
+            work.CaseId == root.CaseId
+                ? root.CaseId
+                : throw new InvalidDataException("The case custody work item has no owning case."),
             cancellationToken)
             ?? throw new InvalidOperationException("The custody work item's Case is unavailable.");
         var caseEntity = authority.Case;

@@ -26,8 +26,9 @@ public sealed partial class EfCreateAuditStore
     /// <summary>
     /// Stales the primary work's current report where the parts
     /// <paramref name="omissionsFor"/> its outcome leaves out are not the ones
-    /// it was made without, unless any version of it has been sent or may have left. Runs before the act changes the works, so the sends are read
-    /// as they stood.
+    /// it was made without, unless any version of it has been sent or may have
+    /// left. Runs before the act changes the works, so the sends are read as
+    /// they stood.
     /// </summary>
     private static async Task<PrimaryReportChange> ChangePrimaryReportAsync(
         PegasusDbContext context,
@@ -114,18 +115,28 @@ public sealed partial class EfCreateAuditStore
         }
 
         var documents = new List<AuditReplacementDocument>();
-        foreach (var kind in Enum.GetValues<CaseReportArtifactKind>())
+        var kinds = Enum.GetValues<CaseReportArtifactKind>();
+        var keys = kinds.Select(keyFor).ToArray();
+        var artifacts = await context.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
+            .Where(item => keys.Contains(item.OperationKey))
+            .Select(item => new { item.Id, item.GenerationId, item.OperationKey })
+            .ToListAsync(cancellationToken);
+        var generations = new Dictionary<Guid, CaseReportGenerationRecord>();
+        foreach (var generationId in artifacts.Select(item => item.GenerationId).Distinct())
         {
-            var key = keyFor(kind);
-            var artifact = await context.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
-                .SingleOrDefaultAsync(item => item.OperationKey == key, cancellationToken);
-            if (artifact is null)
+            generations.Add(generationId, await EfCaseReportGenerationStore.LoadRecordAsync(
+                    context, caseId, generationId, cancellationToken)
+                ?? throw new InvalidDataException("The report generation is unavailable."));
+        }
+
+        foreach (var (kind, key) in kinds.Zip(keys))
+        {
+            if (artifacts.SingleOrDefault(item => item.OperationKey == key) is not { } artifact)
             {
                 continue;
             }
 
-            var generation = await EfCaseReportGenerationStore.LoadRecordAsync(context, caseId, artifact.GenerationId, cancellationToken)
-                ?? throw new InvalidDataException("The report generation is unavailable.");
+            var generation = generations[artifact.GenerationId];
             var record = generation.Artifacts.Single(item => item.Id == artifact.Id);
             documents.Add(new(kind, null, generation.Id, [], record.Filing, record.FailureCode,
                 CaseReportDeliveryPolicy.IsDeliverable(record)));

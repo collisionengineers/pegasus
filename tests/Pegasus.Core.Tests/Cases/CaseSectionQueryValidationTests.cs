@@ -344,6 +344,36 @@ public sealed class CaseSectionQueryValidationTests
         Assert.Equal(1, data.Reads);
     }
 
+    /// <summary>
+    /// The frame and the data are two reads. Whichever a change lands ahead
+    /// of, the basis is both of them as the Case stands after it.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(2, 1)]
+    public async Task TheEditBasisReadsAgainWhenAChangeLandsBetweenItsTwoReads(int frameVersion, int dataVersion)
+    {
+        var caseId = Guid.NewGuid();
+        var frames = new Queue<CaseSectionFrame>([At(frameVersion), At(2)]);
+        var settled = Data(caseId) with { Version = 2 };
+        var data = new CountingCaseData(settled with { Version = dataVersion }, settled);
+        var store = new RecordingStore { SectionFrame = () => Task.FromResult<CaseSectionFrame?>(frames.Dequeue()) };
+
+        var basis = await new GetCaseEditBasis(store, data).ExecuteAsync(
+            new(caseId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User])),
+            CancellationToken.None);
+
+        Assert.Equal(2L, basis?.Workflow.Version);
+        Assert.Same(settled, basis?.Data);
+        Assert.Equal((2, 2), (store.SectionFrameReads, data.Reads));
+
+        CaseSectionFrame At(int version)
+        {
+            var frame = Frame(caseId);
+            return frame with { Workflow = frame.Workflow with { Version = version } };
+        }
+    }
+
     /// <summary>What the store reads for the page's Next action and aside reaches the page frame.</summary>
     [Fact]
     public async Task ThePageFrameCarriesTheTakeoverTaskAlertsPinnedNotesAndOldestOpenQuery()
@@ -572,15 +602,15 @@ public sealed class CaseSectionQueryValidationTests
         }
     }
 
-    /// <summary>A Case data read that counts its starts and answers with what it was given.</summary>
-    private sealed class CountingCaseData(CaseDataProjection answer) : ICaseDataQueries
+    /// <summary>A Case data read that counts its starts and gives each answer in turn, then the last again.</summary>
+    private sealed class CountingCaseData(params CaseDataProjection[] answers) : ICaseDataQueries
     {
         public int Reads { get; private set; }
 
         public Task<CaseDataProjection?> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken)
         {
             Reads++;
-            return Task.FromResult<CaseDataProjection?>(answer);
+            return Task.FromResult<CaseDataProjection?>(answers[Math.Min(Reads, answers.Length) - 1]);
         }
 
         public Task<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>> GetMileageSourcesAsync(

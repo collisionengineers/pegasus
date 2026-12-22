@@ -1326,9 +1326,16 @@ public sealed class CustodyOutboxIntegrationTests
         Assert.Equal("pending", await ReadCaseCustodyStateAsync(services, claimedBefore.CaseId));
 
         SqlException? refusal = null;
+        var counter = new SqlStatementCounter();
         await ConfirmAsync(claimedAfter, new BeforeConfirmationSave(async () =>
-            refusal = await Assert.ThrowsAsync<SqlException>(() => ClaimAnewAsync(claimedAfter))));
+            refusal = await Assert.ThrowsAsync<SqlException>(() => ClaimAnewAsync(claimedAfter))), counter);
         Assert.Equal(1222, refusal?.Number);
+        // The Case is locked first, once, and then the item.
+        var sent = counter.Statements.ToList();
+        var itemLock = sent.FindLastIndex(text => text.Contains("[ExternalWorkItems] WITH (UPDLOCK", StringComparison.Ordinal));
+        Assert.True(itemLock > 0);
+        Assert.Contains("[CaseWorkflows] WITH (UPDLOCK", sent[itemLock - 1], StringComparison.Ordinal);
+        Assert.DoesNotContain(sent.Skip(itemLock), text => text.Contains("[CaseWorkflows] WITH (UPDLOCK", StringComparison.Ordinal));
         Assert.Equal("completed", await ReadExternalWorkStateAsync(services, claimedAfter.CustodyWorkId));
         Assert.Equal("confirmed", await ReadCaseCustodyStateAsync(services, claimedAfter.CaseId));
 
@@ -1341,9 +1348,9 @@ public sealed class CustodyOutboxIntegrationTests
                 .AddInterceptors(interceptors)
                 .Options);
 
-        Task ConfirmAsync(AcceptedSource accepted, IInterceptor interceptor) =>
+        Task ConfirmAsync(AcceptedSource accepted, params IInterceptor[] interceptors) =>
             new EfQueuedCustodyProcessor(
-                Contexts(interceptor),
+                Contexts(interceptors),
                 new EfExternalWorkStore(plain, new MutableTimeProvider(FixedUtcNow)),
                 services.GetRequiredService<ICaseCustody>(),
                 new MutableTimeProvider(FixedUtcNow)).ExecuteAsync(accepted.CustodyWorkId, CancellationToken.None);

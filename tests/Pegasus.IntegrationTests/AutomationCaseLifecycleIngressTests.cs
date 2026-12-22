@@ -1422,17 +1422,20 @@ public sealed class AutomationCaseLifecycleIngressTests
                 operationKey = $"mcp:undo-{id}", action = "undo_audit"
             }));
 
-        using (var refused = await UndoAsync(23, workId, "Created in error"))
+        async Task RefusesAsync(int id, Guid auditWorkId)
         {
-            Assert.NotEmpty(await ReadErrorTextAsync(refused));
+            var key = $"mcp:undo-{id}";
+            using var refused = await UndoAsync(id, auditWorkId, "Created in error");
+            Assert.Contains("The Case changed. Reload it and retry.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            Assert.Equal(expectedVersion, await GetWorkflowVersionAsync(mcp, caseId));
+            Assert.Equal(workId, await CaseWorkScope.CurrentIdAsync(db, caseId, default));
+            Assert.False(await db.CaseWorkflowEvents.AsNoTracking().AnyAsync(item =>
+                item.CaseId == caseId && item.OperationKey == key));
         }
-        Assert.Equal(expectedVersion, await GetWorkflowVersionAsync(mcp, caseId));
+        await RefusesAsync(23, workId);
         await sends.TransitionAsync(command.Actor.SubjectId, send.Id, send.Version, StaffMailState.Cancelled,
             StaffMailAttemptStage.CreateDraft, null, null, null, null, default);
-        using (var stale = await UndoAsync(24, Guid.NewGuid(), "Wrong work"))
-        {
-            Assert.NotEmpty(await ReadErrorTextAsync(stale));
-        }
+        await RefusesAsync(24, Guid.NewGuid());
         using (var missing = await UndoAsync(25, workId, "  "))
         {
             Assert.Contains("needs a reason", await ReadErrorTextAsync(missing), StringComparison.Ordinal);

@@ -470,8 +470,9 @@ internal sealed class EfExternalWorkStore(
         }
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var lockedCaseId = await CaseToLockAsync(context, workItemId, cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await LockWithCaseAsync(context, workItemId, cancellationToken);
+        await LockWithCaseAsync(context, lockedCaseId, workItemId, cancellationToken);
         var work = await context.ExternalWorkItems
             .Include(item => item.Case)
             .Include(item => item.ImageIntake)
@@ -639,8 +640,9 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
         ArgumentException.ThrowIfNullOrWhiteSpace(failureReason);
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var lockedCaseId = await CaseToLockAsync(context, workItemId, cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await LockWithCaseAsync(context, workItemId, cancellationToken);
+        await LockWithCaseAsync(context, lockedCaseId, workItemId, cancellationToken);
         var work = await context.ExternalWorkItems
             .Include(item => item.Case)
             .Include(item => item.ImageIntake)
@@ -1060,26 +1062,37 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
             cancellationToken);
 
     /// <summary>
-    /// Takes the work item's lock (<see cref="LockAsync"/>), and before it the
-    /// Case's own, the order a retry takes them in, for work whose end changes
-    /// the Case: the filing that creates its folder, which its readiness is
-    /// decided from, and the work that files into it. Any other kind of work
-    /// leaves the Case unlocked.
+    /// The Case whose lock work takes when its end changes the Case: the
+    /// filing that creates its folder, which its readiness is decided from,
+    /// and the work that files into it. Null for any other kind of work, which
+    /// leaves the Case unlocked. A work item's kind and Case never change, so
+    /// this is read before the transaction, whose first statement is a lock.
+    /// </summary>
+    private static Task<Guid?> CaseToLockAsync(
+        PegasusDbContext context,
+        Guid workItemId,
+        CancellationToken cancellationToken) =>
+        context.ExternalWorkItems.AsNoTracking()
+            .Where(item => item.Id == workItemId
+                && (item.Kind == ExternalWorkKinds.CreateCaseCustody
+                    || item.Kind == ExternalWorkKinds.MergeImageCaseCustody
+                    || item.Kind == ExternalWorkKinds.CopyTriageCaseFiles))
+            .Select(item => item.CaseId)
+            .SingleOrDefaultAsync(cancellationToken);
+
+    /// <summary>
+    /// Takes the Case's lock, where the work has one to take, and then the
+    /// work item's (<see cref="LockAsync"/>), the order a retry takes them in.
     /// </summary>
     internal static async Task LockWithCaseAsync(
         PegasusDbContext context,
+        Guid? caseId,
         Guid workItemId,
         CancellationToken cancellationToken)
     {
-        if (await context.ExternalWorkItems.AsNoTracking()
-                .Where(item => item.Id == workItemId
-                    && (item.Kind == ExternalWorkKinds.CreateCaseCustody
-                        || item.Kind == ExternalWorkKinds.MergeImageCaseCustody
-                        || item.Kind == ExternalWorkKinds.CopyTriageCaseFiles))
-                .Select(item => item.CaseId)
-                .SingleOrDefaultAsync(cancellationToken) is { } caseId)
+        if (caseId is { } owner)
         {
-            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, owner, cancellationToken);
         }
 
         await LockAsync(context, workItemId, cancellationToken);
