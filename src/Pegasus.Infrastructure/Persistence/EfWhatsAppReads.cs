@@ -230,7 +230,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var messages = context.Set<RetainedWhatsAppMessageEntity>();
         var links = context.Set<WhatsAppMessageCaseLinkEntity>();
-        var chats = FilterChats(context, query);
+        var chats = await FilterChatsAsync(context, query, cancellationToken);
 
         var total = await chats.CountAsync(cancellationToken);
         var rows = await chats
@@ -296,7 +296,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         // The inner join to Suggested links already restricts to chats with a suggestion,
         // so apply Contact, Category and Search filters once without a duplicate EXISTS.
-        var chats = FilterChats(context, query with { Scope = WhatsAppChatScope.All });
+        var chats = await FilterChatsAsync(context, query with { Scope = WhatsAppChatScope.All }, cancellationToken);
         var contactLinks = context.Set<WhatsAppChatContactLinkEntity>();
         var organizations = context.Set<OrganizationEntity>();
         var suggestions =
@@ -352,7 +352,8 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         return new(rows, total);
     }
 
-    private static IQueryable<WhatsAppChatEntity> FilterChats(PegasusDbContext context, WhatsAppChatQuery query)
+    private static async Task<IQueryable<WhatsAppChatEntity>> FilterChatsAsync(
+        PegasusDbContext context, WhatsAppChatQuery query, CancellationToken cancellationToken)
     {
         var messages = context.Set<RetainedWhatsAppMessageEntity>();
         var links = context.Set<WhatsAppMessageCaseLinkEntity>();
@@ -412,16 +413,22 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
             var phone = PhoneDigits(text);
             var members = context.Set<WhatsAppGroupParticipantEntity>();
             var identities = context.Set<WhatsAppIdentityMappingEntity>();
+            // Search the retained messages once, not once per chat. The result
+            // contains only chat ids and is reused by the count and the page.
+            var messageChats = await messages.AsNoTracking()
+                .Where(message => (message.Body != null && message.Body.Contains(text))
+                    || (message.Caption != null && message.Caption.Contains(text))
+                    || (message.FileName != null && message.FileName.Contains(text))
+                    || (plate != ""
+                        && ((message.FreshRegistrationsJson != null
+                                && message.FreshRegistrationsJson.Replace(" ", "").Replace("-", "").Contains(plate))
+                            || (message.QuotedRegistrationsJson != null
+                                && message.QuotedRegistrationsJson.Replace(" ", "").Replace("-", "").Contains(plate)))))
+                .Select(message => message.ChatId)
+                .Distinct()
+                .ToArrayAsync(cancellationToken);
             chats = chats.Where(chat => chat.DisplayName.Contains(text)
-                || messages.Any(message => message.ChatId == chat.Id
-                    && ((message.Body != null && message.Body.Contains(text))
-                        || (message.Caption != null && message.Caption.Contains(text))
-                        || (message.FileName != null && message.FileName.Contains(text))
-                        || (plate != ""
-                            && ((message.FreshRegistrationsJson != null
-                                    && message.FreshRegistrationsJson.Replace(" ", "").Replace("-", "").Contains(plate))
-                                || (message.QuotedRegistrationsJson != null
-                                    && message.QuotedRegistrationsJson.Replace(" ", "").Replace("-", "").Contains(plate))))))
+                || messageChats.Contains(chat.Id)
                 || contactLinks.Any(link => link.ChatId == chat.Id
                     && link.State != WhatsAppLinkStates.Dismissed
                     && organizations.Any(organization => organization.Id == link.OrganizationId

@@ -469,6 +469,38 @@ public sealed class WhatsAppReadsPersistenceTests
     }
 
     [Fact]
+    public async Task ChatSearchReadsMatchingMessagesOnceAndKeepsTheResultOrderAndPages()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(database,
+            Message("body", ContactChat, At, "needle in the text"),
+            Message("caption", OtherChat, At.AddMinutes(1), null) with { Caption = "needle in the caption" },
+            Message("file", GroupChat, At.AddMinutes(2), null) with { FileName = "needle.jpg" },
+            Message("second-hit", ContactChat, At.AddMinutes(3), "another needle"));
+        var counter = new SqlStatementCounter();
+        var factory = new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString)
+                .AddInterceptors(counter).Options);
+        var reads = new EfWhatsAppReads(factory);
+
+        var all = await reads.ListChatsAsync(new(WhatsAppChatScope.All, "needle", 0, 50), CancellationToken.None);
+        Assert.Equal(3, all.Total);
+        Assert.Equal(new[] { "A garage", "Oakwood group", "Other garage" },
+            all.Chats.Select(chat => chat.Name).OrderBy(name => name));
+        var searchRead = Assert.Single(counter.Statements.Where(sql =>
+            sql.Contains("[RetainedWhatsAppMessages]", StringComparison.Ordinal)
+            && sql.Contains("[Body]", StringComparison.Ordinal)
+            && sql.Contains("[Caption]", StringComparison.Ordinal)
+            && sql.Contains("[FreshRegistrationsJson]", StringComparison.Ordinal)));
+        Assert.Contains("DISTINCT", searchRead, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("[WhatsAppChats]", searchRead, StringComparison.Ordinal);
+
+        var page = await reads.ListChatsAsync(new(WhatsAppChatScope.All, "needle", 1, 1), CancellationToken.None);
+        Assert.Equal(3, page.Total);
+        Assert.Equal(all.Chats[1].ChatId, Assert.Single(page.Chats).ChatId);
+    }
+
+    [Fact]
     public async Task AThreadHoldsItsHeaderItsMessagesAndTheReceiptsOfWhatWeSentAndSearchFindsTextAcrossChats()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
