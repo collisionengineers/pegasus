@@ -207,6 +207,19 @@ public sealed class VehicleHistoryCheckTests
         Assert.Equal(1, provider.Calls);
     }
 
+    [Fact]
+    public async Task AReleaseFailureDoesNotHideAProviderNotFoundAnswer()
+    {
+        var store = new RecordingAssessmentStore();
+        var provider = new AnsweringProvider(VehicleHistoryCheckResult.NotFound);
+        var check = new RunVehicleHistoryCheck(
+            [provider], new FixedCaseData("AB12CDE"), new SaveAssessment(store), new FailingReleaseAnswers());
+
+        Assert.Equal(VehicleHistoryCheckOutcome.NotFound, await check.ExecuteAsync(Request(), default));
+        Assert.Empty(store.Saves);
+        Assert.Equal(1, provider.Calls);
+    }
+
     private sealed class FailingReleaseAnswers : IVehicleHistoryCheckAnswers
     {
         private readonly KeptHistoryAnswers inner = new();

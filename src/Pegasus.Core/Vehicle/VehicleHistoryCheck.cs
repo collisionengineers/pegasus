@@ -343,14 +343,14 @@ public sealed class RunVehicleHistoryCheck(
         // One check at a time for a Case and registration, to the end of its
         // save: a second waits, then finds what the first left.
         var held = await _answers.HoldAsync(request.CaseId, registration, cancellationToken);
-        var recorded = false;
+        var answered = false;
         try
         {
             // A repeat of a check already recorded asks and writes nothing, and
             // leaves any answer still waiting.
             if (await _answers.IsRecordedAsync(save, cancellationToken))
             {
-                recorded = true;
+                answered = true;
                 return VehicleHistoryCheckOutcome.Recorded;
             }
 
@@ -364,6 +364,7 @@ public sealed class RunVehicleHistoryCheck(
                 ArgumentNullException.ThrowIfNull(result);
                 if (!result.VehicleFound)
                 {
+                    answered = true;
                     return VehicleHistoryCheckOutcome.NotFound;
                 }
 
@@ -381,7 +382,7 @@ public sealed class RunVehicleHistoryCheck(
                     HistoryCheckPreviousTotalLoss = result.WriteOffs.Count > 0,
                 },
                 cancellationToken);
-            recorded = true;
+            answered = true;
             return VehicleHistoryCheckOutcome.Recorded;
         }
         finally
@@ -390,9 +391,9 @@ public sealed class RunVehicleHistoryCheck(
             {
                 await held.DisposeAsync();
             }
-            catch (Exception) when (recorded)
+            catch (Exception) when (answered)
             {
-                // A release failure cannot undo an already recorded answer.
+                // A release failure cannot undo an answer already returned by the provider.
             }
         }
     }
