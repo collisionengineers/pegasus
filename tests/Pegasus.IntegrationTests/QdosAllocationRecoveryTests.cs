@@ -2126,10 +2126,8 @@ public sealed class QdosAllocationRecoveryTests
         IntakeTestEvidence.CreateEmail(fileName, body);
 
     /// <summary>
-    /// The second instruction forwarded inline, as Outlook writes it, to
-    /// instructions@: by the Principal, or by a member of staff, whose
-    /// transport is staff and whose original sender is the Principal in the
-    /// forwarded-message header.
+    /// The second instruction forwarded inline by the Principal, as Outlook
+    /// writes it.
     /// </summary>
     private static TestEmail ForwardEmail(string fileName, string senderAddress, string recipientAddress) =>
         IntakeTestEvidence.CreateEmail(
