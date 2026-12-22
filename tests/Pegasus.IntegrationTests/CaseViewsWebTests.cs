@@ -1869,8 +1869,8 @@ public sealed class CaseViewsWebTests
 
     /// <summary>
     /// Create audit pressed with the offer showing comes back on the first
-    /// report's own Report section, refused or not, in or out of an edit
-    /// session, and Generate report there asks for the first report.
+    /// report's own Report section, in or out of an edit session, and Generate
+    /// report there asks for the first report. A refused press names no view.
     /// </summary>
     [Theory]
     [InlineData(true)]
@@ -1890,7 +1890,7 @@ public sealed class CaseViewsWebTests
                     AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
         }, keepDatabase: true);
 
-        async Task<string> PressAsync()
+        async Task<string> PressAsync(bool created)
         {
             var fields = new List<(string, string)>
             {
@@ -1906,25 +1906,26 @@ public sealed class CaseViewsWebTests
             Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
             var location = response.Headers.Location?.OriginalString ?? string.Empty;
             Assert.StartsWith($"/Cases/{store.CaseId:D}?", location, StringComparison.Ordinal);
-            Assert.Contains("view=inspection", location, StringComparison.Ordinal);
+            Assert.Equal(created, location.Contains("view=inspection", StringComparison.Ordinal));
+            Assert.Equal(created, location.Contains("view=", StringComparison.Ordinal));
             Assert.Contains("section=report", location, StringComparison.Ordinal);
             if (!inSession) store.LeaseHolder = null;
             return WebUtility.HtmlDecode(await GetHtmlAsync(workspace.Client, location));
         }
 
-        var refused = await PressAsync();
+        var refused = await PressAsync(created: false);
         Assert.Contains("A held case cannot have an audit created from it.", refused, StringComparison.Ordinal);
         Assert.Empty(audit.Requests);
 
         audit.Refusal = null;
         store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
-        var created = await PressAsync();
+        var landed = await PressAsync(created: true);
 
         Assert.Single(audit.Requests);
         Assert.Contains(
-            CaseWorkspaceLabels.ReportDelivery.Generate(false), NextAction(created), StringComparison.Ordinal);
+            CaseWorkspaceLabels.ReportDelivery.Generate(false), NextAction(landed), StringComparison.Ordinal);
         var generate = Regex.Match(
-            created, "<form[^>]*handler=GenerateReport[^>]*>.*?</form>", RegexOptions.Singleline).Value;
+            landed, "<form[^>]*handler=GenerateReport[^>]*>.*?</form>", RegexOptions.Singleline).Value;
         Assert.Contains("name=\"view\" value=\"inspection\"", generate, StringComparison.Ordinal);
     }
 
