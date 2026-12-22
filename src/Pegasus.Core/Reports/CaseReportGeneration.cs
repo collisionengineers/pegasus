@@ -1079,8 +1079,9 @@ public sealed class GenerateCaseReport(
     /// froze or replayed with its report: not Stale (a superseded generation
     /// is Stale too) and holding its report artifact, confirmed or not. Every
     /// companion the press makes is made for it. The Case page offers its own
-    /// companion actions only once the report is confirmed, and checks that
-    /// itself.
+    /// companion actions only on a deliverable report
+    /// (<see cref="CaseReportDeliveryPolicy.IsDeliverable(CaseReportGenerationRecord)"/>),
+    /// and checks that itself.
     /// </summary>
     internal static bool CarriesItsReport([NotNullWhen(true)] CaseReportGenerationRecord? generation) =>
         generation is { State: not CaseReportGenerationState.Stale }
@@ -1115,9 +1116,14 @@ public sealed class GenerateCaseReport(
             var result = await ExecuteArtifactAsync(request, drawn, cancellationToken).ConfigureAwait(false);
             if (artifactTiming is not null)
             {
-                System.Diagnostics.Activity.Current?.SetStatus(
-                    result.Outcome == CaseReportGenerationOutcome.Generated
-                        ? System.Diagnostics.ActivityStatusCode.Ok : System.Diagnostics.ActivityStatusCode.Error);
+                // A press records its documents for the Worker to file, so a
+                // document on its way to Box is its success.
+                var succeeded = result.Outcome == CaseReportGenerationOutcome.Generated
+                    || (result.Outcome == CaseReportGenerationOutcome.Pending
+                        && result.Generation!.Artifacts.Any(artifact => artifact.Kind == request.Kind
+                            && artifact.Filing == CaseReportArtifactFiling.BeingStored));
+                System.Diagnostics.Activity.Current?.SetStatus(succeeded
+                    ? System.Diagnostics.ActivityStatusCode.Ok : System.Diagnostics.ActivityStatusCode.Error);
             }
             return result;
         }

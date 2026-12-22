@@ -608,6 +608,16 @@ public sealed class EfCaseReportGenerationStore(
             throw new CaseOperationConflictException(request.CaseId, replay.OperationKey);
         }
 
+        // A fee note recorded with its report is not yet made. A generation
+        // that has gone stale since is not given one, as FreezeCompanionAsync
+        // refuses it.
+        if (request.Kind == CaseReportArtifactKind.FeeNote
+            && replay.VersionId is null
+            && generation.State == nameof(CaseReportGenerationState.Stale))
+        {
+            throw new InvalidOperationException("The case report generation is unavailable.");
+        }
+
         return await LoadRecordAsync(context, generation, cancellationToken, snapshot).ConfigureAwait(false);
     }
 
@@ -1574,7 +1584,9 @@ public sealed class EfCaseReportGenerationStore(
     /// is exclusive, not an update lock, so a change that already holds its
     /// shared lock on the row is not left waiting to convert it against the
     /// confirmation's: the confirmation waits for it instead, and neither
-    /// is a deadlock victim.
+    /// is a deadlock victim. The read is held to the clustered key: left to
+    /// itself it is answered from an index on the Id, and locks that index's
+    /// key instead of the row the change updates.
     /// </summary>
     private static async Task LockGenerationAsync(
         PegasusDbContext context, Guid generationId, CancellationToken cancellationToken)
@@ -1586,7 +1598,7 @@ public sealed class EfCaseReportGenerationStore(
 
         await context.Database.ExecuteSqlAsync($"""
             DECLARE @locked uniqueidentifier;
-            SELECT @locked = [Id] FROM [CaseReportGenerations] WITH (XLOCK, HOLDLOCK) WHERE [Id] = {generationId};
+            SELECT @locked = [Id] FROM [CaseReportGenerations] WITH (XLOCK, HOLDLOCK, INDEX([PK_CaseReportGenerations])) WHERE [Id] = {generationId};
             """, cancellationToken).ConfigureAwait(false);
     }
 

@@ -1649,14 +1649,15 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.True(await EfCaseReportGenerationStore.ConfirmArtifactAsync(
             confirming, request, CancellationToken.None));
 
-        // Another connection cannot take the row meanwhile. Old code held nothing here.
+        // Another connection cannot take the row meanwhile. The probe reads the
+        // clustered key, which is what a change to the row locks.
         await using (var probe = new Microsoft.Data.SqlClient.SqlConnection(
             confirming.Database.GetConnectionString()))
         {
             await probe.OpenAsync();
             await using var command = probe.CreateCommand();
             command.CommandText =
-                "SELECT [Id] FROM [CaseReportGenerations] WITH (UPDLOCK, NOWAIT) WHERE [Id] = @id";
+                "SELECT [State] FROM [CaseReportGenerations] WITH (UPDLOCK, NOWAIT, INDEX([PK_CaseReportGenerations])) WHERE [Id] = @id";
             command.Parameters.AddWithValue("@id", generationId);
             var refused = await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(
                 () => command.ExecuteScalarAsync());
@@ -2905,6 +2906,39 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         Assert.Contains("unavailable", refusal.Message, StringComparison.Ordinal);
         Assert.Single((await harness.GenerationRowsAsync()).Single().Artifacts);
+    }
+
+    /// <summary>
+    /// A press records the fee note with its report and makes it once the
+    /// report is drawn. A generation that goes stale in between is refused it,
+    /// as a separate fee note is.
+    /// </summary>
+    [Fact]
+    public async Task AFeeNoteRecordedWithItsReportIsNotMadeOnceTheGenerationIsStale()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var feeKey = harness.Key("case-report-fee-recorded-stale");
+        var frozen = await harness.Store.FreezeAsync(
+            new(harness.StaffActor, harness.CaseId, 1, harness.Lease.Token, harness.OperationKey,
+                CaseReportArtifactKind.AssessmentReport, "Generate the report",
+                AssessmentReportContract.TemplateVersion, "fake",
+                FeeNoteOperationKey: feeKey, FeeNoteReason: CaseReportActs.ReasonFor(CaseReportArtifactKind.FeeNote)),
+            default);
+        await harness.Store.MarkStaleAsync(
+            harness.CaseId, CaseReportStaleReasons.AssessmentFactsChanged, CancellationToken.None);
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+                .ExecuteAsync(
+                    harness.Request(
+                        CaseReportArtifactKind.FeeNote, feeKey, targetGenerationId: frozen.Generation!.Id),
+                    CancellationToken.None));
+
+        Assert.Contains("unavailable", refusal.Message, StringComparison.Ordinal);
+        var feeNote = Assert.Single(
+            (await harness.GenerationRowsAsync()).Single().Artifacts,
+            artifact => artifact.Kind == CaseReportArtifactKind.FeeNote);
+        Assert.Null(feeNote.VersionId);
     }
 
     /// <summary>

@@ -1238,6 +1238,30 @@ public sealed class CaseReportGenerationTests
     /// custody batch the press opens, so the Case folder is proved once for
     /// both (#1952).
     /// </summary>
+    [Theory]
+    [InlineData(CaseArtifactCustodyDisposition.Pending, System.Diagnostics.ActivityStatusCode.Ok)]
+    [InlineData(CaseArtifactCustodyDisposition.Unknown, System.Diagnostics.ActivityStatusCode.Error)]
+    [InlineData(CaseArtifactCustodyDisposition.Failed, System.Diagnostics.ActivityStatusCode.Error)]
+    public async Task AReportArtifactSpanSucceedsWhenItsDocumentIsRecordedForFiling(
+        CaseArtifactCustodyDisposition disposition, System.Diagnostics.ActivityStatusCode expected)
+    {
+        var custody = new RecordingCustody
+        {
+            Result = new CaseArtifactCustodyResult(
+                disposition, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+                null, null, null, 3, "application/pdf", null, "pending-key"),
+        };
+        var spans = new List<System.Diagnostics.Activity>();
+        using var scope = new System.Diagnostics.Activity(nameof(AReportArtifactSpanSucceedsWhenItsDocumentIsRecordedForFiling))
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        using var listener = ListenToReport(scope, spans);
+
+        _ = await Use(new FakeStore(), new RecordingRenderer(), custody).ExecuteAsync(Request(), default);
+
+        var artifact = Assert.Single(spans, item => item.DisplayName == "report.artifact");
+        Assert.Equal(expected, artifact.Status);
+    }
+
     [Fact]
     public async Task BeginBatchIsCustodysDocumentBatch()
     {
@@ -2335,7 +2359,9 @@ public sealed class CaseReportGenerationTests
             {
                 Outcomes.Add(request);
             }
-            return Task.FromResult(Record(CaseReportArtifactKind.AssessmentReport));
+            // The record reads back with the status just written.
+            var record = Record(CaseReportArtifactKind.AssessmentReport);
+            return Task.FromResult(record with { Artifacts = [record.Artifacts[0] with { Status = request.Status }] });
         }
 
         public Task<CaseReportGenerationRecord> GetForDeliveryAsync(
