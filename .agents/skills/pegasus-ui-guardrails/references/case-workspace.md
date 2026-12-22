@@ -69,11 +69,11 @@ first report's: the Inspection, or a standalone Audit Case's first Audit.
 - The Next action is the viewed work's: the primary view states
   that report's own step and lists its blockers, nothing once a send of that report
   is accepted; the Audit view states the Audit's. Create audit stands beside Send report
-  once the primary report is stored and unsent, and beside Generate report before the first
-  report is made or while it is stale, each only where Core offers it: follow
+  once the primary report is stored and unsent, only where Core offers it: follow
   [Create audit](../../../../docs/product/cases.md#create-audit) for the prompt, insurer,
-  Claim Source, garage and report settings rules. Use the Actions menu's own
-  control (`data-dialog-open` or the `.menu-gated` span with its reason) in both places.
+  Claim Source and garage rules. Use the Actions menu's own
+  control (`data-dialog-open` or the `.menu-gated` span with its reason). Never decide the rule
+  in Razor, and never draw Create audit beside another step or before the report is stored.
   Send report ends at the accepted send (Submitted), not at the observed Sent item.
 - Report in the Audit view shows the Audit report alone; the Views
   card is the route to the primary report, and the aside's Original report box after
@@ -421,7 +421,7 @@ its description with Complete, when tasks may change, and a Tasks link), else
 the first outstanding Case requirement, else
 the state's step, else the report's first blocker, drawn in full with one full-width control. Do not
 list anything else in it, except that while the Case is Unassigned Take sits beside Assign Engineer,
-that Create audit stands beside Send report or Generate report where Core offers it,
+that Create audit stands beside Send report where Core offers it,
 and that once Report sent is recorded the Case's open
 tasks are the step or follow it, in the blocker style, each opening the Tasks dialog. On a Garage authorisation & invoice Audit the **Authorise garage** blocker is the step ahead of the other report blockers, drawn in the blocker style with one full-width **Mark done** button that posts at once (`data-authorise-garage`; no dialog, no reason); it links no section, and while a colleague holds the lease it is its words alone. A Held Case's step is Release Hold; the repair invoice hold of a garage Audit also draws Upload after it (`data-next-upload`, opening Upload for this Case as Add evidence does). When no step remains, as on a closed or archived Case, the Next action is not drawn. Everything outstanding is the **Report not ready** card below, folded
 until opened and remembered per browser (`data-collapse-folded`): everything the Case is missing (in any state), each
