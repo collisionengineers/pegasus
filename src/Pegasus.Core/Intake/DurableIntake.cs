@@ -1708,6 +1708,14 @@ public sealed class ProcessQueuedIntake(
             return false;
         }
 
+        // A second copy of an e-mail takes the other copy's Case whatever its
+        // own match says. That link is the retained-mail step's, and it raises
+        // no second arrival notice.
+        if ((await SameMailCopiesAsync(receipt, cancellationToken)).HeldCaseIds.Count > 0)
+        {
+            return false;
+        }
+
         var outcome = await caseAssociationStore.AssociateFromMatchAsync(
             new(
                 receipt.Id,

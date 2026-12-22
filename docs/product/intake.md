@@ -228,9 +228,10 @@ side excludes nothing.
 
 ### Automatic association of e-mail
 
-A received e-mail is first linked by its recorded unique case match. One that
-still has no Case, and is a second copy of an e-mail already on one, takes that
-Case. Any other is decided on four signals:
+A second copy of an e-mail already on a Case takes that Case and nothing else is
+tried on it ([below](#automatic-association-of-e-mail)). Any other received
+e-mail is first linked by its recorded unique case match; one that still has no
+Case is decided on four signals:
 
 - **thread**: what other messages of its exact mailbox conversation id stand
   linked to (a message is never evidence for itself);
@@ -264,11 +265,12 @@ sender, the message it forwarded. Each copy keeps its own receipt and Inbox
 row.
 
 - When the copies hold exactly one current, unarchived Case or Triage, the
-  message is linked to it ahead of the four signals, the new-instruction rule
-  and an Ambiguous case match. The link raises no arrival notice.
-- While a copy holds a Case, the message allocates none; when copies hold
-  several, or an archived one, it waits for staff. It opens no Triage once a
-  copy has opened one or is linked to one.
+  message is linked to it ahead of the recorded case match, the four signals,
+  the new-instruction rule and an Ambiguous case match. The link raises no
+  arrival notice.
+- While a copy holds a Case, the message allocates none. When copies hold
+  several, or an archived one, nothing links it and it waits for staff. It
+  opens no Triage once a copy has opened one or is linked to one.
 - The allocation and Triage writes check this again under the sequence lock, so
   two copies processed together still make one; the one refused is tried again
   and takes the other's. A member of staff may still make a Case or a Triage

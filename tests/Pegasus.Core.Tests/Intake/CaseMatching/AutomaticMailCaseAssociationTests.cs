@@ -464,6 +464,140 @@ public sealed class AutomaticMailCaseAssociationTests
         Assert.Null(store.Request);
     }
 
+    /// <summary>
+    /// Through the processor, on the attempt that resumes a recorded evaluation
+    /// and on a redelivery of completed work: a copy's Case shuts out the
+    /// recorded unique match and the four signals, and its engineer is not told
+    /// of the e-mail again. The row with no copies shows the same arrangement
+    /// does link and notify by the recorded match.
+    /// </summary>
+    [Theory]
+    [InlineData("no copy", false)]
+    [InlineData("no copy", true)]
+    [InlineData("match elsewhere", false)]
+    [InlineData("match elsewhere", true)]
+    [InlineData("match the same", false)]
+    [InlineData("match the same", true)]
+    [InlineData("archived", false)]
+    [InlineData("archived", true)]
+    [InlineData("two held", false)]
+    [InlineData("two held", true)]
+    public async Task AProcessedCopyIsPlacedByTheOtherCopysCaseOrNotAtAll(string shape, bool redelivered)
+    {
+        var (held, linkable, matched) = shape switch
+        {
+            "no copy" => (Array.Empty<Guid>(), Array.Empty<Guid>(), CaseB),
+            "match elsewhere" => (new[] { CaseA }, new[] { CaseA }, CaseB),
+            "match the same" => (new[] { CaseA }, new[] { CaseA }, CaseA),
+            "archived" => (new[] { CaseA }, Array.Empty<Guid>(), CaseB),
+            _ => (new[] { CaseA, CaseC }, new[] { CaseA, CaseC }, CaseB)
+        };
+        var store = new RecordingStore();
+        var notifier = new RecordingNotifier();
+        // A thread on a third Case competes wherever the signals are still read.
+        var queries = new EvidenceQueries(Evidence(null, [], null, [], "thread-1", [CaseB], [], []))
+        {
+            Copies = new(held, linkable, TriageOpened: false)
+        };
+        var allocations = 0;
+
+        await ProcessMailAsync(
+            MailReceipt(IntakeDecision.CaseCreationPending, Recorded(CaseMatchOutcome.UniqueMatch, Survived(matched))),
+            redelivered,
+            store,
+            queries,
+            notifier,
+            () => allocations++);
+
+        Guid[] linked = shape switch
+        {
+            "no copy" => [CaseB],
+            "match elsewhere" or "match the same" => [CaseA],
+            _ => []
+        };
+        Assert.Equal(linked, store.Requests.Select(request => request.CaseId));
+        Assert.Equal(shape == "no copy" ? 1 : 0, notifier.Arrivals);
+        Assert.Equal(shape == "no copy" ? 1 : 0, allocations);
+    }
+
+    private static async Task ProcessMailAsync(
+        IntakeReceipt receipt,
+        bool redelivered,
+        RecordingStore store,
+        EvidenceQueries queries,
+        RecordingNotifier notifier,
+        Action allocationAttempted)
+    {
+        var now = new FixedTimeProvider().GetUtcNow();
+        var stagedReceiptId = Guid.NewGuid();
+        var evaluation = new IntakeEvaluationRevision(Guid.NewGuid(), stagedReceiptId, receipt.Id, 1, now);
+        var workItem = new IntakeWorkItem(
+            Guid.NewGuid(),
+            stagedReceiptId,
+            "mailbox:copy:0",
+            IntakeWorkState.Processing,
+            1,
+            now,
+            "lease-token",
+            now.AddMinutes(5),
+            receipt.Id,
+            FailureCode: null,
+            HasPendingEvaluation: true);
+        var staged = new IntakeStagedReceipt(
+            stagedReceiptId,
+            receipt.SourceFileName,
+            receipt.MediaType,
+            receipt.SourceLength,
+            receipt.SourceHash,
+            receipt.SourceIdentity,
+            receipt.ReceivedAtUtc,
+            "system-worker:mailbox",
+            "staging/copy",
+            receipt.ReceivedAtUtc);
+        var current = receipt;
+        store.OnAssociate = request =>
+            current = current with { ManualAssociationVersion = 1, ManualLinkedCaseId = request.CaseId };
+
+        var work = ProcessQueuedIntakeTransientFailureTests.ProxyStub.For<IIntakeWorkStore>((method, _) => method switch
+        {
+            nameof(IIntakeWorkStore.ClaimProcessingAsync) =>
+                Task.FromResult<(IntakeWorkItem WorkItem, IntakeStagedReceipt Receipt)?>(
+                    redelivered ? null : (workItem, staged)),
+            nameof(IIntakeWorkStore.GetCompletedEvaluationAsync) =>
+                Task.FromResult<IntakeEvaluationRevision?>(evaluation),
+            nameof(IIntakeWorkStore.RecordEvaluationAsync) => Task.FromResult(evaluation),
+            nameof(IIntakeWorkStore.CompleteProcessingAsync) => Task.CompletedTask,
+            _ => throw new NotSupportedException($"Unexpected call to IIntakeWorkStore.{method}")
+        });
+        var receipts = ProcessQueuedIntakeTransientFailureTests.ProxyStub.For<IIntakeReceiptQueries>(
+            (method, _) => method == nameof(IIntakeReceiptQueries.GetAsync)
+                ? Task.FromResult<IntakeReceipt?>(current)
+                : throw new NotSupportedException($"Unexpected call to IIntakeReceiptQueries.{method}"));
+        var allocate = ProcessQueuedIntakeTransientFailureTests.ProxyStub.For<IAllocateIntake>((_, _) =>
+        {
+            allocationAttempted();
+            return Task.FromResult<IntakeAllocationResult?>(null);
+        });
+        var artifacts = ProcessQueuedIntakeTransientFailureTests.ProxyStub.For<IIntakeArtifactStore>(
+            (_, _) => Task.FromResult(true));
+        var processor = new ProcessQueuedIntake(
+            work,
+            artifacts,
+            new ProcessIntake(null!, null!, artifacts, null!, null!, null!, [], null!, new FixedTimeProvider()),
+            receipts,
+            null!,
+            null!,
+            store,
+            allocate,
+            new FixedTimeProvider(),
+            null!,
+            automaticMailCaseAssociation: new AssociateRetainedMailWithCase(
+                queries, store, new FixedTimeProvider(), notifier),
+            caseNotifier: notifier);
+
+        await processor.ProcessAsync(stagedReceiptId);
+    }
+
     private static AutomaticMailCaseAssociationEvidence Evidence(
         string? registration,
         Guid[] registrationCases,
@@ -587,12 +721,18 @@ public sealed class AutomaticMailCaseAssociationTests
     {
         public AutomaticCaseAssociationRequest? Request { get; private set; }
 
+        public List<AutomaticCaseAssociationRequest> Requests { get; } = [];
+
+        public Action<AutomaticCaseAssociationRequest>? OnAssociate { get; set; }
+
         public Task<AutomaticCaseAssociationOutcome> AssociateFromMatchAsync(
             AutomaticCaseAssociationRequest request,
             DateTimeOffset occurredAtUtc,
             CancellationToken cancellationToken)
         {
             Request = request;
+            Requests.Add(request);
+            OnAssociate?.Invoke(request);
             return Task.FromResult(AutomaticCaseAssociationOutcome.Associated);
         }
     }

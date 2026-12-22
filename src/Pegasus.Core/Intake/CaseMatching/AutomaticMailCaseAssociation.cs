@@ -179,8 +179,15 @@ public sealed class AssociateRetainedMailWithCase(
         // rule and an Ambiguous match. No arrival is notified: the Case's
         // engineer has already been told about this e-mail.
         var copies = await CopiesAsync(receipt, cancellationToken);
-        if (copies.HeldCaseIds is [var copyCaseId] && copies.LinkableCaseIds.Contains(copyCaseId))
+        if (copies.HeldCaseIds.Count > 0)
         {
+            // Nothing else may place a copy. Several Cases, or an archived
+            // one, wait for staff.
+            if (copies.HeldCaseIds is not [var copyCaseId] || !copies.LinkableCaseIds.Contains(copyCaseId))
+            {
+                return null;
+            }
+
             return await associationStore.AssociateFromMatchAsync(
                 new(
                     receipt.Id,
