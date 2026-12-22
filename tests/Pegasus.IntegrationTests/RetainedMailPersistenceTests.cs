@@ -2808,6 +2808,13 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, first));
         Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, second));
 
+        await SeedReplyOperationAsync(
+            database, firstId, StaffMailPurpose.GeneralCorrespondence, "sender@example.invalid",
+            StaffMailState.Sent);
+
+        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, first));
+        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, second));
+
         await using (var scope = database.CreateAsyncScope())
         {
             await scope.ServiceProvider.GetRequiredService<RemoveResponseNeeded>().ExecuteAsync(
@@ -2816,13 +2823,6 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
 
         Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, first));
         Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, second));
-
-        await SeedReplyOperationAsync(
-            database, firstId, StaffMailPurpose.GeneralCorrespondence, "sender@example.invalid",
-            StaffMailState.Sent);
-
-        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, first));
-        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, second));
     }
 
     private static RetainedMailboxMessage NamingReply(
