@@ -170,8 +170,7 @@ accepts the clearing with `clearVehicleData` ([automation](automation.md)).
 recorded it (typed values included):
 
 - Make, Model and Year; Vehicle type, VIN, Body, Transmission, Engine, Fuel,
-  Colour, Tax expiry and MOT expiry. The instruction's vehicle description
-  goes with them, so the estimate never names the previous vehicle from it.
+  Colour, Tax expiry and MOT expiry.
 - The Valuation section: every guide card (Glass's, Brego, Super CAP, CAP and
   Cazana) is blanked, its row staying; the chosen card; Retail, Trade and the
   Engineer's Value; the previous-total-loss percentage, additions and condition

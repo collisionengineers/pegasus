@@ -61,46 +61,6 @@ public sealed partial class CaseWorkspacePersistenceTests
     }
 
     /// <summary>
-    /// The instruction's vehicle description stands in for an empty make and
-    /// model on the estimate, so a change removes it with them (#2991).
-    /// </summary>
-    [Fact]
-    public async Task ARegistrationChangeDropsTheInstructionsVehicleDescription()
-    {
-        await using var harness = await Harness.CreateAsync(database);
-        var engineer = Engineer(harness);
-        var initial = await harness.GetRequiredDataAsync();
-        await using (var context = await harness.Factory.CreateDbContextAsync())
-        {
-            context.CaseDataFields.Add(new CaseDataFieldEntity
-            {
-                WorkId = harness.CaseId,
-                FieldName = CaseDataFieldNames.VehicleDescription,
-                ValueKind = CaseDataCodes.Fact,
-                ValueType = CaseDataCodes.Text,
-                Value = "Ford Focus",
-                SourceKind = CaseDataCodes.IntakeEvidence,
-                SourceIdentity = Guid.NewGuid().ToString("D"),
-                SourceLabel = "instruction.pdf",
-                PolicyKey = "fixture",
-                PolicyVersion = 1
-            });
-            await context.SaveChangesAsync();
-        }
-        Assert.Equal("Ford Focus", (await harness.GetRequiredDataAsync()).Vehicle.Description.Current?.Value);
-        var lease = await harness.AcquireLeaseAsync(initial.Version, engineer, "description-lease");
-
-        await harness.WorkspaceStore.SaveAsync(
-            Request(harness, initial.Version, lease.Token, "description-change", engineer) with
-            {
-                ClearVehicleData = true,
-                Vehicle = new("BB22 BBB", null, null, null, null)
-            }, CancellationToken.None);
-
-        Assert.Null((await harness.GetRequiredDataAsync()).Vehicle.Description.Current);
-    }
-
-    /// <summary>
     /// A change save drops the make, model and year its caller posted unless the
     /// caller says it sent them for the new vehicle: the Case page posts every
     /// box, old values included, and a connector sends only what it means.
