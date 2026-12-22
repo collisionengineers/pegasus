@@ -179,16 +179,18 @@ recorded it (typed values included):
   saved calculation stays as the previous vehicle's history and no reader takes them
   as the new vehicle's: not the cards, the connector's valuation list, the
   report's guide sources nor Glass's use. A card recorded afterwards is a new
-  one, and AI research asked for the previous vehicle is not current whenever it
-  arrives. A request asked before the change is no longer the Case's pending
-  one, so asking again makes a new request; the earlier one's result is filed
-  beside the current card, never over it. A Pegasus Desktop submission naming a
+  one. AI research is of the vehicle the Case named when the request was taken.
+  A request still waiting at the change and taken after it researches the new
+  vehicle and counts as its own. One taken before the change is the previous
+  vehicle's: it is no longer the Case's pending request, so asking again makes a
+  new one, and its result is not current whenever it arrives, filed beside the
+  current card and never over it. A Pegasus Desktop submission naming a
   registration counts from when it arrives, and only while the work names that
   registration; one naming another is not current and is not written over the
   current card. One naming none counts from when the newest request it answered
-  was asked, or with none, from when it arrived. Each work keeps its own
-  boundary; an Audit starts from the Inspection's as it stood when the Audit
-  was created.
+  was taken, or asked if nobody took it, and with no request from when it
+  arrived. Each work keeps its own boundary; an Audit starts from the
+  Inspection's as it stood when the Audit was created.
 - The Experian check: the Vehicle history text and the previous-total-loss
   pre-selection. A fresh check brings it back, and Experian's pre-selection
   after a change is as on a new Case.

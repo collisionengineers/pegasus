@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.AiWork;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
@@ -78,19 +79,20 @@ internal static class VehicleRegistrationChanges
     /// <summary>
     /// Whether research is another vehicle's than the work's, which is so only
     /// of a work whose registration has changed: it names a registration the
-    /// work does not, or, naming none, answers a request asked before the
-    /// latest change. Its card is written beside the current one, never over it.
+    /// work does not, or, naming none, answers a request begun (taken, else
+    /// asked) before the latest change. Its card is written beside the current
+    /// one, never over it.
     /// </summary>
     public static async Task<bool> IsForAnotherVehicleAsync(
         PegasusDbContext context,
         Guid workId,
         string? registration,
-        DateTimeOffset? askedAtUtc,
+        DateTimeOffset? begunAtUtc,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(registration))
         {
-            return askedAtUtc is { } asked && await ChangedSinceAsync(context, workId, asked, cancellationToken);
+            return begunAtUtc is { } begun && await ChangedSinceAsync(context, workId, begun, cancellationToken);
         }
 
         return await Marks(context).AnyAsync(change => change.WorkId == workId, cancellationToken)
@@ -98,26 +100,30 @@ internal static class VehicleRegistrationChanges
     }
 
     /// <summary>
-    /// Those of <paramref name="jobs"/> asked since the latest registration
-    /// change of the Case's current work. A research request asked before it
-    /// was for the previous vehicle: it is no longer the Case's pending one.
+    /// Those of <paramref name="jobs"/> that nobody held across the latest
+    /// registration change of the Case's current work. A research request taken
+    /// before it is being done for the previous vehicle: it is no longer the
+    /// Case's pending one. One still waiting, a lapsed taking included, is.
     /// </summary>
-    public static IQueryable<AiJobEntity> AskedSinceTheLastChange(
+    public static IQueryable<AiJobEntity> NotTakenBeforeTheLastChange(
         PegasusDbContext context,
         IQueryable<AiJobEntity> jobs,
-        Guid caseId)
+        Guid caseId,
+        DateTimeOffset now)
     {
         var works = CaseWorkScope.SelectedIds(context, caseId, CaseWorkSelector.Current);
         var changes = Marks(context);
-        return jobs.Where(job => !changes.Any(change =>
-            works.Contains(change.WorkId) && change.OccurredAtUtc >= job.CreatedAtUtc));
+        var taken = nameof(AiJobState.Taken);
+        return jobs.Where(job => !(job.State == taken
+            && job.LeaseExpiresAtUtc > now
+            && changes.Any(change => works.Contains(change.WorkId) && change.OccurredAtUtc >= job.TakenAtUtc)));
     }
 
     /// <summary>
     /// The valuation cards that are the current vehicle's. A card counts from
     /// when it was last written. AI research belongs to the vehicle it was done
     /// for, since research begun on the previous vehicle can land after the
-    /// change: an AI job's counts from when it was asked, and a submission from
+    /// change: an AI job's counts from when it was taken, and a submission from
     /// Pegasus Desktop only for the registration its record names. A work with
     /// no mark is filtered no further.
     /// </summary>
@@ -135,7 +141,7 @@ internal static class VehicleRegistrationChanges
             || (item.Source == research
                 && (context.AiJobs.Any(job => job.MarketResearchValuationId == item.Id
                         && !changes.Any(change => change.WorkId == item.WorkId
-                            && change.OccurredAtUtc >= job.CreatedAtUtc))
+                            && change.OccurredAtUtc >= (job.TakenAtUtc ?? job.CreatedAtUtc)))
                     // A submission naming a registration counts from when it
                     // arrived, and only while the work names that registration
                     // (its confirmed value, else the intake fact).
@@ -153,14 +159,14 @@ internal static class VehicleRegistrationChanges
                             && field.Value.Replace(" ", "").Replace("-", "")
                                 == SqlJson.Value(submission.RecordJson, RecordRegistrationPath)!
                                     .Replace(" ", "").Replace("-", "")))
-                    // One naming none was asked for when the job it answered
-                    // was, and with no job, when it arrived.
+                    // One naming none counts from when the job it answered was
+                    // taken (else asked), and with no job, when it arrived.
                     || context.MarketResearchSubmissions.Any(submission => submission.ValuationId == item.Id
                         && string.IsNullOrEmpty(SqlJson.Value(submission.RecordJson, RecordRegistrationPath))
                         && !changes.Any(change => change.WorkId == item.WorkId
                             && change.OccurredAtUtc >= (context.AiJobs
                                 .Where(job => job.JobId == submission.ClosedAiJobId)
-                                .Select(job => (DateTimeOffset?)job.CreatedAtUtc)
+                                .Select(job => (DateTimeOffset?)(job.TakenAtUtc ?? job.CreatedAtUtc))
                                 .FirstOrDefault() ?? submission.SubmittedAtUtc)))
                     // A card with no request of its own, such as an Audit's
                     // copy, counts from when it was written.

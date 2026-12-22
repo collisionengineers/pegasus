@@ -327,7 +327,7 @@ corner (operator, 5 December 2026: "Market Research should just have a toggle sw
 
 **Requests.** Choosing AI market research on the Valuation section puts a
 request for the Case and guide month on the AI job list, one at a time per
-Case (one asked before a
+Case (one taken before a
 [registration change](vehicle-checks-and-valuations.md#registration-changes)
 no longer counts); the job, its states and the agents that take it are in
 [automation](automation.md). A result files the findings document as

@@ -4140,7 +4140,46 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
     }
 
     /// <summary>
-    /// A request asked before a registration change stops being the Case's
+    /// A request still waiting at a registration change is taken afterwards,
+    /// so it researches the new vehicle and stays the Case's pending one.
+    /// </summary>
+    [Fact]
+    public async Task AResearchRequestWaitingAtARegistrationChangeStaysPending()
+    {
+        await using var harness = await Harness.CreateAsync(shared);
+        var outcome = await harness.AcceptAsync("research-waiting-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        await SetReportPreparationAsync(harness.Factory, caseId);
+        var jobs = new EfAiJobStore(harness.Factory, harness.Clock);
+        var waiting = await jobs.CreateAsync(
+            new(
+                AiJobKind.MarketResearch,
+                AiJobSubjectKind.Case,
+                caseId,
+                outcome.Identity.Reference,
+                "Research comparable vehicles.",
+                null,
+                null,
+                harness.EngineerActor,
+                "research-waiting-create",
+                AiJobPolicy.DefaultExpiry),
+            CancellationToken.None);
+        harness.Advance(TimeSpan.FromMinutes(1));
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            VehicleRegistrationChanges.Record(
+                context, caseId, caseId, harness.EngineerActor,
+                "research-waiting-change", "AB12CDE", "BB22BBB", harness.Clock.GetUtcNow());
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(
+            waiting.JobId,
+            (await jobs.GetPendingMarketResearchAsync(caseId, CancellationToken.None))?.JobId);
+    }
+
+    /// <summary>
+    /// A request taken before a registration change stops being the Case's
     /// pending one, so asking again is a request of its own; the old answer,
     /// landing after the new one, is filed beside it and never over it.
     /// </summary>

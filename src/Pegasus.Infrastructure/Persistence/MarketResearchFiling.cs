@@ -55,7 +55,7 @@ internal static class MarketResearchFiling
         CaseWorkflowEntity workflow,
         ValuationDetails details,
         string? researchedRegistration,
-        DateTimeOffset? askedAtUtc,
+        DateTimeOffset? begunAtUtc,
         ActionActor actor,
         string operationKey,
         string eventType,
@@ -67,7 +67,7 @@ internal static class MarketResearchFiling
     {
         var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
         var replaced = await VehicleRegistrationChanges.IsForAnotherVehicleAsync(
-                context, workId, researchedRegistration, askedAtUtc, cancellationToken)
+                context, workId, researchedRegistration, begunAtUtc, cancellationToken)
             ? null
             : await EfValuationStore.FindReplacedAsync(context, workId, details, cancellationToken);
         var before = replaced is null ? null : EfValuationStore.Map(replaced);

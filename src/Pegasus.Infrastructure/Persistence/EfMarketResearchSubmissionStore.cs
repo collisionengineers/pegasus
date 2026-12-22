@@ -127,7 +127,7 @@ internal sealed class EfMarketResearchSubmissionStore(
                     DateOnly.FromDateTime(recordedAt),
                     TimeOnly.FromDateTime(recordedAt)),
                 command.Record.Registration,
-                answered?.CreatedAtUtc,
+                answered?.TakenAtUtc ?? answered?.CreatedAtUtc,
                 command.Actor,
                 operationKey,
                 MarketResearchSubmissionPolicy.SubmittedEventType,

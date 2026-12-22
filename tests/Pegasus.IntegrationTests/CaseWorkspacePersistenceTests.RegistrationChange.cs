@@ -123,8 +123,8 @@ public sealed partial class CaseWorkspacePersistenceTests
         Guid askedBefore;
         Guid askedAfter;
         Guid sentBefore;
-        Guid workedBefore;
-        Guid workedAfter;
+        Guid takenAfter;
+        Guid takenBefore;
         Guid namingTheCurrentVehicle;
         Guid namingThePreviousVehicle;
         var current = (await harness.GetRequiredDataAsync()).Vehicle.Registration.Current!.Value;
@@ -187,7 +187,7 @@ public sealed partial class CaseWorkspacePersistenceTests
                 return id;
             }
             // Research from the AI job list: the card is the job's own.
-            Guid Worked(DateTimeOffset createdAt)
+            Guid Worked(DateTimeOffset createdAt, DateTimeOffset takenAt)
             {
                 var id = Guid.NewGuid();
                 context.CaseValuations.Add(new()
@@ -204,7 +204,7 @@ public sealed partial class CaseWorkspacePersistenceTests
                 });
                 var job = Job(createdAt);
                 var entity = context.AiJobs.Local.Single(item => item.JobId == job);
-                entity.TakenAtUtc = createdAt;
+                entity.TakenAtUtc = takenAt;
                 entity.ResultKind = nameof(AiJobResultKind.MarketResearch);
                 entity.MarketResearchDocumentOccurrenceId = Guid.NewGuid();
                 entity.MarketResearchDocumentVersionId = Guid.NewGuid();
@@ -215,8 +215,8 @@ public sealed partial class CaseWorkspacePersistenceTests
             askedBefore = Research(Job(before), after);
             askedAfter = Research(Job(after), after);
             sentBefore = Research(null, before);
-            workedBefore = Worked(before);
-            workedAfter = Worked(after);
+            takenAfter = Worked(before, after);
+            takenBefore = Worked(before, before);
             // A submission closes whatever request was waiting; its record
             // names the vehicle it researched.
             namingTheCurrentVehicle = Research(Job(before), after, $$"""{"registration":"{{current}}"}""");
@@ -234,11 +234,11 @@ public sealed partial class CaseWorkspacePersistenceTests
             .ToArray();
 
         Assert.Contains(askedAfter, listed);
-        Assert.DoesNotContain(workedBefore, listed);
+        Assert.Contains(takenAfter, listed);
         Assert.Contains(namingTheCurrentVehicle, listed);
         Assert.DoesNotContain(askedBefore, listed);
         Assert.DoesNotContain(sentBefore, listed);
-        Assert.Contains(workedAfter, listed);
+        Assert.DoesNotContain(takenBefore, listed);
         Assert.DoesNotContain(namingThePreviousVehicle, listed);
     }
 
