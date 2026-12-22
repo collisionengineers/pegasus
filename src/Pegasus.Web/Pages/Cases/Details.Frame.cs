@@ -188,14 +188,16 @@ public sealed partial class DetailsModel
             ? report.Id : null;
 
     /// <summary>
-    /// The view Create audit comes back on while it is offered beside Generate
-    /// report: the first report's, so the next Generate report makes that
-    /// report and not the Audit's. Null when the offer is not showing, and
-    /// while the report readiness is unread.
+    /// The view Create audit comes back on while Next action is Generate report
+    /// and the Principal's grid would change that report: the first report's,
+    /// so the next Generate report makes that report and not the Audit's. Null
+    /// otherwise, and while the report readiness is unread.
     /// </summary>
     public string? CreateAuditReturnView =>
         CanCreateAudit && ReportDraftPreparation is { CanGenerate: true }
-        && NextAction(ReportNotReadyRequirements)?.OffersCreateAudit == true
+        && Case?.Frame.PrimaryCourtPartsChange == true
+        && NextAction(ReportNotReadyRequirements) is { Blocker: null, SectionKey: "report" } step
+        && step.Label == CaseWorkspaceLabels.ReportDelivery.Generate(NextReportIsInitial)
             ? PrimaryViewRoute : null;
 
     /// <summary>
@@ -474,9 +476,7 @@ public sealed partial class DetailsModel
             details.AuditLimit,
             nextReportIsInitial: NextReportIsInitial,
             takeoverTask: details.TakeoverTask,
-            takesAuditStep: AuditPolicy.TakesAuditStep(details.Frame),
-            primaryCourtPartsChange: details.Frame.PrimaryCourtPartsChange,
-            finalReportSent: details.Frame.FinalReportSent);
+            takesAuditStep: AuditPolicy.TakesAuditStep(details.Frame));
         return next is { Blocker: not null } && AssessmentIsReadOnly
             ? new(CaseWorkspaceLabels.Report.NotReady, "report")
             : next;
@@ -492,10 +492,10 @@ public sealed partial class DetailsModel
     /// Create audit (v29 P5): the Case gains its Audit work and from then on
     /// reads its Audit view. It posts in place with the lease handling of the
     /// other Actions-menu lifecycle actions and lands back on this Case's
-    /// default view with no notice; a refusal states Core's reason. Pressed
-    /// while it is offered beside Generate report, the browser loads the post
-    /// and a created Audit lands on the first report's Report section
-    /// (<see cref="CreateAuditReturnView"/>).
+    /// default view with no notice; a refusal states Core's reason. Where the
+    /// dialog names the first report's view (<see cref="CreateAuditReturnView"/>),
+    /// the browser loads the post and a created Audit lands on that report's
+    /// Report section.
     /// </summary>
     public Task<IActionResult> OnPostCreateAuditAsync(
         Guid id,

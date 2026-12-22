@@ -600,7 +600,11 @@ what is submitted is sent, less removals.
 5. Duplicates go (case ignored); an address in To is not copied.
 
 Each address shows its source: Original sender, Instruction Cc, "On every
-Case" or "Rule N: …". A Claim Source is copied only by a rule.
+Case" or "Rule N: …". The rule line reads the rule's conditions: a Claim
+Source or Repairer "is" condition the Case meets shows the Case's own, and
+one it does not meet shows the contacts the rule names, never the Case's; an
+"is not" condition always shows the contacts the rule names. A Claim Source
+is copied only by a rule.
 
 ## Report sending rules
 

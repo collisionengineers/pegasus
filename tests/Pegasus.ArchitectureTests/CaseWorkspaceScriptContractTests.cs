@@ -878,12 +878,12 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     /// <summary>
-    /// Create audit offered beside Generate report comes back on another view:
-    /// the browser loads that post, after the unsent change has landed, so the
-    /// page's address moves with it.
+    /// Create audit pressed before the first report is made can come back on
+    /// that report's view: the browser loads that post, after the unsent change
+    /// has landed, so the page's address moves with it.
     /// </summary>
     [Fact]
-    public void AnEarlyCreateAuditIsLoadedByTheBrowserAfterTheUnsentChange()
+    public void ACreateAuditThatNamesAViewIsLoadedByTheBrowserAfterTheUnsentChange()
     {
         var script = File.ReadAllText(Path.Combine(
             RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));

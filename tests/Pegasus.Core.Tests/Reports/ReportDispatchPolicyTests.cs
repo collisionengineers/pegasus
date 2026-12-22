@@ -705,6 +705,48 @@ public sealed class ReportDispatchPolicyTests
     }
 
     /// <summary>
+    /// A Claim Source or Repairer condition the Case does not meet reads the
+    /// contacts the rule names, never the Case's own: a rule met through its
+    /// Claim Source on a Case with another Repairer does not name that
+    /// Repairer (#2978).
+    /// </summary>
+    [Fact]
+    public void AContactConditionTheCaseDoesNotMeetReadsTheContactsTheRuleNames()
+    {
+        var otherRepairerId = Guid.NewGuid();
+        var rules = Every(
+            [],
+            [
+                new ReportSendingRule(
+                    [
+                        [Repairer(EasdonsId)],
+                        [new ReportSendingCondition(ReportSendingFact.ClaimSource, [CarId.ToString("D"), SmcId.ToString("D")])]
+                    ],
+                    [NeverCc(["gone@insurer.example"])])
+            ]);
+
+        var plan = Plan(Facts(rules) with
+        {
+            Instruction = Instruction(cc: ["gone@insurer.example"]),
+            ClaimSourceId = CarId,
+            ClaimSourceName = "Car 2 Go",
+            RepairerId = otherRepairerId,
+            RepairerName = "Another Body Repair Ltd",
+            ContactNames = new Dictionary<Guid, string>
+            {
+                [CarId] = "Car 2 Go",
+                [SmcId] = "SMC",
+                [EasdonsId] = "Easdons",
+                [otherRepairerId] = "Another Body Repair Ltd"
+            }
+        });
+
+        var removal = Assert.Single(plan.Removed);
+        Assert.Equal("gone@insurer.example", removal.Address);
+        Assert.Equal("Rule 1: Repairer Easdons or Claim Source Car 2 Go", removal.Reason);
+    }
+
+    /// <summary>
     /// An "is not" condition reads "{fact} not {values}"; a Claim Source or
     /// Repairer it names is labelled by the contact's name where the facts
     /// hold it, else by its id.

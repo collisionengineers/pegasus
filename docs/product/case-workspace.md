@@ -130,11 +130,8 @@ report's own, a Held Case included; otherwise the first that applies:
    it while a colleague edits).
 7. Generate report until the report is stored or storing. It reads
    Generate initial report while the report the Case would make next is an
-   [initial report](reports-and-sending.md#the-initial-report). On an eligible
-   Case without Audit work, Create audit sits beside Generate when the
-   Principal's grid would change the primary report; a colleague's lease
-   greys the control. Create audit pressed while that offer shows lands on the
-   first report's Report section.
+   [initial report](reports-and-sending.md#the-initial-report). Create audit is
+   not offered with this step.
 8. Once stored or storing, **Send report** or **Send initial report**. Where
    the [Create audit prompt](cases.md#create-audit) applies, **Create audit**
    is the step with Send report beside it. While editing
@@ -219,7 +216,7 @@ report's own, a Held Case included; otherwise the first that applies:
 | Record chase | While editing, with a chase scheduled ([cases](cases.md)); recording it ends the edit session | Recipient, channel, content, outcome |
 | Place on Hold / Release Hold | Not closed | Reason; optional Review on date |
 | Correct principal | Not closed, where the Case's origin allows | |
-| Create audit | Instructed Case. Opens the Audit view, or the first report's Report section while it is offered beside Generate report. The dialog states the Case/PO, the [Audit reference](cases.md#create-audit) and the Engineer. When it will replace the unsent first report, it says "This replaces the unsent first report." | Nothing |
+| Create audit | Instructed Case. Opens the Audit view, or the first report's Report section when Next action is Generate report and the Principal's grid would change that report. The dialog states the Case/PO, the [Audit reference](cases.md#create-audit) and the Engineer. When it will replace the unsent first report, it says "This replaces the unsent first report." | Nothing |
 | Undo audit | [Unsent further Audit](cases.md#undo-audit) while the Case is open and outside Held. Returns to the primary work. When it will replace the unsent first report, it says "This replaces the unsent first report." | Reason |
 | Close case | Outcomes Core permits | Outcome, reason; "E-mail the Principal" for Collision Engineers rejected |
 

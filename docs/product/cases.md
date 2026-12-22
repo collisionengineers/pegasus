@@ -584,12 +584,11 @@ Total loss for PCH and Never for the rest. A change reaches existing Cases on
 their next read. Where the Claim Source withholds an otherwise suggested
 Audit, Send report carries the reason.
 
-Before the first report is made or when it is stale, an eligible Case offers
-Create audit beside Generate report when the Principal's grid would change
-the primary report. The Case's recorded outcome decides the grid row. While
-that offer shows, Create audit, from there or from the Actions menu, makes no
-report and opens the first report's own Report section, so the next Generate
-report makes that report.
+Next action never offers Create audit while its step is Generate report: the
+first report is made first. Create audit from the Actions menu, pressed while
+that is the step and the Principal's grid would change the first report, makes
+no report and opens that report's own Report section, so the next Generate
+report makes it. The Case's recorded outcome decides the grid row.
 
 If Create audit would change an unsent primary report, it stales that work's
 current generation. If the report was deliverable it also presses Generate
