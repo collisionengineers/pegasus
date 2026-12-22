@@ -327,7 +327,9 @@ corner (operator, 5 December 2026: "Market Research should just have a toggle sw
 
 **Requests.** Choosing AI market research on the Valuation section puts a
 request for the Case and guide month on the AI job list, one at a time per
-Case; the job, its states and the agents that take it are in
+Case (one asked before a
+[registration change](vehicle-checks-and-valuations.md#registration-changes)
+no longer counts); the job, its states and the agents that take it are in
 [automation](automation.md). A result files the findings document as
 Valuation Evidence and writes the AI market research card for that month.
 It needs no Case edit lease and no Case version: the Case, its version and

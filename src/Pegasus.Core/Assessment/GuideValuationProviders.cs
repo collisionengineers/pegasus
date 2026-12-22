@@ -194,7 +194,9 @@ public sealed record GuideValuationAnswer(
 /// holds an answer from the moment its fetched figures are saved), so the cards
 /// have moved on, and never for an
 /// answer from before the ledger kept the figures. An answer nobody saved, or
-/// the one the card holds, is not asked again.
+/// the one the card holds, is not asked again. A registration change blanks the
+/// work's cards: changed back, the same answer fills the card again with no
+/// second ask (<see cref="FindClearedAnswerAsync"/>).
 /// </summary>
 public interface IGuideValuationFetchLedger
 {
@@ -250,6 +252,19 @@ public interface IGuideValuationFetchLedger
         Guid caseId,
         ValuationSource source,
         ActionActor actor,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The stored answer of exactly this key (carrying the month the guide
+    /// quoted and the figures) when the selected work's registration changed
+    /// at or after it was answered and no card of that work holds it: the
+    /// change blanked the card. Null otherwise, and while the key holds a live
+    /// claim.
+    /// </summary>
+    Task<GuideValuationAnswer?> FindClearedAnswerAsync(
+        GuideValuationFetchKey key,
+        CaseWorkSelector work,
+        DateTimeOffset nowUtc,
         CancellationToken cancellationToken);
 }
 
@@ -370,7 +385,9 @@ public sealed record FetchGuideValuationRequest(
 /// figures. The figures fill the source's card, where the Engineer reads,
 /// corrects and saves them; the save is the one route to a record, so a
 /// fetched figure and a typed one are the same record. A source is not asked
-/// again for an ask whose answer a card of the Case holds.
+/// again for an ask whose answer a card of the Case holds. An answer whose card
+/// a registration change blanked fills the card again, with no second ask, once
+/// the registration is back.
 /// </summary>
 public interface IFetchGuideValuation
 {
@@ -467,8 +484,16 @@ public sealed class FetchGuideValuation(
         var key = GuideValuationFetchPolicy.Key(
             request.CaseId, request.Source, guideMonth, registration, mileage, mileageUnit, today);
         var claim = await _ledger.TryClaimAsync(
-            key, request.Actor, now, now.Add(GuideValuationFetchPolicy.ClaimDuration), cancellationToken)
-            ?? throw new GuideValuationAlreadyFetchedException(request.Source);
+            key, request.Actor, now, now.Add(GuideValuationFetchPolicy.ClaimDuration), cancellationToken);
+        if (claim is null)
+        {
+            // Paid for, and the card since blanked by a registration change
+            // that has been changed back: the stored answer fills it again.
+            var cleared = await _ledger.FindClearedAnswerAsync(key, request.Work, now, cancellationToken);
+            return cleared is { RetailValue: { } retail, TradeValue: { } trade }
+                ? new GuideValuationQuote(retail, trade, cleared.GuideMonth, mileage) { AnswerId = cleared.Id }
+                : throw new GuideValuationAlreadyFetchedException(request.Source);
+        }
 
         GuideValuationQuote quote;
         try

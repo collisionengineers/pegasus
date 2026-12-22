@@ -373,10 +373,13 @@ public sealed class EfAiJobStore(
         // Narrows by the persisted states a pending job can only come from
         // (expiry and lease lapse move Queued to Expired and Taken to Queued,
         // never the other way); the pending rule itself stays with the policy.
-        var rows = await context.AiJobs.AsNoTracking()
-            .Where(item => item.SubjectId == subjectId
-                && item.Kind == kind
-                && (item.State == nameof(AiJobState.Queued) || item.State == nameof(AiJobState.Taken)))
+        var rows = await VehicleRegistrationChanges.AskedSinceTheLastChange(
+                context,
+                context.AiJobs.AsNoTracking()
+                    .Where(item => item.SubjectId == subjectId
+                        && item.Kind == kind
+                        && (item.State == nameof(AiJobState.Queued) || item.State == nameof(AiJobState.Taken))),
+                subjectId)
             .OrderByDescending(item => item.CreatedAtUtc)
             .ThenByDescending(item => item.JobId)
             .ToListAsync(cancellationToken);

@@ -359,6 +359,10 @@ internal sealed class EmptyGuideValuationFetchLedger : IGuideValuationFetchLedge
     public Task<GuideValuationAnswer?> FindLatestAnswerByActorAsync(
         Guid caseId, ValuationSource source, ActionActor actor, CancellationToken cancellationToken) =>
         Task.FromResult<GuideValuationAnswer?>(null);
+
+    public Task<GuideValuationAnswer?> FindClearedAnswerAsync(
+        GuideValuationFetchKey key, CaseWorkSelector work, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        Task.FromResult<GuideValuationAnswer?>(null);
 }
 
 internal sealed class FixedAutomaticClock(DateTimeOffset now) : TimeProvider

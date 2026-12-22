@@ -221,9 +221,9 @@ try {
             await waitFor("!!document.querySelector('[data-vehicle-lookup] button')", 'The lookup control appearing');
         }
         await evaluate(`${LEAVING}; document.querySelector('[data-vehicle-lookup] button').click();`);
-        // The request answers either with a full navigation back to the Case or
-        // in place with the queued notice; accept whichever the page does.
-        await waitFor(`${ARRIVED} || /vehicle lookup was queued/i.test(document.body.innerText)`, 'The lookup request', 30);
+        // The press asks DVLA and DVSA at once and answers with the lookup
+        // dialog, drawn in place or on the Case drawn again.
+        await waitFor(`!!document.querySelector('[data-dialog="case-vehicle-lookup-dialog"]')`, 'The lookup answer', 30);
         let line = null;
         for (let i = 0; i < 18; i++) {
             await navigate(`/Cases/${caseId}`);
@@ -233,7 +233,7 @@ try {
         }
         expect(line && line !== 'Not yet looked up', `No lookup answer within 90 s (line: ${line})`);
         expect(!/^Failed/i.test(line) && !/^Lookup failed/i.test(line), `The lookup failed: ${line}`);
-        return `Worker answered: ${line}`;
+        return `The lookup answered: ${line}`;
     });
     await step('documents', caseId ? true : 'no Case was created', async () => {
         await navigate(`/Cases/${caseId}`);

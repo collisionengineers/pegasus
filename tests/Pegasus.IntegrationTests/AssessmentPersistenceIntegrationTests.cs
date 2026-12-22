@@ -4139,6 +4139,89 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             .SingleAsync());
     }
 
+    /// <summary>
+    /// A request asked before a registration change stops being the Case's
+    /// pending one, so asking again is a request of its own; the old answer,
+    /// landing after the new one, is filed beside it and never over it.
+    /// </summary>
+    [Fact]
+    public async Task AResearchRequestForThePreviousVehicleGivesWayToANewOne()
+    {
+        await using var harness = await Harness.CreateAsync(shared);
+        var outcome = await harness.AcceptAsync("research-change-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        await SetReportPreparationAsync(harness.Factory, caseId);
+        var jobs = new EfAiJobStore(harness.Factory, harness.Clock);
+        var complete = new CompleteMarketResearchAiJob(new EfMarketResearchAiJobCompletionStore(
+            harness.Factory, new MarketResearchDocumentContentStore(), harness.Clock));
+        async Task<AiJobRecord> AskAndTakeAsync(string key)
+        {
+            var created = await jobs.CreateAsync(
+                new(
+                    AiJobKind.MarketResearch,
+                    AiJobSubjectKind.Case,
+                    caseId,
+                    outcome.Identity.Reference,
+                    "Research comparable vehicles.",
+                    null,
+                    null,
+                    harness.EngineerActor,
+                    $"{key}-create",
+                    AiJobPolicy.DefaultExpiry),
+                CancellationToken.None);
+            return await jobs.TransitionAsync(
+                new(
+                    created.JobId,
+                    created.Version,
+                    AiJobState.Taken,
+                    harness.AutomationActor,
+                    $"{key}-take",
+                    LeaseExpiresAtUtc: harness.Clock.GetUtcNow() + AiJobPolicy.LeaseDuration),
+                CancellationToken.None);
+        }
+        Task<MarketResearchAiJobCompletion> AnswerAsync(AiJobRecord job, string key, byte content, decimal retail) =>
+            complete.ExecuteAsync(
+                new(
+                    job.JobId,
+                    job.Version,
+                    caseId,
+                    harness.AutomationActor,
+                    $"{key}-complete",
+                    $"{key}.pdf",
+                    "application/pdf",
+                    new[] { content },
+                    new DateOnly(2031, 5, 6),
+                    new TimeOnly(10, 30),
+                    42000,
+                    retail),
+                CancellationToken.None);
+
+        var previous = await AskAndTakeAsync("research-previous");
+        harness.Advance(TimeSpan.FromMinutes(1));
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            VehicleRegistrationChanges.Record(
+                context, caseId, caseId, harness.EngineerActor,
+                "research-change", "AB12CDE", "BB22BBB", harness.Clock.GetUtcNow());
+            await context.SaveChangesAsync();
+        }
+        harness.Advance(TimeSpan.FromMinutes(1));
+
+        Assert.Null(await jobs.GetPendingMarketResearchAsync(caseId, CancellationToken.None));
+        var current = await AskAndTakeAsync("research-current");
+        Assert.Equal(
+            current.JobId,
+            (await jobs.GetPendingMarketResearchAsync(caseId, CancellationToken.None))?.JobId);
+        var answered = await AnswerAsync(current, "research-current", 1, 9000m);
+        var late = await AnswerAsync(previous, "research-previous", 2, 12000m);
+
+        Assert.NotEqual(answered.Valuation.ValuationId, late.Valuation.ValuationId);
+        var listed = Assert.Single(await harness.Valuations.ListForCaseAsync(
+            caseId, CaseWorkSelector.Current, CancellationToken.None));
+        Assert.Equal(answered.Valuation.ValuationId, listed.ValuationId);
+        Assert.Equal(9000m, listed.Details.RetailValue);
+    }
+
     [Fact]
     public async Task MarketResearchCompletionTreatsALapsedLeaseAsQueuedAndWritesNothing()
     {

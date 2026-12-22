@@ -201,6 +201,75 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             Assert.Null(Assert.Single(cards).PricedAtFetchId);
     }
 
+    /// <summary>
+    /// The registration is changed by mistake and changed back: the change
+    /// blanked the card, and Get valuation fills it again from the paid answer
+    /// without asking the provider again. An answer no change has blanked, and
+    /// one a card holds, stay refused.
+    /// </summary>
+    [Fact]
+    public async Task ARegistrationChangedBackFillsTheCardFromThePaidAnswer()
+    {
+        await using var harness = await Harness.CreateAsync(shared);
+        var accepted = await harness.AcceptAsync("changed-back-guide");
+        var caseId = accepted.Identity.CaseId;
+        var actor = harness.EngineerActor;
+        var month = new DateOnly(2031, 5, 1);
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var key = new GuideValuationFetchKey(caseId, ValuationSource.Brego, month, "AB12CDE", 42000, "miles");
+        var askedAt = harness.Clock.GetUtcNow();
+        var claim = await ledger.TryClaimAsync(key, actor, askedAt, askedAt.AddMinutes(10), CancellationToken.None);
+        Assert.NotNull(claim);
+        var answerId = await ledger.MarkAnsweredAsync(
+            key, claim, actor, 17000m, 16000m, month, askedAt, CancellationToken.None);
+        Assert.NotNull(answerId);
+
+        // Nothing has been blanked: an answer nobody saved is not handed out again.
+        Assert.Null(await ledger.FindClearedAnswerAsync(
+            key, CaseWorkSelector.Current, harness.Clock.GetUtcNow(), CancellationToken.None));
+
+        var card = new ValuationDetails(ValuationSource.Brego, new DateOnly(2031, 5, 6), new TimeOnly(11, 30),
+            null, 17000m, 16000m, month, answerId.Value);
+        var store = new EfCaseWorkspaceStore(harness.Factory, harness.Clock);
+        long version = 0;
+        async Task SaveAsync(string name, string? registration, ValuationDetails? entry)
+        {
+            var lease = await harness.AcquireLeaseAsync(caseId, version, actor, $"changed-back-{name}-lease");
+            var saved = await store.SaveAsync(
+                new SaveCaseWorkspaceRequest(caseId, lease.Version, actor, $"changed-back-{name}", null, lease.Token)
+                {
+                    Vehicle = registration is null
+                        ? null
+                        : new(registration, null, null, null, new Dictionary<string, string?>(StringComparer.Ordinal)),
+                    ClearVehicleData = registration is not null,
+                    Valuation = entry is null ? null : new([entry], null)
+                },
+                CancellationToken.None);
+            version = saved.Version;
+        }
+
+        await SaveAsync("card", null, card);
+        await SaveAsync("away", "CD34EFG", null);
+        await SaveAsync("back", "AB12CDE", null);
+
+        Assert.Null(await ledger.TryClaimAsync(
+            key, actor, harness.Clock.GetUtcNow(), harness.Clock.GetUtcNow().AddMinutes(10), CancellationToken.None));
+        var cleared = await ledger.FindClearedAnswerAsync(
+            key, CaseWorkSelector.Current, harness.Clock.GetUtcNow(), CancellationToken.None);
+        Assert.NotNull(cleared);
+        Assert.Equal(answerId, cleared.Id);
+        Assert.Equal(17000m, cleared.RetailValue);
+        Assert.Equal(16000m, cleared.TradeValue);
+
+        await SaveAsync("again", null, card);
+
+        Assert.Null(await ledger.FindClearedAnswerAsync(
+            key, CaseWorkSelector.Current, harness.Clock.GetUtcNow(), CancellationToken.None));
+        await using var read = await harness.Factory.CreateDbContextAsync();
+        Assert.Equal(
+            1, await read.CaseValuations.CountAsync(item => item.WorkId == caseId && item.PricedAtFetchId == answerId));
+    }
+
     private sealed class PausedGuide(ValuationSource source) : IGuideValuationProvider
     {
         public const string Vin = "WVWZZZ1JZXW000001";

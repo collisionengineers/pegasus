@@ -281,6 +281,7 @@ public interface IAiJobQueries
     /// <summary>
     /// The subject's newest pending Market research job (see
     /// <c>MarketResearchPolicy.PendingOf</c>), without reading its other jobs.
+    /// A request asked before the Case's registration last changed is not it.
     /// </summary>
     Task<AiJobRecord?> GetPendingMarketResearchAsync(
         Guid subjectId,

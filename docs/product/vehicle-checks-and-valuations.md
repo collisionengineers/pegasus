@@ -180,8 +180,15 @@ recorded it (typed values included):
   as the new vehicle's: not the cards, the connector's valuation list, the
   report's guide sources nor Glass's use. A card recorded afterwards is a new
   one, and AI research asked for the previous vehicle is not current whenever it
-  arrives. Each work keeps its own boundary; an Audit starts from the
-  Inspection's as it stood when the Audit was created.
+  arrives. A request asked before the change is no longer the Case's pending
+  one, so asking again makes a new request; the earlier one's result is filed
+  beside the current card, never over it. A Pegasus Desktop submission naming a
+  registration counts from when it arrives, and only while the work names that
+  registration; one naming another is not current and is not written over the
+  current card. One naming none counts from when the newest request it answered
+  was asked, or with none, from when it arrived. Each work keeps its own
+  boundary; an Audit starts from the Inspection's as it stood when the Audit
+  was created.
 - The Experian check: the Vehicle history text and the previous-total-loss
   pre-selection. A fresh check brings it back, and Experian's pre-selection
   after a change is as on a new Case.
@@ -700,6 +707,11 @@ when the mileage changes" (operator, 6 December 2026). An answer nobody saved,
 the answer the card holds, and an ask at a mileage that has not changed (on
 either work) are not asked again, as before.
 
+A [registration change](#registration-changes) blanks the work's cards but
+keeps the paid answers. When the registration is changed back, Get valuation
+for a month, registration and mileage already answered fills the card from the
+stored answer, with no second call to the provider.
+
 - The ledger keeps one row for each Case, source, guide month, registration and
   mileage (as it always has), with its unit and the retail and trade figures
   that came back. The same mileage is one definition for the ask and for a
@@ -730,7 +742,8 @@ either work) are not asked again, as before.
   time, taken before the provider is called and lapsing after ten minutes if
   its host stops.
 - Get valuation stays on the card; a press for an ask already answered asks
-  nothing and the card says "{Source} has already been asked for this Case."
+  nothing and, unless it fills a card a registration change blanked, the card
+  says "{Source} has already been asked for this Case."
 
 ### What a card was priced at
 

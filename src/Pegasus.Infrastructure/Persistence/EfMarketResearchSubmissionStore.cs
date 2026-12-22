@@ -118,6 +118,7 @@ internal sealed class EfMarketResearchSubmissionStore(
             await WriteAsync(staged, documents, written, filingAvailable, cancellationToken);
 
             var recordedAt = LondonCalendar.TimeAt(now);
+            var answered = await CompleteWaitingRequestAsync(context, command, operationKey, now, cancellationToken);
             var valuation = await MarketResearchFiling.WriteCardAsync(
                 context,
                 workflow,
@@ -125,6 +126,8 @@ internal sealed class EfMarketResearchSubmissionStore(
                     command,
                     DateOnly.FromDateTime(recordedAt),
                     TimeOnly.FromDateTime(recordedAt)),
+                command.Record.Registration,
+                answered?.CreatedAtUtc,
                 command.Actor,
                 operationKey,
                 MarketResearchSubmissionPolicy.SubmittedEventType,
@@ -133,7 +136,6 @@ internal sealed class EfMarketResearchSubmissionStore(
                 filing.InputHash,
                 now,
                 cancellationToken);
-            var answered = await CompleteWaitingRequestAsync(context, command, operationKey, now, cancellationToken);
             context.MarketResearchSubmissions.Add(new()
             {
                 Id = submissionId,
@@ -147,7 +149,7 @@ internal sealed class EfMarketResearchSubmissionStore(
                 ProposedValue = valuation.Details.RetailValue!.Value,
                 RecordJson = filing.RecordJson,
                 ValuationId = valuation.ValuationId,
-                ClosedAiJobId = answered
+                ClosedAiJobId = answered?.JobId
             });
             var files = new MarketResearchSubmittedFile[staged.Length];
             for (var index = 0; index < staged.Length; index++)
@@ -389,9 +391,9 @@ internal sealed class EfMarketResearchSubmissionStore(
     /// <summary>
     /// Completes the market research request waiting on the Case, queued or
     /// taken, with the reason the AI job list shows, and answers with
-    /// its identifier. A request already expired is left as it is.
+    /// the newest. A request already expired is left as it is.
     /// </summary>
-    private static async Task<Guid?> CompleteWaitingRequestAsync(
+    private static async Task<AiJobEntity?> CompleteWaitingRequestAsync(
         PegasusDbContext context,
         SubmitMarketResearchCommand command,
         string operationKey,
@@ -406,7 +408,7 @@ internal sealed class EfMarketResearchSubmissionStore(
             .OrderByDescending(item => item.CreatedAtUtc)
             .ThenByDescending(item => item.JobId)
             .ToListAsync(cancellationToken);
-        Guid? answered = null;
+        AiJobEntity? answered = null;
         foreach (var job in jobs)
         {
             var waiting = EfAiJobStore.Map(job, now);
@@ -429,7 +431,7 @@ internal sealed class EfMarketResearchSubmissionStore(
                 operationKey,
                 MarketResearchSubmissionPolicy.RequestAnsweredReason,
                 now);
-            answered ??= job.JobId;
+            answered ??= job;
         }
 
         return answered;

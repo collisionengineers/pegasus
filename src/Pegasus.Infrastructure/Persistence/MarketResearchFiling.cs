@@ -54,6 +54,8 @@ internal static class MarketResearchFiling
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
         ValuationDetails details,
+        string? researchedRegistration,
+        DateTimeOffset? askedAtUtc,
         ActionActor actor,
         string operationKey,
         string eventType,
@@ -64,7 +66,10 @@ internal static class MarketResearchFiling
         CancellationToken cancellationToken)
     {
         var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
-        var replaced = await EfValuationStore.FindReplacedAsync(context, workId, details, cancellationToken);
+        var replaced = await VehicleRegistrationChanges.IsForAnotherVehicleAsync(
+                context, workId, researchedRegistration, askedAtUtc, cancellationToken)
+            ? null
+            : await EfValuationStore.FindReplacedAsync(context, workId, details, cancellationToken);
         var before = replaced is null ? null : EfValuationStore.Map(replaced);
         var entity = replaced ?? new CaseValuationEntity
         {

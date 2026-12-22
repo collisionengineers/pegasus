@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -18,6 +19,9 @@ internal static class VehicleRegistrationChanges
     private const string AggregateType = "case";
     private const string PrimaryEvent = "vehicle_registration_changed";
     private const string AuditEvent = "audit_vehicle_registration_changed";
+
+    // The registration in a stored market research record (MarketResearchRecord).
+    private const string RecordRegistrationPath = "$.registration";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     /// <summary>
@@ -60,10 +64,62 @@ internal static class VehicleRegistrationChanges
     }
 
     /// <summary>
+    /// Whether the work's registration changed at or after <paramref name="since"/>,
+    /// so a card written by then has been blanked.
+    /// </summary>
+    public static Task<bool> ChangedSinceAsync(
+        PegasusDbContext context,
+        Guid workId,
+        DateTimeOffset since,
+        CancellationToken cancellationToken) =>
+        Marks(context).AnyAsync(
+            change => change.WorkId == workId && change.OccurredAtUtc >= since, cancellationToken);
+
+    /// <summary>
+    /// Whether research is another vehicle's than the work's, which is so only
+    /// of a work whose registration has changed: it names a registration the
+    /// work does not, or, naming none, answers a request asked before the
+    /// latest change. Its card is written beside the current one, never over it.
+    /// </summary>
+    public static async Task<bool> IsForAnotherVehicleAsync(
+        PegasusDbContext context,
+        Guid workId,
+        string? registration,
+        DateTimeOffset? askedAtUtc,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(registration))
+        {
+            return askedAtUtc is { } asked && await ChangedSinceAsync(context, workId, asked, cancellationToken);
+        }
+
+        return await Marks(context).AnyAsync(change => change.WorkId == workId, cancellationToken)
+            && !await ValuationRegistrationGuard.MatchesAsync(context, workId, registration, cancellationToken);
+    }
+
+    /// <summary>
+    /// Those of <paramref name="jobs"/> asked since the latest registration
+    /// change of the Case's current work. A research request asked before it
+    /// was for the previous vehicle: it is no longer the Case's pending one.
+    /// </summary>
+    public static IQueryable<AiJobEntity> AskedSinceTheLastChange(
+        PegasusDbContext context,
+        IQueryable<AiJobEntity> jobs,
+        Guid caseId)
+    {
+        var works = CaseWorkScope.SelectedIds(context, caseId, CaseWorkSelector.Current);
+        var changes = Marks(context);
+        return jobs.Where(job => !changes.Any(change =>
+            works.Contains(change.WorkId) && change.OccurredAtUtc >= job.CreatedAtUtc));
+    }
+
+    /// <summary>
     /// The valuation cards that are the current vehicle's. A card counts from
-    /// when it was last written. AI research counts from when it was asked
-    /// for, since research asked for the previous vehicle can land after the
-    /// change. A work with no mark is filtered no further.
+    /// when it was last written. AI research belongs to the vehicle it was done
+    /// for, since research begun on the previous vehicle can land after the
+    /// change: an AI job's counts from when it was asked, and a submission from
+    /// Pegasus Desktop only for the registration its record names. A work with
+    /// no mark is filtered no further.
     /// </summary>
     public static IQueryable<CaseValuationEntity> CurrentValuations(
         PegasusDbContext context,
@@ -80,9 +136,27 @@ internal static class VehicleRegistrationChanges
                 && (context.AiJobs.Any(job => job.MarketResearchValuationId == item.Id
                         && !changes.Any(change => change.WorkId == item.WorkId
                             && change.OccurredAtUtc >= job.CreatedAtUtc))
-                    // A submission from Pegasus Desktop was asked for when the
-                    // job it answered was, and with no job, when it arrived.
+                    // A submission naming a registration counts from when it
+                    // arrived, and only while the work names that registration
+                    // (its confirmed value, else the intake fact).
                     || context.MarketResearchSubmissions.Any(submission => submission.ValuationId == item.Id
+                        && !string.IsNullOrEmpty(SqlJson.Value(submission.RecordJson, RecordRegistrationPath))
+                        && !changes.Any(change => change.WorkId == item.WorkId
+                            && change.OccurredAtUtc >= submission.SubmittedAtUtc)
+                        && context.CaseDataFields.Any(field => field.WorkId == item.WorkId
+                            && field.FieldName == CaseDataFieldNames.VehicleRegistration
+                            && (field.ValueKind == CaseDataCodes.Confirmed
+                                || (field.ValueKind == CaseDataCodes.Fact
+                                    && !context.CaseDataFields.Any(confirmed => confirmed.WorkId == item.WorkId
+                                        && confirmed.FieldName == CaseDataFieldNames.VehicleRegistration
+                                        && confirmed.ValueKind == CaseDataCodes.Confirmed)))
+                            && field.Value.Replace(" ", "").Replace("-", "")
+                                == SqlJson.Value(submission.RecordJson, RecordRegistrationPath)!
+                                    .Replace(" ", "").Replace("-", "")))
+                    // One naming none was asked for when the job it answered
+                    // was, and with no job, when it arrived.
+                    || context.MarketResearchSubmissions.Any(submission => submission.ValuationId == item.Id
+                        && string.IsNullOrEmpty(SqlJson.Value(submission.RecordJson, RecordRegistrationPath))
                         && !changes.Any(change => change.WorkId == item.WorkId
                             && change.OccurredAtUtc >= (context.AiJobs
                                 .Where(job => job.JobId == submission.ClosedAiJobId)

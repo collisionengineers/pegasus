@@ -86,9 +86,10 @@ header quoted in it, and it is routed by its own sender. A staff forward is
 routed by its proved original sender:
 the forwarded-message header in its body names it, and an e-mail it also
 carried as an attachment is then just an attachment. With several outside senders in the body, an attached original decides instead. With no such header,
-the e-mail staff attached is the original. A later quoted sender header with a
-name but no address does not discard an address proved by the first header.
-A first sender header without an address proves no inline sender. A malformed
+the e-mail staff attached is the original. A quoted sender header with a name
+but no address does not discard an outside address an earlier header proved.
+With no outside address before it, as when the first header has no address or
+only a staff one, the body proves no inline sender. A malformed
 sender address, or a sender matching both a direct identity and an
 intermediary, needs sorting ([principals](principals.md)). When a forwarded thread has several outside
 senders, each is checked against the direct Principal routes. Exactly one

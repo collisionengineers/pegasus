@@ -97,6 +97,10 @@ internal sealed class EfMarketResearchAiJobCompletionStore(
                 context,
                 workflow,
                 details,
+                // The job names no registration: its research is the vehicle
+                // the Case held when it was asked.
+                researchedRegistration: null,
+                askedAtUtc: job.CreatedAtUtc,
                 command.Actor,
                 command.OperationKey,
                 MarketResearchPolicy.AttachedEventType,

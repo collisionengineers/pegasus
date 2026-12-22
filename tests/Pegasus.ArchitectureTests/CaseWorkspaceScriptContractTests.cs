@@ -513,6 +513,29 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     /// <summary>
+    /// The registration question's edges: what a landed change cleared is not
+    /// put back from the previous drawing; a tab closed while the question is
+    /// open still sends the other unsent changes; and a page that arrives
+    /// asking answers Cancel with the held registration.
+    /// </summary>
+    [Fact]
+    public void TheRegistrationQuestionLosesAndRestoresNothingItShouldNot()
+    {
+        var script = WorkspaceScript().ReplaceLineEndings("\n");
+
+        Assert.Contains(
+            "return unsentControl(control) && !(clearedUnread && control.closest('[data-registration-held]'));",
+            script, StringComparison.Ordinal);
+        Assert.Contains(
+            "saveState.phase === 'saving'\n            || registrationAsked;", script, StringComparison.Ordinal);
+        Assert.Contains("!dialog.hasAttribute('data-dialog-open-on-load')", script, StringComparison.Ordinal);
+        Assert.Contains(
+            "box.defaultValue = dialog.querySelector('[data-registration-old]').textContent.trim();\n"
+            + "        box.value = proposed;\n        registrationAsked = true;",
+            script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A section showing another's value follows a save (operator, 7 October 2026):
     /// a landed commit asks for a catch up, which runs once nothing waits on the
     /// queue, so Done or a link away reads nothing extra first. Files and Notes stay

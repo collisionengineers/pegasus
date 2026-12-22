@@ -110,8 +110,8 @@ public sealed partial class CaseWorkspacePersistenceTests
     }
 
     /// <summary>
-    /// AI research counts from when it was asked for: research asked for the
-    /// previous vehicle can arrive after the change.
+    /// AI research belongs to the vehicle it was done for: research begun or
+    /// named for the previous vehicle can arrive after the change.
     /// </summary>
     [Fact]
     public async Task ResearchAskedForThePreviousVehicleIsNotCurrentWheneverItArrives()
@@ -123,12 +123,17 @@ public sealed partial class CaseWorkspacePersistenceTests
         Guid askedBefore;
         Guid askedAfter;
         Guid sentBefore;
+        Guid workedBefore;
+        Guid workedAfter;
+        Guid namingTheCurrentVehicle;
+        Guid namingThePreviousVehicle;
+        var current = (await harness.GetRequiredDataAsync()).Vehicle.Registration.Current!.Value;
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
             VehicleRegistrationChanges.Record(
                 context, harness.CaseId, harness.CaseId, harness.StaffActor,
                 "research-change", "AB12CDE", "BB22BBB", changedAt);
-            Guid Research(Guid? requestedJob, DateTimeOffset submittedAt)
+            Guid Research(Guid? requestedJob, DateTimeOffset submittedAt, string recordJson = "{}")
             {
                 var id = Guid.NewGuid();
                 context.CaseValuations.Add(new()
@@ -154,7 +159,7 @@ public sealed partial class CaseWorkspacePersistenceTests
                     Review = nameof(MarketResearchReview.Accepted),
                     GuideMonth = new DateOnly(2030, 4, 1),
                     ProposedValue = 9_000m,
-                    RecordJson = "{}",
+                    RecordJson = recordJson,
                     ValuationId = id,
                     ClosedAiJobId = requestedJob
                 });
@@ -181,10 +186,46 @@ public sealed partial class CaseWorkspacePersistenceTests
                 });
                 return id;
             }
+            // Research from the AI job list: the card is the job's own.
+            Guid Worked(DateTimeOffset createdAt)
+            {
+                var id = Guid.NewGuid();
+                context.CaseValuations.Add(new()
+                {
+                    Id = id,
+                    WorkId = harness.CaseId,
+                    Source = nameof(ValuationSource.AiMarketResearch),
+                    Date = new DateOnly(2030, 5, 6),
+                    Time = new TimeOnly(10, 30),
+                    GuideMonth = new DateOnly(2030, 4, 1),
+                    RetailValue = 9_000m,
+                    RecordedBy = "research",
+                    RecordedAtUtc = after
+                });
+                var job = Job(createdAt);
+                var entity = context.AiJobs.Local.Single(item => item.JobId == job);
+                entity.TakenAtUtc = createdAt;
+                entity.ResultKind = nameof(AiJobResultKind.MarketResearch);
+                entity.MarketResearchDocumentOccurrenceId = Guid.NewGuid();
+                entity.MarketResearchDocumentVersionId = Guid.NewGuid();
+                entity.MarketResearchValuationId = id;
+                entity.MarketResearchCompletionHash = new string('C', 64);
+                return id;
+            }
             askedBefore = Research(Job(before), after);
             askedAfter = Research(Job(after), after);
             sentBefore = Research(null, before);
+            workedBefore = Worked(before);
+            workedAfter = Worked(after);
+            // A submission closes whatever request was waiting; its record
+            // names the vehicle it researched.
+            namingTheCurrentVehicle = Research(Job(before), after, $$"""{"registration":"{{current}}"}""");
+            namingThePreviousVehicle = Research(null, after, """{"registration":"ZZ99 ZZZ"}""");
             await context.SaveChangesAsync();
+            Assert.False(await VehicleRegistrationChanges.IsForAnotherVehicleAsync(
+                context, harness.CaseId, current, null, CancellationToken.None));
+            Assert.True(await VehicleRegistrationChanges.IsForAnotherVehicleAsync(
+                context, harness.CaseId, "ZZ99 ZZZ", null, CancellationToken.None));
         }
 
         var listed = (await new EfValuationStore(harness.Factory).ListForCaseAsync(
@@ -193,8 +234,12 @@ public sealed partial class CaseWorkspacePersistenceTests
             .ToArray();
 
         Assert.Contains(askedAfter, listed);
+        Assert.DoesNotContain(workedBefore, listed);
+        Assert.Contains(namingTheCurrentVehicle, listed);
         Assert.DoesNotContain(askedBefore, listed);
         Assert.DoesNotContain(sentBefore, listed);
+        Assert.Contains(workedAfter, listed);
+        Assert.DoesNotContain(namingThePreviousVehicle, listed);
     }
 
     /// <summary>
