@@ -95,12 +95,21 @@ public sealed class RetainedMailDismissalPersistenceTests
         Assert.True(marked.IsMarked);
         Assert.False(marked.IsReplay);
         Assert.True((await MarkAsync(database, mark))!.IsReplay);
+        // The same key with another reason, or in another case, is not that act.
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => MarkAsync(database, mark with { Reason = "Something else." }));
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => MarkAsync(database, mark with { OperationKey = "MCP:MARK-1" }));
+        Assert.True((await MarkAsync(database, mark))!.IsReplay);
         Assert.False((await MarkAsync(database, mark with { OperationKey = "mcp:mark-2" }))!.IsReplay);
 
-        var removed = await RemoveAsync(
-            database, new(messageId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), "remove-1"));
+        var remove = new RemoveResponseNeededRequest(
+            messageId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), "remove-1");
+        var removed = await RemoveAsync(database, remove);
         Assert.NotNull(removed);
         Assert.True(removed.IsRemoved);
+        Assert.True((await RemoveAsync(database, remove))!.IsReplay);
+        Assert.True((await RemoveAsync(database, remove with { OperationKey = "remove-2" }))!.IsRemoved);
 
         var again = await MarkAsync(database, mark with { OperationKey = "mcp:mark-3" });
         Assert.NotNull(again);
@@ -110,6 +119,33 @@ public sealed class RetainedMailDismissalPersistenceTests
         Assert.Equal(2, await context.ActionHistory.CountAsync(item => item.AggregateType == AggregateType));
         var message = await context.Set<RetainedMailboxMessageEntity>().SingleAsync(item => item.Id == messageId);
         Assert.NotNull(message.ResponseNeededRemovedAtUtc);
+    }
+
+    [Fact]
+    public async Task AResponseTagActNoPageOffersWritesNothing()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var messageId = await SeedMessageAsync(database);
+        var automation = ActionActor.Automation("client");
+        var remove = new RemoveResponseNeededRequest(messageId, automation, "mcp:remove-untagged");
+
+        await Assert.ThrowsAsync<RetainedMailResponseTagRefusedException>(() => RemoveAsync(database, remove));
+        await using (var context = await database.CreateContextAsync())
+        {
+            var message = await context.Set<RetainedMailboxMessageEntity>().SingleAsync(item => item.Id == messageId);
+            message.FolderScope = "sent";
+            await context.SaveChangesAsync();
+        }
+        await Assert.ThrowsAsync<RetainedMailResponseTagRefusedException>(
+            () => MarkAsync(database, new(messageId, automation, "The sender chases.", "mcp:mark-sent")));
+        await Assert.ThrowsAsync<RetainedMailResponseTagRefusedException>(
+            () => RemoveAsync(database, remove with { OperationKey = "mcp:remove-sent" }));
+
+        await using var after = await database.CreateContextAsync();
+        Assert.Equal(0, await after.ActionHistory.CountAsync(item => item.AggregateType == AggregateType));
+        var kept = await after.Set<RetainedMailboxMessageEntity>().SingleAsync(item => item.Id == messageId);
+        Assert.Null(kept.ResponseNeededAtUtc);
+        Assert.Null(kept.ResponseNeededRemovedAtUtc);
     }
 
     private static async Task<RetainedMailResponseState?> MarkAsync(
@@ -152,7 +188,7 @@ public sealed class RetainedMailDismissalPersistenceTests
         {
             Id = id,
             MailboxAddress = "mailbox@example.invalid",
-            FolderScope = "Inbox",
+            FolderScope = "inbox",
             FolderIdentity = "inbox",
             ImmutableMessageId = $"immutable-{id:N}",
             ExternalReceiptToken = $"retained:{id:N}",

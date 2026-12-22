@@ -2631,6 +2631,21 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         await RetainAsync(database, NamingReply(
             SentReply("reply-invoice", "Paid."), "reply-untagged@example.invalid", "sender@example.invalid"));
         Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, untagged));
+
+        // Replied has no x, and neither has an e-mail with no tag; a mark that
+        // arrives after the answer is still taken.
+        var automation = ActionActor.Automation("client");
+        await using var scope = database.CreateAsyncScope();
+        var tags = scope.ServiceProvider.GetRequiredService<IRetainedMailResponseTagStore>();
+        var answeredId = await RetainedIdAsync(database, received);
+        var untaggedId = await RetainedIdAsync(database, untagged);
+        await Assert.ThrowsAsync<RetainedMailResponseTagRefusedException>(
+            () => tags.RemoveAsync(new(answeredId, automation, "mcp:remove-replied"), default));
+        await Assert.ThrowsAsync<RetainedMailResponseTagRefusedException>(
+            () => tags.RemoveAsync(new(untaggedId, automation, "mcp:remove-none"), default));
+        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, received));
+        await tags.MarkAsync(new(untaggedId, automation, "The sender chases.", "mcp:mark-late"), default);
+        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, untagged));
     }
 
     /// <summary>

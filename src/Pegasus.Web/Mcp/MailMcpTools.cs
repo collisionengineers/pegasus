@@ -518,11 +518,11 @@ internal sealed class MailMcpTools(
         Name = "pegasus_mail_action",
         Title = "Dismiss, restore or tag retained mail",
         ReadOnly = false,
-        Destructive = false,
+        Destructive = true,
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One staff mail act on a retained message, as on the message page. dismiss takes the message out of the incoming scopes without classifying or linking it, and restore brings a dismissed message back; neither touches Outlook, deletes anything or closes an open Unidentified item. response_needed marks a received message the sender is waiting on for an answer from us, with a reason; remove_response_needed is the x on that tag, which goes for everyone and never returns on the message. A message already marked, or whose tag was removed, is left as it is, and the answer says which. Requires a mcp:-prefixed operation key; nothing here sends mail.")]
+    [Description("One mail act on a retained message. dismiss takes the message out of the incoming scopes without classifying or linking it, and restore brings a dismissed message back, both as on the message page; neither touches Outlook, deletes anything or closes an open Unidentified item. response_needed is the Automation Actor's alone, as staff have no control that adds the tag: it marks a received message the sender is waiting on for an answer from us, with a reason. pegasus_mail_list and pegasus_mail_get give each message's responseTag: response_needed, replied, or null for no tag. remove_response_needed is the x on that tag: only a message whose responseTag is response_needed has one, it goes for everyone, it cannot be undone and the tag never returns on the message. A message already marked, or whose tag was removed, is left as it is, and the answer says which. Requires a mcp:-prefixed operation key; nothing here sends mail.")]
     public async Task<MailActionToolResult> ActAsync(
         [Description(MessageIdDescription)] Guid messageId,
         [Description("dismiss, restore, response_needed or remove_response_needed.")] string action,

@@ -1315,7 +1315,7 @@ export function createClassifierTools(options: ClassifierToolOptions) {
     { annotations: { readOnlyHint: true, openWorldHint: true } });
 
   return [
-    listEligible, readEmail, readAttachment, readPhotos, readCase, classify, link, openQuery, createCase, openTriage, leave,
+    listEligible, readEmail, readAttachment, readPhotos, readCase, classify, markResponseNeeded, link, openQuery, createCase, openTriage, leave,
     searchFolders, searchMailboxes, searchCases,
   ];
 }

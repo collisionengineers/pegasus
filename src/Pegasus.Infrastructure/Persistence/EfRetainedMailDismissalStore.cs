@@ -62,7 +62,8 @@ internal sealed class EfRetainedMailDismissalStore(
             return null;
         }
 
-        var replay = await FindReplayAsync(context, messageId, actor, operationKey, eventKind, cancellationToken);
+        var replay = await FindReplayAsync(
+            context, messageId, actor, operationKey, eventKind, reason, cancellationToken);
         if (replay is not null)
         {
             var state = JsonSerializer.Deserialize<ResponseState>(replay.AfterJson ?? "{}")
@@ -81,6 +82,18 @@ internal sealed class EfRetainedMailDismissalStore(
         {
             await transaction.CommitAsync(cancellationToken);
             return before.ToResult(messageId, isReplay: false);
+        }
+
+        var offered = eventKind == MarkedEventKind
+            ? RetainedMailResponseTagPolicy.CanMark(
+                EfRetainedMailboxMessageStore.ParseFolderScope(message.FolderScope))
+            : RetainedMailResponseTagPolicy.CanRemove(
+                await EfRetainedMailboxMessageStore.ResponseTagAsync(context, messageId, cancellationToken));
+        if (!offered)
+        {
+            throw new RetainedMailResponseTagRefusedException(eventKind == MarkedEventKind
+                ? "Only a received message can be marked Response Needed."
+                : "The message does not show Response Needed, so there is no tag to remove.");
         }
 
         var now = timeProvider.GetUtcNow();
@@ -125,7 +138,8 @@ internal sealed class EfRetainedMailDismissalStore(
             return null;
         }
 
-        var replay = await FindReplayAsync(context, messageId, actor, operationKey, eventKind, cancellationToken);
+        var replay = await FindReplayAsync(
+            context, messageId, actor, operationKey, eventKind, reason: null, cancellationToken);
         if (replay is not null)
         {
             var state = JsonSerializer.Deserialize<DismissalState>(replay.AfterJson ?? "{}")
@@ -154,13 +168,18 @@ internal sealed class EfRetainedMailDismissalStore(
         return new(messageId, after.DismissedAtUtc is not null, after.DismissedAtUtc, after.DismissedBy, IsReplay: false);
     }
 
-    /// <summary>The committed act of this operation key, refusing a key used for another act.</summary>
+    /// <summary>
+    /// The committed act of this operation key, refusing a key used for another
+    /// act. The index matches a key whatever its case, so what was recorded is
+    /// compared again exactly.
+    /// </summary>
     private static async Task<ActionHistoryEntity?> FindReplayAsync(
         PegasusDbContext context,
         Guid messageId,
         ActionActor actor,
         string operationKey,
         string eventKind,
+        string? reason,
         CancellationToken cancellationToken)
     {
         var replay = await context.ActionHistory.AsNoTracking()
@@ -170,7 +189,10 @@ internal sealed class EfRetainedMailDismissalStore(
         if (replay is not null
             && (replay.AggregateId != messageId.ToString("D")
                 || replay.EventKind != eventKind
-                || replay.ActorSubjectId != actor.SubjectId))
+                || replay.ActorKind != actor.Kind.ToString()
+                || replay.ActorSubjectId != actor.SubjectId
+                || !string.Equals(replay.CorrelationId, operationKey, StringComparison.Ordinal)
+                || !string.Equals(replay.Reason, reason, StringComparison.Ordinal)))
         {
             throw new InvalidOperationException(
                 "The operation key was already used for a different act on a message.");
