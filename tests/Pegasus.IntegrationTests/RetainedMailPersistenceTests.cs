@@ -2797,47 +2797,53 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
     {
         const string engineersMailboxId = "engineers-mailbox";
         const string engineersAddress = "engineers@collisionengineers.co.uk";
-        const string identity = "<two-mailboxes@example.invalid>";
         var database = await shared.FreshAsync();
         await SeedPollStateAsync(database);
         await SeedPollStateAsync(database, engineersMailboxId, engineersAddress);
-        var first = Message("copy-first", internetMessageIdentity: identity);
-        var second = Message(
-            "copy-second",
-            internetMessageIdentity: identity,
-            mailboxId: engineersMailboxId,
-            mailboxAddress: engineersAddress);
-        await RetainAsync(database, first);
-        await RetainAsync(database, second);
-        var firstId = await RetainedIdAsync(database, first);
-        var secondId = await RetainedIdAsync(database, second);
         var automation = ActionActor.Automation("automation-copy-test");
 
-        await using (var scope = database.CreateAsyncScope())
+        async Task<((RetainedMailboxMessage Message, Guid Id) First, (RetainedMailboxMessage Message, Guid Id) Second)>
+            MarkedPairAsync(string key)
         {
-            await scope.ServiceProvider.GetRequiredService<MarkResponseNeeded>().ExecuteAsync(
-                new(firstId, automation, "The sender is waiting for an answer.", "copy-mark"),
-                CancellationToken.None);
+            var identity = $"<{key}@example.invalid>";
+            var first = Message($"{key}-first", internetMessageIdentity: identity);
+            var second = Message(
+                $"{key}-second",
+                internetMessageIdentity: identity,
+                mailboxId: engineersMailboxId,
+                mailboxAddress: engineersAddress);
+            await RetainAsync(database, first);
+            await RetainAsync(database, second);
+            var firstId = await RetainedIdAsync(database, first);
+            await using (var scope = database.CreateAsyncScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<MarkResponseNeeded>().ExecuteAsync(
+                    new(firstId, automation, "The sender is waiting for an answer.", $"{key}-mark"),
+                    CancellationToken.None);
+            }
+
+            Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, second));
+            return ((first, firstId), (second, await RetainedIdAsync(database, second)));
         }
 
-        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, first));
-        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, second));
-
+        var answered = await MarkedPairAsync("copy-answered");
         await SeedReplyOperationAsync(
-            database, firstId, StaffMailPurpose.GeneralCorrespondence, "sender@example.invalid",
+            database, answered.Second.Id, StaffMailPurpose.GeneralCorrespondence, "sender@example.invalid",
             StaffMailState.Sent);
 
-        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, first));
-        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, second));
+        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, answered.First.Message));
+        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, answered.Second.Message));
 
+        // The x, pressed on the copy that was never marked itself.
+        var removed = await MarkedPairAsync("copy-removed");
         await using (var scope = database.CreateAsyncScope())
         {
             await scope.ServiceProvider.GetRequiredService<RemoveResponseNeeded>().ExecuteAsync(
-                new(secondId, automation, "copy-remove"), CancellationToken.None);
+                new(removed.Second.Id, automation, "copy-remove"), CancellationToken.None);
         }
 
-        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, first));
-        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, second));
+        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, removed.First.Message));
+        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, removed.Second.Message));
     }
 
     private static RetainedMailboxMessage NamingReply(
