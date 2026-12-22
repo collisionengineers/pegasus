@@ -1145,7 +1145,6 @@ internal static partial class CaseWebTestSupport
                     null,
                     CustodyState,
                     CorrespondenceEmails,
-                    StandaloneAuditEvidenceId,
                     AuditCustodyState: AuditCustodyState,
                     AuditCustodyFolderRemoteId: AuditCustodyFolderRemoteId)
                 : null);
@@ -1295,16 +1294,15 @@ internal static partial class CaseWebTestSupport
                 Workspace: ClaimSource is null && Repairer is null
                     ? null
                     : new(ClaimSource, null, null, null, null, null, null, Repairer),
-                StandaloneAuditEvidenceId: StandaloneAuditEvidenceId,
                 AiDraftTargetDays: 1);
 
         /// <summary>What the stores read of the original report, from this store's own type, evidence and files.</summary>
-        private bool OriginalReportIsMissing => OriginalReportPolicy.IsMissing(
+        private bool OriginalReportIsMissing => OriginalReportPolicy.ReadsTheDocuments(
             SummaryCaseType,
             AuditWorkflow,
-            StandaloneAuditEvidenceId,
-            CaseFiles.Current(CaseDocuments)
-                .Any(file => file.Occurrence.SemanticRole == DocumentSemanticRole.AuditReport));
+            StandaloneAuditEvidenceId)
+            && !CaseFiles.Current(CaseDocuments)
+                .Any(file => file.Occurrence.SemanticRole == DocumentSemanticRole.AuditReport);
 
         /// <summary>
         /// The vehicle as the case holds it. A lookup now fills empty fields as

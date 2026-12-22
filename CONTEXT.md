@@ -117,7 +117,7 @@ _Avoid_: Wrong image, unrelated evidence
 A standalone Audit reviews another engineering firm's report or a garage's
 repair. Its Case/PO is `a.` plus the Principal's next number (`a.QDOS26002`).
 The **Original engineer report** workflow shows **Original report missing**
-until staff record a filed report as the original. The **Garage authorisation &
+until an **Original report** is on the Case. The **Garage authorisation &
 invoice** workflow needs no original report. It requires the final report to
 be sent before **Create audit**. A second Audit reviews Collision Engineers'
 first Audit on that same Case, with its own report under `ap.` (`ap.PCH26012-p`),
@@ -131,6 +131,33 @@ Collision Engineers assesses the vehicle and produces its own report
 values, report under the Audit reference (`a.QDOS26001`), fee note and `a.`
 Box subfolder. The Case keeps one reference, one state, Files and Notes.
 _Avoid_: Combined report, two-spec Inspection, linked Audit Case
+
+**Undo audit**:
+Takes back the further Audit that **Create audit** added, before that Audit's
+report is sent. The Case returns to its first report's work. History and
+filed files stay, and creating the Audit again gives it the same reference
+([cases](docs/product/cases.md#undo-audit)).
+
+**Original report**:
+Another firm's report on the vehicle, marked as such on any open Case, as
+many as it was sent. An Audit of an original engineer's report needs at least
+one, the report it audits; no other Case waits for one
+([documents](docs/product/documents.md#original-report)).
+
+**Workflow profile**:
+A named row on Workflow configuration that a Principal uses, one profile
+serving one Principal or several: the nine requirements before **Review** and
+the two **Create audit prompts**. It replaces the office-wide Required before
+Review switches
+([administration](docs/product/administration.md#workflow-configuration)).
+_Avoid_: Office-wide requirements
+
+**Create audit prompt**:
+A workflow profile's choice of when Next action offers **Create audit**
+beside Send report: Always, On Total loss or Never. A profile holds one for
+Inspections and one for standalone Audits of an original engineer's report.
+It never decides whether a Case may have an Audit
+([cases](docs/product/cases.md#create-audit)).
 
 **Triage**:
 A Case type for an assessment request that is not a definitive instruction.

@@ -359,20 +359,13 @@ public sealed record GetCaseHeaderQuery(Guid CaseId, ActionActor Actor);
 /// lazily rendered Case section needs. It deliberately has no body
 /// collections: each section supplies only its own content.
 /// </summary>
-/// <param name="StandaloneAuditEvidenceId">
-/// The standalone-Audit evidence an Audit kept at intake, read with the Case
-/// row, so a caller holding only the frame knows whether
-/// <see cref="OriginalReportPolicy.IsMissing"/> turns on the Case's
-/// documents.
-/// </param>
 public sealed record CaseSectionFrame(
     CaseSearchItem Summary,
     CaseWorkflowRecord Workflow,
     CaseEditLeaseSnapshot? ActiveEditLease,
     string? CustodyFolderRemoteId = null,
     CaseCustodyState CustodyState = CaseCustodyState.Pending,
-    CaseWorkSet? Works = null,
-    Guid? StandaloneAuditEvidenceId = null)
+    CaseWorkSet? Works = null)
 {
     public int ScheduledEmailCount { get; init; }
     /// <summary>
@@ -633,7 +626,6 @@ public sealed record CaseFilesSection(
     string? CustodyFolderRemoteId,
     CaseCustodyState CustodyState,
     IReadOnlyList<CaseCorrespondenceEmail> CorrespondenceEmails,
-    Guid? StandaloneAuditEvidenceId = null,
     CaseCustodyState? AuditCustodyState = null,
     string? AuditCustodyFolderRemoteId = null)
 {
@@ -920,7 +912,6 @@ public sealed record CaseFilesSectionData(
     string? CustodyFolderRemoteId,
     CaseCustodyState CustodyState,
     IReadOnlyList<CaseCorrespondenceEmail> CorrespondenceEmails,
-    Guid? StandaloneAuditEvidenceId = null,
     CaseCustodyState? AuditCustodyState = null,
     string? AuditCustodyFolderRemoteId = null)
 {
@@ -1293,7 +1284,6 @@ public sealed class GetCaseFilesSection(
 
         return new(body.Frame, query.Documents ?? body.Documents, body.CustodyFolderRemoteId,
             body.CustodyState, body.CorrespondenceEmails,
-            body.StandaloneAuditEvidenceId,
             body.AuditCustodyState, body.AuditCustodyFolderRemoteId)
         {
             ScheduledEmails = scheduled.Result,

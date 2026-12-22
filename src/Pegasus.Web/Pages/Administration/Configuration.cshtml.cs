@@ -209,8 +209,8 @@ public sealed class ConfigurationModel(
         if (profileId == Guid.Empty
             || profileVersion is not >= 0
             || !IsOperationKeyValid(profileOperationKey)
-            || createAuditPrompt is not (CreateAuditPrompts.Never or CreateAuditPrompts.Always or CreateAuditPrompts.OnTotalLoss)
-            || standaloneAuditPrompt is not (CreateAuditPrompts.Never or CreateAuditPrompts.Always or CreateAuditPrompts.OnTotalLoss)
+            || createAuditPrompt is null || !CreateAuditPrompts.Codes.Contains(createAuditPrompt)
+            || standaloneAuditPrompt is null || !CreateAuditPrompts.Codes.Contains(standaloneAuditPrompt)
             || ProfilePrompts.Any(item => Request.Form[item.Field].Count != 1)
             || profileName?.Trim().Length > WorkflowProfile.MaximumNameLength
             || ProfileSwitches.Any(item => !Request.Form.ContainsKey(item.Field)

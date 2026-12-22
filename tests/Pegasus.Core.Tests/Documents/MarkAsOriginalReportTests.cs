@@ -61,8 +61,6 @@ public sealed class MarkAsOriginalReportTests
     [Fact]
     public void AGarageAuthorisationAuditWaitsForNoOriginalReport()
     {
-        Assert.False(OriginalReportPolicy.IsMissing(
-            CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice, null, false));
         Assert.False(OriginalReportPolicy.ReadsTheDocuments(
             CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice, null));
         Assert.False(OriginalReportPolicy.AwaitsRecognition(
@@ -115,17 +113,16 @@ public sealed class MarkAsOriginalReportTests
     }
 
     [Theory]
-    [InlineData(CaseType.Audit, false, false, true)]
-    [InlineData(CaseType.Audit, true, false, false)]
-    [InlineData(CaseType.Audit, false, true, false)]
-    [InlineData(CaseType.Inspection, false, false, false)]
-    public void TheOriginalReportIsMissingOnlyOnAnAuditWithNeitherAFiledReportNorIntakeEvidence(
-        CaseType caseType, bool hasIntakeEvidence, bool hasFiledReport, bool missing)
+    [InlineData(CaseType.Audit, false, true)]
+    [InlineData(CaseType.Audit, true, false)]
+    [InlineData(CaseType.Inspection, false, false)]
+    public void OnlyAnAuditWithoutIntakeEvidenceLooksForItsOriginalReportAmongItsDocuments(
+        CaseType caseType, bool hasIntakeEvidence, bool reads)
     {
         Assert.Equal(
-            missing,
-            OriginalReportPolicy.IsMissing(
-                caseType, AuditWorkflowKind.OriginalEngineerReport, hasIntakeEvidence ? Guid.NewGuid() : null, hasFiledReport));
+            reads,
+            OriginalReportPolicy.ReadsTheDocuments(
+                caseType, AuditWorkflowKind.OriginalEngineerReport, hasIntakeEvidence ? Guid.NewGuid() : null));
     }
 
     [Theory]

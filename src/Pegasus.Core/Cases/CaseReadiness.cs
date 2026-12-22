@@ -37,7 +37,7 @@ public sealed record CaseReadinessFacts
     /// <summary>Its first filing failed and has not been confirmed since. A pending one has not failed.</summary>
     public required bool StorageFailed { get; init; }
 
-    /// <summary>It is an Audit whose original report is missing (<c>OriginalReportPolicy.IsMissing</c>).</summary>
+    /// <summary>It is an Audit of an original engineer's report with none filed and none kept at intake.</summary>
     public required bool OriginalReportMissing { get; init; }
 
     /// <summary>

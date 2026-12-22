@@ -135,7 +135,7 @@
                             <td>@insurer.Insurer</td>
                             <td>
                                 <select name="auditReports" form="@insurerFormId" aria-label="@($"{insurer.Insurer}: {Labels.AuditReports}")">
-                                    @foreach (var code in new[] { ClaimSourceAuditReportsPolicy.AllowCode, ClaimSourceAuditReportsPolicy.NotOnTotalLossCode, ClaimSourceAuditReportsPolicy.NeverCode })
+                                    @foreach (var code in ClaimSourceAuditReportsPolicy.Codes)
                                     {
                                         <option value="@code" selected="@(code == insurerSetting)">@OperatorLabels.Contacts.AuditReports(code)</option>
                                     }

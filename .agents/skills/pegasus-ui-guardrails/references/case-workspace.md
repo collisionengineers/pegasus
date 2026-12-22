@@ -68,11 +68,12 @@ first report's: the Inspection, or a standalone Audit Case's first Audit.
   (hidden `view`), whose handler writes the view's work (`WorkOf(view)`) and returns to that view.
 - The Next action is the viewed work's: the primary view states
   that report's own step and lists its blockers, nothing once a send of that report
-  is accepted; the Audit view states the Audit's. Once the primary report is stored
-  and unsent, follow [Create audit](../../../../docs/product/cases.md#create-audit)
-  for the prompt, Claim Source and garage rules. Use the Actions menu's own
-  control (`data-dialog-open` or the `.menu-gated` span with its reason) beside
-  Send report only where Core offers that step.
+  is accepted; the Audit view states the Audit's. Create audit stands beside Send report
+  once the primary report is stored and unsent, and beside Generate report before the first
+  report is made or while it is stale, each only where Core offers it: follow
+  [Create audit](../../../../docs/product/cases.md#create-audit) for the prompt, insurer,
+  Claim Source, garage and report settings rules. Use the Actions menu's own
+  control (`data-dialog-open` or the `.menu-gated` span with its reason) in both places.
   Any other standalone Audit's step stays Send report. Send report ends at the accepted send
   (Submitted), not at the observed Sent item.
 - Report in the Audit view shows the Audit report alone; the Views
@@ -197,6 +198,9 @@ offered while a colleague holds it. Typical entries include:
 - Undo garage authorisation, on a Garage authorisation & invoice Audit whose garage is
   authorised and that is open and not held: the reason dialog (`_ReasonDialog`), as Return to
   Review;
+- Undo audit, on a Case whose further Audit Core allows to be undone
+  ([Undo audit](../../../../docs/product/cases.md#undo-audit)) while no colleague is editing: the
+  reason dialog (`_ReasonDialog`), as Return to Review;
 - Archive, greyed in a `.menu-gated` span whose `title` reads "Complete or cancel every open
   task first." while the Case has an open task;
 - Send chaser, on any open Case where staff mail is composed in: a
@@ -388,6 +392,9 @@ Preserve:
 - Pop out: the Files head's and the viewer's buttons open the
   Case's images in their own window, `/Cases/{id}/Images`, which is the read-mode tiles under
   the same viewer and holds no lease: no Crop, Tag or In report there, and no Pop out of its own;
+- Retry storage in the Files head, beside the Case or Audit folder chip whose storage failed: it
+  posts at once, with no dialog and no reason, and is absent on an archived Case and while a
+  colleague is editing;
 - tag picker using the shared menu convention;
 - crop on the viewer stage;
 - original Download semantics;
@@ -415,6 +422,7 @@ its description with Complete, when tasks may change, and a Tasks link), else
 the first outstanding Case requirement, else
 the state's step, else the report's first blocker, drawn in full with one full-width control. Do not
 list anything else in it, except that while the Case is Unassigned Take sits beside Assign Engineer,
+that Create audit stands beside Send report or Generate report where Core offers it,
 and that once Report sent is recorded the Case's open
 tasks are the step or follow it, in the blocker style, each opening the Tasks dialog. On a Garage authorisation & invoice Audit the **Authorise garage** blocker is the step ahead of the other report blockers, drawn in the blocker style with one full-width **Mark done** button that posts at once (`data-authorise-garage`; no dialog, no reason); it links no section, and while a colleague holds the lease it is its words alone. A Held Case's step is Release Hold; the repair invoice hold of a garage Audit also draws Upload after it (`data-next-upload`, opening Upload for this Case as Add evidence does). When no step remains, as on a closed or archived Case, the Next action is not drawn. Everything outstanding is the **Report not ready** card below, folded
 until opened and remembered per browser (`data-collapse-folded`): everything the Case is missing (in any state), each

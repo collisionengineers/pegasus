@@ -1594,6 +1594,9 @@ internal sealed class EfRetainedMailboxMessageStore(
         string? QueryCategory = null,
         bool NeedsResponse = false)
     {
+        /// <summary>The number the retired Inspection and Audit Case type had.</summary>
+        private const int RetiredInspectionAndAudit = 2;
+
         public static ClassificationSnapshot From(MailClassificationResult value) => new(
             value.Outcome,
             value.Category is { } category ? MailCategories.Code(category) : null,
@@ -1617,8 +1620,8 @@ internal sealed class EfRetainedMailboxMessageStore(
             PolicyKey,
             PolicyVersion,
             // Only a correction's immutable before/after JSON can still
-            // name ordinal 2. Display its initial work, keeping the JSON.
-            (int?)CaseType == 2 ? Pegasus.Core.Cases.CaseType.Inspection : CaseType,
+            // name the retired type. Display its initial work, keeping the JSON.
+            (int?)CaseType == RetiredInspectionAndAudit ? Pegasus.Core.Cases.CaseType.Inspection : CaseType,
             StandaloneAuditReport,
             IsReplyContext,
             OpensQuery,

@@ -167,7 +167,7 @@
                             <div class="field field--narrow" data-audit-reports>
                                 <label for="contact-audit-reports">@OperatorLabels.Contacts.AuditReportsField</label>
                                 <select id="contact-audit-reports" name="AuditReports">
-                                    @foreach (var code in new[] { Pegasus.Core.Lifecycle.ClaimSourceAuditReportsPolicy.AllowCode, Pegasus.Core.Lifecycle.ClaimSourceAuditReportsPolicy.NotOnTotalLossCode, Pegasus.Core.Lifecycle.ClaimSourceAuditReportsPolicy.NeverCode })
+                                    @foreach (var code in Pegasus.Core.Lifecycle.ClaimSourceAuditReportsPolicy.Codes)
                                     {
                                         <option value="@code" selected="@(Model.AuditReports == code)">@OperatorLabels.Contacts.AuditReports(code)</option>
                                     }

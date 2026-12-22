@@ -1703,7 +1703,7 @@ public sealed class CreateAuditPersistenceTests
         await SetAsync(ClaimSourceAuditReportsPolicy.NotOnTotalLossCode);
         await harness.ExecuteSqlAsync(
             $"UPDATE CaseAssessmentFields SET Value = N'repairable' WHERE WorkId = '{harness.CaseId:D}' AND FieldPath = N'{AssessmentVocabulary.Outcome}'");
-        Assert.Equal("Alder Direct", (await ReadLimitAsync(harness))?.ClaimSourceName);
+        Assert.Equal("Alder Direct", (await ReadLimitAsync(harness))?.Name);
 
         Task SetAsync(string code) => harness.ExecuteSqlAsync(
             $"UPDATE ThirdPartyInsurers SET AuditReports = N'{code}' WHERE Name = N'{ThirdPartyInsurers.Hastings}'");
@@ -1719,7 +1719,7 @@ public sealed class CreateAuditPersistenceTests
         Assert.Null(await ReadLimitAsync(harness));
 
         await harness.NameClaimSourceAsync("Alder Direct", ClaimSourceAuditReportsPolicy.NeverCode);
-        Assert.Equal("Alder Direct", (await ReadLimitAsync(harness))?.ClaimSourceName);
+        Assert.Equal("Alder Direct", (await ReadLimitAsync(harness))?.Name);
     }
 
     [Fact]

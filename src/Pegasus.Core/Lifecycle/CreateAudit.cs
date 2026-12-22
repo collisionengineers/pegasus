@@ -91,6 +91,9 @@ public static class ClaimSourceAuditReportsPolicy
     public const string NotOnTotalLossCode = "total_loss";
     public const string NeverCode = "never";
 
+    /// <summary>Every code, in the order the choice lists them.</summary>
+    public static IReadOnlyList<string> Codes { get; } = [AllowCode, NotOnTotalLossCode, NeverCode];
+
     public static string ToCode(ClaimSourceAuditReports setting) => setting switch
     {
         ClaimSourceAuditReports.Allow => AllowCode,
@@ -107,8 +110,7 @@ public static class ClaimSourceAuditReportsPolicy
         _ => throw new InvalidDataException($"Unknown Audit reports setting '{code}'.")
     };
 
-    public static bool IsKnown(string? code) =>
-        code is AllowCode or NotOnTotalLossCode or NeverCode;
+    public static bool IsKnown(string? code) => code is not null && Codes.Contains(code);
 }
 
 /// <summary>
@@ -116,7 +118,7 @@ public static class ClaimSourceAuditReportsPolicy
 /// party insurer or Claim Source it comes from, that one's Audit reports
 /// setting and whether the primary CE outcome is a total loss.
 /// </summary>
-public sealed record CaseAuditLimit(string ClaimSourceName, ClaimSourceAuditReports Setting, bool TotalLoss)
+public sealed record CaseAuditLimit(string Name, ClaimSourceAuditReports Setting, bool TotalLoss)
 {
     /// <summary>Whether the rule withholds the Audit from this Case.</summary>
     public bool Withholds => Setting switch
@@ -131,8 +133,8 @@ public sealed record CaseAuditLimit(string ClaimSourceName, ClaimSourceAuditRepo
     /// withholds the Audit; the rule that applies is named in its brackets.
     /// </summary>
     public string Notice => Setting == ClaimSourceAuditReports.Never
-        ? $"Audit not produced — {ClaimSourceName} rule (no audit on any Case)."
-        : $"Audit not produced — {ClaimSourceName} rule (no audit on Total loss).";
+        ? $"Audit not produced — {Name} rule (no audit on any Case)."
+        : $"Audit not produced — {Name} rule (no audit on Total loss).";
 }
 
 public sealed class AuditCreationException(Guid caseId, AuditRefusal refusal, CaseAuditLimit? limit = null)

@@ -1567,7 +1567,8 @@ public sealed class CaseWorkspaceScriptContractTests
 
         var follow = FunctionBody(script, "    function followInspectionDate() {", "    ");
         Assert.Contains("unsentControl(box)", follow, StringComparison.Ordinal);
-        Assert.Matches(@"markSent\(command\.sent\);\s+followInspectionDate\(\);", script);
+        Assert.Contains("markSent(command.sent);", FunctionBody(script, "function acknowledgeFields(command) {", "    "), StringComparison.Ordinal);
+        Assert.Matches(@"acknowledgeFields\(command\);\s+followInspectionDate\(\);", script);
     }
 
     /// <summary>

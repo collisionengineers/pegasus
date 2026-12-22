@@ -1060,7 +1060,6 @@ public sealed class EfCaseQueryStore(
             .Where(item => item.Id == caseId)
             .Select(item => new
             {
-                item.StandaloneAuditEvidenceId,
                 item.AuditCustodyRemoteId,
                 HasAuditWork = item.Works.Any(work => work.UndoneAtUtc == null && work.Kind == CaseWorkKinds.Audit),
                 CaseFolderHoldActive = context.ExternalWorkItems.Any(work => work.OperationKey == holdKey
@@ -1090,7 +1089,6 @@ public sealed class EfCaseQueryStore(
                 ? CaseCustodyState.Pending
                 : sectionFrame.CustodyState,
             correspondenceEmails,
-            auditFacts.StandaloneAuditEvidenceId,
             auditCustodyState,
             auditFacts.HasAuditWork ? auditFacts.AuditCustodyRemoteId : null)
         {
@@ -1156,8 +1154,7 @@ public sealed class EfCaseQueryStore(
             ResolveActiveLease(workflow, timeProvider.GetUtcNow()),
             workflow.Case.CustodyRootRemoteId,
             ParseCustodyState(workflow.Case.CustodyState),
-            works,
-            workflow.Case.StandaloneAuditEvidenceId)
+            works)
         {
             EditRequest = ResolveStandingRequest(workflow, timeProvider.GetUtcNow())
         };

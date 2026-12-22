@@ -304,16 +304,6 @@ public sealed partial class DetailsModel(
                 data.Completeness.RequiredEvaluation, CurrentSummary?.CaseType, Works?.HasAudit == true)
             : [];
 
-    /// <summary>Whether the Files list offers Mark as original report.</summary>
-    public bool OriginalReportMissing =>
-        CurrentSummary is { CaseType: var caseType, AuditWorkflow: var auditWorkflow }
-        && OriginalReportPolicy.IsMissing(
-            caseType,
-            auditWorkflow,
-            Case?.Data.StandaloneAuditEvidenceId ?? FilesSection?.StandaloneAuditEvidenceId,
-            CaseFiles.Current(FilesSection?.Documents ?? Case?.Documents ?? [])
-                .Any(file => file.Occurrence.SemanticRole == DocumentSemanticRole.AuditReport));
-
     public CasePageFrame? Case { get; private set; }
 
     /// <summary>

@@ -16,6 +16,8 @@ public static class CreateAuditPrompts
     public const string Always = "always";
     public const string OnTotalLoss = "on_total_loss";
 
+    public static IReadOnlyList<string> Codes { get; } = [Always, OnTotalLoss, Never];
+
     public static string ToCode(CreateAuditPrompt prompt) => prompt switch
     {
         CreateAuditPrompt.Never => Never,

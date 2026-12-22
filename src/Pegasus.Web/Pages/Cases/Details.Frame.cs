@@ -158,6 +158,19 @@ public sealed partial class DetailsModel
             details.Frame.AuditSentOrSending || details.Workflow.ReportSentEvidence is not null
                 || Works?.Audit?.DeclaredReportSent is not null);
 
+    /// <summary>Undo garage authorisation is offered: Core's own rule, on a Case with no further Audit.</summary>
+    public bool CanUndoGarageAuthorisation => !ColleagueIsEditing && Works?.HasAudit != true
+        && Case?.Workflow is { } workflow
+        && GarageAuthorisationPolicy.CanUndo(
+            workflow.State,
+            workflow.Archive is not null,
+            new CaseGarageFacts(
+                GarageAuthorisationPolicy.Applies(workflow.CaseType, workflow.AuditWorkflow),
+                workflow.GarageAuthorisedAtUtc is not null,
+                false,
+                false,
+                false));
+
     public Guid? CreateAuditReplacementGenerationId =>
         CanCreateAudit && !ReportSendHistory.AnySend
         && CurrentReportGeneration is { } report

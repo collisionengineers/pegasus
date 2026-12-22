@@ -2305,15 +2305,10 @@ public sealed partial class DocumentCustodyDurabilityTests
 
             await using (var verification = await database.CreateContextAsync())
             {
-                var roles = await verification.Set<DocumentOccurrenceEntity>()
-                    .Where(item => item.CaseId == caseId)
-                    .Select(item => item.SemanticRole)
-                    .ToArrayAsync();
-                Assert.True(OriginalReportPolicy.IsMissing(
-                    CaseType.Audit,
-                    AuditWorkflowKind.OriginalEngineerReport,
-                    null,
-                    roles.Contains(DocumentSemanticRole.AuditReport)));
+                await using var scope = database.CreateAsyncScope();
+                var readiness = await scope.ServiceProvider.GetRequiredService<ICaseReadinessQueries>()
+                    .GetAsync([caseId], CancellationToken.None);
+                Assert.True(readiness[caseId].Lacks(CaseReadinessItemKey.OriginalReport));
                 Assert.False(await verification.CaseAssessmentFields.AnyAsync(item => item.WorkId == caseId));
             }
         }

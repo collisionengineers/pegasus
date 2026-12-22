@@ -39,20 +39,8 @@ public sealed class MarkAsOriginalReport(IMarkAsOriginalReportStore store, IRead
 public static class OriginalReportPolicy
 {
     /// <summary>
-    /// <b>Original report missing</b>: an Audit of an original
-    /// engineer's report with neither a filed original report nor
-    /// standalone-Audit evidence kept at intake.
-    /// </summary>
-    public static bool IsMissing(
-        CaseType caseType,
-        AuditWorkflowKind auditWorkflow,
-        Guid? standaloneAuditEvidenceId,
-        bool hasCurrentAuditReport) =>
-        ReadsTheDocuments(caseType, auditWorkflow, standaloneAuditEvidenceId)
-        && !hasCurrentAuditReport;
-
-    /// <summary>
-    /// Whether <see cref="IsMissing"/> turns on the Case's filed documents: an
+    /// Whether <b>Original report missing</b>
+    /// (<see cref="CaseReadinessFacts.OriginalReportMissing"/>) turns on the Case's filed documents: an
     /// Audit with no standalone-Audit evidence kept at intake. Any other Case
     /// is never missing its original report, so a caller that has not read its
     /// documents need not. A Garage authorisation and invoice Audit waits for
