@@ -1520,8 +1520,31 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("window.history.replaceState(", show, StringComparison.Ordinal);
 
         Assert.Contains("headers['X-Pegasus-Original-Report'] = chosen;", script, StringComparison.Ordinal);
-        Assert.Contains("if (form.hasAttribute('data-create-audit-form')) {", script, StringComparison.Ordinal);
-        Assert.Contains("started.searchParams.delete('view');", script, StringComparison.Ordinal);
+        Assert.Contains("if (form.hasAttribute('data-create-audit-form')) { startOnTheAudit(); }", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The section links and Refresh stand outside what an in-place act
+    /// redraws. After an Undo on the first report's view they still name it,
+    /// so Create audit clears it there as well as in the address, and a later
+    /// Refresh stays on the Audit.
+    /// </summary>
+    [Fact]
+    public void CreateAuditInPlaceLeavesNoControlOnTheFirstReportsView()
+    {
+        var root = RepositoryRoot.Find();
+        var script = File.ReadAllText(Path.Combine(
+            root, "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+        var start = FunctionBody(script, "    function startOnTheAudit() {", "    ");
+        Assert.Contains("url.searchParams.delete('view');", start, StringComparison.Ordinal);
+        Assert.Contains("return chooseReport(url, null);", start, StringComparison.Ordinal);
+        Assert.Contains("started(window.location.href)", start, StringComparison.Ordinal);
+        Assert.Contains("link.href = started(link.href);", start, StringComparison.Ordinal);
+        Assert.Contains("'[data-refresh-field=\"view\"]'", start, StringComparison.Ordinal);
+
+        var page = File.ReadAllText(Path.Combine(
+            root, "src", "Pegasus.Web", "Pages", "Cases", "Details.cshtml"));
+        Assert.Contains("[\"view\"] = Model.ViewRoute", page, StringComparison.Ordinal);
     }
 
     /// <summary>

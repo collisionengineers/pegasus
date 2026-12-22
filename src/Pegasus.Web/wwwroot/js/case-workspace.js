@@ -151,6 +151,20 @@
         if (key) { url.searchParams.set('original', key); } else { url.searchParams.delete('original'); }
         return url.toString();
     }
+    // Create audit starts on our own report and on the Audit, whatever was
+    // shown before it. A page that was on the first report's view when its
+    // Audit was undone still names that view in its address, its section
+    // links and Refresh, none of which a redraw replaces.
+    function startOnTheAudit() {
+        function started(address) {
+            var url = new URL(address);
+            url.searchParams.delete('view');
+            return chooseReport(url, null);
+        }
+        window.history.replaceState(window.history.state, '', started(window.location.href));
+        record.querySelectorAll('[data-section-link]').forEach(function (link) { link.href = started(link.href); });
+        record.querySelectorAll('[data-refresh-field="view"]').forEach(function (field) { field.remove(); });
+    }
     function inPlaceHeaders() {
         var headers = { 'X-Requested-With': 'fetch', 'Accept': 'text/html' };
         var chosen = chosenReport();
@@ -2909,13 +2923,7 @@
         var action = (submitter && submitter.getAttribute('formaction')) || form.getAttribute('action') || window.location.href;
         var method = ((submitter && submitter.getAttribute('formmethod')) || form.getAttribute('method') || 'get').toUpperCase();
         var pin = pinAct(form, body);
-        // Create audit starts on our own report, whatever was shown before it,
-        // and on the Audit: an Undo leaves the first report's view in the address.
-        if (form.hasAttribute('data-create-audit-form')) {
-            var started = new URL(window.location.href);
-            started.searchParams.delete('view');
-            window.history.replaceState(window.history.state, '', chooseReport(started, null));
-        }
+        if (form.hasAttribute('data-create-audit-form')) { startOnTheAudit(); }
         var request = { method: method, credentials: 'same-origin', redirect: 'follow', headers: inPlaceHeaders() };
         if (isCommit) { request.headers.Accept = 'application/json'; }
         if (method === 'GET') {
