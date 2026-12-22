@@ -360,9 +360,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             await context.Set<GeneratedCaseArtifactEntity>()
                 .Where(item => item.GenerationId == generation.Id)
                 .ExecuteDeleteAsync();
-            await context.Set<CaseReportGenerationEntity>()
-                .Where(item => item.Id == generation.Id)
-                .ExecuteDeleteAsync();
+            // The figures share the table, so EF refuses a bulk delete of a generation.
+            await context.Database.ExecuteSqlAsync($"DELETE FROM [CaseReportGenerations] WHERE [Id] = {generation.Id}");
             generation.Id = generationId;
             // The read includes the work, which is already stored: only the report is added.
             generation.Work = null!;
@@ -2114,6 +2113,31 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.All(
             recovered.Generation.Artifacts,
             artifact => Assert.Equal(CaseReportArtifactStatus.Confirmed, artifact.Status));
+    }
+
+    /// <summary>
+    /// The read the Case page makes of its current generation selects none of
+    /// the figures the database reads out of the snapshot: each one parses it.
+    /// </summary>
+    [Fact]
+    public async Task TheCurrentGenerationReadSelectsNoFigureReadOutOfTheSnapshot()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        var counter = new SqlStatementCounter();
+        var store = harness.StoreUsing(new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>()
+                .UseSqlServer(harness.ConnectionString)
+                .AddInterceptors(counter)
+                .Options));
+
+        var current = await store.GetCurrentAsync(
+            harness.StaffActor, harness.CaseId, CaseWorkSelector.Current, CancellationToken.None);
+
+        Assert.NotNull(current);
+        Assert.Equal(1, counter.CountMentioning("[SnapshotJson]"));
+        Assert.Equal(0, counter.CountMentioning("[Frozen"));
     }
 
     [Fact]

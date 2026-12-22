@@ -302,6 +302,19 @@ internal sealed class CaseReportGenerationEntity
     // before its repair invoice, whose sends are counted nowhere. Set from
     // the snapshot when the generation is created.
     public bool IsInitial { get; set; }
+    // Never loaded: declared so that the model and its snapshot can both say
+    // the figures are required.
+    public CaseReportGenerationFiguresEntity? Figures { get; private set; }
+}
+
+// The figures the database reads out of a generation's snapshot, over the same
+// rows as CaseReportGenerationEntity. They are apart from it because EF selects
+// every column of the entity it reads and each of these parses the snapshot:
+// on the generation they cost every read of it (#2901). Read-only; only the
+// queries that want a figure read this entity.
+internal sealed class CaseReportGenerationFiguresEntity
+{
+    public Guid Id { get; private set; }
     // The agreed fee frozen in the snapshot, as the database reads it there
     // (FrozenReportSnapshot.AgreedFeePath); null when the snapshot is not a
     // JSON object or has no fee at that path. Computed by the database.
