@@ -927,7 +927,7 @@ public sealed partial class CaseCreateWebTests
             ("Claimant name", "claim", CaseDataFieldNames.ClaimantName),
             ("Claim reference", "overview", CaseDataFieldNames.ClaimNumber),
             ("Incident date", "overview", CaseDataFieldNames.IncidentDate),
-            ("Images", "overview", null)
+            ("Images", "files", null)
         };
 
         for (var index = 0; index < steps.Length; index++)
