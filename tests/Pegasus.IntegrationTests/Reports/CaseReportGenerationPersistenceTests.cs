@@ -360,9 +360,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             await context.Set<GeneratedCaseArtifactEntity>()
                 .Where(item => item.GenerationId == generation.Id)
                 .ExecuteDeleteAsync();
-            await context.Set<CaseReportGenerationEntity>()
-                .Where(item => item.Id == generation.Id)
-                .ExecuteDeleteAsync();
+            // The figures share the table, so EF refuses a bulk delete of a generation.
+            await context.Database.ExecuteSqlAsync($"DELETE FROM [CaseReportGenerations] WHERE [Id] = {generation.Id}");
             generation.Id = generationId;
             // The read includes the work, which is already stored: only the report is added.
             generation.Work = null!;
