@@ -91,8 +91,9 @@ public sealed partial class AssessmentReportRendererTests
             Assert.DoesNotContain(label, text, StringComparison.Ordinal);
         }
 
-        // The references beside the blank side still print.
-        Assert.Contains(snapshot.OurReference, text, StringComparison.Ordinal);
+        // The references beside the blank side still print, under a label
+        // the page footer does not carry.
+        Assert.Contains("Our Ref:", text, StringComparison.Ordinal);
         if (kind == CaseReportArtifactKind.FeeNote)
         {
             Assert.Contains("Civil Procedure Rule 35.6", originalText, StringComparison.Ordinal);
