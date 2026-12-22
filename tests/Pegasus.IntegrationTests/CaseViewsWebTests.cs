@@ -1681,57 +1681,6 @@ public sealed class CaseViewsWebTests
         Assert.Equal(CaseWorkspaceLabels.ReportDelivery.SendReport, garageStep.Label);
     }
 
-    [Fact]
-    public void GenerateOffersCreateAuditOnlyWhenTheGridChangesItAndTheAuditIsAllowed()
-    {
-        var caseId = Guid.NewGuid();
-        var works = new CaseWorkSet(new CaseWork(caseId, caseId, CaseWorkKind.Primary, InspectionSentAtUtc), null);
-        var workflow = new CaseWorkflowRecord(caseId, new CaseIdentity(caseId, "QDOS", 2031, 1, "QDOS31001"),
-            CaseLifecycleState.ReportPreparation, Guid.NewGuid(), null, null, null, null, null, null, 1)
-        { CaseType = CaseType.InspectionAndAudit };
-        CaseNextActionStep? Step(CaseWorkflowRecord current, CaseType type, CaseWorkSet set,
-            bool changes, CaseAuditLimit? limit = null) => CaseNextAction.Of(
-                current, type, set, null, [], _ => null, null, false,
-                auditLimit: limit, primaryCourtPartsChange: changes);
-
-        Assert.True(Step(workflow, CaseType.InspectionAndAudit, works, true)!.OffersCreateAudit);
-        Assert.False(Step(workflow, CaseType.InspectionAndAudit, works, false)!.OffersCreateAudit);
-        Assert.False(Step(workflow, CaseType.InspectionAndAudit, works, true,
-            new CaseAuditLimit("Hastings", ClaimSourceAuditReports.Never, true))!.OffersCreateAudit);
-        var auditWorkflow = workflow with { CaseType = CaseType.Audit, AuditWorkflow = AuditWorkflowKind.OriginalEngineerReport };
-        Assert.True(Step(auditWorkflow, CaseType.Audit, works, true)!.OffersCreateAudit);
-        Assert.False(Step(auditWorkflow with { AuditWorkflow = AuditWorkflowKind.GarageAuthorisationAndInvoice },
-            CaseType.Audit, works, true)!.OffersCreateAudit);
-        Assert.False(Step(workflow, CaseType.InspectionAndAudit, works with
-        { Audit = new CaseWork(Guid.NewGuid(), caseId, CaseWorkKind.Audit, InspectionSentAtUtc) }, true)!.OffersCreateAudit);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task GenerateDrawsTheEarlyAuditControlWhenTheGridChangesThePrimary(bool colleague)
-    {
-        var store = new RecordingCaseDetailsStore
-        {
-            State = CaseLifecycleState.ReportPreparation, SummaryCaseType = CaseType.InspectionAndAudit,
-            AssignedEngineerId = Guid.NewGuid(), PrimaryCourtPartsChange = true,
-            LeaseHolder = colleague ? Guid.NewGuid().ToString("D") : null
-        };
-        store.Works = new(new CaseWork(store.CaseId, store.CaseId, CaseWorkKind.Primary, InspectionSentAtUtc), null);
-        var reports = new ReportsPerWork(store.CaseId) { Audit = null };
-        using var host = new ReadingHost(store, services =>
-        {
-            Substitute<ICaseReportGenerationStore>(services, reports);
-            Substitute<ICaseReportSnapshotSource>(services,
-                new AssessmentReportDraftWebTests.FakeProjectionSource(AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
-        });
-        var next = NextAction(await host.ReadAsync($"/Cases/{store.CaseId:D}"));
-        Assert.Contains("data-next-create-audit", next, StringComparison.Ordinal);
-        Assert.Contains("data-section-jump=\"report\"", next, StringComparison.Ordinal);
-        if (colleague) Assert.Contains("disabled", next, StringComparison.Ordinal);
-        else Assert.Contains("data-dialog-open=\"case-create-audit-dialog\"", next, StringComparison.Ordinal);
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1791,7 +1740,7 @@ public sealed class CaseViewsWebTests
     [InlineData(CaseType.InspectionAndAudit, true, false, "none", null)]
     [InlineData(CaseType.InspectionAndAudit, true, true, "sent-then-stale", "inspection")]
     [InlineData(CaseType.InspectionAndAudit, true, true, "sent", null)]
-    public async Task TheCreateAuditDialogReturnsToTheFirstReportOnlyWhileTheOfferShows(
+    public async Task NextActionOffersNoCreateAuditBeforeTheFirstReportAndTheMenuReturnsToIt(
         CaseType caseType, bool gridChanges, bool ready, string report, string? view)
     {
         var store = FirstReportCase(caseType, gridChanges);
@@ -1815,7 +1764,13 @@ public sealed class CaseViewsWebTests
 
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
 
-        Assert.Equal(view is not null, html.Contains("data-next-create-audit", StringComparison.Ordinal));
+        Assert.DoesNotContain("data-next-create-audit", html, StringComparison.Ordinal);
+        Assert.Contains("data-create-audit", RecordBar(html), StringComparison.Ordinal);
+        if (view is not null)
+        {
+            Assert.Contains(
+                CaseWorkspaceLabels.ReportDelivery.Generate(false), NextAction(html), StringComparison.Ordinal);
+        }
         var dialog = Section(html, "case-create-audit-dialog-title");
         if (view is null)
         {
@@ -1832,7 +1787,7 @@ public sealed class CaseViewsWebTests
 
     /// <summary>
     /// A save's answer that could not read the report readiness draws the
-    /// dialog without it, so it cannot say the offer is showing.
+    /// dialog without the view: it cannot say what Next action's step is.
     /// </summary>
     [Fact]
     public async Task ACreateAuditDialogDrawnWithoutReadinessNamesNoView()
@@ -1868,14 +1823,14 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
-    /// Create audit pressed with the offer showing comes back on the first
+    /// Create audit pressed before the first report is made comes back on that
     /// report's own Report section, in or out of an edit session, and Generate
     /// report there asks for the first report. A refused press names no view.
     /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task AnEarlyCreateAuditReturnsToTheFirstReportsOwnReportSection(bool inSession)
+    public async Task ACreateAuditBeforeTheFirstReportReturnsToThatReportsOwnSection(bool inSession)
     {
         var store = FirstReportCase(CaseType.InspectionAndAudit, gridChanges: true);
         var audit = new RecordingCreateAudit { Refusal = AuditRefusal.Held };
