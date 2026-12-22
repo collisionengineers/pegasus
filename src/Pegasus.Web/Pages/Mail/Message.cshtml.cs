@@ -2049,7 +2049,7 @@ public sealed class MessageModel(
                     throw new ArgumentException("The Case is closed.");
                 await HttpContext.RequestServices.GetRequiredService<ScheduleMail>()
                     .BookAsync(command, time, cancellationToken);
-                TempData["CaseStatus"] = "Email scheduled.";
+                TempData["CaseStatus"] = "E-mail scheduled.";
                 return RedirectToPage("/Cases/Details", null, new { id = CorrespondenceCase!.Summary.CaseId, section = "files" }, "case-files-correspondence");
             }
             var operation = await staffMailSend.SendAsync(command, cancellationToken);

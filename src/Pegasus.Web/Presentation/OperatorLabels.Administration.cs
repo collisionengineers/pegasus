@@ -263,7 +263,7 @@ public static partial class OperatorLabels
 
         // The form's own field words, as an over-long field's refusal names them.
         public const string OrganisationNameField = "organisation name";
-        public const string EmailField = "email";
+        public const string EmailField = "e-mail";
         public const string PhoneField = "phone";
         public const string AddressField = "address";
         public const string PostcodeField = "postcode";

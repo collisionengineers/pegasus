@@ -517,7 +517,7 @@ public static class AssessmentReportWording
             new("Sort Code", AssessmentReportContract.SortCode),
             new("Account Number", AssessmentReportContract.AccountNumber),
             new("Payment Reference", snapshot.OurReference),
-            new("Remittance Email", AssessmentReportContract.RemittanceEmail),
+            new("Remittance E-mail", AssessmentReportContract.RemittanceEmail),
         ];
     }
 

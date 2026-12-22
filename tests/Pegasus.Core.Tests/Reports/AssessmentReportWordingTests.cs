@@ -741,7 +741,7 @@ public sealed class AssessmentReportWordingTests
                 new ReportRow("Sort Code", "30-12-80"),
                 new ReportRow("Account Number", "50858868"),
                 new ReportRow("Payment Reference", "ap.qdos261789"),
-                new ReportRow("Remittance Email", "accounts@collisionengineers.co.uk"),
+                new ReportRow("Remittance E-mail", "accounts@collisionengineers.co.uk"),
             ],
             AssessmentReportWording.PaymentDetails(snapshot));
         Assert.Equal("Terms", AssessmentReportWording.TermsHeading);

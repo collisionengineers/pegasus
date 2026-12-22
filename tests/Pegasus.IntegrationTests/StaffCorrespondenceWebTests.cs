@@ -984,8 +984,8 @@ public sealed class StaffCorrespondenceWebTests
         }
         var files = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=files"));
         var rescheduleId = $"scheduled-mail-reschedule-{scheduledId:N}";
-        Assert.Contains("Scheduled emails", files, StringComparison.Ordinal);
-        Assert.Contains("Scheduled emails (1)", files, StringComparison.Ordinal);
+        Assert.Contains("Scheduled e-mails", files, StringComparison.Ordinal);
+        Assert.Contains("Scheduled e-mails (1)", files, StringComparison.Ordinal);
         Assert.Contains("data-scheduled-emails", files, StringComparison.Ordinal);
         Assert.Contains("#case-files-correspondence", files, StringComparison.Ordinal);
         Assert.DoesNotContain("UK time", files, StringComparison.OrdinalIgnoreCase);
@@ -1013,7 +1013,7 @@ public sealed class StaffCorrespondenceWebTests
             }));
         Assert.Equal(HttpStatusCode.Redirect, denied.StatusCode);
         var changed = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, denied.Headers.Location!.OriginalString));
-        Assert.Contains("The scheduled email has changed.", changed, StringComparison.Ordinal);
+        Assert.Contains("The scheduled e-mail has changed.", changed, StringComparison.Ordinal);
 
         await using (var scope = factory.Services.CreateAsyncScope())
         {

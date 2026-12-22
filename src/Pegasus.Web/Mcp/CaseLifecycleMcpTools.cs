@@ -93,7 +93,7 @@ internal sealed class CaseLifecycleMcpTools(
         [Description("reopen: where the closed Case goes, one of NotReady, Review, ReportPreparation (Unassigned when the Case has no Engineer) or ReportSent (needs linked report-Sent evidence or an active report-sent mark). A Case created in error is never reopened.")] string? destination = null,
         [Description("create_linked_replacement: the Principal code of the corrected replacement Case.")] string? replacementPrincipalCode = null,
         [Description("vehicle_lookup and vehicle_history_check: the Case's accepted registration.")] string? registration = null,
-        [Description("manual_chase: how the chase was made, for example phone or email (at most 100 characters).")] string? chaseChannel = null,
+        [Description("manual_chase: how the chase was made, for example phone or e-mail (at most 100 characters).")] string? chaseChannel = null,
         [Description("manual_chase: who or which address was chased (at most 500 characters).")] string? chaseRecipient = null,
         [Description("manual_chase: what the chase achieved (at most 500 characters).")] string? chaseOutcome = null,
         [Description("manual_chase: an optional note about the chase (at most 1000 characters).")] string? chaseNote = null,

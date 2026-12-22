@@ -262,7 +262,7 @@ public static partial class OperatorLabels
         CaseClosureOutcome.PrincipalCancelled => "Principal cancelled",
         CaseClosureOutcome.CollisionEngineersRejected => "Collision Engineers rejected",
         CaseClosureOutcome.CreatedInError => "Created in error",
-        CaseClosureOutcome.SourceEmailUnlinked => "Source email unlinked",
+        CaseClosureOutcome.SourceEmailUnlinked => "Source e-mail unlinked",
         _ => Humanise(outcome.ToString())
     };
 

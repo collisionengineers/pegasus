@@ -1223,7 +1223,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             if (isRoot)
             {
                 result.FailureCode = "unreadable_email";
-                result.FailureReason = "The email file is corrupt or is not a valid MIME message.";
+                result.FailureReason = "The e-mail file is corrupt or is not a valid MIME message.";
                 return ReadOutcome.Unsupported;
             }
 
@@ -1238,7 +1238,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             if (isRoot)
             {
                 result.FailureCode = "email_read_failure";
-                result.FailureReason = "The email could not be read because of a technical failure.";
+                result.FailureReason = "The e-mail could not be read because of a technical failure.";
                 return ReadOutcome.TechnicalFailure;
             }
 
@@ -1506,7 +1506,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         limits.EntityCount++;
         if (limits.EntityCount > MaximumMimeEntities)
         {
-            limits.AddExceededIssueOnce(result, "The email contains more than 128 MIME entities; remaining parts were retained only where already decoded.");
+            limits.AddExceededIssueOnce(result, "The e-mail contains more than 128 MIME entities; remaining parts were retained only where already decoded.");
             return;
         }
 
@@ -1535,7 +1535,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         {
             if (nestedDepth >= MaximumNestedEmailDepth)
             {
-                limits.AddExceededIssueOnce(result, "The email nesting depth exceeds 8; deeper attached messages were not opened.");
+                limits.AddExceededIssueOnce(result, "The e-mail nesting depth exceeds 8; deeper attached messages were not opened.");
                 return;
             }
 
@@ -1543,7 +1543,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             {
                 result.Issues.Add(new(
                     "unreadable-email-attachment",
-                    $"{sourceLabel} contains an attached email with no readable message body.",
+                    $"{sourceLabel} contains an attached e-mail with no readable message body.",
                     IntakeEvidenceSource.EmailBody));
                 return;
             }
@@ -2529,7 +2529,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             if (DecodedBytes + count > MaximumDecodedMimeBytes)
             {
                 DecodedBytes = MaximumDecodedMimeBytes + 1;
-                AddExceededIssueOnce(result, "Decoded email attachments exceed 25 MB; remaining parts were not opened.");
+                AddExceededIssueOnce(result, "Decoded e-mail attachments exceed 25 MB; remaining parts were not opened.");
                 return false;
             }
 
