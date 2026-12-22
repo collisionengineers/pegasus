@@ -41,12 +41,13 @@ internal sealed class EfCaseReportSendHistoryQueries(
             .Select(work => work.ReportSentEvidenceId != null
                 || context.CaseDeclaredReportSends.Any(item => item.WorkId == workId && item.UndoneAtUtc == null)
                 || context.CaseWorkflows.Any(item => item.CaseId == caseId && item.ReportSentEvidenceId != null
-                    && (work.Kind == CaseWorkKinds.Audit || !context.CaseWorks.Any(audit =>
+                    && (work.Kind == CaseWorkKinds.Audit || !context.ActiveCaseWorks.Any(audit =>
                         audit.CaseId == caseId && audit.Kind == CaseWorkKinds.Audit)))
                 || (workId == caseId && context.ActionHistory.Any(item => item.AggregateType == "case"
                     && item.AggregateId == aggregateId && item.EventKind == EfCaseWorkflowStore.ReturnedToEngineerEvent
                     && !context.CaseWorks.Any(audit => audit.CaseId == caseId && audit.Kind == CaseWorkKinds.Audit
-                        && audit.CreatedAtUtc <= item.OccurredAtUtc)
+                        && audit.CreatedAtUtc <= item.OccurredAtUtc
+                        && (audit.UndoneAtUtc == null || audit.UndoneAtUtc > item.OccurredAtUtc))
                     && item.BeforeJson != null && SqlJson.Value(item.BeforeJson, "$.ReportSentEvidenceId") != null))
                 || context.Set<StaffMailSendOperationEntity>().Any(send => send.Purpose == StaffMailPurpose.CaseReport
                     && (send.State == StaffMailState.Sending || send.State == StaffMailState.Submitted
@@ -98,14 +99,15 @@ internal sealed class EfCaseReportSendHistoryQueries(
                 send.RecipientsJson,
                 generation.SnapshotJson
             };
-        // Return acts on the work that was current at the time. Once an
-        // Audit exists its returns leave the first report's sends alone.
+        // Return acts on the work that was current at the time. While an
+        // Audit stands its returns leave the first report's sends alone.
         var returns = context.CaseWorkflowEvents.Where(item => item.CaseId == caseId
             && item.EventType == EfCaseWorkflowStore.ReturnedToEngineerEvent);
         if (workId == caseId)
         {
             returns = returns.Where(item => !context.CaseWorks.Any(audit => audit.CaseId == caseId
-                && audit.Kind == CaseWorkKinds.Audit && audit.CreatedAtUtc <= item.OccurredAtUtc));
+                && audit.Kind == CaseWorkKinds.Audit && audit.CreatedAtUtc <= item.OccurredAtUtc
+                && (audit.UndoneAtUtc == null || audit.UndoneAtUtc > item.OccurredAtUtc)));
         }
         // Read the cutoff with the handful of sends, in the same statement.
         var states = await accepted.Select(row => new
@@ -192,13 +194,30 @@ internal sealed class EfCaseReportSendHistoryQueries(
         return observed.Concat(observedSecond).Concat(declared).CountAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// The current work's workflow evidence is checked by the caller. A
+    /// standing mark, Sent e-mail or an operation that could still send
+    /// either attachment also prevents Undo, even before a poll links it.
+    /// </summary>
+    internal static Task<bool> SentOrSendingAsync(
+        PegasusDbContext context, Guid workId, CancellationToken cancellationToken) =>
+        context.Set<CaseReportGenerationEntity>().AsNoTracking()
+            .AnyAsync(generation => generation.WorkId == workId
+                && (context.CaseDeclaredReportSends.Any(mark => mark.WorkId == workId
+                    && mark.GenerationId == generation.Id && mark.UndoneAtUtc == null)
+                    || context.Set<StaffMailSendOperationEntity>().Any(mail =>
+                        mail.Purpose == StaffMailPurpose.CaseReport
+                        && mail.State != StaffMailState.Cancelled && mail.State != StaffMailState.Failed
+                        && (mail.ContextId == generation.Id || mail.SecondContextId == generation.Id))),
+                cancellationToken);
+
     internal static async Task<bool> InitialAndRealReportSentAsync(
         PegasusDbContext context, Guid caseId, CancellationToken cancellationToken)
     {
         var kinds = await (from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
             from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
             where (generation.Id == send.ContextId || generation.Id == send.SecondContextId)
-                && generation.CaseId == caseId
+                && generation.WorkId == caseId
                 && send.Purpose == StaffMailPurpose.CaseReport
                 && (send.State == StaffMailState.Submitted || send.State == StaffMailState.Sent)
             select generation.IsInitial).Distinct().ToListAsync(cancellationToken);

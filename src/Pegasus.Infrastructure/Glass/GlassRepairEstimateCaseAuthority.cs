@@ -37,6 +37,14 @@ public interface IGlassRepairEstimateCaseAuthority
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Refuses a session made on an Audit that has since been undone: its
+    /// estimate belongs to that Audit, and would otherwise land on the first
+    /// report or on an Audit created after it.
+    /// </summary>
+    Task RequireStandingWorkAsync(
+        Guid caseId, DateTimeOffset sessionCreatedAtUtc, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The Glass's estimate a repair spec belongs to: a live spec of the work
     /// (the one <see cref="GlassRepairEstimateCaseFacts.WorkId"/> names) that a
     /// Glass's return recorded its vehicle on. Any other spec, or one of another
@@ -112,6 +120,21 @@ public sealed class EfGlassRepairEstimateCaseAuthority(
             .Where(item => item.WorkId == workId && LaunchFieldNames.Contains(item.FieldName))
             .ToArrayAsync(cancellationToken);
         return new(RequireRegistration(fields), RequireMileageMiles(fields), workId);
+    }
+
+    public async Task RequireStandingWorkAsync(
+        Guid caseId, DateTimeOffset sessionCreatedAtUtc, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // A session records its Case and when it was made, not its work: one
+        // made while an Audit stood was made for that Audit.
+        if (await context.CaseWorks.AsNoTracking().AnyAsync(
+                work => work.CaseId == caseId && work.UndoneAtUtc != null
+                    && work.CreatedAtUtc <= sessionCreatedAtUtc && work.UndoneAtUtc > sessionCreatedAtUtc,
+                cancellationToken))
+        {
+            throw new GlassRepairEstimateRefusalException(GlassRepairEstimateSessionPolicy.ResumeRefused);
+        }
     }
 
     /// <summary>The Case's vehicle fields that start the picker.</summary>

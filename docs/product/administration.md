@@ -622,7 +622,7 @@ One row per report, open or closed, as a CSV or a one-sheet workbook.
   **Report**; the Audit's row is listed before Create audit, its report
   cells blank. A standalone Audit Case has one Audit row before Create audit
   and two Audit rows afterwards, its primary Audit then its `ap.` second
-  Audit. The Case's own facts (Case/PO, Principal, Case type, Created date,
+  Audit. After Undo audit the rows are as they were before Create audit. The Case's own facts (Case/PO, Principal, Case type, Created date,
   Instructed date, Stage, Assigned engineer) are on each row; **Audit reference** is on the
   created Audit work's row only (`a.` on Inspection + Audit, `ap.` on a
   paired standalone Audit); each report's measures and claim, vehicle and

@@ -869,6 +869,11 @@ internal sealed partial class EfQueuedCustodyProcessor(
         var caseEntity = await context.Cases
             .AsNoTracking()
             .SingleAsync(value => value.Id == caseId, cancellationToken);
+        // The Case owns one later Audit folder, even between Undo and
+        // Create. Its own pending operation can finish during that gap.
+        var auditReference = workKind == ExternalWorkKinds.CreateAuditReferenceCustody
+            ? CaseReferenceFormat.AuditReport(caseEntity.Reference)
+            : caseEntity.AuditReference;
         if (caseEntity.OriginIntakeReceiptId is null)
         {
             return new(
@@ -876,7 +881,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
                 caseEntity.Id,
                 caseEntity.Type,
                 caseEntity.Reference,
-                caseEntity.AuditReference,
+                auditReference,
                 null,
                 null,
                 null,
@@ -930,7 +935,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
             caseEntity.Id,
             caseEntity.Type,
             caseEntity.Reference,
-            caseEntity.AuditReference,
+            auditReference,
             receipt.Id,
             receipt.SourceFileName,
             receipt.MediaType,
@@ -1185,12 +1190,6 @@ internal sealed partial class EfQueuedCustodyProcessor(
         var workflow = await context.CaseWorkflows
             .SingleAsync(value => value.CaseId == work.CaseId, cancellationToken);
         CaseMutationGuard.RequireMutable(workflow);
-        if (string.IsNullOrWhiteSpace(caseEntity.AuditReference))
-        {
-            throw new InvalidDataException(
-                "The later Audit custody operation has no immutable Audit identity.");
-        }
-
         // The folder is not a workflow fact: whoever is editing the Audit keeps
         // their lease and version, as a Case note leaves them.
         // The Audit can find an existing Case folder by name before the Case

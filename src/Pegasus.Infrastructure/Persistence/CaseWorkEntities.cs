@@ -4,8 +4,8 @@ namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
 /// One work of a Case: the data a report is made from. Every Case has its
-/// primary work, whose <see cref="Id"/> is the Case id; an Inspection + Audit
-/// Case gains a second, Audit, work at Create audit. The per-work tables
+/// primary work, whose <see cref="Id"/> is the Case id. At most one Audit
+/// work is active. Undo retains the previous work for history. The per-work tables
 /// (typed data, assessment fields, proposals, specifications and lines,
 /// specification snapshots, valuations, applied valuations, report wording)
 /// key on the work, not the Case.
@@ -17,6 +17,7 @@ internal sealed class CaseWorkEntity
     public CaseEntity Case { get; set; } = null!;
     public required string Kind { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
+    public DateTimeOffset? UndoneAtUtc { get; set; }
 
     /// <summary>
     /// Whether the latest Experian vehicle history check on this work recorded

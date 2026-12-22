@@ -28,7 +28,7 @@ public sealed class EfRepairSpecificationSnapshotStore(
         }
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var entity = await context.CaseRepairSpecifications.Include(item => item.Lines)
-            .SingleOrDefaultAsync(item => item.Work.CaseId == request.CaseId && item.Id == request.SpecificationId, cancellationToken)
+            .SingleOrDefaultAsync(item => item.Work.UndoneAtUtc == null && item.Work.CaseId == request.CaseId && item.Id == request.SpecificationId, cancellationToken)
             ?? throw new KeyNotFoundException("The repair specification was not found.");
         var frozen = Freeze(
             context, entity.WorkId, EfRepairSpecificationStore.Map(entity), request.Actor, request.Kind, request.Origin,
@@ -103,7 +103,7 @@ public sealed class EfRepairSpecificationSnapshotStore(
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var rows = await context.CaseRepairSpecificationSnapshots.AsNoTracking()
-            .Where(item => item.Work.CaseId == caseId && item.SpecificationId == specificationId)
+            .Where(item => item.Work.UndoneAtUtc == null && item.Work.CaseId == caseId && item.SpecificationId == specificationId)
             .OrderBy(item => item.Number)
             .ToListAsync(cancellationToken);
         return rows.Select(Map).ToArray();
@@ -117,7 +117,7 @@ public sealed class EfRepairSpecificationSnapshotStore(
             .SingleOrDefaultAsync(
                 item => item.Id == snapshotId
                     && item.SpecificationId == specificationId
-                    && item.Work.CaseId == caseId,
+                    && item.Work.UndoneAtUtc == null && item.Work.CaseId == caseId,
                 cancellationToken);
         return row is null ? null : Map(row);
     }
@@ -127,7 +127,7 @@ public sealed class EfRepairSpecificationSnapshotStore(
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var rows = await context.CaseRepairSpecificationSnapshots.AsNoTracking()
-            .Where(item => item.Work.CaseId == caseId && item.SpecificationId == specificationId)
+            .Where(item => item.Work.UndoneAtUtc == null && item.Work.CaseId == caseId && item.SpecificationId == specificationId)
             .OrderBy(item => item.Number)
             .Select(item => new { item.Id, item.Number, item.Kind, item.CreatedAtUtc, item.Gross })
             .ToListAsync(cancellationToken);
@@ -147,7 +147,7 @@ public sealed class EfRepairSpecificationSnapshotStore(
         var ids = specificationIds.ToArray();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var rows = await context.CaseRepairSpecificationSnapshots.AsNoTracking()
-            .Where(item => item.Work.CaseId == caseId && ids.Contains(item.SpecificationId))
+            .Where(item => item.Work.UndoneAtUtc == null && item.Work.CaseId == caseId && ids.Contains(item.SpecificationId))
             .OrderBy(item => item.SpecificationId)
             .ThenBy(item => item.Number)
             .ToListAsync(cancellationToken);

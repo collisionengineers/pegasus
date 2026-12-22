@@ -3380,6 +3380,32 @@ public sealed partial class GlassRepairEstimateGatewayTests
     }
 
     /// <summary>
+    /// A session made on an Audit that has been undone does no more provider
+    /// work and imports nothing; it is kept, for its owner to close.
+    /// </summary>
+    [Fact]
+    public async Task AResumeOfAnUndoneAuditsSessionIsRefusedBeforeAnyProviderWork()
+    {
+        var harness = Harness.Create();
+        harness.Import.Refusal = new CaseEditLeaseExpiredException(harness.CaseId, Harness.CaseVersion);
+        var session = await harness.CompleteAsync(await harness.LaunchAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingImport, session.State);
+        var before = (await harness.Store.GetAsync(session.Id, default))!;
+        harness.CaseAuthority.WorkUndone =
+            new GlassRepairEstimateRefusalException(GlassRepairEstimateSessionPolicy.ResumeRefused);
+        var requests = harness.Mva.Requests.Count;
+        var imports = harness.Import.Requests.Count;
+
+        var refused = await Assert.ThrowsAsync<GlassRepairEstimateRefusalException>(() => harness.ResumeAsync(
+            new(harness.Engineer, session.Id, session.Version, Harness.CaseVersion, Harness.LeaseToken), default));
+
+        Assert.Equal(GlassRepairEstimateSessionPolicy.ResumeRefused, refused.Message);
+        Assert.Equal(requests, harness.Mva.Requests.Count);
+        Assert.Equal(imports, harness.Import.Requests.Count);
+        Assert.Equal(before, await harness.Store.GetAsync(session.Id, default));
+    }
+
+    /// <summary>
     /// A Prepared session has recorded no vehicle, so nothing at Glass's holds
     /// a registration: a corrected Case registration is not refused, and the
     /// resume is prepared before any provider work (operator, 10 October
@@ -4664,6 +4690,13 @@ public sealed partial class GlassRepairEstimateGatewayTests
                 ? Task.FromResult(Facts)
                 : Task.FromException<GlassRepairEstimateCaseFacts>(Refusal);
         }
+
+        /// <summary>The refusal of a session made on an Audit undone since.</summary>
+        public Exception? WorkUndone { get; set; }
+
+        public Task RequireStandingWorkAsync(
+            Guid caseId, DateTimeOffset sessionCreatedAtUtc, CancellationToken cancellationToken) =>
+            WorkUndone is null ? Task.CompletedTask : Task.FromException(WorkUndone);
 
         /// <summary>The Glass's estimate each repair spec belongs to, as an import records it.</summary>
         public Dictionary<Guid, GlassEstimateLink> Links { get; } = [];

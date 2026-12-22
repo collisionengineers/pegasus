@@ -186,7 +186,7 @@ public sealed class EfTriageStore(
                     workflow.CaseId, workflow.Case.PrincipalId, workflow.Version, workflow.State,
                     workflow.ReportSentEvidenceId != null
                         || context.CaseDeclaredReportSends.Any(declaration => declaration.UndoneAtUtc == null
-                            && declaration.WorkId == (context.CaseWorks
+                            && declaration.WorkId == (context.ActiveCaseWorks
                                 .Where(work => work.CaseId == workflow.CaseId && work.Kind == CaseWorkKinds.Audit)
                                 .Select(work => (Guid?)work.Id).SingleOrDefault() ?? workflow.CaseId)),
                     workflow.ArchivedAtUtc, workflow.EditLeaseHolderKind, workflow.EditLeaseExpiresAtUtc))

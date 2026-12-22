@@ -629,7 +629,11 @@ public sealed class AssessmentReportWordingTests
         Assert.Empty(AssessmentReportWording.FeeNoteBillTo(snapshot));
         Assert.Empty(AssessmentReportWording.ImagePackAddressee(snapshot));
         Assert.Equal(AssessmentReportContract.FeeTerms, Assert.Single(AssessmentReportWording.Terms(snapshot)));
-        Assert.True(CourtPartsPolicy.ChangesReport(ReportCourtParts.FaoTheCourt, snapshot));
+        // The typed line would come back, or go; the same parts left out again change nothing.
+        Assert.True(CourtPartsPolicy.ChangesReport(snapshot, ReportCourtParts.AddendumFeeTerms));
+        Assert.True(CourtPartsPolicy.ChangesReport(
+            snapshot with { OmittedCourtParts = ReportCourtParts.None }, ReportCourtParts.FaoTheCourt));
+        Assert.False(CourtPartsPolicy.ChangesReport(snapshot, snapshot.OmittedCourtParts));
         Assert.Single(snapshot.ReportFor);
     }
 
@@ -643,11 +647,11 @@ public sealed class AssessmentReportWordingTests
         };
         Assert.Equal("Principal", AssessmentReportWording.ReportForBlock(snapshot)[0]);
         Assert.Equal("Principal", AssessmentReportWording.FeeNoteBillTo(snapshot)[0]);
-        Assert.True(CourtPartsPolicy.ChangesReport(ReportCourtParts.FaoTheCourt, snapshot));
+        Assert.True(CourtPartsPolicy.ChangesReport(snapshot, ReportCourtParts.None));
         var typed = snapshot with { TypedAddressee = true, ReportFaoTheCourt = false, FeeNoteFaoTheCourt = false,
             ReportFor = ["fao the court", "FAO The Court extra"] };
         Assert.Equal(2, AssessmentReportWording.ReportForBlock(typed).Count);
-        Assert.False(CourtPartsPolicy.ChangesReport(ReportCourtParts.FaoTheCourt, typed));
+        Assert.False(CourtPartsPolicy.ChangesReport(typed, ReportCourtParts.None));
     }
 
     [Fact]

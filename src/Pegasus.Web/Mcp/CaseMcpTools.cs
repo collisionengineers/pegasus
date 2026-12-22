@@ -150,6 +150,9 @@ internal sealed record CaseGetToolResult(
     [Description("The current Case details accepted by pegasus_case_update_details.")]
     public required CaseGetDetailsToolItem Details { get; init; }
 
+    [Description("The current further Audit for pegasus_case_action undo_audit.")]
+    public Guid? AuditWorkId { get; init; }
+
     [Description("The figures kept for the Case's car that pegasus_case_update_details mileageSourceId can pick, as the Case page's Mileage source list offers them; null unless the caller holds the Case's edit lease.")]
     public IReadOnlyList<CaseMileageSourceToolItem>? MileageSources { get; init; }
 
@@ -461,6 +464,7 @@ internal sealed class CaseMcpTools(
                     historyPage.NextCursor,
                     context.TraceIdentifier)
                 {
+                    AuditWorkId = header.Frame.Works?.Audit?.Id,
                     AuditWorkflow = header.Workflow.AuditWorkflow.ToString(),
                     GarageAuthorisedAtUtc = header.Workflow.GarageAuthorisedAtUtc,
                     ThirdPartyInsurer = Accepted(data.Claim.ThirdPartyInsurer),

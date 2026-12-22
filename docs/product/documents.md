@@ -428,6 +428,10 @@ against the version's hash and length, while their filing is pending
 - Each document records which folder holds it, and is always found through
   that record, never from a reference prefix. An Audit report waits as
   pending custody until the audit folder exists.
+- [Undo audit](cases.md#undo-audit) keeps the Audit's folder, its files and
+  the original filing operation. A late confirmation still belongs to it.
+  Creating the Audit again uses the same folder and operation, even while
+  filing is pending.
 - A Case file's Box name starts with its Case document number. A photo
   link's items are named by number, story position and label (see
   [photo-capture](photo-capture.md)).

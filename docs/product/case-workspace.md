@@ -192,7 +192,8 @@ report's own, a Held Case included; otherwise the first that applies:
 - Offers only what Core permits for the state and viewer, in and out of a
   session. Create audit alone is always listed on an Inspection + Audit or
   Audit Case, greyed with Core's refusal on hover when refused (the Claim Source's
-  rule reads as that same line).
+  rule reads as that same line). Undo audit is offered only while Core allows
+  it, with the same Case authority.
 - Inside a session an item keeps it: the page holds the next lease and stays
   editing, unless the action closed or archived the Case. Outside one it runs
   under a lease claimed for that action and consumed by it; a refused or
@@ -220,6 +221,7 @@ report's own, a Held Case included; otherwise the first that applies:
 | Place on Hold / Release Hold | Not closed | Reason; optional Review on date |
 | Correct principal | Not closed, where the Case's origin allows | |
 | Create audit | Inspection + Audit or Audit Case; lands on the Audit view, or on the first report's Report section when Next action is Generate report and the Principal's grid would change that report. The dialog states the Case/PO, the [Audit reference](cases.md#create-audit) and the Engineer. When it will replace the unsent first report, it says "This replaces the unsent first report." | Nothing |
+| Undo audit | [An Audit whose report is not sent](cases.md#undo-audit), while the Case is open and not Held. Returns to the primary work. When it will replace the unsent first report, it says "This replaces the unsent first report." | Reason |
 | Close case | Outcomes Core permits | Outcome, reason; "E-mail the Principal" for Collision Engineers rejected |
 
 ## Editing and saving

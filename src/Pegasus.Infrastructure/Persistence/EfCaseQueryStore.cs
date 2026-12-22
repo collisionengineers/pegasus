@@ -634,14 +634,25 @@ public sealed class EfCaseQueryStore(
     /// <summary>
     /// The Claim Source's Audit reports rule (Inspection + Audit Cases with no
     /// Audit yet) and the primary outcome cells an unpaired PCH standalone
-    /// Audit Case needs for <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>.
+    /// Audit Case needs for <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>;
+    /// on a Case with its Audit, whether that Audit's report was sent or may be.
     /// </summary>
     private static async Task<CaseSectionFrame> WithAuditFactsAsync(
         PegasusDbContext context, CaseSectionFrame frame, PrincipalEntity principal, CancellationToken cancellationToken)
     {
-        if (frame.Works is not { HasAudit: false } works)
+        if (frame.Works is not { } works)
         {
             return frame;
+        }
+
+        if (works.Audit is { } audit)
+        {
+            return frame with
+            {
+                AuditSentOrSending = frame.Workflow.ReportSentEvidence is not null
+                    || audit.DeclaredReportSent is not null
+                    || await EfCaseReportSendHistoryQueries.SentOrSendingAsync(context, audit.Id, cancellationToken)
+            };
         }
 
         if (frame.Summary.CaseType == CaseType.InspectionAndAudit)
@@ -1093,7 +1104,7 @@ public sealed class EfCaseQueryStore(
             {
                 item.StandaloneAuditEvidenceId,
                 item.AuditCustodyRemoteId,
-                HasAuditWork = item.Works.Any(work => work.Kind == CaseWorkKinds.Audit),
+                HasAuditWork = item.Works.Any(work => work.UndoneAtUtc == null && work.Kind == CaseWorkKinds.Audit),
                 CaseFolderHoldActive = context.ExternalWorkItems.Any(work => work.OperationKey == holdKey
                     && work.State != ExternalWorkStatePersistence.Completed),
                 AuditFolderFailed = item.ExternalWork.Any(work =>

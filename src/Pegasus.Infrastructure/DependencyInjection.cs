@@ -788,6 +788,7 @@ public static class DependencyInjection
             provider => provider.GetRequiredService<EfLinkedCaseReplacementStore>());
         services.AddScoped<ICreateLinkedReplacement, CreateLinkedReplacement>();
         services.AddScoped<ICreateAuditStore, EfCreateAuditStore>();
+        services.AddScoped<IUndoAuditStore, EfCreateAuditStore>();
         services.AddScoped<IPutCaseOnHold, PutCaseOnHold>();
         services.AddScoped<ReleaseCaseHold>();
         services.AddScoped<ReturnCaseToReview>();
@@ -1066,6 +1067,7 @@ public static class DependencyInjection
         services.AddScoped<IGenerateCaseReport, GenerateCaseReport>();
         services.AddScoped<CaseReportActs>();
         services.AddScoped<ICreateAudit, CreateAudit>();
+        services.AddScoped<UndoAudit>();
         services.AddScoped<GenerateCaseAssessmentReportDraft>();
         services.AddScoped<IRenderCaseEstimateDocument, RenderCaseEstimateDocument>();
         return services;

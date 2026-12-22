@@ -1286,6 +1286,7 @@ public sealed partial class GlassRepairEstimateGateway(
 
         var facts = await caseAuthority.RequireEditAuthorityAsync(
             request.Actor, session.CaseId, request.ExpectedCaseVersion, request.LeaseToken, cancellationToken);
+        await caseAuthority.RequireStandingWorkAsync(session.CaseId, session.CreatedAtUtc, cancellationToken);
         (provider.Registration, provider.MileageMiles) = GlassRepairEstimateSessionPolicy.RequireUnchangedVehicle(
             provider.Registration, provider.MileageMiles, provider.Placeholder,
             vehicleRecorded: provider.MvaVehicleId is not null, facts.Registration, facts.MileageMiles);
@@ -1844,6 +1845,7 @@ public sealed partial class GlassRepairEstimateGateway(
         }
         var facts = await caseAuthority.RequireEditAuthorityAsync(
             request.Actor, session.CaseId, request.ExpectedCaseVersion, request.LeaseToken, cancellationToken);
+        await caseAuthority.RequireStandingWorkAsync(session.CaseId, session.CreatedAtUtc, cancellationToken);
         (provider.Registration, provider.MileageMiles) = GlassRepairEstimateSessionPolicy.RequireUnchangedVehicle(
             provider.Registration, provider.MileageMiles, provider.Placeholder,
             vehicleRecorded: provider.MvaVehicleId is not null, facts.Registration, facts.MileageMiles);

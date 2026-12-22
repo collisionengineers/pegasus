@@ -10,6 +10,8 @@ public enum GlassRepairEstimateSessionState
 
 public static class GlassRepairEstimateSessionPolicy
 {
+    public const string ResumeRefused = "The Glass's session was not resumed. Retry the operation.";
+
     public const string IdentityRegistrationFailureCode = "glass.identity.registration";
     public const string IdentityMileageFailureCode = "glass.identity.mileage";
     public const string IdentityTypeFailureCode = "glass.identity.natcode";

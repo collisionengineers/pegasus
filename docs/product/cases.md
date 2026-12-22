@@ -91,8 +91,10 @@ type holds Original engineer report.
   name too). Missing detail or images do not stop allocation; they keep the
   Case Not ready. A manual-upload proposal reserves nothing until accepted.
   Material that cannot become a Case is [intake](intake.md)'s.
-- **Fixed.** Pegasus never changes or reuses a Case/PO or an Audit
-  reference. A Created in error Case keeps its reference.
+- **Fixed.** Pegasus never changes or reuses a Case/PO. A Created in
+  error Case keeps its reference. An Audit reference belongs only to its
+  Case and is used again only there: an Audit undone before its report is
+  sent and then created again has the same reference ([Undo audit](#undo-audit)).
 - **Principal code replaced** ([principals](principals.md)): the new code
   continues the same sequence for the rest of that year; later years start
   at `001`. The old code is deactivated for good; both stay on record.
@@ -596,6 +598,41 @@ In one operation, under the lease and current version, it:
 A replay creates no second Audit; an edit prepared before it is refused as
 stale. Each Audit work bills its own fee.
 
+### Undo audit
+
+Anyone who may change Case data can undo the Audit that Create audit added,
+before its report is sent. Undo needs a reason, the id of that Audit's work,
+the current Case version and its edit lease. It is unavailable while Held,
+Report sent, closed or archived. A standing send, mark or operation that can
+still send that report, even as the second attachment, prevents Undo. A
+failed or cancelled send leaves the choice open.
+
+Undo records "Audit {reference} undone by {name}" and the reason. The
+primary work resumes its previous stage and, if Not ready, its chase
+standing and reason; in any other stage nothing is chased. The history of an
+Audit created before that standing was kept does not hold it: such a Case is
+chased again at the usual interval from the Undo. The primary work's own Sent
+evidence or current mark, including one added since Create audit, puts it at
+Report sent. If its earlier mark or evidence no longer stands it returns
+from Report sent to With Engineer.
+
+If an unsent primary report left out parts because the Audit followed it,
+Undo stales it. If it was deliverable Undo also presses Generate report for
+the primary work, so the report carries every part again; a failed press
+leaves the Audit undone and the old report stale. A primary report that has
+been sent or may have left is kept as issued. If a send that was Sending at
+Undo later definitively fails and no other send evidence counts, that report
+goes stale. A second Create audit reads the report afresh.
+
+The undone work, with whatever was saved on it, leaves the views, queues,
+reports and sends, and bills no fee. History, the inactive work and filed
+bytes remain. Retrying one of its reports finishes filing bytes already
+recorded for it, and is refused where there are none. A Glass's session made
+on it is not resumed ([estimates](estimates.md#audits)). Creating again
+starts a new work from the primary with the same reference and
+[folder](documents.md#folders). A replay of any create or undo returns that
+operation's original result. An old dialog cannot undo a later Audit.
+
 ## Garage authorisation & invoice Audits
 
 1. **The garage's estimate.** Entering Review also needs a confirmed
@@ -810,7 +847,8 @@ the Case, each file the reader passed over gets its own line, in the words
 | With Engineer | Report sent | Report Sent evidence linked or report marked sent |
 | Report sent | With Engineer | Return to Engineer |
 | With Engineer, Report sent | Review | Return to Review |
-| Not ready, Review, With Engineer, Report sent | With Engineer | Create audit (Inspection + Audit, or Original engineer report standalone Audit, once) |
+| Not ready, Review, With Engineer, Report sent | With Engineer | Create audit (Inspection + Audit, or Original engineer report standalone Audit; one Audit at a time) |
+| Not ready, Review, With Engineer | Primary work's standing | Undo audit (reason), before the Audit's report is sent |
 | Not ready, Review, With Engineer, Held | Principal cancelled, Collision Engineers rejected | Close case |
 | Any open state | Created in error; Source email unlinked | Correct principal; unlinking the e-mail that created the Case |
 | Closed (not Created in error), not archived | Chosen stage | Return to work |
