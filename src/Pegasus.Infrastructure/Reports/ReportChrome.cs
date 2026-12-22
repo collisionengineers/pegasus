@@ -256,6 +256,13 @@ internal static class ReportChrome
             {
                 row.RelativeItem().Column(left =>
                 {
+                    // An addressee with no lines, as a court-parts omission
+                    // can leave it, has no label either: the side is blank.
+                    if (addressee.Count == 0)
+                    {
+                        return;
+                    }
+
                     left.Item()
                         .PaddingBottom(1, Unit.Millimetre)
                         .Text(label)
