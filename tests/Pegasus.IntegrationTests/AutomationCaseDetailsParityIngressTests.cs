@@ -715,6 +715,31 @@ public sealed class AutomationCaseDetailsParityIngressTests
             Assert.Contains(reason, generic.ToString(), StringComparison.Ordinal);
         }
 
+        // Values that name no report are refused before a call with no lease claims one.
+        async Task<long> ClaimsAsync()
+        {
+            await using var scope = mcpFactory.Services.CreateAsyncScope();
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            return await context.CaseWorkflows.Where(item => item.CaseId == caseId)
+                .Select(item => item.EditLeaseGeneration).SingleAsync();
+        }
+        var claims = await ClaimsAsync();
+        using (var unclaimed = await PostMcpAsync(client, token, ToolCallPayload(6,
+            "pegasus_case_update_details", new
+            {
+                caseId,
+                expectedVersion = await GetWorkflowVersionAsync(mcpFactory, caseId),
+                operationKey = "mcp:original-report-unclaimed",
+                reason = "Automation corrected the original report.",
+                originalReportValues = new Dictionary<string, string?> { [OriginalReportFields.RepairCostIncVat] = "2200" }
+            })))
+        {
+            Assert.Contains("originalReportOccurrenceId", await ReadErrorTextAsync(unclaimed), StringComparison.Ordinal);
+        }
+        Assert.Equal(claims, await ClaimsAsync());
+
         var lease = await BeginEditAsync(
             client, token, caseId, await GetWorkflowVersionAsync(mcpFactory, caseId), rpcId: 2);
         using (var refused = await PostMcpAsync(client, token, ToolCallPayload(3,

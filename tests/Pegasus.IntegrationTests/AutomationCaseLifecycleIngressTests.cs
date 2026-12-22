@@ -1437,6 +1437,15 @@ public sealed class AutomationCaseLifecycleIngressTests
         {
             Assert.Contains("needs a reason", await ReadErrorTextAsync(missing), StringComparison.Ordinal);
         }
+        // A malformed call that brings no lease claims none.
+        Task<long> ClaimsAsync() => db.CaseWorkflows.AsNoTracking().Where(item => item.CaseId == caseId)
+            .Select(item => item.EditLeaseGeneration).SingleAsync();
+        var claims = await ClaimsAsync();
+        using (var tooLong = await UndoAsync(27, workId, new string('r', 501)))
+        {
+            Assert.Contains("cannot exceed 500 characters", await ReadErrorTextAsync(tooLong), StringComparison.Ordinal);
+        }
+        Assert.Equal(claims, await ClaimsAsync());
         using var undone = await UndoAsync(26, workId, "Created in error");
         Assert.Equal("undo_audit", (await ReadStructuredContentAsync(undone)).GetProperty("action").GetString());
         Assert.Equal(caseId, await CaseWorkScope.CurrentIdAsync(db, caseId, default));

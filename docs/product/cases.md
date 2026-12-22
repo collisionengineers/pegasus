@@ -652,7 +652,8 @@ Undo later definitively fails and no other send evidence counts, that report
 goes stale. A second Create audit reads the report afresh.
 
 The undone work leaves the views, queues, active fees, reports and sends.
-History, inactive work and filed bytes remain. Creating again starts a new
+History, inactive work and filed bytes remain. Retrying a report the undone
+work never drew is refused; one already drawn finishes filing. Creating again starts a new
 work from the primary with the same reference and [folder](documents.md).
 A replay of any create or undo returns that operation's original result.
 An old dialog cannot undo a replacement.

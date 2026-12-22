@@ -1703,6 +1703,7 @@ public sealed class EfCaseReportGenerationStore(
         {
             WorkId = generation.WorkId,
             WorkKind = CaseWorkKinds.Parse(generation.Work.Kind),
+            WorkUndone = generation.Work.UndoneAtUtc is not null,
             IsInitial = generation.IsInitial,
         };
 

@@ -127,6 +127,10 @@ internal sealed class CaseLifecycleMcpTools(
                         ? throw new McpException($"The {verb} action needs a reason.")
                         : reason,
                 };
+                if (reasonText.Length > 0)
+                {
+                    CaseLifecycleRules.ValidateReason(reasonText, nameof(reason));
+                }
                 var auditToUndo = verb == "undo_audit"
                     ? AutomationMcpErrors.RequireId(auditWorkId.GetValueOrDefault(), nameof(auditWorkId))
                     : Guid.Empty;

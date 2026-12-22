@@ -172,6 +172,12 @@ internal sealed class CaseEditMcpTools(
                 {
                     throw new McpException("Name a vehicleMileage or clearMileage, not both.");
                 }
+                var originalReport = originalReportValues is not { Count: > 0 }
+                    ? null
+                    : originalReportOccurrenceId is { } occurrenceId
+                        ? new CaseWorkspaceOriginalReport(
+                            AutomationMcpErrors.RequireId(occurrenceId, nameof(originalReportOccurrenceId)), originalReportValues)
+                        : throw new McpException("Name the original report the values belong to: originalReportOccurrenceId.");
                 var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
                     getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 var saved = await leases.RunCaseAsync(
@@ -350,12 +356,6 @@ internal sealed class CaseEditMcpTools(
                                 AssessmentFields: null,
                                 engineerId == Guid.Empty ? null : engineerId,
                                 CaseDetailsSaveRules.RecordedReportDate(Recorded(AssessmentVocabulary.ReportDate)));
-
-                        var originalReport = originalReportValues is not { Count: > 0 }
-                            ? null
-                            : originalReportOccurrenceId is { } occurrenceId
-                                ? new CaseWorkspaceOriginalReport(occurrenceId, originalReportValues)
-                                : throw new McpException("Name the original report the values belong to: originalReportOccurrenceId.");
 
                         if (overview is null && inspection is null && vehicle is null && report is null
                             && originalReport is null)

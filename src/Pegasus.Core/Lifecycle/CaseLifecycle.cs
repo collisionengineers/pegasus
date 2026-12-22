@@ -659,6 +659,10 @@ public static class CaseLifecycleRules
     public static void ValidateMutation(CaseMutationRequest request) =>
         ValidateMutation(request, requireReason: true);
 
+    /// <summary>The reason a lifecycle action requires, for a caller that checks it before claiming the Case.</summary>
+    public static void ValidateReason(string reason, string parameterName) =>
+        RequireText(reason, "A reason is required.", 500, parameterName);
+
     /// <summary>
     /// The mutation envelope. A reason is mandatory for every lifecycle action except
     /// where the caller says otherwise: the Case data save records what changed as
@@ -671,7 +675,7 @@ public static class CaseLifecycleRules
         ValidateActorAndOperation(request.Actor, request.OperationKey);
         if (requireReason)
         {
-            RequireText(request.Reason, "A reason is required.", 500, nameof(request));
+            ValidateReason(request.Reason, nameof(request));
         }
         else if (request.Reason is { Length: > 500 })
         {
