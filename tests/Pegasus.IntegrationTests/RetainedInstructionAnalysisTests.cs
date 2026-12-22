@@ -674,8 +674,7 @@ public sealed class RetainedInstructionAnalysisTests
     /// route or allocates a Case/PO without the later staff decision.
     ///
     /// Every profile but QDOS. QDOS's automatic allocation belongs to the
-    /// accepted mail route and is proved there by <c>QdosIntakeWebTests
-    /// .StaffForwardedEmailStrongContentBeatsSenderAndRendersPersistedDraft</c>.
+    /// accepted mail route and is proved there by <c>QdosIntakeWebTests</c>.
     /// This fixture set deliberately retains the non-QDOS representatives.
     ///
     /// A manual source has no trusted transport route. The selected profile is
