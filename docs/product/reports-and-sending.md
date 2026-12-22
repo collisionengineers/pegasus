@@ -713,7 +713,9 @@ rejection e-mail.
   registration and claimant. Its template reads "Good {greeting}," /
   "Unfortunately we are unable to accept this instruction for
   {registration}." / "Reason: {reason}" / "Kind Regards", `{reason}` being
-  the close's. Principal cancelled sends nothing ([cases](cases.md)).
+  the close's. Principal cancelled sends nothing ([cases](cases.md)). An
+  accepted send (Submitted or Sent) returns to the Case with the dialogue
+  closed; any other outcome reopens the dialogue on the send's status.
 - **Photo link e-mail**: see [photo-capture](photo-capture.md).
 
 ## Send operations
