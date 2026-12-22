@@ -50,7 +50,11 @@ public sealed record RetainedMailReplyTarget(
             .ToArray();
 }
 
-/// <summary>One kept Sent item: the Message-IDs it names and who it went to (To and Cc).</summary>
+/// <summary>
+/// One kept Sent item: the Message-IDs it names and who it went to (To and Cc).
+/// A reply header drops the angle brackets a retained Message-ID may keep, so
+/// whoever builds this offers each named identity in both forms.
+/// </summary>
 public sealed record RetainedMailSentItem(
     IReadOnlyList<string> NamedIdentities,
     IReadOnlyList<string> Recipients);
@@ -91,20 +95,19 @@ public static class RetainedMailResponseTagPolicy
     }
 
     /// <summary>
-    /// Replied takes the place of Response Needed and shows whether or not that
-    /// was there. A removed Response Needed never returns on the same e-mail.
+    /// Replied takes the place of Response Needed, and only there: an e-mail
+    /// that never had that tag shows neither, however it was answered. A removed
+    /// tag never returns on the same e-mail, as either of the two.
     /// </summary>
     public static RetainedMailResponseTag Resolve(bool isReplied, RetainedMailResponseMarks marks)
     {
         ArgumentNullException.ThrowIfNull(marks);
-        if (isReplied)
+        if (marks.Removed || !(marks.TemplateNeedsResponse || marks.Marked))
         {
-            return RetainedMailResponseTag.Replied;
+            return RetainedMailResponseTag.None;
         }
 
-        return (marks.TemplateNeedsResponse || marks.Marked) && !marks.Removed
-            ? RetainedMailResponseTag.ResponseNeeded
-            : RetainedMailResponseTag.None;
+        return isReplied ? RetainedMailResponseTag.Replied : RetainedMailResponseTag.ResponseNeeded;
     }
 
     private static bool GoesToWriter(RetainedMailReplyTarget target, IReadOnlyList<string> recipients) =>

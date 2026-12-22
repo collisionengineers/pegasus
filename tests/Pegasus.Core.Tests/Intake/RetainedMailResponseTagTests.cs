@@ -61,8 +61,10 @@ public sealed class RetainedMailResponseTagTests
     [InlineData(false, true, true, true, RetainedMailResponseTag.None)]
     [InlineData(false, false, false, false, RetainedMailResponseTag.None)]
     [InlineData(true, true, false, false, RetainedMailResponseTag.Replied)]
-    [InlineData(true, false, false, true, RetainedMailResponseTag.Replied)]
-    public void RepliedTakesThePlaceOfResponseNeededAndARemovedTagStaysRemoved(
+    [InlineData(true, false, true, false, RetainedMailResponseTag.Replied)]
+    [InlineData(true, false, false, false, RetainedMailResponseTag.None)]
+    [InlineData(true, true, false, true, RetainedMailResponseTag.None)]
+    public void RepliedShowsOnlyWhereResponseNeededWasAndWasNotRemoved(
         bool isReplied, bool template, bool marked, bool removed, RetainedMailResponseTag expected)
     {
         Assert.Equal(expected, RetainedMailResponseTagPolicy.Resolve(isReplied, new(template, marked, removed)));

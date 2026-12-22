@@ -396,9 +396,10 @@ Its x removes it. Any member of staff who works Cases may use it, it goes for
 everyone, and it never returns on that message. A later e-mail in the same
 thread has its own tag.
 
-**Replied** takes its place once the message is answered, and shows on every
-answered message whether or not it had Response Needed. It has no x. A message
-is answered when either of these is true:
+**Replied** takes its place once the message is answered. It shows only where
+Response Needed was: a message that never had it, or whose tag was removed with
+the x, shows neither. Replied has no x. A message is answered when either of
+these is true:
 
 - A Sent item Pegasus retains from an approved mailbox names it in
   `In-Reply-To` or `References` and is addressed, To or Cc, to the person who

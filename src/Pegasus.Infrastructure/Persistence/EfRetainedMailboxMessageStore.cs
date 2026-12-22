@@ -2060,11 +2060,9 @@ internal sealed class EfRetainedMailboxMessageStore(
         SummaryRow[] rows,
         CancellationToken cancellationToken)
     {
-        var identities = rows
+        var identities = EfIntakeMutationStore.ReplyIdentityLookup(rows
             .SelectMany(row => new[] { row.MessageIdentity, NamedIdentities(row.InReplyToIdentitiesJson) is [var first, ..] ? first : null })
-            .OfType<string>()
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
+            .OfType<string>());
         if (identities.Length == 0)
         {
             return [];
@@ -2092,7 +2090,7 @@ internal sealed class EfRetainedMailboxMessageStore(
         return found
             .DistinctBy(item => item.Id)
             .Select(item => new RetainedMailSentItem(
-                NamedIdentities(item.InReplyToIdentitiesJson),
+                EfIntakeMutationStore.ReplyIdentityLookup(NamedIdentities(item.InReplyToIdentitiesJson)),
                 [.. Deserialize(item.ToAddressesJson), .. Deserialize(item.CcAddressesJson)]))
             .ToArray();
     }
