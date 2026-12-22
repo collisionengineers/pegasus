@@ -390,6 +390,10 @@ public static class ValuationCalculationPolicy
     public const string UseFigureChanged =
         "The Engineer's Value no longer matches the figure you chose to use.";
 
+    /// <summary>The refusal when the chosen card holds no retail figure to calculate from.</summary>
+    public const string ChosenCardNeedsRetail =
+        "Enter the retail value on the card you chose to use.";
+
     /// <summary>
     /// Printed currency. The value itself stays decimal; only what is shown
     /// is a string, and it is invariant so a report, a page and a test all
