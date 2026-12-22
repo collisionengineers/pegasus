@@ -1574,7 +1574,9 @@ public sealed class EfCaseReportGenerationStore(
     /// is exclusive, not an update lock, so a change that already holds its
     /// shared lock on the row is not left waiting to convert it against the
     /// confirmation's: the confirmation waits for it instead, and neither
-    /// is a deadlock victim.
+    /// is a deadlock victim. The read is held to the clustered key: left to
+    /// itself it can be answered from an index on the Id, which locks that
+    /// index's key instead of the row the change updates.
     /// </summary>
     private static async Task LockGenerationAsync(
         PegasusDbContext context, Guid generationId, CancellationToken cancellationToken)
@@ -1586,7 +1588,7 @@ public sealed class EfCaseReportGenerationStore(
 
         await context.Database.ExecuteSqlAsync($"""
             DECLARE @locked uniqueidentifier;
-            SELECT @locked = [Id] FROM [CaseReportGenerations] WITH (XLOCK, HOLDLOCK) WHERE [Id] = {generationId};
+            SELECT @locked = [Id] FROM [CaseReportGenerations] WITH (XLOCK, HOLDLOCK, INDEX([PK_CaseReportGenerations])) WHERE [Id] = {generationId};
             """, cancellationToken).ConfigureAwait(false);
     }
 

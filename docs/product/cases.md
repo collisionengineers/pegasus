@@ -15,8 +15,8 @@ Automation Actor takes the same acts through Core
 - A Case moves Not ready → Review → With Engineer → Report sent. Held is a
   pause and Closed is one of four dispositions. Query is not a state.
 - Not ready becomes Review by itself from stored facts. Assign Engineer is
-  the only way out of Review; Report sent requires a confirmed report and a
-  recorded send mark or exact retained Sent evidence.
+  the only way out of Review; Report sent requires a report stored or
+  storing and a recorded send mark or exact retained Sent evidence.
 - A Case under the wrong Principal is closed as Created in error and linked
   to a replacement Case.
 
@@ -408,10 +408,11 @@ filter.
   evidence, moves a With Engineer Case to Report sent. Staff can record the
   act when Pegasus has not detected the e-mail: choose **E-mail** and an
   approved sending mailbox, or **WhatsApp**. The current work must have an
-  assigned Engineer and a latest custody-confirmed, non-initial assessment
-  report generation. For E-mail, a matching retained Sent item is linked
-  automatically; when several match, staff choose one by sent time. With no
-  match, Pegasus records a report-sent mark without inventing mail evidence.
+  assigned Engineer and a latest non-initial assessment report generation
+  whose report is stored or storing. For E-mail, a matching retained Sent item
+  is linked automatically; when several match, staff choose one by sent time.
+  With no match, Pegasus records a report-sent mark without inventing mail
+  evidence.
   Exact linked evidence is refused when already linked to a Case, dated in
   the future, or sent before the current report approval or the Case's entry
   into With Engineer; for the Audit report, also when sent before the Audit

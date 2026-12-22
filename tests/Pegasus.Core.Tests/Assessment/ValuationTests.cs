@@ -262,6 +262,30 @@ public sealed class ValuationTests
             ValuationPolicy.ValidateGuideEntry(User, Details(source, guideMonth: new DateOnly(2030, 4, 2))));
     }
 
+    /// <summary>
+    /// A card with every box empty records nothing. A month alone is a card
+    /// (it is how a figure is cleared), except on CAP, whose month staff never
+    /// enter. A card holding no figure is not use of its guide.
+    /// </summary>
+    [Theory]
+    [InlineData(ValuationSource.Glasses, false)]
+    [InlineData(ValuationSource.Brego, false)]
+    [InlineData(ValuationSource.SuperCap, false)]
+    [InlineData(ValuationSource.Cap, true)]
+    [InlineData(ValuationSource.Cazana, false)]
+    public void ACardWithEveryBoxEmptyIsNoCard(ValuationSource source, bool monthAloneIsEmpty)
+    {
+        var blank = Details(source) with { Mileage = null, RetailValue = null, TradeValue = null };
+
+        Assert.True(ValuationPolicy.IsEmptyCard(blank));
+        Assert.Equal(
+            monthAloneIsEmpty,
+            ValuationPolicy.IsEmptyCard(blank with { GuideMonth = new DateOnly(2030, 4, 1) }));
+        Assert.False(ValuationPolicy.IsEmptyCard(blank with { RetailValue = 1m }));
+        Assert.False(ValuationPolicy.IsEmptyCard(blank with { TradeValue = 1m }));
+        Assert.False(ValuationPolicy.CarriesFigure(null, null));
+    }
+
     [Theory]
     [InlineData(ValuationSource.EngineersValue)]
     [InlineData(ValuationSource.AiMarketResearch)]
