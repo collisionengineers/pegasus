@@ -23,6 +23,7 @@ public sealed class WhatsAppReadsPersistenceTests
     private const string OtherChat = "447700900302@s.whatsapp.net";
     private const string GroupChat = "120363043077428456@g.us";
     private static readonly DateTimeOffset At = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+    private static readonly string[] SearchMatchNames = ["A garage", "Oakwood group", "Other garage"];
 
     [Fact]
     public async Task ABatchWaitsForAnotherReadersBatchAndTreatsItsMessageAsStored()
@@ -466,6 +467,44 @@ public sealed class WhatsAppReadsPersistenceTests
         Assert.Equal("Other garage", Assert.Single(await Names("XY34 FGH")));
         Assert.Equal("Other garage", Assert.Single(await Names("brindle")));
         Assert.Empty(await Names("Quarry"));
+    }
+
+    [Fact]
+    public async Task ChatSearchReadsMatchingMessagesOnceAndKeepsTheResultOrderAndPages()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(database,
+            Message("body", ContactChat, At, "needle in the text"),
+            Message("caption", OtherChat, At.AddMinutes(1), null) with { Caption = "needle in the caption" },
+            Message("file", GroupChat, At.AddMinutes(2), null) with { FileName = "needle.jpg" },
+            Message("second-hit", ContactChat, At.AddMinutes(3), "another needle"));
+        var counter = new SqlStatementCounter();
+        var factory = new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString)
+                .AddInterceptors(counter).Options);
+        var reads = new EfWhatsAppReads(factory);
+
+        var all = await reads.ListChatsAsync(new(WhatsAppChatScope.All, "needle", 0, 50), CancellationToken.None);
+        Assert.Equal(3, all.Total);
+        Assert.Equal(SearchMatchNames,
+            all.Chats.Select(chat => chat.Name).OrderBy(name => name));
+        var searchRead = Assert.Single(counter.Statements, sql =>
+            sql.Contains("[RetainedWhatsAppMessages]", StringComparison.Ordinal)
+            && sql.Contains("[Body]", StringComparison.Ordinal)
+            && sql.Contains("[Caption]", StringComparison.Ordinal)
+            && sql.Contains("[FreshRegistrationsJson]", StringComparison.Ordinal));
+        Assert.Contains("DISTINCT", searchRead, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("[WhatsAppChats]", searchRead, StringComparison.Ordinal);
+        // A single JSON parameter keeps the SQL shape fixed for both rare and
+        // common words, including lists longer than SQL Server's parameter limit.
+        var chatReads = counter.Statements.Where(sql =>
+            sql.Contains("[WhatsAppChats]", StringComparison.Ordinal)
+            && sql.Contains("OPENJSON", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, chatReads.Length);
+
+        var page = await reads.ListChatsAsync(new(WhatsAppChatScope.All, "needle", 1, 1), CancellationToken.None);
+        Assert.Equal(3, page.Total);
+        Assert.Equal(all.Chats[1].ChatId, Assert.Single(page.Chats).ChatId);
     }
 
     [Fact]
