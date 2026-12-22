@@ -8,6 +8,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Operations;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -744,7 +745,13 @@ internal sealed class EfRetainedMailboxMessageStore(
                 entity.BodyPlainText,
                 null,
                 entity.DismissedAtUtc,
-                entity.ToAddressesJson)
+                entity.ToAddressesJson,
+                entity.FolderScope,
+                entity.CanonicalInternetMessageIdentity,
+                entity.InReplyToIdentitiesJson,
+                entity.ReplyToAddressesJson,
+                entity.ResponseNeededAtUtc,
+                entity.ResponseNeededRemovedAtUtc)
         };
         if (searchTerm is not null)
         {
@@ -1060,7 +1067,13 @@ internal sealed class EfRetainedMailboxMessageStore(
                         entity.BodyPlainText,
                         null,
                         entity.DismissedAtUtc,
-                        entity.ToAddressesJson)
+                        entity.ToAddressesJson,
+                        entity.FolderScope,
+                        entity.CanonicalInternetMessageIdentity,
+                        entity.InReplyToIdentitiesJson,
+                        entity.ReplyToAddressesJson,
+                        entity.ResponseNeededAtUtc,
+                        entity.ResponseNeededRemovedAtUtc)
                 ],
                 cancellationToken))[0];
             folderScope = entity.FolderScope;
@@ -1555,6 +1568,7 @@ internal sealed class EfRetainedMailboxMessageStore(
         target.OpensQuery = source.OpensQuery;
         target.QueryCategoryType = source.QueryCategoryType?.ToString();
         target.QueryCategory = source.QueryCategory?.ToString();
+        target.NeedsResponse = source.NeedsResponse;
         target.CaseType = source.CaseType is { } caseType
             ? CaseTypeCodes.ToCode(caseType)
             : null;
@@ -1607,7 +1621,8 @@ internal sealed class EfRetainedMailboxMessageStore(
         StandaloneAuditReportEvaluation? StandaloneAuditReport,
         bool OpensQuery = false,
         string? QueryCategoryType = null,
-        string? QueryCategory = null)
+        string? QueryCategory = null,
+        bool NeedsResponse = false)
     {
         public static ClassificationSnapshot From(MailClassificationResult value) => new(
             value.Outcome,
@@ -1621,7 +1636,8 @@ internal sealed class EfRetainedMailboxMessageStore(
             value.StandaloneAuditReport,
             value.OpensQuery,
             value.QueryCategoryType?.ToString(),
-            value.QueryCategory?.ToString());
+            value.QueryCategory?.ToString(),
+            value.NeedsResponse);
 
         public MailClassificationResult ToResult() => new(
             Outcome,
@@ -1635,7 +1651,8 @@ internal sealed class EfRetainedMailboxMessageStore(
             IsReplyContext,
             OpensQuery,
             QueryCategoryType is null ? null : Enum.Parse<CaseQueryCategoryType>(QueryCategoryType),
-            QueryCategory is null ? null : Enum.Parse<CaseQueryCategory>(QueryCategory));
+            QueryCategory is null ? null : Enum.Parse<CaseQueryCategory>(QueryCategory),
+            NeedsResponse);
     }
 
     private async Task<bool> IsAlreadyRetainedAsync(
@@ -1762,8 +1779,9 @@ internal sealed class EfRetainedMailboxMessageStore(
             return [];
         }
 
-        // Six lookups for the whole page, never one per row; none for the
-        // receipts a caller has already read.
+        // Eight lookups for the whole page, never one per row; none for the
+        // receipts a caller has already read, and none of the two reply reads
+        // for a page of sent messages.
         var tokens = rows.Select(item => item.ExternalReceiptToken).Distinct().ToArray();
         var receipts = knownReceipts ?? await context.IntakeReceipts
             .AsNoTracking()
@@ -1903,6 +1921,10 @@ internal sealed class EfRetainedMailboxMessageStore(
                 group => group.Key,
                 group => group.OrderByDescending(item => item.IsOpen).ThenBy(item => item.Id).First());
         var fullForwardBodies = await FullBodiesOfUnreadForwardsAsync(context, rows, receiptsByToken, cancellationToken);
+        var sentScope = ToCode(MailFolderScope.Sent);
+        var receivedRows = rows.Where(row => row.FolderScope != sentScope).ToArray();
+        var sentItems = await SentItemsNearAsync(context, receivedRows, cancellationToken);
+        var sentReplies = await SentRepliesAsync(context, receivedRows, cancellationToken);
         return rows
             .Select(row =>
             {
@@ -2008,11 +2030,130 @@ internal sealed class EfRetainedMailboxMessageStore(
                     ImageIntakeReference = imageIntake?.Reference,
                     ImageIntakeState = imageIntake is null
                         ? null
-                        : EfImageIntakeStore.ParseState(imageIntake.LifecycleState)
+                        : EfImageIntakeStore.ParseState(imageIntake.LifecycleState),
+                    ResponseTag = row.FolderScope == sentScope
+                        ? RetainedMailResponseTag.None
+                        : ResponseTagFor(
+                            row,
+                            effectiveSenderAddress,
+                            classification?.NeedsResponse == true,
+                            sentItems,
+                            sentReplies[row.Id])
                 };
             })
             .ToArray();
     }
+
+    /// <summary>
+    /// The kept Sent items that could answer the page's received e-mails: those
+    /// in a conversation that holds a copy of one of them, or of the message a
+    /// forward among them names. A forward held in one mailbox leads to the
+    /// conversation of the mailbox that sent it through that Sent copy.
+    /// </summary>
+    private static async Task<RetainedMailSentItem[]> SentItemsNearAsync(
+        PegasusDbContext context,
+        SummaryRow[] rows,
+        CancellationToken cancellationToken)
+    {
+        var identities = rows
+            .SelectMany(row => new[] { row.MessageIdentity, NamedIdentities(row.InReplyToIdentitiesJson).FirstOrDefault() })
+            .OfType<string>()
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (identities.Length == 0)
+        {
+            return [];
+        }
+
+        var inboxScope = ToCode(MailFolderScope.Inbox);
+        var sentScope = ToCode(MailFolderScope.Sent);
+        var found = await (
+            from copy in context.RetainedMailboxMessages.AsNoTracking()
+            where (copy.FolderScope == inboxScope || copy.FolderScope == sentScope)
+                && copy.CanonicalInternetMessageIdentity != null
+                && identities.Contains(copy.CanonicalInternetMessageIdentity)
+                && copy.ConversationIdentity != null
+            join sent in context.RetainedMailboxMessages.AsNoTracking()
+                on copy.ConversationIdentity equals sent.ConversationIdentity
+            where sent.FolderScope == sentScope && sent.InReplyToIdentitiesJson != null
+            select new
+            {
+                sent.Id,
+                sent.InReplyToIdentitiesJson,
+                sent.ToAddressesJson,
+                sent.CcAddressesJson
+            })
+            .ToListAsync(cancellationToken);
+        return found
+            .DistinctBy(item => item.Id)
+            .Select(item => new RetainedMailSentItem(
+                NamedIdentities(item.InReplyToIdentitiesJson),
+                [.. Deserialize(item.ToAddressesJson), .. Deserialize(item.CcAddressesJson)]))
+            .ToArray();
+    }
+
+    /// <summary>
+    /// The Pegasus replies observed Sent on the page's received e-mails, by
+    /// the e-mail replied to. A reply from another mailbox carries no reply
+    /// header, so the send itself is what names it.
+    /// </summary>
+    private static async Task<ILookup<Guid, RetainedMailSentReply>> SentRepliesAsync(
+        PegasusDbContext context,
+        SummaryRow[] rows,
+        CancellationToken cancellationToken)
+    {
+        var ids = rows.Select(row => (Guid?)row.Id).ToArray();
+        var found = ids.Length == 0
+            ? []
+            : await context.Set<StaffMailSendOperationEntity>()
+                .AsNoTracking()
+                .Where(item => item.OriginalRetainedMessageId != null
+                    && ids.Contains(item.OriginalRetainedMessageId)
+                    && item.State == StaffMailState.Sent
+                    && (item.ComposeMode == StaffMailComposeMode.Reply
+                        || item.ComposeMode == StaffMailComposeMode.ReplyAll))
+                .Select(item => new
+                {
+                    MessageId = item.OriginalRetainedMessageId!.Value,
+                    item.Purpose,
+                    item.RecipientsJson
+                })
+                .ToListAsync(cancellationToken);
+        return found.ToLookup(
+            item => item.MessageId,
+            item =>
+            {
+                var recipients = JsonSerializer.Deserialize<EfStaffMailSendStore.Recipients>(item.RecipientsJson)
+                    ?? throw new InvalidDataException("The frozen staff mail recipients are invalid.");
+                return new RetainedMailSentReply(
+                    item.Purpose,
+                    [.. recipients.To.Select(to => to.Address), .. recipients.Cc.Select(cc => cc.Address)]);
+            });
+    }
+
+    private static RetainedMailResponseTag ResponseTagFor(
+        SummaryRow row,
+        string? effectiveSenderAddress,
+        bool templateNeedsResponse,
+        RetainedMailSentItem[] sentItems,
+        IEnumerable<RetainedMailSentReply> sentReplies)
+    {
+        var target = RetainedMailReplyTarget.For(
+            row.MessageIdentity,
+            NamedIdentities(row.InReplyToIdentitiesJson),
+            row.SenderAddress,
+            effectiveSenderAddress,
+            row.ReplyToAddressesJson is null ? [] : Deserialize(row.ReplyToAddressesJson));
+        return RetainedMailResponseTagPolicy.Resolve(
+            RetainedMailResponseTagPolicy.IsReplied(target, sentItems, sentReplies),
+            new(
+                templateNeedsResponse,
+                Marked: row.ResponseNeededAtUtc is not null,
+                Removed: row.ResponseNeededRemovedAtUtc is not null));
+    }
+
+    private static IReadOnlyList<string> NamedIdentities(string? json) =>
+        json is null ? [] : Deserialize(json);
 
     /// <summary>
     /// The one filter pipeline for a workspace scope: folder, dismissal,
@@ -2428,7 +2569,13 @@ internal sealed class EfRetainedMailboxMessageStore(
                 : item.BodyPlainText.Substring(0, 600),
             null,
             item.DismissedAtUtc,
-            item.ToAddressesJson);
+            item.ToAddressesJson,
+            item.FolderScope,
+            item.CanonicalInternetMessageIdentity,
+            item.InReplyToIdentitiesJson,
+            item.ReplyToAddressesJson,
+            item.ResponseNeededAtUtc,
+            item.ResponseNeededRemovedAtUtc);
 
     private sealed record SummaryRow(
         Guid Id,
@@ -2451,7 +2598,13 @@ internal sealed class EfRetainedMailboxMessageStore(
         string? BodyHead,
         IReadOnlyList<RetainedMailSearchMatch>? SearchMatches,
         DateTimeOffset? DismissedAtUtc,
-        string ToAddressesJson);
+        string ToAddressesJson,
+        string FolderScope,
+        string? MessageIdentity,
+        string? InReplyToIdentitiesJson,
+        string? ReplyToAddressesJson,
+        DateTimeOffset? ResponseNeededAtUtc,
+        DateTimeOffset? ResponseNeededRemovedAtUtc);
 
     private sealed record PrincipalMessageRow(Guid ReceiptId, Guid MessageId, bool IsSent);
 

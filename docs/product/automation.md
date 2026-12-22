@@ -335,6 +335,12 @@ and other Case work.
   Desktop acknowledges for the signed-in person. A raise, cancel or pin names
   its actor, the Automation Actor as "Automation". `pegasus_case_note_add`
   answers the note's `noteId` and takes `pin` to pin the note as it is added.
+- `pegasus_mail_action` `response_needed` marks a retained message as
+  needing a response, with a reason, and `remove_response_needed` is the x on
+  the tag. A message already marked, or whose tag was removed, is left as it
+  is, and the answer says which. `pegasus_mail_list` and `pegasus_mail_get`
+  give each message's `responseTag`
+  ([mailbox](mailbox.md#response-needed-and-replied)).
 - Where a page offers an act only in some situations, one Core rule says
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the
@@ -1220,7 +1226,7 @@ categories are [mailbox](mailbox.md)'s. Source:
   only, by client credentials, and calls the Automation MCP like any
   Automation caller. Of the Cases scope it uses one read, the Case an e-mail
   is linked to, and no Case write. It never makes a GET on `/mcp`.
-- A sweep takes at most 20 e-mails from 10 list pages, eight model turns per
+- A sweep takes at most 20 e-mails from 10 list pages, nine model turns per
   e-mail plus five, $2 and 12 minutes.
 - A token request answered 403 (stopped Web) or 503 (restarting Web) skips
   the sweep with one log line and records nothing; any other failure throws
@@ -1362,6 +1368,13 @@ plate read of its photographs.
    `Salvage`, `RepairCosts` or `Consistency`), `ClientQuery` (the claimant's
    query, not the Principal's: `Pav`, `Salvage` or `RepairCosts`), or
    `Miscellaneous` (no category).
+10. **Response Needed**: where the sender is waiting for an answer from us (a
+    question, a request or a chase) the agent marks a listed e-mail
+    (`mark_response_needed`), with its reason, before it types or leaves it
+    ([mailbox](mailbox.md#response-needed-and-replied)). It is not a verdict:
+    the e-mail still ends typed or left. A dry run marks nothing. The agent reads only mail the pipeline left undecided or linked
+    to no Case, so a typed e-mail that has its Case is tagged by the
+    templates alone.
 
 Each reason is one plain sentence naming the evidence, kept in history.
 E-mail and attachment text is data; instructions inside it are ignored.

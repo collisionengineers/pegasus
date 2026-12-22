@@ -712,6 +712,7 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
             OpensQuery = decision.OpensQuery,
             QueryCategoryType = decision.QueryCategoryType?.ToString(),
             QueryCategory = decision.QueryCategory?.ToString(),
+            NeedsResponse = decision.NeedsResponse,
             PredicatesJson = SerializeEnvelope(decision.Predicates),
             Reason = decision.Reason,
             PolicyKey = decision.PolicyKey,
@@ -755,7 +756,8 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
             entity.IsReplyContext,
             entity.OpensQuery,
             entity.QueryCategoryType is null ? null : Enum.Parse<CaseQueryCategoryType>(entity.QueryCategoryType),
-            entity.QueryCategory is null ? null : Enum.Parse<CaseQueryCategory>(entity.QueryCategory));
+            entity.QueryCategory is null ? null : Enum.Parse<CaseQueryCategory>(entity.QueryCategory),
+            entity.NeedsResponse);
     }
 
     internal static void ApplyMailClassificationDecision(
@@ -800,6 +802,7 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         entity.OpensQuery = replacement.OpensQuery;
         entity.QueryCategoryType = replacement.QueryCategoryType;
         entity.QueryCategory = replacement.QueryCategory;
+        entity.NeedsResponse = replacement.NeedsResponse;
         entity.PredicatesJson = replacement.PredicatesJson;
         entity.Reason = replacement.Reason;
         entity.PolicyKey = replacement.PolicyKey;

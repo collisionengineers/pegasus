@@ -85,6 +85,8 @@ public sealed record StandaloneAuditReportEvaluation(
 /// <paramref name="OpensQuery"/> is a deterministic query criterion, not a
 /// category: linking the message to a Case whose report is sent opens a query
 /// with <paramref name="QueryCategoryType"/> and <paramref name="QueryCategory"/>.
+/// <paramref name="NeedsResponse"/> says a template that asks for an answer
+/// matched; it too stands beside the category.
 /// </summary>
 public sealed record MailClassificationResult(
     MailClassificationOutcome Outcome,
@@ -98,7 +100,8 @@ public sealed record MailClassificationResult(
     bool IsReplyContext = false,
     bool OpensQuery = false,
     CaseQueryCategoryType? QueryCategoryType = null,
-    CaseQueryCategory? QueryCategory = null)
+    CaseQueryCategory? QueryCategory = null,
+    bool NeedsResponse = false)
 {
     public bool IsClassified => Outcome == MailClassificationOutcome.Classified && Category is not null;
 
@@ -151,7 +154,8 @@ public sealed record MailClassificationResult(
         bool isReplyContext = false,
         bool opensQuery = false,
         CaseQueryCategoryType? queryCategoryType = null,
-        CaseQueryCategory? queryCategory = null)
+        CaseQueryCategory? queryCategory = null,
+        bool needsResponse = false)
     {
         if (!Enum.IsDefined(category))
         {
@@ -171,7 +175,8 @@ public sealed record MailClassificationResult(
             isReplyContext,
             opensQuery,
             queryCategoryType,
-            queryCategory);
+            queryCategory,
+            needsResponse);
     }
 
     public static MailClassificationResult Unclassified(
@@ -181,7 +186,8 @@ public sealed record MailClassificationResult(
         int policyVersion,
         bool opensQuery = false,
         CaseQueryCategoryType? queryCategoryType = null,
-        CaseQueryCategory? queryCategory = null)
+        CaseQueryCategory? queryCategory = null,
+        bool needsResponse = false)
     {
         ValidateQueryCategory(opensQuery, queryCategoryType, queryCategory);
         return new(
@@ -193,7 +199,8 @@ public sealed record MailClassificationResult(
             policyVersion,
             OpensQuery: opensQuery,
             QueryCategoryType: queryCategoryType,
-            QueryCategory: queryCategory);
+            QueryCategory: queryCategory,
+            NeedsResponse: needsResponse);
     }
 
     /// <summary>

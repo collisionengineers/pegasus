@@ -57,11 +57,17 @@ namespace Pegasus.Core.Intake;
 /// catalogue would: not beside a second recognised report, nor while an
 /// attachment's scanned pages wait for OCR, and not an outcome-only attachment
 /// beside a recognised report.
+///
+/// Version 14 sets <see cref="MailClassificationResult.NeedsResponse"/> on
+/// QDOS's generated requests for an answer: a Triage request, the
+/// pre-accident-value dispute and the report chase. The chase stays
+/// correspondence. An automatic reply never sets it, and neither does a RE:
+/// subject alone.
 /// </summary>
 public sealed partial class PrincipalMailClassificationPolicy(string principalCode) : IMailClassificationPolicy
 {
     public const string Key = "principal_mail_classification";
-    public const int Version = 13;
+    public const int Version = 14;
 
     private const string TriagePhrase = "Triage Only Request";
     private const string TriageSubjectPrefix = "Engineer Triage";
@@ -71,6 +77,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
     private const string PchAuditRequestTitle = "NEW INSTRUCTION (Connexus Audit Report)";
     private const string EngineerNotificationTitle = "ENGINEER NOTIFICATION";
     private const string ReportPlusAuditMarker = "REPORT + AUDIT REPORT";
+    private const string ReportChaseTell = "we note that we have heard nothing further from you since then.";
     private const string PavDisputeTell = "The client has confirmed that they do not agree with the figure for the pre-accident value of their vehicle.";
 
     // The extraction is pure and reads text only, so no retained bytes stand
@@ -141,6 +148,13 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         var hasPavDispute = bodyTexts.Any(text => PavDisputeLetterRegex().IsMatch(text));
         var queryCategoryType = hasPavDispute ? CaseQueryCategoryType.ClientQuery : (CaseQueryCategoryType?)null;
         var queryCategory = hasPavDispute ? CaseQueryCategory.Pav : (CaseQueryCategory?)null;
+        var hasReportChase = bodyTexts.Any(text => ReportChaseNoticeRegex().IsMatch(text));
+        // The templates that ask us for an answer. A reply in a Triage thread
+        // keeps the Triage subject, so that subject counts only on an e-mail
+        // that is not itself a reply.
+        var needsResponse = !isAutomaticReply
+            && (hasTriagePhrase || hasAttachmentTriage || (hasTriageSubject && !isReplyPrefixed)
+                || hasPavDispute || hasReportChase);
 
         MailClassificationPredicateResult[] predicates =
         [
@@ -193,7 +207,13 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                 hasPavDispute,
                 hasPavDispute
                     ? $"The email body contains the generated dispute sentence '{PavDisputeTell}'."
-                    : $"The email body does not contain '{PavDisputeTell}'.")
+                    : $"The email body does not contain '{PavDisputeTell}'."),
+            new(
+                "body.report-chase-notice",
+                hasReportChase,
+                hasReportChase
+                    ? $"The email body contains the generated chase sentence '{ReportChaseTell}'."
+                    : $"The email body does not contain '{ReportChaseTell}'.")
         ];
 
         // An automatic reply is correspondence: it is not given a category, even
@@ -248,7 +268,8 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                 Version,
                 hasPavDispute,
                 queryCategoryType,
-                queryCategory);
+                queryCategory,
+                needsResponse);
         }
 
         if (candidates.Count > 1)
@@ -261,7 +282,8 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                 Version,
                 hasPavDispute,
                 queryCategoryType,
-                queryCategory);
+                queryCategory,
+                needsResponse);
         }
 
         var candidate = candidates[0];
@@ -283,7 +305,8 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
             isReplyPrefixed,
             hasPavDispute,
             queryCategoryType,
-            queryCategory);
+            queryCategory,
+            needsResponse);
     }
 
     private static string CandidateName(
@@ -640,6 +663,13 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         RegexOptions.CultureInvariant,
         100)]
     private static partial Regex OfficialInspectionWillFollowRegex();
+
+    // The chase sentence, verbatim, with each space allowed to be a line wrap.
+    [GeneratedRegex(
+        @"we\s+note\s+that\s+we\s+have\s+heard\s+nothing\s+further\s+from\s+you\s+since\s+then\.",
+        RegexOptions.CultureInvariant,
+        100)]
+    private static partial Regex ReportChaseNoticeRegex();
 
     // The dispute sentence, verbatim, with each space allowed to be a line wrap. Case is
     // significant: a handler typing the same words is not the tell.

@@ -1,4 +1,4 @@
-// The agent's fourteen tools, served in-process: one list, four reads, five
+// The agent's fifteen tools, served in-process: one list, four reads, six
 // writes, one leave and three read-only lookups. The list carries headers
 // only, so its result stays small at any batch size; the reads return one
 // e-mail's text, one attachment's extracted text, and the plate Pegasus's own
@@ -59,6 +59,7 @@ export type ClassifierPegasus = Pick<
   PegasusMail,
   | "get" | "attachmentText" | "correct" | "link" | "openQuery" | "searchOldSystemFolders" | "searchMailboxes"
   | "linkDestinations" | "intakeGet" | "intakeAction" | "photoRegistrations" | "caseCreate" | "caseGet"
+  | "markResponseNeeded"
 >;
 
 /**
@@ -124,6 +125,7 @@ export const ToolNames = [
   "read_attachment",
   "read_photos",
   "classify_email",
+  "mark_response_needed",
   "link_case",
   "open_query",
   "create_case",
@@ -607,6 +609,39 @@ export function createClassifierTools(options: ClassifierToolOptions) {
         failed(args.messageId, messageOf(error));
         log("classify failed", { messageId: args.messageId, error: messageOf(error) });
         return text(`Pegasus refused the classification: ${messageOf(error)}`, true);
+      }
+    });
+
+  // Not a verdict: the e-mail still ends typed or left. Pegasus leaves a mark
+  // that is already there, or that staff removed, as it is, so a repeat is safe.
+  const markResponseNeeded = tool(
+    "mark_response_needed",
+    "Marks one listed e-mail Response Needed: its sender is waiting for an answer from us, to a question, a request or a chase. Give a one-sentence reason naming the evidence. It is not an outcome: still type, link or leave the e-mail afterwards.",
+    {
+      messageId: z.guid().describe("messageId from list_eligible_emails"),
+      reason: z.string().min(1).max(450),
+    },
+    async (args) => {
+      const read = await reread(args.messageId);
+      if (typeof read === "string") {
+        return text(read, true);
+      }
+      log("mark response needed", { messageId: args.messageId, reason: args.reason, dryRun });
+      if (dryRun) {
+        return text("Dry run: would mark it Response Needed.");
+      }
+      try {
+        const marked = await pegasus.markResponseNeeded({
+          messageId: args.messageId,
+          reason: ReasonPrefix + args.reason,
+          operationKey: operationKey("cls-need", args.messageId, read.expected.classificationVersion, newAttempt()),
+        });
+        return text(marked.isResponseNeededRemoved
+          ? "Staff removed Response Needed from this e-mail; it is not set again."
+          : "Marked Response Needed.");
+      } catch (error) {
+        log("mark response needed failed", { messageId: args.messageId, error: messageOf(error) });
+        return text(`Pegasus refused the mark: ${messageOf(error)}. Call mark_response_needed again before you type or leave the e-mail.`, true);
       }
     });
 

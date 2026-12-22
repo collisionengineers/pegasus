@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -11,6 +12,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
+using Pegasus.Core.Operations;
 using Pegasus.Infrastructure;
 using Pegasus.Infrastructure.Intake;
 using Pegasus.Infrastructure.Persistence;
@@ -2600,6 +2602,211 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
             });
         Assert.Null(detail.Conversation);
     }
+
+    /// <summary>
+    /// #2946: a reply sent from Outlook is a kept Sent item naming the e-mail
+    /// it answers, so the e-mail reads Replied once that reply goes to its writer.
+    /// </summary>
+    [Fact]
+    public async Task AnOutlookReplyFromTheHoldingMailboxShowsReplied()
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var received = Message("reply-received", subject: "Inspection");
+        await RetainAsync(database, received);
+        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, received));
+
+        await RetainAsync(database, NamingReply(
+            SentReply("reply-elsewhere", "Passed on."), "<reply-received@example.invalid>", "garage@example.invalid"));
+        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, received));
+
+        await RetainAsync(database, NamingReply(
+            SentReply("reply-sent", "Booked for Thursday."), "<reply-received@example.invalid>", "sender@example.invalid"));
+        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, received));
+    }
+
+    /// <summary>
+    /// #2946: an instruction forwarded in by staff is answered when the
+    /// forwarding mailbox answered the original, and the forward itself, which
+    /// names the original too, is no answer.
+    /// </summary>
+    [Fact]
+    public async Task AForwardInInstructionsIsRepliedWhenTheForwardingMailboxAnsweredTheOriginal()
+    {
+        const string deskMailboxId = "desk-mailbox";
+        const string deskAddress = "desk@collisionengineers.co.uk";
+        const string original = "<original@qdosassist.co.uk>";
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        await SeedPollStateAsync(database, deskMailboxId, deskAddress);
+        var forward = Message("message-forwarded", senderAddress: deskAddress, senderDisplayName: "Desk");
+        forward = forward with { Metadata = forward.Metadata with { InReplyToIdentities = [original] } };
+        await RetainAsync(database, forward);
+        await StoreForwardRouteAsync(database, forward, deskAddress, "original@qdosassist.co.uk");
+
+        var sentForward = Message(
+            "forward-sent",
+            senderAddress: deskAddress,
+            internetMessageIdentity: "<message-forwarded@example.invalid>",
+            mailboxId: deskMailboxId,
+            mailboxAddress: deskAddress) with
+        {
+            Folder = MailFolderScope.Sent
+        };
+        await RetainAsync(database, NamingReply(sentForward, original, "intake@collisionengineers.co.uk"));
+        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, forward));
+
+        var answer = Message(
+            "original-answer",
+            senderAddress: deskAddress,
+            mailboxId: deskMailboxId,
+            mailboxAddress: deskAddress) with
+        {
+            Folder = MailFolderScope.Sent
+        };
+        await RetainAsync(database, NamingReply(answer, original, "original@qdosassist.co.uk"));
+        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, forward));
+    }
+
+    /// <summary>
+    /// #2946: a Pegasus reply from another mailbox carries no reply header, so
+    /// the send names the e-mail, and it counts only once observed Sent.
+    /// </summary>
+    [Fact]
+    public async Task APegasusReplyFromAnotherMailboxShowsRepliedOnlyOnceSent()
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var received = Message("pegasus-received");
+        await RetainAsync(database, received);
+        var receivedId = await RetainedIdAsync(database, received);
+
+        var operationId = await SeedReplyOperationAsync(
+            database, receivedId, StaffMailPurpose.GeneralCorrespondence, "sender@example.invalid",
+            StaffMailState.Submitted);
+        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, received));
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            var operation = await context.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == operationId);
+            operation.State = StaffMailState.Sent;
+            await context.SaveChangesAsync();
+        }
+        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, received));
+    }
+
+    [Theory]
+    [InlineData(StaffMailPurpose.CaseReport, "reports@principal.example.invalid", RetainedMailResponseTag.Replied)]
+    [InlineData(StaffMailPurpose.CaseChaser, "garage@example.invalid", RetainedMailResponseTag.None)]
+    [InlineData(StaffMailPurpose.CaseChaser, "sender@example.invalid", RetainedMailResponseTag.Replied)]
+    public async Task APegasusReplyCountsByWhoItGoesToUnlessItSendsTheReport(
+        StaffMailPurpose purpose, string recipient, RetainedMailResponseTag expected)
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var received = Message("purpose-received");
+        await RetainAsync(database, received);
+        await SeedReplyOperationAsync(
+            database, await RetainedIdAsync(database, received), purpose, recipient, StaffMailState.Sent);
+
+        Assert.Equal(expected, await ResponseTagAsync(database, received));
+    }
+
+    private static RetainedMailboxMessage NamingReply(
+        RetainedMailboxMessage sent, string named, string recipient) => sent with
+    {
+        Metadata = sent.Metadata with { InReplyToIdentities = [named], ToAddresses = [recipient] }
+    };
+
+    private static async Task<RetainedMailResponseTag> ResponseTagAsync(
+        LocalDbTestDatabase database, RetainedMailboxMessage message)
+    {
+        var id = await RetainedIdAsync(database, message);
+        await using var scope = database.CreateAsyncScope();
+        var detail = Assert.IsType<RetainedMailDetail>(await scope.ServiceProvider
+            .GetRequiredService<IRetainedMailQueries>()
+            .GetAsync(id, CancellationToken.None));
+        return detail.Summary.ResponseTag;
+    }
+
+    private static async Task<Guid> SeedReplyOperationAsync(
+        LocalDbTestDatabase database,
+        Guid retainedMessageId,
+        StaffMailPurpose purpose,
+        string recipient,
+        StaffMailState state)
+    {
+        var operationId = Guid.NewGuid();
+        await using var context = await database.CreateContextAsync();
+        context.Set<StaffMailSendOperationEntity>().Add(new()
+        {
+            Id = operationId,
+            ActorKind = ActorKind.Staff,
+            ActorSubjectId = Guid.NewGuid().ToString("D"),
+            MailboxId = TestMailboxId.From(MailboxId),
+            MailboxGeneration = 1,
+            OperationKey = $"response-reply-{operationId:N}",
+            PayloadHash = new string('d', 64),
+            Purpose = purpose,
+            ContextId = Guid.NewGuid(),
+            ContextVersion = 1,
+            ComposeMode = StaffMailComposeMode.Reply,
+            OriginalRetainedMessageId = retainedMessageId,
+            RecipientsJson = JsonSerializer.Serialize(new
+            {
+                To = new[] { new StaffMailRecipient(recipient, null) },
+                Cc = Array.Empty<StaffMailRecipient>()
+            }),
+            Subject = "RE: An instruction",
+            Body = "Booked for Thursday.",
+            AttachmentsJson = "[]",
+            State = state,
+            CorrelationMarker = $"marker-{operationId:N}",
+            CreatedAtUtc = ReceivedAtUtc.AddHours(1),
+            RequestedAtUtc = ReceivedAtUtc.AddHours(1),
+            Version = 1,
+            ConcurrencyToken = Guid.NewGuid()
+        });
+        await context.SaveChangesAsync();
+        return operationId;
+    }
+
+    private static Task StoreForwardRouteAsync(
+        LocalDbTestDatabase database,
+        RetainedMailboxMessage message,
+        string forwarder,
+        string originalSender) => database.StoreAsync(new(
+        SourceFileName: "message-forwarded.eml",
+        MediaType: "message/rfc822",
+        SourceLength: 1,
+        SourceHash: new string('B', 64),
+        SourceIdentity: new(IntakeSourceChannel.Mailbox, message.ExternalReceiptToken),
+        ReceivedAtUtc: ReceivedAtUtc,
+        ProcessedAtUtc: ReceivedAtUtc,
+        Actor: "system-worker:approved-inbox-poller",
+        Decision: IntakeDecision.NeedsSorting,
+        DecisionReason: "Fixture evaluation.",
+        Evidence: [],
+        Fields: [],
+        InstructionDraft: null,
+        MissingFields: [],
+        FailureCode: null,
+        FailureReason: null,
+        SourceReaderKey: "protocol_reader",
+        SourceReaderVersion: "1",
+        ExtractionPolicyKey: "protocol_policy",
+        ExtractionPolicyVersion: 1,
+        Assets: [],
+        MailRouteDecision: new(
+            MailRouteDisposition.Accepted,
+            new("QDOS", MailRouteKind.DirectPrincipal, "QDOS"),
+            [],
+            "Fixture accepted route.",
+            "qdos_mail_route",
+            1,
+            [new(forwarder, "transport")],
+            [new(originalSender, "inline forward")],
+            new(originalSender, "inline forward"))));
 
     /// <summary>
     /// Two conversation ids in one mailbox can differ only by the case of one letter,

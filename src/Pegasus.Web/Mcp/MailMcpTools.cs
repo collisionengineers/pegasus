@@ -41,6 +41,9 @@ internal sealed record MailToolSummary(
     public Guid? ImageIntakeId { get; init; }
     public string? ImageIntakeReference { get; init; }
     public string? ImageIntakeState { get; init; }
+
+    /// <summary>response_needed, replied, or null for no tag.</summary>
+    public string? ResponseTag { get; init; }
 }
 
 internal sealed record MailToolPage(
@@ -185,12 +188,20 @@ internal sealed record MailToolOldSystemFolderSearch(
     string State,
     string TraceIdentifier);
 
+/// <summary>
+/// A dismiss or restore answers IsDismissed; a response tag act answers
+/// IsResponseNeededMarked and IsResponseNeededRemoved.
+/// </summary>
 internal sealed record MailActionToolResult(
     Guid MessageId,
     string Action,
-    bool IsDismissed,
+    bool? IsDismissed,
     bool IsReplay,
-    string OperationKey);
+    string OperationKey)
+{
+    public bool? IsResponseNeededMarked { get; init; }
+    public bool? IsResponseNeededRemoved { get; init; }
+}
 
 internal sealed record MailOpenQueryToolResult(
     Guid QueryId,
@@ -226,6 +237,8 @@ internal sealed class MailMcpTools(
     CorrectRetainedMailClassification correctClassification,
     DismissRetainedMail dismiss,
     RestoreRetainedMail restore,
+    MarkResponseNeeded markResponseNeeded,
+    RemoveResponseNeeded removeResponseNeeded,
     IGetIntake getIntake,
     IIntakeAssociationDestinationQueries destinations,
     ILinkIntake linkIntake,
@@ -503,17 +516,18 @@ internal sealed class MailMcpTools(
 
     [McpServerTool(
         Name = "pegasus_mail_action",
-        Title = "Dismiss or restore retained mail",
+        Title = "Dismiss, restore or tag retained mail",
         ReadOnly = false,
         Destructive = false,
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One staff mail act on a retained message, as on the message page. dismiss takes the message out of the incoming scopes without classifying or linking it, and restore brings a dismissed message back; neither touches Outlook, deletes anything or closes an open Unidentified item. Requires a mcp:-prefixed operation key; nothing here sends mail.")]
+    [Description("One staff mail act on a retained message, as on the message page. dismiss takes the message out of the incoming scopes without classifying or linking it, and restore brings a dismissed message back; neither touches Outlook, deletes anything or closes an open Unidentified item. response_needed marks a received message the sender is waiting on for an answer from us, with a reason; remove_response_needed is the x on that tag, which goes for everyone and never returns on the message. A message already marked, or whose tag was removed, is left as it is, and the answer says which. Requires a mcp:-prefixed operation key; nothing here sends mail.")]
     public async Task<MailActionToolResult> ActAsync(
         [Description(MessageIdDescription)] Guid messageId,
-        [Description("dismiss or restore.")] string action,
+        [Description("dismiss, restore, response_needed or remove_response_needed.")] string action,
         [Description(AutomationToolText.OperationKey)] string operationKey,
+        [Description("response_needed only: why the message needs a response (1 to 500 characters).")] string? reason = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -523,17 +537,41 @@ internal sealed class MailMcpTools(
             async (context, key) =>
             {
                 var id = AutomationMcpErrors.RequireId(messageId, "retained message identifier");
-                var dismissing = IsDismiss(action);
-                var dismissal = (dismissing
-                    ? await dismiss.ExecuteAsync(new(id, context.Actor, key), cancellationToken)
-                    : await restore.ExecuteAsync(new(id, context.Actor, key), cancellationToken))
-                    ?? throw new McpException("The retained message was not found.");
+                var act = ParseMailAction(action);
+                if (act != MailAction.ResponseNeeded && reason is not null)
+                {
+                    throw new McpException("reason belongs to response_needed.");
+                }
+
+                const string notFound = "The retained message was not found.";
+                if (act is MailAction.Dismiss or MailAction.Restore)
+                {
+                    var dismissal = (act == MailAction.Dismiss
+                        ? await dismiss.ExecuteAsync(new(id, context.Actor, key), cancellationToken)
+                        : await restore.ExecuteAsync(new(id, context.Actor, key), cancellationToken))
+                        ?? throw new McpException(notFound);
+                    return new MailActionToolResult(
+                        id,
+                        act == MailAction.Dismiss ? "dismiss" : "restore",
+                        dismissal.IsDismissed,
+                        dismissal.IsReplay,
+                        key);
+                }
+
+                var tag = (act == MailAction.ResponseNeeded
+                    ? await markResponseNeeded.ExecuteAsync(new(id, context.Actor, reason ?? string.Empty, key), cancellationToken)
+                    : await removeResponseNeeded.ExecuteAsync(new(id, context.Actor, key), cancellationToken))
+                    ?? throw new McpException(notFound);
                 return new MailActionToolResult(
                     id,
-                    dismissing ? "dismiss" : "restore",
-                    dismissal.IsDismissed,
-                    dismissal.IsReplay,
-                    key);
+                    act == MailAction.ResponseNeeded ? "response_needed" : "remove_response_needed",
+                    IsDismissed: null,
+                    tag.IsReplay,
+                    key)
+                {
+                    IsResponseNeededMarked = tag.IsMarked,
+                    IsResponseNeededRemoved = tag.IsRemoved
+                };
             },
             cancellationToken);
     }
@@ -933,11 +971,21 @@ internal sealed class MailMcpTools(
         _ => throw new McpException("action must be link, unlink or change.")
     };
 
-    private static bool IsDismiss(string? action) => action?.Trim() switch
+    private enum MailAction
     {
-        "dismiss" => true,
-        "restore" => false,
-        _ => throw new McpException("action must be dismiss or restore.")
+        Dismiss,
+        Restore,
+        ResponseNeeded,
+        RemoveResponseNeeded
+    }
+
+    private static MailAction ParseMailAction(string? action) => action?.Trim() switch
+    {
+        "dismiss" => MailAction.Dismiss,
+        "restore" => MailAction.Restore,
+        "response_needed" => MailAction.ResponseNeeded,
+        "remove_response_needed" => MailAction.RemoveResponseNeeded,
+        _ => throw new McpException("action must be dismiss, restore, response_needed or remove_response_needed.")
     };
 
     private static MailToolSummary Map(RetainedMailSummary summary) => new(
@@ -962,7 +1010,13 @@ internal sealed class MailMcpTools(
     {
         ImageIntakeId = summary.ImageIntakeId,
         ImageIntakeReference = summary.ImageIntakeReference,
-        ImageIntakeState = summary.ImageIntakeState?.ToString()
+        ImageIntakeState = summary.ImageIntakeState?.ToString(),
+        ResponseTag = summary.ResponseTag switch
+        {
+            RetainedMailResponseTag.ResponseNeeded => "response_needed",
+            RetainedMailResponseTag.Replied => "replied",
+            _ => null
+        }
     };
 
     private static MailToolClassification Map(MailClassificationDossier dossier) => new(

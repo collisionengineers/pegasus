@@ -76,6 +76,8 @@ internal static class MailboxModelConfiguration
             entity.Property(item => item.BodyExcerpt).HasMaxLength(400);
             entity.Property(item => item.SourceSha256).HasMaxLength(64).IsFixedLength().IsRequired();
             entity.Property(item => item.DismissedBySubjectId).HasMaxLength(200);
+            entity.Property(item => item.ResponseNeededBySubjectId).HasMaxLength(200);
+            entity.Property(item => item.ResponseNeededRemovedBySubjectId).HasMaxLength(200);
             // One row per message per mailbox: the poll inserts if absent and a
             // redelivery is refused here, not judged in application code. The
             // Inbox and Sent copies of one message are two mailbox items, so the
@@ -182,6 +184,7 @@ internal static class MailboxModelConfiguration
             entity.Property(item => item.CaseType).HasMaxLength(40);
             entity.Property(item => item.QueryCategoryType).HasMaxLength(30);
             entity.Property(item => item.QueryCategory).HasMaxLength(30);
+            entity.Property(item => item.NeedsResponse).HasDefaultValue(false);
             entity.Property(item => item.PredicatesJson).IsRequired();
             entity.Property(item => item.Reason).HasMaxLength(500).IsRequired();
             entity.Property(item => item.PolicyKey).HasMaxLength(100).IsRequired();

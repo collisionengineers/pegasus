@@ -82,6 +82,52 @@ public sealed class RetainedMailDismissalPersistenceTests
         Assert.Equal(5, await context.ActionHistory.CountAsync(item => item.AggregateType == AggregateType));
     }
 
+    [Fact]
+    public async Task ARemovedTagIsNotSetAgainAndAReplayWritesOneHistoryEntry()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var messageId = await SeedMessageAsync(database);
+        var automation = ActionActor.Automation("client");
+        var mark = new MarkResponseNeededRequest(messageId, automation, "The sender chases.", "mcp:mark-1");
+
+        var marked = await MarkAsync(database, mark);
+        Assert.NotNull(marked);
+        Assert.True(marked.IsMarked);
+        Assert.False(marked.IsReplay);
+        Assert.True((await MarkAsync(database, mark))!.IsReplay);
+        Assert.False((await MarkAsync(database, mark with { OperationKey = "mcp:mark-2" }))!.IsReplay);
+
+        var removed = await RemoveAsync(
+            database, new(messageId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), "remove-1"));
+        Assert.NotNull(removed);
+        Assert.True(removed.IsRemoved);
+
+        var again = await MarkAsync(database, mark with { OperationKey = "mcp:mark-3" });
+        Assert.NotNull(again);
+        Assert.True(again.IsRemoved);
+
+        await using var context = await database.CreateContextAsync();
+        Assert.Equal(2, await context.ActionHistory.CountAsync(item => item.AggregateType == AggregateType));
+        var message = await context.Set<RetainedMailboxMessageEntity>().SingleAsync(item => item.Id == messageId);
+        Assert.NotNull(message.ResponseNeededRemovedAtUtc);
+    }
+
+    private static async Task<RetainedMailResponseState?> MarkAsync(
+        LocalDbTestDatabase database, MarkResponseNeededRequest request)
+    {
+        await using var scope = database.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<IRetainedMailResponseTagStore>()
+            .MarkAsync(request, default);
+    }
+
+    private static async Task<RetainedMailResponseState?> RemoveAsync(
+        LocalDbTestDatabase database, RemoveResponseNeededRequest request)
+    {
+        await using var scope = database.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<IRetainedMailResponseTagStore>()
+            .RemoveAsync(request, default);
+    }
+
     private static async Task<RetainedMailDismissal?> DismissAsync(
         LocalDbTestDatabase database, DismissRetainedMailRequest request)
     {

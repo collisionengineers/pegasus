@@ -58,6 +58,7 @@ public sealed class MessageModel(
     IMarkCaseQueryDone markCaseQueryDone,
     DismissRetainedMail dismissRetainedMail,
     RestoreRetainedMail restoreRetainedMail,
+    RemoveResponseNeeded removeResponseNeeded,
     IGetRetainedMailOutcome messageOutcome,
     IRenderMailAsSent asSentRenderer,
     GetIntakeOfferedActions offeredActions,
@@ -972,6 +973,42 @@ public sealed class MessageModel(
             OperatorLabels.Inbox.RestoredNotice,
             next,
             cancellationToken);
+
+    /// <summary>The x on the head's Response Needed: the tag goes for everyone and the message stays open.</summary>
+    public async Task<IActionResult> OnPostRemoveResponseNeededAsync(
+        Guid id, string? operationKey, CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+        if (!TryParseListContext(out _))
+        {
+            return NotFound();
+        }
+        await AcceptReturnAsync(actor, id, cancellationToken);
+
+        try
+        {
+            var result = await removeResponseNeeded.ExecuteAsync(
+                new(id, actor, string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey),
+                cancellationToken);
+            if (result is null)
+            {
+                return NotFound();
+            }
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+        catch (ArgumentException)
+        {
+            return NotFound();
+        }
+
+        return LandOn(id);
+    }
 
     private async Task<IActionResult> ChangeDismissalAsync(
         Guid id,

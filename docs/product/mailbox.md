@@ -372,6 +372,43 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
   Case linking.
 - There is no View in Outlook.
 
+### Response Needed and Replied
+
+A received message may carry one tag, on its row after the attachment count
+and in the message's context bar. It is separate from the category and from
+read state.
+
+**Response Needed** shows while the message waits for an answer. Either of
+these sets it:
+
+- A template that asks for an answer: QDOS's Triage request, its
+  pre-accident value dispute and its report chase
+  ([QDOS](../principal-profiles/qdos.md)). Pegasus marks these as it reads
+  the message; an automatic reply is never marked.
+- The classifier agent, or the Automation Actor, judging that the sender is
+  waiting for an answer from us ([automation](automation.md)). Staff have no
+  control that adds it.
+
+Its x removes it. Any member of staff who works Cases may use it, it goes for
+everyone, and it never returns on that message. A later e-mail in the same
+thread has its own tag.
+
+**Replied** takes its place once the message is answered, and shows on every
+answered message whether or not it had Response Needed. It has no x. A message
+is answered when either of these is true:
+
+- A Sent item Pegasus retains from an approved mailbox names it in
+  `In-Reply-To` or `References` and is addressed, To or Cc, to the person who
+  wrote it: its From or Reply-To, or the original sender of a staff forward.
+  A reply to the original of a staff forward answers the forward too.
+- A Pegasus Reply or Reply all on it has been observed Sent. A report send
+  counts whoever it is addressed to; any other send must go to the person who
+  wrote.
+
+Passing a message on to someone else does not answer it, and a reply from a
+mailbox Pegasus does not hold is not seen. The tags are read with the list,
+so a reply shows once its Sent item has been retained.
+
 ## The message dialog
 
 The message is read in one dialog over the list. In-app links to a message
@@ -453,7 +490,7 @@ Case allows the act) and a Decided line. The menu holds no Case / PO field.
   message's own acceptance created, the dialog says unlinking cancels it.
   Once no Case is current, Link to Case relinks.
 - The Automation Actor links, changes, unlinks, dismisses and restores
-  through the same commands.
+  through the same commands, and marks or removes Response Needed.
 - Selecting the linked Case opens it in the same tab; Back returns to the
   message and its list context.
 

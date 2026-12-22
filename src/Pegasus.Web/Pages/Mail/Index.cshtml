@@ -230,6 +230,32 @@
                                             <span>@item.AttachmentCount</span><span class="sr-only"> @OperatorLabels.Inbox.AttachmentCount(item.AttachmentCount)</span>
                                         </span>
                                     }
+                                    @if (item.ResponseTag == RetainedMailResponseTag.ResponseNeeded)
+                                    {
+                                        <form method="post" asp-page-handler="RemoveResponseNeeded" class="response-tag"
+                                              asp-route-mailbox="@Model.MailboxFilter"
+                                              asp-route-folder="@Model.FolderRouteValue"
+                                              asp-route-principal="@Model.PrincipalFilter"
+                                              asp-route-search="@Model.SearchTerm"
+                                              asp-route-queue="@Model.QueueFilter"
+                                              asp-route-sort="@Model.SortRouteValue"
+                                              asp-route-dir="@Model.SortDirectionRouteValue"
+                                              asp-route-pageNumber="@(currentPage > 1 ? currentPage : (int?)null)">
+                                            <input type="hidden" name="id" value="@item.Id" />
+                                            <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                                            <span class="status status--amber" data-response-tag>
+                                                @OperatorLabels.Inbox.ResponseNeeded
+                                                <button type="submit" class="response-tag-remove" title="@OperatorLabels.Inbox.RemoveResponseNeeded"
+                                                        aria-label="@OperatorLabels.Inbox.RemoveResponseNeeded @subject">
+                                                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-x")" /></svg>
+                                                </button>
+                                            </span>
+                                        </form>
+                                    }
+                                    else if (item.ResponseTag == RetainedMailResponseTag.Replied)
+                                    {
+                                        <span class="status status--green" data-response-tag>@OperatorLabels.Inbox.Replied</span>
+                                    }
                                 </div>
                                 @if (!string.IsNullOrWhiteSpace(item.BodyExcerpt))
                                 {
