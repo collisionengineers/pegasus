@@ -123,6 +123,41 @@ public sealed class ParkersInstructionExtractionPolicyTests
     }
 
     [Fact]
+    public void AStaffForwardedDesktopReportLetterRoutesAndClassifiesAsInspection()
+    {
+        const string forwardedBody =
+            "Please process this instruction.\n\nFrom: handler@parkers-solicitors.co.uk\nSent: Tuesday, 9 September 2031 09:00\nTo: engineers@collisionengineers.co.uk\nSubject: AB1-1_CD - Mr Ainsley Example - LOI\n\nHi,\nPlease find attached the letter of instructions.";
+        var read = Read(SampleLetter()) with
+        {
+            Content =
+            [
+                new(IntakeEvidenceSource.EmailBody, "parkers-forward.msg, message body", forwardedBody),
+                new(IntakeEvidenceSource.PdfContent, LetterLabel, SampleLetter())
+            ],
+            TransportEvidence =
+            [
+                new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk"),
+                new(IntakeEvidenceSource.Subject, "FW: AB1-1_CD - Mr Ainsley Example - LOI"),
+                // The source reader adds this from the staff forward's header.
+                new(IntakeEvidenceSource.Sender, "handler@parkers-solicitors.co.uk",
+                    IntakeSenderIdentityKind.InlineForwardedOriginal,
+                    "parkers-forward.msg, inline forwarded-message header")
+            ]
+        };
+
+        var route = new PrincipalMailRoutePolicy().Evaluate(read);
+        Assert.Equal(MailRouteDisposition.Accepted, route.Disposition);
+        Assert.Equal("PARKERS", route.SelectedRoute?.PrincipalCode);
+
+        var (selection, _) = SelectAndExtract(read);
+        var classification = new PrincipalMailClassificationPolicy("PARKERS").Classify(read, selection.InstructionContent);
+
+        Assert.Equal(MailClassificationOutcome.Classified, classification.Outcome);
+        Assert.Equal(MailCategory.NewInstruction, classification.Category);
+        Assert.Equal(CaseType.Inspection, classification.CaseType);
+    }
+
+    [Fact]
     public void ALetterWithoutTheInstructingSentenceProvesNoWork()
     {
         var letter = string.Join('\n', SampleLetter()

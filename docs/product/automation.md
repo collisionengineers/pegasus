@@ -640,14 +640,17 @@ WhatsApp omits pictures silently. For an image follow-on,
 `pegasus_whatsapp_link_case` reports `imageAlreadyHeld` when it leaves
 out a duplicate and returns no document occurrence id.
 
-A received message's effective sender is the stored route decision's, in
+A received message's original sender is the stored route decision's, in
 `pegasus_mail_list`, `pegasus_mail_get` and `pegasus_intake_get` alike, and a
-decision that proved no one sender stays that way. `effectiveSenderAddress`
-(mail tools) is that address, or null when none is proved or intake has not yet
-routed the message. `pegasus_intake_get`'s `hasEffectiveSender` is true when
-the item's route proved one sender, false when its route was evaluated and
-proved none, and null when no route decision exists, so nothing is known about
-its sender.
+decision that proved no one sender (an ambiguous forward) stays that way. Only
+a message intake has not yet routed is unwrapped provisionally, by the mail
+tools: for a message staff forwarded from the firm's own address, the sender
+named in the forwarded header block of the whole retained body, the same in the
+list and in the message. `effectiveSenderAddress` (mail tools) is that address,
+or null when none is proved. `pegasus_intake_get` reads the stored decision
+only: `hasEffectiveSender` is true when the item's route proved one original
+sender, false when its route was evaluated and proved none, and null when no
+route decision exists, so nothing is known about its sender.
 
 For a new filing the result carries the version's custody state
 (`Confirmed` or `Pending`). When the Case has no Box folder yet

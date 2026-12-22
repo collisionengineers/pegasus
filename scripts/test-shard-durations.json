@@ -130,6 +130,7 @@
   "Pegasus.IntegrationTests.ImageIntakePersistenceTests": 598.54,
   "Pegasus.IntegrationTests.ImageIntakeWebTests": 143.6,
   "Pegasus.IntegrationTests.ImageViewingWebTests": 48.22,
+  "Pegasus.IntegrationTests.InlineForwardedMailRouteTests": 0.02,
   "Pegasus.IntegrationTests.InspectionAddressChoicesPersistenceTests": 26.32,
   "Pegasus.IntegrationTests.InspectionLocationPersistenceTests": 48.52,
   "Pegasus.IntegrationTests.InstructionDraftWebTests": 62.96,
