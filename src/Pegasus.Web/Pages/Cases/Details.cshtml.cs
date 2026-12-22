@@ -733,8 +733,28 @@ public sealed partial class DetailsModel(
             }
         });
         await firstReads.WhenAllAsync();
-        return (await frameRead, await workspaceRead);
+        var frame = await frameRead;
+        var workspace = await workspaceRead;
+        return (frame, frame is null
+            ? workspace
+            : await AtLeastAtAsync(frame.Frame.Workflow.Version, workspace, id, actor, work, cancellationToken));
     }
+
+    /// <summary>
+    /// The workspace read beside a frame, read again when a write that the
+    /// frame shows landed after it, so the page's forms never offer its old
+    /// values at the new version.
+    /// </summary>
+    private async Task<AssessmentWorkspace?> AtLeastAtAsync(
+        long frameVersion,
+        AssessmentWorkspace? workspace,
+        Guid id,
+        ActionActor actor,
+        CaseWorkSelector work,
+        CancellationToken cancellationToken) =>
+        workspace is not null && workspace.Header.Version < frameVersion
+            ? await getAssessmentWorkspace.ExecuteAsync(new(id, actor, work), cancellationToken)
+            : workspace;
 
     /// <summary>
     /// The sign-off list the report snapshot read this request, kept whether or

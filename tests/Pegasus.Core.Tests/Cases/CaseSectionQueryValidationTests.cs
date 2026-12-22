@@ -345,6 +345,39 @@ public sealed class CaseSectionQueryValidationTests
     }
 
     /// <summary>
+    /// Data read before a write that the frame already shows is read again,
+    /// so a form never posts the old values at the new version.
+    /// </summary>
+    [Fact]
+    public async Task ThePageFrameReadsTheDataAgainWhenItsOwnReadIsBehindTheFrame()
+    {
+        var caseId = Guid.NewGuid();
+        var current = Data(caseId);
+        var data = new CountingCaseData(current with { Version = 0 }, current);
+        var store = new RecordingStore { PageFrame = () => Task.FromResult<CasePageFrameData?>(PageFrame(caseId)) };
+
+        var page = await new GetCasePageFrame(store, data, new EmptyStaffAccounts()).ExecuteAsync(
+            new(caseId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User])),
+            CancellationToken.None);
+
+        Assert.Same(current, page?.Data);
+        Assert.Equal(2, data.Reads);
+    }
+
+    /// <summary>A Case whose data is missing is still a failure, not an empty page.</summary>
+    [Fact]
+    public async Task ThePageFrameRefusesACaseWithoutItsData()
+    {
+        var caseId = Guid.NewGuid();
+        var store = new RecordingStore { PageFrame = () => Task.FromResult<CasePageFrameData?>(PageFrame(caseId)) };
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new GetCasePageFrame(store, new EmptyCaseData(), new EmptyStaffAccounts()).ExecuteAsync(
+                new(caseId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User])),
+                CancellationToken.None));
+    }
+
+    /// <summary>
     /// The frame and the data are two reads. Whichever a change lands ahead
     /// of, the basis is both of them as the Case stands after it.
     /// </summary>

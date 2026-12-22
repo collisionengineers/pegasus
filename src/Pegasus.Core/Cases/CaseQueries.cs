@@ -974,12 +974,13 @@ public sealed class GetCasePageFrame(
         CaseSectionQueries.Validate(query);
         // A caller that already holds the Case's data as the Case now stands
         // (the save's own projection, answering the commit it just made) hands
-        // it in and the data read is skipped (#1951); it is used only while the
-        // frame shows the same version and state, so a write that landed in
-        // between is read, not papered over. Otherwise the two reads need only
-        // the Case id and work, and each opens its own context, so they run
-        // together. A missing Case is a quiet null from the frame whatever the
-        // data read returned.
+        // it in and the data read is skipped (#1951). Otherwise the two reads
+        // need only the Case id and work, and each opens its own context, so
+        // they run together. Either way the data is used only while the frame
+        // shows the same version and state, so a write that landed in between
+        // is read, not papered over: an undone Audit's data is never offered
+        // for saving at the Case's next version. A missing Case is a quiet
+        // null from the frame whatever the data read returned.
         var frameRead = store.GetPageFrameAsync(query.CaseId, query.Work, cancellationToken);
         var dataRead = query.Data is null
             ? caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken)
@@ -1003,7 +1004,7 @@ public sealed class GetCasePageFrame(
         }
 
         var read = dataRead.Result;
-        if (query.Data is { } known
+        if (read is { } known
             && (known.Version != frame.Frame.Workflow.Version || known.State != frame.Frame.Workflow.State))
         {
             read = await caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken);
