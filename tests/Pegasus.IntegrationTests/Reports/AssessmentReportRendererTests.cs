@@ -484,7 +484,7 @@ public sealed partial class AssessmentReportRendererTests
         Assert.DoesNotContain("Sort Code", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Account Number", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Payment Reference", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("Remittance E-mail", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Remittance Email", text, StringComparison.Ordinal);
         Assert.DoesNotContain(AssessmentReportContract.SortCode, text, StringComparison.Ordinal);
         Assert.DoesNotContain(AssessmentReportContract.AccountNumber, text, StringComparison.Ordinal);
         Assert.DoesNotContain(AssessmentReportContract.RemittanceEmail, text, StringComparison.Ordinal);

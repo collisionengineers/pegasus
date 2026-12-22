@@ -149,8 +149,8 @@ owns the rule.
 
 - Whether this Principal's fee notes print Collision Engineers' bank details
   in their Payment Details grid: Account Name, Bank, Sort Code, Account
-  Number, Payment Reference and Remittance E-mail. Off takes the whole grid
-  off, Payment Reference and Remittance E-mail included; the totals and the
+  Number, Payment Reference and Remittance Email. Off takes the whole grid
+  off, Payment Reference and Remittance Email included; the totals and the
   terms stay (operator, 15 December 2026).
 - On for every Principal, existing and new, which is what every fee note has
   printed. It passes to a successor code with the other settings, and each
