@@ -737,6 +737,7 @@ public static class DependencyInjection
         // Run Experian check: offered only where a host has called
         // AddExperianVehicleHistoryCheck; with no provider it says Experian is
         // not connected.
+        services.AddScoped<IVehicleHistoryCheckAnswers, EfVehicleHistoryCheckAnswers>();
         services.AddScoped<RunVehicleHistoryCheck>();
         services.AddScoped<ISendToAiControl, EfSendToAiControlStore>();
         services.AddScoped<IAutomaticRequestControl, EfSendToAiControlStore>();
@@ -787,7 +788,6 @@ public static class DependencyInjection
             provider => provider.GetRequiredService<EfLinkedCaseReplacementStore>());
         services.AddScoped<ICreateLinkedReplacement, CreateLinkedReplacement>();
         services.AddScoped<ICreateAuditStore, EfCreateAuditStore>();
-        services.AddScoped<ICreateAudit, CreateAudit>();
         services.AddScoped<IPutCaseOnHold, PutCaseOnHold>();
         services.AddScoped<ReleaseCaseHold>();
         services.AddScoped<ReturnCaseToReview>();
@@ -1065,6 +1065,7 @@ public static class DependencyInjection
         services.AddScoped<ICaseReportContentSource, EfCaseReportContentSource>();
         services.AddScoped<IGenerateCaseReport, GenerateCaseReport>();
         services.AddScoped<CaseReportActs>();
+        services.AddScoped<ICreateAudit, CreateAudit>();
         services.AddScoped<GenerateCaseAssessmentReportDraft>();
         services.AddScoped<IRenderCaseEstimateDocument, RenderCaseEstimateDocument>();
         return services;

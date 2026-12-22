@@ -1192,7 +1192,9 @@ internal static partial class CaseWebTestSupport
                 EditRequest = EditRequest,
                 AuditLimit = AuditLimit,
                 PrimaryOriginalReportOutcome = PrimaryOriginalReportOutcome,
-                PrimaryAssessmentOutcome = PrimaryAssessmentOutcome
+                PrimaryAssessmentOutcome = PrimaryAssessmentOutcome,
+                PrimaryCourtPartsChange = PrimaryCourtPartsChange,
+                PrimaryCourtPartsOmissions = PrimaryCourtPartsOmissions
             };
         }
 

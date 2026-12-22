@@ -1,3 +1,4 @@
+using Pegasus.Core.Cases;
 using Pegasus.Core.Reports;
 using QuestPDF.Fluent;
 using QuestPDF.Infrastructure;
@@ -107,7 +108,7 @@ internal static class AssessmentReportLayout
         ColumnDescriptor column, AssessmentReportSnapshot snapshot, PreparedReportImages images)
     {
         Title(column, ImagePackTitle, italic: true, ReportTitle);
-        AddresseeBand(column, ReportTitle.Beneath, ReportForLabel, snapshot.ReportFor, References(snapshot));
+        AddresseeBand(column, ReportTitle.Beneath, ReportForLabel, ImagePackAddressee(snapshot), References(snapshot));
         Images(column, images.Photos, gapAbove: SlotGap);
     }
 
@@ -226,6 +227,7 @@ internal static class AssessmentReportLayout
         // The last page: the statement of truth under its heading, or with
         // the statement off the remaining paragraphs alone at the
         // page's top, then the sign-off.
+        if ((snapshot.OmittedCourtParts & ReportCourtParts.StatementPage) != 0) return;
         column.Item().PageBreak();
         var statement = StatementOfTruthParagraphs(snapshot);
         Action<ColumnDescriptor> paragraphs = section =>
@@ -298,13 +300,14 @@ internal static class AssessmentReportLayout
             Section(column, PaymentDetailsHeading, FeeNoteRhythm, opensPage: false, Brand, section =>
                 LabelGrid(section.Item(), GridSize, (31.42f, 46.5f), (31.68f, 55.9f), PaymentDetails(snapshot)));
         }
+        var terms = Terms(snapshot);
         Section(column, TermsHeading, FeeNoteRhythm, opensPage: false, Ink, section =>
         {
-            for (var index = 0; index < Terms.Count; index++)
+            for (var index = 0; index < terms.Count; index++)
             {
                 Gap(section, index == 0 ? 0 : 1.8f);
                 section.Item()
-                    .Text(Terms[index])
+                    .Text(terms[index])
                     .FontSize(7.5f)
                     .FontColor(Muted)
                     .LineHeight(1.35f)

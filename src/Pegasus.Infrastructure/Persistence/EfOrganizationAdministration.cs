@@ -113,7 +113,8 @@ public sealed class EfOrganizationAdministration(
             request.PrincipalInvoice,
             request.InvoiceVatNumber,
             request.InvoicePaymentTerms,
-            request.FeeNoteBankDetails
+            request.FeeNoteBankDetails,
+            request.CourtPartsOmissions
         });
 
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
@@ -145,12 +146,14 @@ public sealed class EfOrganizationAdministration(
             request.PrincipalInvoice,
             request.InvoiceVatNumber,
             request.InvoicePaymentTerms,
-            feeNoteBankDetails: request.FeeNoteBankDetails);
+            feeNoteBankDetails: request.FeeNoteBankDetails,
+            courtPartsOmissions: request.CourtPartsOmissions);
 
         entity.ReportImages = result.ReportImages;
         WriteReportNames(entity, result.ReportNames);
         entity.FeeNoteVatNumber = result.FeeNoteVatNumber;
         entity.FeeNoteBankDetails = result.FeeNoteBankDetails;
+        entity.CourtPartsOmissions = result.CourtPartsOmissions.ToStorage();
         entity.AuditWorkflow = PrincipalAuditWorkflowPolicy.ToCode(result.AuditWorkflow);
         entity.PrincipalInvoice = PrincipalInvoicePolicy.ToCode(result.PrincipalInvoice);
         entity.InvoiceVatNumber = result.InvoiceVatNumber;
@@ -403,6 +406,7 @@ public sealed class EfOrganizationAdministration(
             ReportSendingRulesJson = ToReportSendingJson(result.ReportSending),
             FeeNoteVatNumber = result.FeeNoteVatNumber,
             FeeNoteBankDetails = result.FeeNoteBankDetails,
+            CourtPartsOmissions = result.CourtPartsOmissions.ToStorage(),
             AuditWorkflow = PrincipalAuditWorkflowPolicy.ToCode(result.AuditWorkflow),
             PrincipalInvoice = PrincipalInvoicePolicy.ToCode(result.PrincipalInvoice),
             InvoiceVatNumber = result.InvoiceVatNumber,
@@ -521,7 +525,8 @@ public sealed class EfOrganizationAdministration(
             entity.SendFromMailbox,
             entity.ReportImages,
             ReadReportAddressee(entity),
-            entity.FeeNoteBankDetails);
+            entity.FeeNoteBankDetails,
+            CourtPartsOmissions.FromStorage(entity.CourtPartsOmissions));
 
     internal static Principal ToPrincipal(PrincipalEntity entity) =>
         new(
@@ -547,7 +552,8 @@ public sealed class EfOrganizationAdministration(
             entity.SendFromMailbox,
             entity.ReportImages,
             ReadReportAddressee(entity),
-            entity.FeeNoteBankDetails);
+            entity.FeeNoteBankDetails,
+            CourtPartsOmissions.FromStorage(entity.CourtPartsOmissions));
 
     internal static PrincipalReportAddressee ReadReportAddressee(PrincipalEntity entity) => new(
         Enum.Parse<PrincipalReportAddresseeMode>(entity.ReportAddresseeMode), entity.ReportAddresseeLines,

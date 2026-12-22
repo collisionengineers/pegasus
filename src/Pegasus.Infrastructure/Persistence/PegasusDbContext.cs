@@ -158,6 +158,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<StandingPhotoLinkEntity> StandingPhotoLinks => Set<StandingPhotoLinkEntity>();
     internal DbSet<StandingPhotoLinkAddressEntity> StandingPhotoLinkAddresses => Set<StandingPhotoLinkAddressEntity>();
     internal DbSet<IntegrationLoginEntity> IntegrationLogins => Set<IntegrationLoginEntity>();
+    internal DbSet<VehicleHistoryCheckAnswerEntity> VehicleHistoryCheckAnswers => Set<VehicleHistoryCheckAnswerEntity>();
 
 
 
@@ -556,6 +557,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             {
                 table.HasCheckConstraint("CK_Principals_Code", "[Code] <> ''");
                 table.HasCheckConstraint("CK_Principals_Version", "[Version] >= 0");
+                table.HasCheckConstraint("CK_Principals_CourtPartsOmissions", "[CourtPartsOmissions] BETWEEN 0 AND 4095");
                 table.HasCheckConstraint(
                     "CK_Principals_InspectionMode",
                     "[InspectionMode] IN ('physical_address', 'image_based_assessment')");
@@ -603,6 +605,9 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             // 15 December 2026).
             entity.Property(item => item.FeeNoteBankDetails)
                 .HasDefaultValue(true)
+                .ValueGeneratedNever();
+            entity.Property(item => item.CourtPartsOmissions)
+                .HasDefaultValue(7)
                 .ValueGeneratedNever();
             entity.Property(item => item.DefaultFee)
                 .HasPrecision(18, 2)
@@ -1293,6 +1298,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
         EmailTemplateModelConfiguration.Configure(builder);
         WorkCentreDismissalModelConfiguration.Configure(builder);
         GuideValuationFetchModelConfiguration.Configure(builder);
+        VehicleHistoryCheckAnswerModelConfiguration.Configure(builder);
         PhotoCaptureModelConfiguration.Configure(builder);
         WhatsAppModelConfiguration.Configure(builder);
     }
@@ -1417,6 +1423,9 @@ internal sealed class PrincipalEntity
     // Whether its fee notes print the Payment Details grid of Collision
     // Engineers' bank details; off leaves the whole grid out.
     public bool FeeNoteBankDetails { get; set; } = true;
+    // Three omission bits per outcome; new Principals start with all three
+    // Total loss parts omitted when there is also an Audit.
+    public int CourtPartsOmissions { get; set; } = 7;
     // What its standalone Audits work from; a new Audit copies it. See PrincipalAuditWorkflowPolicy.
     public string AuditWorkflow { get; set; } = Pegasus.Core.Cases.PrincipalAuditWorkflowPolicy.OriginalEngineerReportCode;
     // The invoice Generate report also makes in its own name, and the

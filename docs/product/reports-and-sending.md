@@ -127,6 +127,13 @@ names and sending rules.
   picks one or supplies a settlement. Missing, unknown or conflicting outcome
   data fails before rendering. Labour hours are panel plus paint hours, the
   same number on the headline, the Labour Hours row and the Case page.
+- When the Case has an Audit, the primary report omits the court parts its
+  Principal selected for that report's outcome. FAO The Court is omitted
+  from the report, both fee notes and the image pack's typed addressee; the
+  statement page is omitted in full, including its signature and
+  qualifications; the addendum fee paragraph is omitted from both fee notes.
+  The Audit report and a Case without Audit work follow the normal content
+  switches. The setting is frozen with the report.
 - Every heading, label and sentence is the template's
   (`reference/rendererref1`) or the old case manager's wording, never a
   placeholder; the one exception is the `TOTAL LOSS` badge without a
@@ -142,9 +149,11 @@ names and sending rules.
   customer Principal's FAO ticks even when that record has typed lines.
 - The statement of truth is Core's accepted wording; no Case edits it. Its
   Glass's guide sentence prints only with **Disclose guide source** on and a
-  Glass's guide used. **Include statement of truth** off leaves out its
-  heading and the two court declarations; the parts-price caveat, fee-note
-  paragraph and sign-off still print.
+  Glass's guide used: a current Glass's card holds a retail or trade figure,
+  or the latest applied calculation was made from a Glass's card, even one
+  cleared since. **Include statement of truth** off leaves out its heading and
+  the two court declarations; unless the grid omits the whole page, the
+  parts-price caveat, fee-note paragraph and sign-off still print.
 - Vehicle Details prints the template's eight facts; unprinted facts
   (transmission, colour, MOT expiry, equity) stale nothing. "Vehicle
   located at:" prints the place, or Image Based Assessment, whether or not
@@ -296,9 +305,10 @@ report's success; the Automation call fails.
   switches, report date, wording, fee, VAT number, whether the fee note
   prints bank details, source documents and each
   image's order, rotation and crop.
-- **Staleness.** A generation goes stale only when an accepted report fact,
-  its source evidence or its signatory changes; notes, no-op saves and
-  recipient edits do not. A signatory change that lands while the press or
+- **Staleness.** A generation goes stale when an accepted report fact,
+  its source evidence or its signatory changes, or when Create audit changes
+  the court parts of an unsent primary report ([cases](cases.md#create-audit));
+  notes, no-op saves and recipient edits do not. A signatory change that lands while the press or
   the Worker is confirming the report waits for that confirmation to
   commit and then stales the generation; a confirmation never writes over a
   stale generation. A stale generation cannot be sent or given a
@@ -447,7 +457,9 @@ Net sums the rounded components; Gross is Net plus VAT.
 ## Inspection and Audit reports
 
 An Audit report uses the Inspection report's template, wording and layout;
-only reference and provenance differ ([cases](cases.md) owns references).
+its reference and provenance differ ([cases](cases.md) owns references).
+The primary report of a Case with its Audit follows the Principal's
+[court-parts grid](principals.md#court-parts-on-reports).
 
 - Each report belongs to one work and is generated, staled and sent on its
   own, with its own fee note (both embedded and separate, named from its
@@ -691,6 +703,11 @@ rejection e-mail.
 - **Photo link e-mail**: see [photo-capture](photo-capture.md).
 
 ## Send operations
+
+The transition into Sending takes the Case workflow lock and rechecks each
+carried report generation is current and deliverable. Create audit takes the
+same lock: it either sees the send in progress and leaves the first report
+alone, or stales the report first and the send is refused before transport.
 
 Each send is one durable operation keyed by sender, mailbox and operation
 key with a server payload hash; a reused key with another payload fails.

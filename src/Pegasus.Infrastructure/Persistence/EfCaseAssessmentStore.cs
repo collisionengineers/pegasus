@@ -92,10 +92,21 @@ public sealed class EfCaseAssessmentStore(
         }
 
         var workId = await CaseWorkScope.ResolveIdAsync(context, request.CaseId, request.Work, cancellationToken);
-        if (request.HistoryCheckRegistration is { } registration
-            && !await ValuationRegistrationGuard.MatchesAsync(context, workId, registration, cancellationToken))
+        if (request.HistoryCheckRegistration is { } registration)
         {
-            throw new StaleVehicleAnswerException(request.CaseId);
+            if (!await ValuationRegistrationGuard.MatchesAsync(context, workId, registration, cancellationToken))
+            {
+                throw new StaleVehicleAnswerException(request.CaseId);
+            }
+
+            // This save records the kept answer, so it is no longer waiting.
+            var kept = await context.VehicleHistoryCheckAnswers.SingleOrDefaultAsync(
+                item => item.CaseId == request.CaseId && item.Registration == registration, cancellationToken);
+            if (kept is not null)
+            {
+                // A waiting check recording it again does not make it newer.
+                kept.RecordedCaseVersion ??= workflow.Version + 1;
+            }
         }
         AssessmentPolicy.RequireOriginalReportScope(
             request.Fields.Keys,
@@ -366,7 +377,12 @@ public sealed class EfCaseAssessmentStore(
         return now.Offset == TimeSpan.Zero ? now : now.ToUniversalTime();
     }
 
-    private static string RequestHash(SaveAssessmentRequest request)
+    /// <summary>
+    /// What makes a save the same operation under its key. A history check is
+    /// identified by what was asked, never by the provider's answer, so a
+    /// repeat can be recognised before anything is asked again.
+    /// </summary>
+    internal static string RequestHash(SaveAssessmentRequest request)
     {
         var roles = request.Actor.Roles
             .OrderBy(role => role)
@@ -386,8 +402,6 @@ public sealed class EfCaseAssessmentStore(
                 request.OperationKey,
                 request.Reason,
                 request.EditLeaseToken,
-                Fields = fields,
-                request.HistoryCheckPreviousTotalLoss,
                 HistoryCheckRegistration = registration
             }, JsonOptions)
             : request.HistoryCheckPreviousTotalLoss is { } previousTotalLoss

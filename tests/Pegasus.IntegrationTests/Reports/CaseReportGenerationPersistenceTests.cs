@@ -360,9 +360,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             await context.Set<GeneratedCaseArtifactEntity>()
                 .Where(item => item.GenerationId == generation.Id)
                 .ExecuteDeleteAsync();
-            await context.Set<CaseReportGenerationEntity>()
-                .Where(item => item.Id == generation.Id)
-                .ExecuteDeleteAsync();
+            // The figures share the table, so EF refuses a bulk delete of a generation.
+            await context.Database.ExecuteSqlAsync($"DELETE FROM [CaseReportGenerations] WHERE [Id] = {generation.Id}");
             generation.Id = generationId;
             // The read includes the work, which is already stored: only the report is added.
             generation.Work = null!;
@@ -1415,7 +1414,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             channel.Sent.OfType<Microsoft.ApplicationInsights.DataContracts.DependencyTelemetry>()
                 .Where(item => item.Context.Operation.Id == requestActivity.TraceId.ToHexString()),
             item => item.Name == "report.artifact");
-        Assert.False(artifactTiming.Success);
+        // The document is recorded on its way to Box, which is the press's success.
+        Assert.True(artifactTiming.Success);
         var freeze = Assert.Single(channel.Sent.OfType<Microsoft.ApplicationInsights.DataContracts.DependencyTelemetry>(),
             item => item.Name == "report.freeze" && item.Context.Operation.ParentId == artifactTiming.Id);
         foreach (var name in new[] { "report.freeze.lookup", "report.freeze.inputs", "report.freeze.lock",
@@ -1649,14 +1649,15 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.True(await EfCaseReportGenerationStore.ConfirmArtifactAsync(
             confirming, request, CancellationToken.None));
 
-        // Another connection cannot take the row meanwhile. Old code held nothing here.
+        // Another connection cannot take the row meanwhile. The probe reads the
+        // clustered key, which is what a change to the row locks.
         await using (var probe = new Microsoft.Data.SqlClient.SqlConnection(
             confirming.Database.GetConnectionString()))
         {
             await probe.OpenAsync();
             await using var command = probe.CreateCommand();
             command.CommandText =
-                "SELECT [Id] FROM [CaseReportGenerations] WITH (UPDLOCK, NOWAIT) WHERE [Id] = @id";
+                "SELECT [State] FROM [CaseReportGenerations] WITH (UPDLOCK, NOWAIT, INDEX([PK_CaseReportGenerations])) WHERE [Id] = @id";
             command.Parameters.AddWithValue("@id", generationId);
             var refused = await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(
                 () => command.ExecuteScalarAsync());
@@ -2114,6 +2115,31 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             artifact => Assert.Equal(CaseReportArtifactStatus.Confirmed, artifact.Status));
     }
 
+    /// <summary>
+    /// The read the Case page makes of its current generation selects none of
+    /// the figures the database reads out of the snapshot: each one parses it.
+    /// </summary>
+    [Fact]
+    public async Task TheCurrentGenerationReadSelectsNoFigureReadOutOfTheSnapshot()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        var counter = new SqlStatementCounter();
+        var store = harness.StoreUsing(new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>()
+                .UseSqlServer(harness.ConnectionString)
+                .AddInterceptors(counter)
+                .Options));
+
+        var current = await store.GetCurrentAsync(
+            harness.StaffActor, harness.CaseId, CaseWorkSelector.Current, CancellationToken.None);
+
+        Assert.NotNull(current);
+        Assert.Equal(1, counter.CountMentioning("[SnapshotJson]"));
+        Assert.Equal(0, counter.CountMentioning("[Frozen"));
+    }
+
     [Fact]
     public async Task AnUnknownCustodyOutcomeIsRetainedRatherThanRetriedAway()
     {
@@ -2305,6 +2331,161 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         await harness.SetFeeNoteBankDetailsAsync(false);
 
         Assert.False((await harness.ReadSourceAsync())!.Projection.FeeNoteBankDetails);
+    }
+
+    [Theory]
+    [InlineData("success")]
+    [InlineData("dispatch")]
+    [InlineData("render")]
+    public async Task CreateAuditReplacesAnUnsentReportWithTheRealGenerator(string failure)
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var currentCase = await context.Cases.Include(item => item.Principal)
+                .SingleAsync(item => item.Id == harness.CaseId);
+            currentCase.Type = CaseTypeCodes.InspectionAndAudit;
+            currentCase.Principal.CourtPartsOmissions = 7;
+            context.CaseDataSnapshots.Add(new CaseDataSnapshotEntity
+            {
+                WorkId = harness.CaseId, OriginReceivedAtUtc = Harness.StartUtc,
+                CompletenessPolicyKey = "test", CompletenessPolicyVersion = 1, AcceptedAtUtc = Harness.StartUtc
+            });
+            await context.SaveChangesAsync();
+        }
+        var assessment = AssessmentReportDraftWebTests.FullAssessmentProjection(harness.CaseId) with { CaseVersion = 1 };
+        var fields = assessment.Fields.Select(field => field.Path == AssessmentVocabulary.Outcome
+            ? field with { Value = "total_loss" } : field).ToList();
+        fields.Add(new(AssessmentVocabulary.SalvageCategory, "S", ActorKind.Staff, "engineer", Harness.StartUtc));
+        fields.Add(new(AssessmentVocabulary.SalvageValue, "500.00", ActorKind.Staff, "engineer", Harness.StartUtc));
+        var workspace = AssessmentWorkspaceTestData.Create(assessment with { Fields = fields }) with
+        {
+            CurrentSpecification = AssessmentReportDraftWebTests.CurrentEstimate()
+        };
+        var real = await harness.StoreOverRealSourceAsync(new SqlStatementCounter(),
+            new VersionedAuditWorkspace(harness.Factory, workspace));
+        var renderer = new RecordingRenderer(harness);
+        var generate = harness.Generate(new RecordingCustody(harness), renderer,
+            store: real.Store, content: real.Content);
+        var old = await generate.ExecuteAsync(harness.Request(operationKey: harness.Key("audit-old-report")), default);
+        Assert.Equal(CaseReportGenerationOutcome.Generated, old.Outcome);
+        var replacementGenerator = failure == "render"
+            ? harness.Generate(new RecordingCustody(harness), new RefusingRenderer(), store: real.Store, content: real.Content)
+            : generate;
+        var acts = failure == "dispatch"
+            ? new CaseReportActs(new UnusedAssessmentAccess(), new FailingAuditDispatchFacts(), Harness.Clock, replacementGenerator)
+            : ActsFor(replacementGenerator);
+        var createAudit = new CreateAudit(new EfCreateAuditStore(harness.Factory, Harness.Clock),
+            new NoopAuditPublisher(), acts);
+        var request = new CreateAuditRequest(harness.CaseId, 1, harness.StaffActor,
+            harness.Key("audit-replace"), harness.Lease.Token, RendersReplacement: true);
+        var created = await createAudit.ExecuteAsync(request, default);
+        Assert.Equal(AuditPrimaryReportIntent.Replace, created.Intent);
+        Assert.Equal(failure == "render" ? AuditPrimaryReportObservation.Failed : AuditPrimaryReportObservation.Made, created.Observed);
+        if (failure == "dispatch") Assert.IsType<IOException>(created.PressFailure);
+        if (failure == "render")
+        {
+            var failed = Assert.Single(created.ReplacementDocuments, document => document.Kind == CaseReportArtifactKind.AssessmentReport);
+            Assert.NotNull(failed.GenerationId);
+            Assert.Equal(CaseReportArtifactFiling.NotProduced, failed.Filing);
+            Assert.IsType<InvalidOperationException>(failed.Failure);
+        }
+        var renderedCount = renderer.Kinds.Count;
+        var replay = await createAudit.ExecuteAsync(request, default);
+        Assert.True(replay.IsReplay);
+        Assert.Equal(failure == "render" ? AuditPrimaryReportObservation.NotMade : AuditPrimaryReportObservation.Made, replay.Observed);
+        Assert.Equal(renderedCount, renderer.Kinds.Count);
+        await using var read = await harness.Factory.CreateDbContextAsync();
+        Assert.Equal(nameof(CaseReportGenerationState.Stale), (await read.Set<CaseReportGenerationEntity>()
+            .SingleAsync(item => item.Id == old.Generation!.Id)).State);
+        var artifact = await read.Set<GeneratedCaseArtifactEntity>().SingleAsync(item =>
+            item.OperationKey == AuditReplacementKeys.For(created.AuditWorkId, CaseReportArtifactKind.AssessmentReport));
+        var replacement = await real.Store.GetAsync(harness.StaffActor, harness.CaseId, artifact.GenerationId, default);
+        Assert.Equal((ReportCourtParts)7, replacement!.Snapshot.Report.OmittedCourtParts);
+    }
+
+    private sealed class NoopAuditPublisher : ICommittedExternalWorkPublisher
+    {
+        public Task PublishAsync(Guid workItemId, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class FailingAuditDispatchFacts : IReportRecipientSuggestionQueries
+    {
+        public Task<ReportDispatchFacts?> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
+            throw new IOException("The fixture's dispatch read failed.");
+    }
+
+    private sealed class VersionedAuditWorkspace(IDbContextFactory<PegasusDbContext> factory, AssessmentWorkspace workspace)
+        : IGetAssessmentWorkspace
+    {
+        public async Task<AssessmentWorkspace?> ExecuteAsync(GetAssessmentWorkspaceQuery query, CancellationToken cancellationToken = default)
+        {
+            await using var context = await factory.CreateDbContextAsync(cancellationToken);
+            var version = await context.CaseWorkflows.Where(item => item.CaseId == query.CaseId)
+                .Select(item => item.Version).SingleAsync(cancellationToken);
+            return workspace with { Header = workspace.Header with { Version = version } };
+        }
+    }
+
+    [Fact]
+    public async Task RealSourceFreezesCourtPartsOnlyOnThePrimaryWithAnAudit()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var principalId = await context.Cases.Where(item => item.Id == harness.CaseId)
+                .Select(item => item.PrincipalId).SingleAsync();
+            var principal = await context.Principals.SingleAsync(item => item.Id == principalId);
+            principal.CourtPartsOmissions = 63;
+            await context.SaveChangesAsync();
+        }
+        var assessment = AssessmentReportDraftWebTests.FullAssessmentProjection(harness.CaseId) with { CaseVersion = 1 };
+        var fields = assessment.Fields.Select(field => field.Path == AssessmentVocabulary.Outcome
+            ? field with { Value = "total_loss" } : field).ToList();
+        fields.Add(new(AssessmentVocabulary.SalvageCategory, "S", ActorKind.Staff, "engineer", Harness.StartUtc));
+        fields.Add(new(AssessmentVocabulary.SalvageValue, "500.00", ActorKind.Staff, "engineer", Harness.StartUtc));
+        var workspace = AssessmentWorkspaceTestData.Create(assessment with { Fields = fields }) with
+        {
+            CurrentSpecification = AssessmentReportDraftWebTests.CurrentEstimate()
+        };
+        var real = await harness.StoreOverRealSourceAsync(new SqlStatementCounter(), new FakeGetAssessmentWorkspace(workspace));
+        var generate = harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness),
+            store: real.Store, content: real.Content);
+        var single = await generate.ExecuteAsync(harness.Request(operationKey: harness.Key("court-single")), default);
+        Assert.Equal(ReportCourtParts.None, single.Generation!.Snapshot.Report.OmittedCourtParts);
+
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var currentCase = await context.Cases.SingleAsync(item => item.Id == harness.CaseId);
+            currentCase.Type = CaseTypeCodes.InspectionAndAudit;
+            currentCase.AuditReference = CaseReferenceFormat.AuditReport(currentCase.Reference);
+            await context.SaveChangesAsync();
+        }
+        await GiveAuditAsync(harness.Factory, harness.CaseId, Harness.StartUtc);
+        var primary = await generate.ExecuteAsync(harness.Request(operationKey: harness.Key("court-primary"))
+            with { Work = CaseWorkSelector.Primary }, default);
+        var audit = await generate.ExecuteAsync(harness.Request(operationKey: harness.Key("court-audit")), default);
+        Assert.Equal((ReportCourtParts)7, primary.Generation!.Snapshot.Report.OmittedCourtParts);
+        Assert.Equal(ReportCourtParts.None, audit.Generation!.Snapshot.Report.OmittedCourtParts);
+        Assert.Equal(ReportCourtParts.None, single.Generation.Snapshot.Report.OmittedCourtParts);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var principalId = await context.Cases.Where(item => item.Id == harness.CaseId)
+                .Select(item => item.PrincipalId).SingleAsync();
+            var principal = await context.Principals.SingleAsync(item => item.Id == principalId);
+            principal.CourtPartsOmissions = 0;
+            var json = await context.Set<CaseReportGenerationEntity>().Where(item => item.Id == single.Generation.Id)
+                .Select(item => item.SnapshotJson).SingleAsync();
+            Assert.False(JsonNode.Parse(json)!["report"]!.AsObject().ContainsKey("omittedCourtParts"));
+            var primaryJson = await context.Set<CaseReportGenerationEntity>().Where(item => item.Id == primary.Generation.Id)
+                .Select(item => item.SnapshotJson).SingleAsync();
+            Assert.True(JsonNode.Parse(primaryJson)!["report"]!.AsObject().ContainsKey("omittedCourtParts"));
+            await context.SaveChangesAsync();
+        }
+        var reloadedPrimary = await real.Store.GetAsync(harness.StaffActor, harness.CaseId, primary.Generation.Id, default);
+        var reloadedSingle = await real.Store.GetAsync(harness.StaffActor, harness.CaseId, single.Generation.Id, default);
+        Assert.Equal((ReportCourtParts)7, reloadedPrimary!.Snapshot.Report.OmittedCourtParts);
+        Assert.Equal(ReportCourtParts.None, reloadedSingle!.Snapshot.Report.OmittedCourtParts);
     }
 
     /// <summary>

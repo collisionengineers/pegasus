@@ -14,6 +14,22 @@ public sealed class AssessmentReportProjectionTests
     private static readonly DateTimeOffset RecordedAtUtc = new(2026, 8, 3, 9, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public void OnlyThePrimaryOfAnAuditedCaseUsesItsOutcomesGridRow()
+    {
+        var grid = CourtPartsOmissions.Starting with { Repairable = ReportCourtParts.StatementPage };
+        var repairable = ReadyInput() with { CourtPartsOmissions = grid, IsPrimaryOfAuditedCase = true };
+        Assert.Equal(ReportCourtParts.StatementPage, AssessmentReportProjection.Project(repairable).Snapshot!.OmittedCourtParts);
+        Assert.Equal(ReportCourtParts.None, AssessmentReportProjection.Project(repairable with { IsPrimaryOfAuditedCase = false }).Snapshot!.OmittedCourtParts);
+        var totalLoss = TotalLossInput() with { CourtPartsOmissions = grid, IsPrimaryOfAuditedCase = true };
+        Assert.Equal((ReportCourtParts)7, AssessmentReportProjection.Project(totalLoss).Snapshot!.OmittedCourtParts);
+        Assert.Equal(ReportCourtParts.None, AssessmentReportProjection.Project(
+            totalLoss with { CourtPartsOmissions = null }).Snapshot!.OmittedCourtParts);
+        var unflagged = AssessmentReportProjection.Project(repairable with { IsPrimaryOfAuditedCase = false }).Snapshot!;
+        var json = System.Text.Json.JsonSerializer.Serialize(unflagged, System.Text.Json.JsonSerializerOptions.Web);
+        Assert.DoesNotContain("omittedCourtParts", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void CompleteInputProjectsToARenderableSnapshot()
     {
         var result = AssessmentReportProjection.Project(ReadyInput());

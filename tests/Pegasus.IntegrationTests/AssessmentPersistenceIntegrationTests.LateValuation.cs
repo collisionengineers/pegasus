@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Vehicle;
+using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.IntegrationTests;
@@ -123,7 +124,9 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         var actor = harness.AutomationActor;
         var lease = await harness.AcquireLeaseAsync(caseId, 0, actor, $"late-history-lease-{changeRegistration}");
         var provider = new PausedHistory();
-        var check = new RunVehicleHistoryCheck([provider], new EfCaseDataStore(harness.Factory), harness.SaveAssessment);
+        var check = new RunVehicleHistoryCheck(
+            [provider], new EfCaseDataStore(harness.Factory), harness.SaveAssessment,
+            new EfVehicleHistoryCheckAnswers(harness.Factory, harness.Clock));
         var pending = check.ExecuteAsync(new(caseId, lease.Version, actor, $"late-history-check-{changeRegistration}",
             lease.Token, "AB12CDE"), CancellationToken.None);
         await provider.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
@@ -151,6 +154,169 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         await using var read = await harness.Factory.CreateDbContextAsync();
         Assert.Equal(changeRegistration ? 0 : 1, await read.CaseAssessmentFields.CountAsync(item =>
             item.WorkId == caseId && item.FieldPath == AssessmentVocabulary.HistoryCheck));
+    }
+
+    [Fact]
+    public async Task AnExperianAnswerWhoseSaveIsRefusedAsStaleIsKeptAndNotBoughtAgain()
+    {
+        await using var harness = await Harness.CreateAsync(shared);
+        var accepted = await harness.AcceptAsync("kept-history");
+        var caseId = accepted.Identity.CaseId;
+        var actor = harness.AutomationActor;
+        var lease = await harness.AcquireLeaseAsync(caseId, 0, actor, "kept-history-lease");
+        var answer = VehicleHistoryCheckResult.Found(
+            [new("CAT S", "NOT STOLEN", new DateOnly(2020, 2, 1))],
+            plateChangeOnRecord: true,
+            importedFromOutsideEu: new(2015, 2010));
+        var provider = new CountingHistory(answer);
+        var answers = new EfVehicleHistoryCheckAnswers(harness.Factory, harness.Clock);
+        var check = new RunVehicleHistoryCheck(
+            [provider], new EfCaseDataStore(harness.Factory), harness.SaveAssessment, answers);
+
+        await Assert.ThrowsAsync<CaseVersionConflictException>(() => check.ExecuteAsync(
+            new(caseId, lease.Version + 1, actor, "kept-history-stale", lease.Token, "AB12CDE"),
+            CancellationToken.None));
+
+        Assert.NotNull(await answers.FindAsync(caseId, "AB12CDE", long.MaxValue, CancellationToken.None));
+        Assert.Null(await answers.FindAsync(caseId, "CD34EFG", long.MaxValue, CancellationToken.None));
+
+        var outcome = await check.ExecuteAsync(
+            new(caseId, lease.Version, actor, "kept-history-again", lease.Token, "AB12CDE"),
+            CancellationToken.None);
+
+        Assert.Equal(VehicleHistoryCheckOutcome.Recorded, outcome);
+        Assert.Equal(1, provider.Calls);
+        // The save that records the answer leaves none waiting.
+        Assert.Null(await answers.FindAsync(caseId, "AB12CDE", long.MaxValue, CancellationToken.None));
+        await using var read = await harness.Factory.CreateDbContextAsync();
+        var recorded = await read.CaseAssessmentFields.AsNoTracking().SingleAsync(item =>
+            item.WorkId == caseId && item.FieldPath == AssessmentVocabulary.HistoryCheck);
+        Assert.Equal(VehicleHistoryCheckNarrative.Compose(answer), recorded.Value);
+    }
+
+    [Fact]
+    public async Task ARepeatOfARecordedExperianCheckAsksNothingAndLeavesAWaitingAnswer()
+    {
+        await using var harness = await Harness.CreateAsync(shared);
+        var accepted = await harness.AcceptAsync("repeated-history");
+        var caseId = accepted.Identity.CaseId;
+        var actor = harness.AutomationActor;
+        var lease = await harness.AcquireLeaseAsync(caseId, 0, actor, "repeated-history-lease");
+        var provider = new CountingHistory(VehicleHistoryCheckResult.Found([]));
+        var answers = new EfVehicleHistoryCheckAnswers(harness.Factory, harness.Clock);
+        var check = new RunVehicleHistoryCheck(
+            [provider], new EfCaseDataStore(harness.Factory), harness.SaveAssessment, answers);
+        var request = new RunVehicleHistoryCheckRequest(
+            caseId, lease.Version, actor, "repeated-history-check", lease.Token, "AB12CDE");
+
+        await check.ExecuteAsync(request, CancellationToken.None);
+        var repeat = await check.ExecuteAsync(request, CancellationToken.None);
+
+        Assert.Equal(VehicleHistoryCheckOutcome.Recorded, repeat);
+        Assert.Equal(1, provider.Calls);
+        Assert.Null(await answers.FindAsync(caseId, "AB12CDE", long.MaxValue, CancellationToken.None));
+        // The same key over different inputs is a conflict, and asks nothing.
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => check.ExecuteAsync(
+            request with { ExpectedVersion = lease.Version + 1 }, CancellationToken.None));
+        Assert.Equal(1, provider.Calls);
+        // A new check begun after the record asks again, though the assistant
+        // still presents the version it had before.
+        await check.ExecuteAsync(
+            request with { OperationKey = "repeated-history-later" }, CancellationToken.None);
+        Assert.Equal(2, provider.Calls);
+
+        // A later check refused as stale leaves its answer waiting; the repeat
+        // still answers as recorded and does not consume it.
+        await Assert.ThrowsAsync<CaseVersionConflictException>(() => check.ExecuteAsync(
+            request with { ExpectedVersion = lease.Version + 5, OperationKey = "repeated-history-stale" },
+            CancellationToken.None));
+        Assert.Equal(VehicleHistoryCheckOutcome.Recorded, await check.ExecuteAsync(request, CancellationToken.None));
+        Assert.Equal(3, provider.Calls);
+        Assert.NotNull(await answers.FindAsync(caseId, "AB12CDE", long.MaxValue, CancellationToken.None));
+
+        // A fresh check records the waiting answer; the one after that asks again.
+        await check.ExecuteAsync(
+            request with { ExpectedVersion = lease.Version + 2, OperationKey = "repeated-history-waiting" },
+            CancellationToken.None);
+        Assert.Equal(3, provider.Calls);
+        await check.ExecuteAsync(
+            request with { ExpectedVersion = lease.Version + 3, OperationKey = "repeated-history-fresh" },
+            CancellationToken.None);
+        Assert.Equal(4, provider.Calls);
+    }
+
+    /// <summary>
+    /// Two checks of one Case and registration at once: the second waits until
+    /// the first has saved, and, made before that save, uses its answer. So
+    /// Experian is asked once.
+    /// </summary>
+    [Fact]
+    public async Task OverlappingExperianChecksAskOnce()
+    {
+        await using var harness = await Harness.CreateAsync(shared);
+        var accepted = await harness.AcceptAsync("overlapping-history");
+        var caseId = accepted.Identity.CaseId;
+        var actor = harness.AutomationActor;
+        var lease = await harness.AcquireLeaseAsync(caseId, 0, actor, "overlapping-history-lease");
+        var provider = new PausedHistory();
+        var answers = new SignallingHistoryAnswers(
+            new EfVehicleHistoryCheckAnswers(harness.Factory, harness.Clock));
+        var check = new RunVehicleHistoryCheck(
+            [provider], new EfCaseDataStore(harness.Factory), harness.SaveAssessment, answers);
+        var request = new RunVehicleHistoryCheckRequest(
+            caseId, lease.Version, actor, "overlapping-history-first", lease.Token, "AB12CDE");
+
+        var first = check.ExecuteAsync(request, CancellationToken.None);
+        Task<VehicleHistoryCheckOutcome> second;
+        try
+        {
+            await provider.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            second = check.ExecuteAsync(
+                request with { OperationKey = "overlapping-history-second" }, CancellationToken.None);
+            // The second has read the Case and is now waiting for the first.
+            await answers.SecondHold.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            provider.Release.TrySetResult(true);
+        }
+
+        Assert.Equal(VehicleHistoryCheckOutcome.Recorded, await first);
+        Assert.Equal(VehicleHistoryCheckOutcome.Recorded, await second);
+        Assert.Equal(1, provider.Calls);
+        // The second recording it again did not make the answer newer.
+        Assert.Null(await answers.FindAsync(caseId, "AB12CDE", lease.Version + 1, CancellationToken.None));
+    }
+
+    /// <summary>The real store, saying when a second check has reached the hold.</summary>
+    private sealed class SignallingHistoryAnswers(IVehicleHistoryCheckAnswers inner) : IVehicleHistoryCheckAnswers
+    {
+        private int holds;
+
+        public TaskCompletionSource<bool> SecondHold { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<IAsyncDisposable> HoldAsync(
+            Guid caseId, string registration, CancellationToken cancellationToken)
+        {
+            var holding = inner.HoldAsync(caseId, registration, cancellationToken);
+            if (Interlocked.Increment(ref holds) == 2)
+            {
+                SecondHold.TrySetResult(true);
+            }
+
+            return holding;
+        }
+
+        public Task<VehicleHistoryCheckResult?> FindAsync(
+            Guid caseId, string registration, long observedVersion, CancellationToken cancellationToken) =>
+            inner.FindAsync(caseId, registration, observedVersion, cancellationToken);
+
+        public Task<bool> IsRecordedAsync(SaveAssessmentRequest check, CancellationToken cancellationToken) =>
+            inner.IsRecordedAsync(check, cancellationToken);
+
+        public Task KeepAsync(
+            Guid caseId, string registration, VehicleHistoryCheckResult answer, CancellationToken cancellationToken) =>
+            inner.KeepAsync(caseId, registration, answer, cancellationToken);
     }
 
     [Theory]
@@ -201,6 +367,82 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             Assert.Null(Assert.Single(cards).PricedAtFetchId);
     }
 
+    /// <summary>
+    /// The registration is changed by mistake and changed back: the change
+    /// blanked the card, and Get valuation fills it again from the paid answer
+    /// without asking the provider again. An answer no change has blanked, and
+    /// one a card holds, stay refused.
+    /// </summary>
+    [Fact]
+    public async Task ARegistrationChangedBackFillsTheCardFromThePaidAnswer()
+    {
+        await using var harness = await Harness.CreateAsync(shared);
+        var accepted = await harness.AcceptAsync("changed-back-guide");
+        var caseId = accepted.Identity.CaseId;
+        var actor = harness.EngineerActor;
+        var month = new DateOnly(2031, 5, 1);
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var key = new GuideValuationFetchKey(caseId, ValuationSource.Brego, month, "AB12CDE", 42000, "miles");
+        var askedAt = harness.Clock.GetUtcNow();
+        var claim = await ledger.TryClaimAsync(key, actor, askedAt, askedAt.AddMinutes(10), CancellationToken.None);
+        Assert.NotNull(claim);
+        var answerId = await ledger.MarkAnsweredAsync(
+            key, claim, actor, 17000m, 16000m, month, askedAt, CancellationToken.None);
+        Assert.NotNull(answerId);
+
+        // Nothing has been blanked: an answer nobody saved is not handed out again.
+        Assert.Null(await ledger.FindClearedAnswerAsync(
+            key, CaseWorkSelector.Current, harness.Clock.GetUtcNow(), CancellationToken.None));
+
+        var card = new ValuationDetails(ValuationSource.Brego, new DateOnly(2031, 5, 6), new TimeOnly(11, 30),
+            null, 17000m, 16000m, month, answerId.Value);
+        var store = new EfCaseWorkspaceStore(harness.Factory, harness.Clock);
+        long version = 0;
+        async Task SaveAsync(string name, string? registration, ValuationDetails? entry)
+        {
+            // A card saved at the instant of a change is the previous vehicle's.
+            harness.Advance(TimeSpan.FromMinutes(1));
+            var lease = await harness.AcquireLeaseAsync(caseId, version, actor, $"changed-back-{name}-lease");
+            var saved = await store.SaveAsync(
+                new SaveCaseWorkspaceRequest(caseId, lease.Version, actor, $"changed-back-{name}", null, lease.Token)
+                {
+                    Vehicle = registration is null
+                        ? null
+                        : new(registration, null, null, null, new Dictionary<string, string?>(StringComparer.Ordinal)),
+                    ClearVehicleData = registration is not null,
+                    Valuation = entry is null ? null : new([entry], null)
+                },
+                CancellationToken.None);
+            version = saved.Version;
+        }
+
+        await SaveAsync("card", null, card);
+        await SaveAsync("away", "CD34EFG", null);
+        await SaveAsync("back", "AB12CDE", null);
+
+        Assert.Null(await ledger.TryClaimAsync(
+            key, actor, harness.Clock.GetUtcNow(), harness.Clock.GetUtcNow().AddMinutes(10), CancellationToken.None));
+        var cleared = await ledger.FindClearedAnswerAsync(
+            key, CaseWorkSelector.Current, harness.Clock.GetUtcNow(), CancellationToken.None);
+        Assert.NotNull(cleared);
+        Assert.Equal(answerId, cleared.Id);
+        Assert.Equal(17000m, cleared.RetailValue);
+        Assert.Equal(16000m, cleared.TradeValue);
+
+        await SaveAsync("again", null, card);
+
+        Assert.Null(await ledger.FindClearedAnswerAsync(
+            key, CaseWorkSelector.Current, harness.Clock.GetUtcNow(), CancellationToken.None));
+        await using var read = await harness.Factory.CreateDbContextAsync();
+        var priced = await read.CaseValuations.AsNoTracking()
+            .SingleAsync(item => item.WorkId == caseId && item.PricedAtFetchId == answerId);
+        var listed = Assert.Single(
+            await harness.Valuations.ListForCaseAsync(caseId, CaseWorkSelector.Current, CancellationToken.None),
+            item => item.ValuationId == priced.Id);
+        Assert.Equal(17000m, listed.Details.RetailValue);
+        Assert.Equal(16000m, listed.Details.TradeValue);
+    }
+
     private sealed class PausedGuide(ValuationSource source) : IGuideValuationProvider
     {
         public const string Vin = "WVWZZZ1JZXW000001";
@@ -228,13 +470,26 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         public Task<byte[]> FetchPdfAsync(CancellationToken cancellationToken) => Task.FromResult(Array.Empty<byte>());
     }
 
+    private sealed class CountingHistory(VehicleHistoryCheckResult answer) : IVehicleHistoryCheckProvider
+    {
+        public int Calls { get; private set; }
+
+        public Task<VehicleHistoryCheckResult> CheckAsync(string registration, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(answer);
+        }
+    }
+
     private sealed class PausedHistory : IVehicleHistoryCheckProvider
     {
+        public int Calls { get; private set; }
         public TaskCompletionSource<bool> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public async Task<VehicleHistoryCheckResult> CheckAsync(string registration, CancellationToken cancellationToken)
         {
+            Calls++;
             Started.TrySetResult(true);
             await Release.Task.WaitAsync(cancellationToken);
             return VehicleHistoryCheckResult.Found([]);

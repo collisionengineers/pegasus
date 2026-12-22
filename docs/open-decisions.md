@@ -130,8 +130,8 @@ once its answer is written into the doc that owns it.
   reachable until the reader's token is set.
 - **Decision needed**: confirm or change each.
   - Which numbers are Collision Engineers' own (`WhatsApp:OwnNumbers`).
-  - Only Administrators confirm, dismiss or end a chat's link to a contact,
-    and a chat is confirmed to at most one contact of each type.
+  - Every member of staff confirms, dismisses or ends a chat's link to a
+    contact, and a chat is confirmed to at most one contact of each type.
   - How a link is suggested: a phone number, shared group members, then the
     chat's name; a phone that matches two contacts suggests both and a name
     two contacts share suggests neither.

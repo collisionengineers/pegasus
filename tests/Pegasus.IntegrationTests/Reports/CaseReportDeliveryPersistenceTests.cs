@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Pegasus.Core.Documents;
@@ -37,6 +38,15 @@ public sealed class CaseReportDeliveryPersistenceTests
 
     private const string HoldText = "Authorise the garage.";
     private const string StopText = "Images must come from the assessor.";
+
+    [Fact]
+    public async Task ACaseWithoutAWorkRowHasNoReportSendHistory()
+    {
+        await using var harness = await Harness.CreateAsync(PreviousJobRules);
+        var history = await new EfCaseReportSendHistoryQueries(harness.Factory)
+            .GetAsync(Guid.NewGuid(), CaseWorkSelector.Current, CancellationToken.None);
+        Assert.Equal(CaseReportSendHistory.None, history);
+    }
 
     /// <summary>
     /// A Principal whose rules hold every send until the garage is
@@ -521,6 +531,71 @@ public sealed class CaseReportDeliveryPersistenceTests
         await harness.SetArtifactStateAsync(nameof(CaseReportArtifactStatus.Failed));
         await Assert.ThrowsAsync<ReportSendNotReadyException>(
             () => harness.Readiness().RequireReadyAsync(command.Report, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// A report recorded on its way to Box is sent through the real staff-mail
+    /// journal and engine: the send is linked to its Case by the hash its
+    /// version carries, and the file is asked for from Pegasus's own copy.
+    /// </summary>
+    [Fact]
+    public async Task AReportStillStoringIsSentThroughTheMailJournal()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.SeedSendingStaffAsync();
+        await harness.RecordOnItsWayToBoxAsync();
+        var reader = new EchoingVersionReader();
+        var transport = new AcceptingTransport();
+
+        var operation = await harness.SendThroughJournalAsync(harness.Request(), reader, transport);
+
+        Assert.Null(operation.FailureCode);
+        Assert.Equal(StaffMailState.Submitted, operation.State);
+        Assert.Equal(harness.ArtifactVersionId, Assert.Single(transport.Attached).VersionId);
+        Assert.True(Assert.Single(reader.Requests).PendingCopy);
+    }
+
+    [Fact]
+    public async Task AStoringFeeNoteBesideAStoredReportIsSentThroughTheMailJournal()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.SeedSendingStaffAsync();
+        var feeNote = await harness.SeedFeeNoteAsync();
+        var transport = new AcceptingTransport();
+
+        var operation = await harness.SendThroughJournalAsync(
+            harness.Request() with
+            {
+                Attach = [CaseReportArtifactKind.AssessmentReport, CaseReportArtifactKind.FeeNote]
+            },
+            new EchoingVersionReader(),
+            transport);
+
+        Assert.Null(operation.FailureCode);
+        Assert.Equal(StaffMailState.Submitted, operation.State);
+        Assert.Collection(
+            transport.Attached,
+            report => Assert.Equal(harness.ArtifactVersionId, report.VersionId),
+            note => Assert.Equal(feeNote.VersionId, note.VersionId));
+    }
+
+    [Fact]
+    public async Task AStoringReportNamedWithAnotherHashIsNotLinkedToItsCase()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.RecordOnItsWayToBoxAsync();
+        var command = await harness.SendAsync(harness.Request());
+        var attachment = Assert.Single(command.Mail.Attachments);
+        var row = await harness.PrepareAsync(command with
+        {
+            Mail = command.Mail with { Attachments = [attachment with { Sha256 = new string('f', 64) }] }
+        });
+
+        var execution = await new EfStaffMailSendStore(harness.Factory).GetExecutionAsync(
+            harness.Staff.SubjectId, row.Id, CancellationToken.None);
+
+        Assert.NotNull(execution);
+        Assert.Null(execution.CaseId);
     }
 
     [Fact]
@@ -1448,6 +1523,76 @@ public sealed class CaseReportDeliveryPersistenceTests
             return refused.Message;
         }
 
+        /// <summary>
+        /// One send through the real use case, report boundary, staff-mail
+        /// engine and journal over this database; only the mailbox, the file
+        /// bytes and the provider are doubles.
+        /// </summary>
+        public async Task<StaffMailOperation> SendThroughJournalAsync(
+            SendCaseReportRequest request,
+            IReadLogicalDocumentVersion reader,
+            IStaffMailTransport transport)
+        {
+            var mail = new StaffMailSend(
+                new EfStaffMailSendStore(Factory),
+                new ChosenSendMailbox(),
+                reader,
+                transport,
+                new FixedTimeProvider(StartUtc),
+                new SqlStaffMailExecutionLock(Factory),
+                null!,
+                null!);
+            return await UseCase(new StaffReportSend(Readiness(), mail))
+                .ExecuteAsync(await DrawnAsync(request), CancellationToken.None);
+        }
+
+        /// <summary>The sending member of staff as an enabled account, which a send re-checks.</summary>
+        public async Task SeedSendingStaffAsync()
+        {
+            var staffId = Guid.Parse(Staff.SubjectId);
+            await using var context = await Factory.CreateDbContextAsync();
+            var role = await context.Roles.SingleAsync(item => item.NormalizedName == "USER");
+            context.Users.Add(new PegasusIdentityUser
+            {
+                Id = staffId,
+                UserName = "report.sender",
+                NormalizedUserName = "REPORT.SENDER",
+                IsEnabled = true,
+                SecurityStamp = Guid.NewGuid().ToString("N"),
+                ConcurrencyStamp = Guid.NewGuid().ToString("N")
+            });
+            context.UserRoles.Add(new IdentityUserRole<Guid> { UserId = staffId, RoleId = role.Id });
+            await context.SaveChangesAsync();
+        }
+
+        /// <summary>
+        /// The generation's separate fee note, as the press records it: its
+        /// version Pending with the key of Pegasus's own copy, and no hash on
+        /// its own record.
+        /// </summary>
+        public async Task<StaffMailAttachment> SeedFeeNoteAsync()
+        {
+            var file = await SeedCaseFileAsync(
+                DocumentSemanticRole.Other,
+                custody: DocumentCustodyStatus.Pending,
+                source: DocumentSource.Generated);
+            await using var context = await Factory.CreateDbContextAsync();
+            var version = await context.Set<DocumentVersionEntity>()
+                .SingleAsync(item => item.Id == file.Attachment.VersionId);
+            version.PendingContentStorageKey = "sha256/EE/" + new string('E', 64);
+            context.Set<GeneratedCaseArtifactEntity>().Add(new GeneratedCaseArtifactEntity
+            {
+                Id = Guid.NewGuid(),
+                GenerationId = GenerationId,
+                VersionId = file.Attachment.VersionId,
+                Kind = nameof(CaseReportArtifactKind.FeeNote),
+                State = nameof(CaseReportArtifactStatus.Pending),
+                OperationKey = $"fee-note:{GenerationId:N}"
+            });
+            await context.SaveChangesAsync();
+            return file.Attachment;
+        }
+
         /// <summary>The send boundary's re-check over this database.</summary>
         public ReportSendReadiness Readiness() =>
             new(Store, new EfFiledEstimateAttachmentQueries(Factory));
@@ -2105,6 +2250,67 @@ public sealed class CaseReportDeliveryPersistenceTests
             ApprovedMailboxRouteScope routeScope,
             CancellationToken cancellationToken) =>
             Task.FromResult(false);
+    }
+
+    private sealed class ChosenSendMailbox : IApprovedStaffSendMailboxQueries
+    {
+        public Task<ApprovedStaffSendMailbox?> GetAsync(
+            Guid mailboxId, CancellationToken cancellationToken) =>
+            Task.FromResult<ApprovedStaffSendMailbox?>(new(
+                FixedMailboxes.Mailbox.Id,
+                FixedMailboxes.Mailbox.Address,
+                FixedMailboxes.Mailbox.Generation,
+                ApprovedStaffSendMailbox.OutgoingEncodedMessageSizeLimit));
+    }
+
+    /// <summary>Answers every version asked for with the named hash and length.</summary>
+    private sealed class EchoingVersionReader : IReadLogicalDocumentVersion
+    {
+        public List<ReadLogicalDocumentVersionRequest> Requests { get; } = [];
+
+        public Task<LogicalDocumentContent> OpenAsync(
+            ReadLogicalDocumentVersionRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return Task.FromResult(new LogicalDocumentContent(
+                new MemoryStream(), request.DocumentId, request.VersionId, request.IntakeAssetId,
+                request.ExpectedSha256, request.ExpectedContentLength, "report.pdf", "application/pdf"));
+        }
+    }
+
+    private sealed class AcceptingTransport : IStaffMailTransport
+    {
+        public List<StaffMailAttachment> Attached { get; } = [];
+
+        public Task ValidateEncodedSizeAsync(
+            ApprovedStaffSendMailbox mailbox, StaffMailOperation operation,
+            StaffMailSendCommand command, IReadOnlyList<StaffMailAttachmentContent> attachments,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<StaffMailDraftLookupResult> FindDraftAsync(
+            ApprovedStaffSendMailbox mailbox, StaffMailOperation operation,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new StaffMailDraftLookupResult(null, null, true));
+
+        public Task<StaffMailDraftResult> CreateDraftAsync(
+            ApprovedStaffSendMailbox mailbox, StaffMailOperation operation,
+            StaffMailSendCommand command, CancellationToken cancellationToken,
+            StaffMailMayRetry? mayRetry = null) =>
+            Task.FromResult(new StaffMailDraftResult("draft-id"));
+
+        public Task AttachAsync(
+            ApprovedStaffSendMailbox mailbox, Guid operationId, string immutableDraftId,
+            StaffMailAttachment attachment, Stream content, CancellationToken cancellationToken,
+            StaffMailMayRetry? mayRetry = null)
+        {
+            Attached.Add(attachment);
+            return Task.CompletedTask;
+        }
+
+        public Task<StaffMailSubmitResult> SendDraftAsync(
+            ApprovedStaffSendMailbox mailbox, string immutableDraftId,
+            CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeSend = null) =>
+            Task.FromResult(new StaffMailSubmitResult(StartUtc));
     }
 
     private sealed class RecordingSend : IStaffReportSend

@@ -173,6 +173,7 @@ public sealed class EditModel(
     [BindProperty] public string? FeeNoteVatNumber { get; set; }
     // Whether the Principal's fee notes print Collision Engineers' bank details.
     [BindProperty] public bool FeeNoteBankDetails { get; set; }
+    [BindProperty] public int[] CourtPartsSelected { get; set; } = [];
     // What the Principal's standalone Audits work from, the invoice
     // Generate report also makes in its own name, and the VAT number
     // and payment terms that invoice prints; empty leaves the row out.
@@ -514,6 +515,7 @@ public sealed class EditModel(
             nameof(ReportImages),
             nameof(FeeNoteVatNumber),
             nameof(FeeNoteBankDetails),
+            nameof(CourtPartsSelected),
             nameof(AuditWorkflow),
             nameof(PrincipalInvoice),
             nameof(InvoiceVatNumber),
@@ -537,6 +539,8 @@ public sealed class EditModel(
         var expectedVersion = PrincipalExpectedVersion;
         if (!await LoadPrincipalAsync(actor, cancellationToken, readCredential: false)) return NotFound();
         if (!IsOperationKeyValid(ReportSettingsOperationKey)) ModelState.AddModelError(string.Empty, OperatorLabels.PrincipalAdministration.FormExpired);
+        if (CourtPartsSelected.Any(value => value <= 0 || value > 2048 || (value & (value - 1)) != 0))
+            ModelState.AddModelError(string.Empty, OperatorLabels.PrincipalAdministration.SettingsNotAccepted);
         if (ModelState.IsValid)
         {
             try
@@ -565,7 +569,8 @@ public sealed class EditModel(
                     PrincipalInvoice,
                     InvoiceVatNumber,
                     InvoicePaymentTerms,
-                    FeeNoteBankDetails), cancellationToken);
+                    FeeNoteBankDetails,
+                    CourtPartsOmissions.FromStorage(CourtPartsSelected.Aggregate(0, (bits, value) => bits | value))), cancellationToken);
                 TempData["AdministrationStatus"] = OperatorLabels.PrincipalAdministration.ReportSettingsUpdated;
                 return RedirectToPage(new { id = ContactId, tab = Tab });
             }
@@ -575,6 +580,7 @@ public sealed class EditModel(
             catch (StaffAuthorizationException) { return Forbid(); }
         }
         var typed = (ReportImages, FeeNoteVatNumber, FeeNoteBankDetails);
+        var typedCourtParts = CourtPartsSelected;
         var typedNames = (
             InspectionReportNameFirst, InspectionReportNameResend,
             AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial,
@@ -586,6 +592,7 @@ public sealed class EditModel(
         await PopulateAsync(actor, cancellationToken);
         // What was typed stays.
         (ReportImages, FeeNoteVatNumber, FeeNoteBankDetails) = typed;
+        CourtPartsSelected = typedCourtParts;
         (
             InspectionReportNameFirst, InspectionReportNameResend,
             AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial,
@@ -998,6 +1005,9 @@ public sealed class EditModel(
         ReportImages = Principal.ReportImages;
         FeeNoteVatNumber = Principal.FeeNoteVatNumber;
         FeeNoteBankDetails = Principal.FeeNoteBankDetails;
+        var courtParts = Principal.CourtPartsOmissions.ToStorage();
+        CourtPartsSelected = Enumerable.Range(0, 12).Select(index => 1 << index)
+            .Where(bit => (courtParts & bit) != 0).ToArray();
         AuditWorkflow = Principal.AuditWorkflow;
         PrincipalInvoice = Principal.PrincipalInvoice;
         InvoiceVatNumber = Principal.InvoiceVatNumber;

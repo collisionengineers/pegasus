@@ -35,7 +35,7 @@ internal static class FrozenReportSnapshot
 
     /// <summary>
     /// The database's reading of <see cref="AgreedFeePath"/> as the
-    /// generation's <see cref="CaseReportGenerationEntity.FrozenAgreedFee"/>:
+    /// generation's <see cref="CaseReportGenerationFiguresEntity.FrozenAgreedFee"/>:
     /// the same JSON_VALUE, and null for a snapshot that is not a JSON object.
     /// </summary>
     public const string AgreedFeeColumnSql =
@@ -43,7 +43,7 @@ internal static class FrozenReportSnapshot
 
     /// <summary>
     /// The database's reading of <see cref="OutcomePath"/> as the
-    /// generation's <see cref="CaseReportGenerationEntity.FrozenOutcome"/>,
+    /// generation's <see cref="CaseReportGenerationFiguresEntity.FrozenOutcome"/>,
     /// on the same terms as <see cref="AgreedFeeColumnSql"/>.
     /// </summary>
     public const string OutcomeColumnSql =
@@ -141,7 +141,7 @@ internal static class FrozenReportSnapshot
     private static async Task<List<FrozenValue>> ReadFrozenAsync(
         PegasusDbContext db,
         IReadOnlyCollection<Guid> generationIds,
-        Expression<Func<CaseReportGenerationEntity, FrozenValue>> fromIndex,
+        Expression<Func<CaseReportGenerationFiguresEntity, FrozenValue>> fromIndex,
         Expression<Func<CaseReportGenerationEntity, FrozenValue>> fromSnapshot,
         CancellationToken cancellationToken)
     {
@@ -151,7 +151,7 @@ internal static class FrozenReportSnapshot
         }
 
         var ids = generationIds.ToHashSet();
-        var rows = await db.Set<CaseReportGenerationEntity>().AsNoTracking()
+        var rows = await db.Set<CaseReportGenerationFiguresEntity>().AsNoTracking()
             .Where(generation => EF.Parameter(ids).Contains(generation.Id))
             .Select(fromIndex)
             .ToListAsync(cancellationToken);

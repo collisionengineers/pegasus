@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Reports;
 using Pegasus.Infrastructure;
@@ -24,6 +25,63 @@ namespace Pegasus.IntegrationTests.Reports;
 /// </summary>
 public sealed partial class AssessmentReportRendererTests
 {
+    [Fact]
+    public async Task TheChosenCourtPartsAreAbsentFromTheRenderedPrimaryReport()
+    {
+        await using var provider = RendererProvider();
+        var renderer = provider.GetRequiredService<IAssessmentReportRenderer>();
+        var snapshot = ReadySnapshot() with
+        {
+            OmittedCourtParts = ReportCourtParts.FaoTheCourt | ReportCourtParts.StatementPage | ReportCourtParts.AddendumFeeTerms
+        };
+        var draft = new GenerateAssessmentReportDraft(renderer);
+        var artifact = await draft.ExecuteAsync(snapshot, CaseReportArtifactKind.AssessmentReport);
+        var original = await draft.ExecuteAsync(snapshot with { OmittedCourtParts = ReportCourtParts.None },
+            CaseReportArtifactKind.AssessmentReport);
+        var statementOnly = await draft.ExecuteAsync(snapshot with { OmittedCourtParts = ReportCourtParts.StatementPage },
+            CaseReportArtifactKind.AssessmentReport);
+        var text = string.Join(" ", PageTexts(artifact.Pdf));
+        var originalText = string.Join(" ", PageTexts(original.Pdf));
+        var lastPage = PageTexts(artifact.Pdf)[^1];
+        Assert.Equal(7, original.PageCount);
+        Assert.Equal(6, artifact.PageCount);
+        Assert.Contains(Squeeze(AssessmentReportWording.FeeNoteTitle), Squeeze(lastPage), StringComparison.Ordinal);
+        Assert.Contains(Squeeze(AssessmentReportContract.FeeTerms), Squeeze(lastPage), StringComparison.Ordinal);
+        Assert.Contains("Civil Procedure Rule 35.6", string.Join(" ", PageTexts(statementOnly.Pdf)), StringComparison.Ordinal);
+        Assert.Contains("FAO The Court", originalText, StringComparison.Ordinal);
+        Assert.Contains("Statement of Truth", originalText, StringComparison.Ordinal);
+        Assert.Contains("Yours faithfully,", originalText, StringComparison.Ordinal);
+        Assert.DoesNotContain("FAO The Court", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Statement of Truth", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Yours faithfully,", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Civil Procedure Rule 35.6", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(CaseReportArtifactKind.FeeNote)]
+    [InlineData(CaseReportArtifactKind.ImagePack)]
+    public async Task ABlankTypedCourtAddresseeIsOmittedFromEachCompanion(CaseReportArtifactKind kind)
+    {
+        await using var provider = RendererProvider();
+        var renderer = provider.GetRequiredService<IAssessmentReportRenderer>();
+        var snapshot = ReadySnapshot() with
+        {
+            ReportFor = ["FAO The Court"], TypedAddressee = true, ReportFaoTheCourt = false,
+            OmittedCourtParts = ReportCourtParts.FaoTheCourt | ReportCourtParts.AddendumFeeTerms
+        };
+        var draft = new GenerateAssessmentReportDraft(renderer);
+        var artifact = await draft.ExecuteAsync(snapshot, kind);
+        var original = await draft.ExecuteAsync(snapshot with { OmittedCourtParts = ReportCourtParts.None }, kind);
+        var text = string.Join(" ", PageTexts(artifact.Pdf));
+        var originalText = string.Join(" ", PageTexts(original.Pdf));
+        Assert.Contains("FAO The Court", originalText, StringComparison.Ordinal);
+        Assert.DoesNotContain("FAO The Court", text, StringComparison.Ordinal);
+        if (kind == CaseReportArtifactKind.FeeNote)
+        {
+            Assert.Contains("Civil Procedure Rule 35.6", originalText, StringComparison.Ordinal);
+            Assert.DoesNotContain("Civil Procedure Rule 35.6", text, StringComparison.Ordinal);
+        }
+    }
     /// <summary>
     /// The damage diagram (28 September 2026): each marker prints as the one
     /// yellow comic burst over its disc, as drawn however wide, unclipped and

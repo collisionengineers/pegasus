@@ -33,7 +33,6 @@ public static partial class OperatorLabels
         public const string Manage = "Manage";
         public const string GroupChat = "Group chat";
         public const string DirectChat = "Direct chat";
-        public const string PendingAdminConfirmation = "Pending Administrator confirmation";
         public const string LinkedContact = "Linked contact";
         public const string NoContactLinked = "No contact linked.";
         public const string SelectMessagesHint = "Select messages to link to a Case";

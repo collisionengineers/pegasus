@@ -1,4 +1,5 @@
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 
 namespace Pegasus.IntegrationTests.Support;
@@ -76,5 +77,9 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
 
     public Task<GuideValuationAnswer?> FindLatestAnswerByActorAsync(
         Guid caseId, ValuationSource source, ActionActor actor, CancellationToken cancellationToken) =>
+        Task.FromResult<GuideValuationAnswer?>(null);
+
+    public Task<GuideValuationAnswer?> FindClearedAnswerAsync(
+        GuideValuationFetchKey key, CaseWorkSelector work, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
         Task.FromResult<GuideValuationAnswer?>(null);
 }

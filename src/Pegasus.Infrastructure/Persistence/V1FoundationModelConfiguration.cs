@@ -141,6 +141,18 @@ internal static class V1FoundationModelConfiguration
             e.HasIndex(x => x.CaseId, "IX_CaseReportGenerations_CaseId_ReportSends")
                 .IncludeProperties(x => new { x.WorkId, x.IsInitial });
             e.Property(x => x.SnapshotHash).HasMaxLength(64).IsFixedLength();
+            // The figures read out of the snapshot are a second entity on the
+            // same rows, required: EF makes an optional table-sharing
+            // dependent's columns nullable and filters each read of it with
+            // IS NOT NULL on a computed column, which their narrow indexes do
+            // not carry.
+            e.HasOne(x => x.Figures).WithOne()
+                .HasForeignKey<CaseReportGenerationFiguresEntity>(x => x.Id);
+            e.Navigation(x => x.Figures).IsRequired();
+        });
+        builder.Entity<CaseReportGenerationFiguresEntity>(e =>
+        {
+            e.ToTable("CaseReportGenerations"); e.HasKey(x => x.Id);
             // The frozen fee stands beside the snapshot, so the activity
             // reads take it from a narrow index on the Id instead of opening
             // each snapshot (#2674). Guarded by ISJSON, a snapshot that is not

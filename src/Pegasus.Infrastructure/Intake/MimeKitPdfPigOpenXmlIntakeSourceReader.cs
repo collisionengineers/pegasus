@@ -2366,7 +2366,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
         public bool IsIncomplete { get; set; }
 
-        /// <summary>An image budget stopped image extraction; the text was all read, so the read is not incomplete.</summary>
+        /// <summary>An image budget stopped image extraction; the embedded text was all read, so the read is not incomplete.</summary>
         public bool ImageBudgetStopped { get; set; }
 
         public IntakeEmailSummary? RootEmail { get; set; }
@@ -2549,7 +2549,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         }
 
         /// <summary>
-        /// An image budget stops image extraction only. The text of every
+        /// An image budget stops image extraction only. The embedded text of every
         /// page is still read, so the read is not incomplete: the intake runs
         /// its route, sender, classification and extraction on that text, and
         /// the stop is carried as <see cref="ReadAccumulator.ImageBudgetStopped"/>,

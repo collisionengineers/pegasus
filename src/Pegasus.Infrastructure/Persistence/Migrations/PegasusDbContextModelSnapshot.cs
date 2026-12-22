@@ -2810,6 +2810,61 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<long>("CaseVersion")
                         .HasColumnType("bigint");
 
+                    b.Property<DateTimeOffset>("GeneratedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<bool>("IsInitial")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("RendererVersion")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SnapshotHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength();
+
+                    b.Property<string>("SnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid?>("SupersededById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("TemplateVersion")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("WorkId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkId", "SnapshotHash")
+                        .IsUnique()
+                        .HasFilter("[State] <> N'Stale'");
+
+                    b.HasIndex(new[] { "CaseId" }, "IX_CaseReportGenerations_CaseId_ReportSends");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CaseId" }, "IX_CaseReportGenerations_CaseId_ReportSends"), new[] { "WorkId", "IsInitial" });
+
+                    b.ToTable("CaseReportGenerations", (string)null);
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.CaseReportGenerationFiguresEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("FrozenAgreedFee")
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("nvarchar(max)")
@@ -2885,56 +2940,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(max)")
                         .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.report.costs.totals.printed.vat') END", false);
 
-                    b.Property<DateTimeOffset>("GeneratedAtUtc")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<bool>("IsInitial")
-                        .HasColumnType("bit");
-
-                    b.Property<string>("RendererVersion")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("SnapshotHash")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("nchar(64)")
-                        .IsFixedLength();
-
-                    b.Property<string>("SnapshotJson")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("State")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<Guid?>("SupersededById")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("TemplateVersion")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<long>("Version")
-                        .HasColumnType("bigint");
-
-                    b.Property<Guid>("WorkId")
-                        .HasColumnType("uniqueidentifier");
-
                     b.HasKey("Id");
 
                     b.HasIndex("Id");
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Id"), new[] { "FrozenAgreedFee" });
-
-                    b.HasIndex("WorkId", "SnapshotHash")
-                        .IsUnique()
-                        .HasFilter("[State] <> N'Stale'");
-
-                    b.HasIndex(new[] { "CaseId" }, "IX_CaseReportGenerations_CaseId_ReportSends");
-
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CaseId" }, "IX_CaseReportGenerations_CaseId_ReportSends"), new[] { "WorkId", "IsInitial" });
 
                     b.HasIndex(new[] { "Id" }, "IX_CaseReportGenerations_Id_FrozenOutcome");
 
@@ -7505,6 +7515,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<int>("CourtPartsOmissions")
+                        .HasColumnType("int")
+                        .HasDefaultValue(7);
+
                     b.Property<decimal>("DefaultFee")
                         .ValueGeneratedOnAdd()
                         .HasPrecision(18, 2)
@@ -7681,6 +7695,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_Principals_AuditWorkflow", "[AuditWorkflow] IN ('original_engineer_report', 'garage_authorisation_and_invoice')");
 
                             t.HasCheckConstraint("CK_Principals_Code", "[Code] <> ''");
+
+                            t.HasCheckConstraint("CK_Principals_CourtPartsOmissions", "[CourtPartsOmissions] BETWEEN 0 AND 4095");
 
                             t.HasCheckConstraint("CK_Principals_DefaultFee", "[DefaultFee] > 0");
 
@@ -9701,6 +9717,30 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.VehicleHistoryCheckAnswerEntity", b =>
+                {
+                    b.Property<Guid>("CaseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Registration")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("AnswerJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset>("AnsweredAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<long?>("RecordedCaseVersion")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("CaseId", "Registration");
+
+                    b.ToTable("VehicleHistoryCheckAnswers", (string)null);
+                });
+
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.VehicleLookupObservationEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -11261,6 +11301,15 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Navigation("Work");
                 });
 
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.CaseReportGenerationFiguresEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.CaseReportGenerationEntity", null)
+                        .WithOne("Figures")
+                        .HasForeignKey("Pegasus.Infrastructure.Persistence.CaseReportGenerationFiguresEntity", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.CaseReportSentEvidenceEntity", b =>
                 {
                     b.HasOne("Pegasus.Infrastructure.Persistence.CaseEntity", null)
@@ -12237,6 +12286,15 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.VehicleHistoryCheckAnswerEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.CaseEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.VehicleLookupObservationEntity", b =>
                 {
                     b.HasOne("Pegasus.Infrastructure.Persistence.VehicleLookupRequestEntity", "Request")
@@ -12424,6 +12482,12 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.CaseRepairSpecificationEntity", b =>
                 {
                     b.Navigation("Lines");
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.CaseReportGenerationEntity", b =>
+                {
+                    b.Navigation("Figures")
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.CaseWorkflowEntity", b =>

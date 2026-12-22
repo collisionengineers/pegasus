@@ -590,11 +590,12 @@ Where a change belongs:
   password-grant token until shortly before expiry and renewing once on a
   401, every call bounded at 30 seconds; its endpoints are required
   Production settings. **Why.** Experian grants permissions per account.
-- **Decision.** Web records a Case's vehicle lookup and the Worker runs DVLA
-  and DVSA from the work item; for the Tools page, which has no Case, the Web
-  asks DVLA and DVSA in the request. **Why.** A Case's lookup survives the
-  request; a lookup with no Case has nothing to be recorded on, so both hosts
-  hold the keys.
+- **Decision.** A staff press of a Case's vehicle lookup, and the Tools page,
+  which has no Case, ask DVLA and DVSA in the Web request. A Case lookup made
+  at creation, by the sweep or for the Automation Actor is recorded as a work
+  item and the Worker runs it. **Why.** The person pressing picks from the
+  answer; an automatic lookup survives its request; so both hosts hold the
+  keys.
 - **Decision.** A problem report is stored, then raised as a GitHub issue
   with an issues-only token; the repository is verified once per process,
   and a failed check is not remembered. **Why.** Nothing written is lost,

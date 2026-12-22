@@ -15,8 +15,8 @@ Automation Actor takes the same acts through Core
 - A Case moves Not ready → Review → With Engineer → Report sent. Held is a
   pause and Closed is one of four dispositions. Query is not a state.
 - Not ready becomes Review by itself from stored facts. Assign Engineer is
-  the only way out of Review; Report sent requires a confirmed report and a
-  recorded send mark or exact retained Sent evidence.
+  the only way out of Review; Report sent requires a report stored or
+  storing and a recorded send mark or exact retained Sent evidence.
 - A Case under the wrong Principal is closed as Created in error and linked
   to a replacement Case.
 
@@ -408,10 +408,11 @@ filter.
   evidence, moves a With Engineer Case to Report sent. Staff can record the
   act when Pegasus has not detected the e-mail: choose **E-mail** and an
   approved sending mailbox, or **WhatsApp**. The current work must have an
-  assigned Engineer and a latest custody-confirmed, non-initial assessment
-  report generation. For E-mail, a matching retained Sent item is linked
-  automatically; when several match, staff choose one by sent time. With no
-  match, Pegasus records a report-sent mark without inventing mail evidence.
+  assigned Engineer and a latest non-initial assessment report generation
+  whose report is stored or storing. For E-mail, a matching retained Sent item
+  is linked automatically; when several match, staff choose one by sent time.
+  With no match, Pegasus records a report-sent mark without inventing mail
+  evidence.
   Exact linked evidence is refused when already linked to a Case, dated in
   the future, or sent before the current report approval or the Case's entry
   into With Engineer; for the Audit report, also when sent before the Audit
@@ -546,10 +547,25 @@ third-party original report's outcome or Collision Engineers' outcome,
 **Create audit** is the Next action at the same moment and in the same way
 as an Inspection + Audit Case — once the first report is stored or storing
 and unsent, with **Send report** beside it
-([case-workspace](case-workspace.md#next-action)). Before the first report is
-stored or storing, Next action says nothing about Create audit, and once a send is accepted it leaves Next action. This rule never
+([case-workspace](case-workspace.md#next-action)). Once a send is accepted
+Create audit leaves Next action. This rule never
 reads vehicle-history previous total loss. An Inspection + Audit Case
 already takes that step whatever its outcome.
+
+Before the first report is made or when it is stale, an eligible Case offers
+Create audit beside Generate report when the Principal's grid would change
+the primary report. The Case's recorded outcome decides the grid row.
+
+If Create audit would change an unsent primary report, it stales that work's
+current generation. If the report was deliverable it also presses Generate
+report for the primary work; a failed press leaves the Audit created and the
+old report stale. Once any version of the primary report has been sent or may
+have left, Create audit leaves it alone. An approval stays with the primary;
+the replacement bytes are not approved by that earlier approval.
+If a send that was Sending at Create audit later definitively fails and no
+other send evidence counts, the first report Create audit left alone goes
+stale when the Principal's grid at Create audit would have omitted a part it
+printed. The next Generate follows the settings then in force.
 
 In one operation, under the lease and current version, it:
 

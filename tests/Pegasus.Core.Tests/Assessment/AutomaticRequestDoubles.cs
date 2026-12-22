@@ -31,7 +31,8 @@ internal static class AutomaticRequestDoubles
         new(
             fetch,
             ledger ?? new EmptyGuideValuationFetchLedger(),
-            historyCheck ?? new RunVehicleHistoryCheck([], caseData, new SaveAssessment(new UnusedAssessmentStore())),
+            historyCheck ?? new RunVehicleHistoryCheck(
+                [], caseData, new SaveAssessment(new UnusedAssessmentStore()), new KeptHistoryAnswers()),
             new OneCommandEditAuthority(
                 new CaseEditLeases(leases ?? new ScriptedCaseLeases(), new RecordingCaseEditSignal()),
                 new UnusedEditScopes()),
@@ -359,6 +360,10 @@ internal sealed class EmptyGuideValuationFetchLedger : IGuideValuationFetchLedge
     public Task<GuideValuationAnswer?> FindLatestAnswerByActorAsync(
         Guid caseId, ValuationSource source, ActionActor actor, CancellationToken cancellationToken) =>
         Task.FromResult<GuideValuationAnswer?>(null);
+
+    public Task<GuideValuationAnswer?> FindClearedAnswerAsync(
+        GuideValuationFetchKey key, CaseWorkSelector work, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        Task.FromResult<GuideValuationAnswer?>(null);
 }
 
 internal sealed class FixedAutomaticClock(DateTimeOffset now) : TimeProvider
@@ -368,4 +373,28 @@ internal sealed class FixedAutomaticClock(DateTimeOffset now) : TimeProvider
     public override DateTimeOffset GetUtcNow() => current;
 
     public void Advance(TimeSpan delta) => current += delta;
+}
+
+/// <summary>The kept history answers, one for a Case and registration, in memory.</summary>
+internal sealed class KeptHistoryAnswers : IVehicleHistoryCheckAnswers
+{
+    private readonly Dictionary<(Guid, string), VehicleHistoryCheckResult> kept = [];
+
+    public Task<IAsyncDisposable> HoldAsync(
+        Guid caseId, string registration, CancellationToken cancellationToken) =>
+        Task.FromResult<IAsyncDisposable>(new MemoryStream());
+
+    public Task<bool> IsRecordedAsync(SaveAssessmentRequest check, CancellationToken cancellationToken) =>
+        Task.FromResult(false);
+
+    public Task<VehicleHistoryCheckResult?> FindAsync(
+        Guid caseId, string registration, long observedVersion, CancellationToken cancellationToken) =>
+        Task.FromResult(kept.GetValueOrDefault((caseId, registration)));
+
+    public Task KeepAsync(
+        Guid caseId, string registration, VehicleHistoryCheckResult answer, CancellationToken cancellationToken)
+    {
+        kept[(caseId, registration)] = answer;
+        return Task.CompletedTask;
+    }
 }

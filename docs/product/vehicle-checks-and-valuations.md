@@ -179,8 +179,17 @@ recorded it (typed values included):
   saved calculation stays as the previous vehicle's history and no reader takes them
   as the new vehicle's: not the cards, the connector's valuation list, the
   report's guide sources nor Glass's use. A card recorded afterwards is a new
-  one, and AI research asked for the previous vehicle is not current whenever it
-  arrives. Each work keeps its own boundary; an Audit starts from the
+  one. AI research is of the vehicle the Case named when the request was taken.
+  A request still waiting at the change and taken after it researches the new
+  vehicle and counts as its own. One taken before the change is the previous
+  vehicle's: it is no longer the Case's pending request, so asking again makes a
+  new one, and its result is not current whenever it arrives, filed beside the
+  current card and never over it. A Pegasus Desktop submission naming the
+  work's registration, spaces and punctuation aside, counts from when it
+  arrives; one naming another is not current then or later and is not written
+  over the current card. One naming none counts from when the newest request it answered
+  was taken, or asked if nobody took it, and with no request from when it
+  arrived. Each work keeps its own boundary; an Audit starts from the
   Inspection's as it stood when the Audit was created.
 - The Experian check: the Vehicle history text and the previous-total-loss
   pre-selection. A fresh check brings it back, and Experian's pre-selection
@@ -654,10 +663,12 @@ does not.
 The Valuation section has one card per guide source: Glass's, Brego, Super
 CAP, CAP and Cazana. Each card holds a guide month, a retail figure and a
 trade figure, any of which may be typed by hand or left blank; the Case's
-single workspace Save records each changed card. A guide card carries no
-mileage: a valuation uses the Case's own accepted mileage. AI market
-research is not a guide source and is never typed; market research typed on
-the Manual side of its card is a source of its own, never fetched
+single workspace Save records each changed card. A card with every box empty
+records nothing, from the page or the Automation Actor alike; CAP's month is
+not staff's to enter, so a CAP card holding no figure is empty. A guide card
+carries no mileage: a valuation uses the Case's own accepted mileage. AI
+market research is not a guide source and is never typed; market research
+typed on the Manual side of its card is a source of its own, never fetched
 ([findings-and-settlement](findings-and-settlement.md#market-research)).
 
 Glass's, Brego, Cazana and CAP are connected. Super CAP is not. **Get
@@ -700,6 +711,11 @@ when the mileage changes" (operator, 6 December 2026). An answer nobody saved,
 the answer the card holds, and an ask at a mileage that has not changed (on
 either work) are not asked again, as before.
 
+A [registration change](#registration-changes) blanks the work's cards but
+keeps the paid answers. When the registration is changed back, Get valuation
+for a month, registration and mileage already answered fills the card from the
+stored answer, with no second call to the provider.
+
 - The ledger keeps one row for each Case, source, guide month, registration and
   mileage (as it always has), with its unit and the retail and trade figures
   that came back. The same mileage is one definition for the ask and for a
@@ -730,7 +746,16 @@ either work) are not asked again, as before.
   time, taken before the provider is called and lapsing after ten minutes if
   its host stops.
 - Get valuation stays on the card; a press for an ask already answered asks
-  nothing and the card says "{Source} has already been asked for this Case."
+  nothing and, unless it fills a card a registration change blanked, the card
+  says "{Source} has already been asked for this Case."
+- Experian's history check keeps its paid answer for the Case and registration
+  until a save records it. When that save is refused, the next check at the
+  same registration records the kept answer and does not ask Experian again.
+  A check made while another is running for the same Case and registration
+  waits for it, one made before an answer was recorded uses that answer, and a
+  repeat of a recorded check under its operation key asks nothing.
+  An answer kept for one registration is never put on the Case under another.
+  Once an answer is recorded, a later check asks Experian again.
 
 ### What a card was priced at
 

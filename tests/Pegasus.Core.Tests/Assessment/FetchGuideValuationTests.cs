@@ -219,6 +219,41 @@ public sealed class FetchGuideValuationTests
     }
 
     /// <summary>
+    /// A card a registration change blanked is filled again from the stored
+    /// answer once the registration is back: the same figures and ask, with no
+    /// second call to the provider.
+    /// </summary>
+    [Fact]
+    public async Task AnAnswerWhoseCardARegistrationChangeBlankedFillsItAgainWithoutAsking()
+    {
+        var ledger = new MemoryLedger();
+        var provider = new CountingProvider();
+        var request = Request(ValuationSource.Glasses);
+        var fetch = Fetch(
+            [provider], new RecordingCaseData(Valued(request.CaseId, "KY12CAB", 69000)),
+            new RecordingSchedule(), new RecordingVins(), ledger);
+        var first = await fetch.ExecuteAsync(request, default);
+        ledger.ChangeRegistration(Now);
+
+        var again = await fetch.ExecuteAsync(request with { OperationKey = "get-valuation-again" }, default);
+
+        Assert.Equal(first.AnswerId, again.AnswerId);
+        Assert.Equal(first.RetailValue, again.RetailValue);
+        Assert.Equal(first.TradeValue, again.TradeValue);
+        Assert.Equal(first.GuideMonth, again.GuideMonth);
+        Assert.Equal(1, provider.Calls);
+
+        // The registration moved on again while the press was read: the stored
+        // figures are refused, and nothing is asked.
+        var movedOn = Fetch(
+            [provider], new RecordingCaseData(Valued(request.CaseId, "KY12CAB", 69000)),
+            new RecordingSchedule(), new RecordingVins { Matches = false }, ledger);
+        await Assert.ThrowsAsync<Pegasus.Core.Vehicle.StaleVehicleAnswerException>(
+            () => movedOn.ExecuteAsync(request with { OperationKey = "get-valuation-moved-on" }, default));
+        Assert.Equal(1, provider.Calls);
+    }
+
+    /// <summary>
     /// The ask is once per source and guide month, and a corrected
     /// registration or mileage allows one more.
     /// </summary>
@@ -1640,6 +1675,44 @@ public sealed class FetchGuideValuationTests
             [.. _rows.Where(row => row.Answered).Select(row => row.Key)];
 
         public Exception? MarkAnsweredFailure { get; init; }
+
+        private DateTimeOffset? _registrationChangedAt;
+
+        /// <summary>A registration change blanks every card: none holds an answer after it.</summary>
+        public void ChangeRegistration(DateTimeOffset at)
+        {
+            _registrationChangedAt = at;
+            foreach (var id in _cards.Keys.ToArray())
+            {
+                _cards[id] = _cards[id] with { Retail = null, Trade = null, Answer = null };
+            }
+        }
+
+        public Task<GuideValuationAnswer?> FindClearedAnswerAsync(
+            GuideValuationFetchKey key,
+            CaseWorkSelector work,
+            DateTimeOffset nowUtc,
+            CancellationToken cancellationToken)
+        {
+            var row = _rows.Find(item => Same(item.Key, key)
+                && item.Answered
+                && item.Expires <= nowUtc
+                && item.AnsweredAt <= _registrationChangedAt
+                && _cards.Values.All(card => card.Answer != item.Id));
+            return Task.FromResult<GuideValuationAnswer?>(row is null
+                ? null
+                : new GuideValuationAnswer(
+                    row.Id,
+                    row.Key.Source,
+                    row.QuotedMonth ?? row.Key.GuideMonth,
+                    row.Key.Registration,
+                    row.Key.Mileage,
+                    row.Key.MileageUnit,
+                    row.Retail,
+                    row.Trade,
+                    row.AnsweredAt!.Value,
+                    []));
+        }
 
         /// <summary>A card of the Case holding figures: tied to the answer of <paramref name="tiedTo"/>, or to none.</summary>
         public Guid SaveCard(

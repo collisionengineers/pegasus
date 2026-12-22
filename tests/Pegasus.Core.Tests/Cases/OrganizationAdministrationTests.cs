@@ -130,6 +130,23 @@ public sealed class OrganizationAdministrationTests
     }
 
     [Fact]
+    public void CourtPartsSettingsChangeTheVersionAndPassToTheSuccessor()
+    {
+        var current = Principal(version: 3);
+        var grid = CourtPartsOmissions.Starting with { Repairable = ReportCourtParts.FaoTheCourt };
+        var updated = OrganizationAdministrationPolicy.PlanPrincipalReportSettingsUpdate(
+            current, 3, true, null, courtPartsOmissions: grid);
+        Assert.Equal(4, updated.Version);
+        Assert.Equal(grid, updated.CourtPartsOmissions);
+        Assert.Equal(4, OrganizationAdministrationPolicy.PlanPrincipalReportSettingsUpdate(
+            updated, 4, true, null, courtPartsOmissions: grid).Version);
+        Assert.Equal(grid, OrganizationAdministrationPolicy.PlanPrincipalReportSettingsUpdate(
+            updated, 4, true, null).CourtPartsOmissions);
+        var replacement = OrganizationAdministrationPolicy.PlanPrincipalReplacement(updated, 4, Guid.NewGuid(), "NEXT", false);
+        Assert.Equal(grid, replacement.Successor.CourtPartsOmissions);
+    }
+
+    [Fact]
     public void ASuccessorInheritsItsPredecessorsDefaultFee()
     {
         var predecessor = Principal(version: 3) with { DefaultFee = 210.00m };

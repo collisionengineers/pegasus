@@ -386,9 +386,9 @@ public static class WhatsAppLinkRules
 }
 
 /// <summary>
-/// Administrators confirm, dismiss and unlink a chat's contact, and note the
-/// link. Each is one change with its history, safe to send twice with the
-/// same operation key.
+/// Every member of staff confirms, dismisses and unlinks a chat's contact,
+/// and notes the link; the Automation Actor does not. Each is one change
+/// with its history, safe to send twice with the same operation key.
 /// </summary>
 public sealed class DecideWhatsAppChatContactLink(IWhatsAppContactLinks store, TimeProvider timeProvider)
 {
@@ -399,7 +399,7 @@ public sealed class DecideWhatsAppChatContactLink(IWhatsAppContactLinks store, T
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(decision);
-        StaffAuthorization.Require(decision.Actor, StaffAccessRight.ManageOrganizationsAndPrincipals);
+        StaffAuthorization.Require(decision.Actor, StaffAccessRight.AccessStaffApplication);
         if (string.IsNullOrWhiteSpace(decision.OperationKey)
             || decision.OperationKey.Length > MaximumOperationKeyLength
             || decision.ChatId == Guid.Empty
@@ -428,7 +428,7 @@ public sealed class DecideWhatsAppChatContactLink(IWhatsAppContactLinks store, T
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(actor);
-        StaffAuthorization.Require(actor, StaffAccessRight.ManageOrganizationsAndPrincipals);
+        StaffAuthorization.Require(actor, StaffAccessRight.AccessStaffApplication);
         if (chatId == Guid.Empty)
         {
             return Task.FromResult<IReadOnlyDictionary<Guid, long>>(new Dictionary<Guid, long>());

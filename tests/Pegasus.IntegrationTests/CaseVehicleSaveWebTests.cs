@@ -189,6 +189,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
         var pageCommands = counter.Count;
         var pageDescription = counter.Describe();
+        output.WriteLine($"Case page in edit session: {pageCommands} SQL statements.");
         var aiJobReads = counter.CountMentioning("[AiJobs]");
         var vehicleObservationReads = counter.CountMentioning("[VehicleLookupObservations]");
         Assert.Contains("data-case-editing=\"true\"", editing, StringComparison.Ordinal);
@@ -290,6 +291,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         var readOnly = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
         var warmCommands = counter.Count;
         var warmDescription = counter.Describe();
+        output.WriteLine($"Warm read-only Case page: {warmCommands} SQL statements.");
         var warmSignatureMentions = counter.CountMentioning("[SignOffSignature]");
 
         Assert.True(

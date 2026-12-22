@@ -118,13 +118,22 @@ internal sealed class EfMarketResearchSubmissionStore(
             await WriteAsync(staged, documents, written, filingAvailable, cancellationToken);
 
             var recordedAt = LondonCalendar.TimeAt(now);
-            var valuation = await MarketResearchFiling.WriteCardAsync(
+            // Research naming another vehicle than the work's answers none of
+            // its requests, which stay open for an agent to complete.
+            var workId = await CaseWorkScope.CurrentIdAsync(context, command.CaseId, cancellationToken);
+            var answered = await VehicleRegistrationChanges.IsForAnotherVehicleAsync(
+                    context, workId, command.Record.Registration, begunAtUtc: null, cancellationToken)
+                ? null
+                : await CompleteWaitingRequestAsync(context, command, operationKey, now, cancellationToken);
+            var (valuation, previousVehicle) = await MarketResearchFiling.WriteCardAsync(
                 context,
                 workflow,
                 MarketResearchSubmissionPolicy.Card(
                     command,
                     DateOnly.FromDateTime(recordedAt),
                     TimeOnly.FromDateTime(recordedAt)),
+                command.Record.Registration,
+                answered?.TakenAtUtc ?? answered?.CreatedAtUtc,
                 command.Actor,
                 operationKey,
                 MarketResearchSubmissionPolicy.SubmittedEventType,
@@ -133,7 +142,6 @@ internal sealed class EfMarketResearchSubmissionStore(
                 filing.InputHash,
                 now,
                 cancellationToken);
-            var answered = await CompleteWaitingRequestAsync(context, command, operationKey, now, cancellationToken);
             context.MarketResearchSubmissions.Add(new()
             {
                 Id = submissionId,
@@ -145,9 +153,10 @@ internal sealed class EfMarketResearchSubmissionStore(
                 Review = command.Review.ToString(),
                 GuideMonth = command.GuideMonth,
                 ProposedValue = valuation.Details.RetailValue!.Value,
-                RecordJson = filing.RecordJson,
+                RecordJson = VehicleRegistrationChanges.KeptRecord(
+                    filing.RecordJson, command.Record.Registration, previousVehicle),
                 ValuationId = valuation.ValuationId,
-                ClosedAiJobId = answered
+                ClosedAiJobId = answered?.JobId
             });
             var files = new MarketResearchSubmittedFile[staged.Length];
             for (var index = 0; index < staged.Length; index++)
@@ -389,9 +398,9 @@ internal sealed class EfMarketResearchSubmissionStore(
     /// <summary>
     /// Completes the market research request waiting on the Case, queued or
     /// taken, with the reason the AI job list shows, and answers with
-    /// its identifier. A request already expired is left as it is.
+    /// the newest. A request already expired is left as it is.
     /// </summary>
-    private static async Task<Guid?> CompleteWaitingRequestAsync(
+    private static async Task<AiJobEntity?> CompleteWaitingRequestAsync(
         PegasusDbContext context,
         SubmitMarketResearchCommand command,
         string operationKey,
@@ -406,7 +415,7 @@ internal sealed class EfMarketResearchSubmissionStore(
             .OrderByDescending(item => item.CreatedAtUtc)
             .ThenByDescending(item => item.JobId)
             .ToListAsync(cancellationToken);
-        Guid? answered = null;
+        AiJobEntity? answered = null;
         foreach (var job in jobs)
         {
             var waiting = EfAiJobStore.Map(job, now);
@@ -429,7 +438,7 @@ internal sealed class EfMarketResearchSubmissionStore(
                 operationKey,
                 MarketResearchSubmissionPolicy.RequestAnsweredReason,
                 now);
-            answered ??= job.JobId;
+            answered ??= job;
         }
 
         return answered;

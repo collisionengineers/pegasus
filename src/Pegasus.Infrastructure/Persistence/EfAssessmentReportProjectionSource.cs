@@ -83,6 +83,7 @@ internal sealed class EfAssessmentReportProjectionSource(
                 PrincipalFeeNoteVatNumber = item.Case.Principal.FeeNoteVatNumber,
                 // Whether its fee notes print the Payment Details grid.
                 PrincipalFeeNoteBankDetails = item.Case.Principal.FeeNoteBankDetails,
+                PrincipalCourtPartsOmissions = item.Case.Principal.CourtPartsOmissions,
                 // Whether Generate report also makes the Principal's own
                 // invoice, and the two values it prints.
                 PrincipalInvoiceCode = item.Case.Principal.PrincipalInvoice,
@@ -284,7 +285,9 @@ internal sealed class EfAssessmentReportProjectionSource(
             ReportFaoTheCourt: addressee.Mode == PrincipalReportAddresseeMode.PrincipalNameAndAddress && addressee.ReportFaoTheCourt,
             FeeNoteFaoTheCourt: addressee.Mode == PrincipalReportAddresseeMode.PrincipalNameAndAddress && addressee.FeeNoteFaoTheCourt,
             TypedAddressee: addressee.Mode == PrincipalReportAddresseeMode.TypedLines,
-            FeeNoteBankDetails: workflow.PrincipalFeeNoteBankDetails);
+            FeeNoteBankDetails: workflow.PrincipalFeeNoteBankDetails,
+            CourtPartsOmissions: CourtPartsOmissions.FromStorage(workflow.PrincipalCourtPartsOmissions),
+            IsPrimaryOfAuditedCase: selectedWork.Kind == CaseWorkKind.Primary && works.HasAudit);
 
         var readiness = new CaseReportReadinessInput(
             workspace.Assessment,
@@ -334,7 +337,9 @@ internal sealed class EfAssessmentReportProjectionSource(
     }
 
     /// <summary>
-    /// The valuation guides the Case's accepted values were taken from. Only
+    /// The valuation guides the Case's accepted values were taken from: those
+    /// with a current card holding a figure, and the latest applied
+    /// calculation's basis card's even when it has since been cleared. Only
     /// these decide the report's source-aware guide wording. Each card's guide
     /// comes back by card too, so the applied valuation's basis card names
     /// its guide without a second read.
@@ -342,21 +347,27 @@ internal sealed class EfAssessmentReportProjectionSource(
     internal static async Task<(ReportGuideSources Guides, IReadOnlyDictionary<Guid, ValuationSource> ByCard)> GuidesOfAsync(
         PegasusDbContext context, Guid workId, CancellationToken cancellationToken)
     {
+        var basisCards = EfValuationStore.LatestBasisCardIds(context, workId);
         var cards = await VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations)
             .AsNoTracking()
             .Where(item => item.WorkId == workId)
-            .Select(item => new { item.Id, item.Source })
+            .Select(item => new { item.Id, item.Source, item.RetailValue, item.TradeValue, IsBasis = basisCards.Contains(item.Id) })
             .ToArrayAsync(cancellationToken);
         var byCard = new Dictionary<Guid, ValuationSource>(cards.Length);
+        var used = new List<ValuationSource>(cards.Length);
         foreach (var card in cards)
         {
             if (Enum.TryParse<ValuationSource>(card.Source, out var source))
             {
                 byCard[card.Id] = source;
+                if (card.IsBasis || ValuationPolicy.CarriesFigure(card.RetailValue, card.TradeValue))
+                {
+                    used.Add(source);
+                }
             }
         }
 
-        return (new ReportGuideSources([.. byCard.Values.Distinct()]), byCard);
+        return (new ReportGuideSources([.. used.Distinct()]), byCard);
     }
 
     /// <summary>
