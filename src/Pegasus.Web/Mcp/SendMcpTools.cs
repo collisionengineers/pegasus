@@ -230,7 +230,7 @@ internal sealed class SendMcpTools(
         [Description("The message body, plain text, sent as written.")] string body,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("reply, reply_all and forward: the retained message answered or forwarded (pegasus_mail_list).")] Guid? messageId = null,
-        [Description("To recipients, plain e-mail addresses: required for chaser and forward; triage_reply defaults to the original sender; reply and reply_all take none.")] string[]? to = null,
+        [Description("To recipients, plain e-mail addresses: required for chaser and forward; triage_reply defaults to the Reply-To or sender of the e-mail the Triage was opened from; reply and reply_all take none.")] string[]? to = null,
         [Description("Cc recipients, plain e-mail addresses: chaser, forward and triage_reply only.")] string[]? cc = null,
         [Description("Not for forward. The address of the Outgoing approved mailbox to send from; omit for the default: the approved mailbox the e-mail answered arrived in, else the Principal's Send from.")] string? fromMailbox = null,
         [Description("Files to attach: Case document version ids (versionId of a document in pegasus_case_get), or for triage_reply the origin item's assetIds (pegasus_intake_get).")] Guid[]? attachments = null,

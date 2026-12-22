@@ -3513,6 +3513,8 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         Assert.Equal("original@qdosassist.co.uk", detail.Summary.EffectiveSenderAddress);
         Assert.Equal("desk@collisionengineers.co.uk", summary.SenderAddress);
         Assert.Equal("Desk", summary.SenderDisplayName);
+        // The Triage reply answers the message itself, not the recorded sender.
+        Assert.Equal("reply@example.invalid", Assert.Single(StaffMailReplyRecipients.TriageReply(detail)).Address);
     }
 
     [Fact]
