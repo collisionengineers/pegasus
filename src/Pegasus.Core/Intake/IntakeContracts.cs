@@ -673,7 +673,7 @@ public sealed record IntakePdfReading(
 
 /// <param name="ImageBudgetStopped">
 /// An image budget (image objects, decoded pixels or extracted image bytes) was
-/// spent, so no further image was extracted from the source. Every text of the
+/// spent, so no further image was extracted from the source. Every embedded text of the
 /// source was still read, so the read is not <see cref="IsIncomplete"/>: the
 /// route, the sender, the classification and the instruction's fields are read
 /// from it as from any other. The source never enters image automation and

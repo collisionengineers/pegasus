@@ -938,13 +938,13 @@ builder.Services.AddScoped<IStaffMailAttachmentResolver, StaffMailAttachmentReso
 builder.Services.AddScoped<Pegasus.Web.Intake.StaffIntakeActions>();
 if (developmentOfflineProfile)
 {
-    // For a Case the Web only records the request either way; the mode names
+    // A Case's automatic lookup the Web only records either way; the mode names
     // which adapter the offline Worker answers it with.
     builder.Services.AddSingleton(liveVehicleLookup
         ? VehicleLookupAvailability.ProductionLive
         : VehicleLookupAvailability.DevelopmentOfflineReplay);
-    // The Tools page asks in the request, of the adapter the offline Worker
-    // composes.
+    // A staff press on a Case and the Tools page ask in the request, of the
+    // adapter the offline Worker composes.
     if (liveVehicleLookup)
     {
         builder.Services.AddLiveVehicleLookupAdapter(
@@ -996,10 +996,10 @@ if (developmentOfflineProfile)
 }
 else
 {
-    // The production profile enables staff vehicle lookup requests. For a Case
-    // the Web only records the request; the production Worker executes it from
-    // the recorded work item. The Web holds the DVLA/DVSA adapter for the Tools
-    // page, which has no Case and asks in the request.
+    // The production profile enables staff vehicle lookup requests. A staff
+    // press on a Case and the Tools page ask in the request, so the Web holds
+    // the DVLA/DVSA adapter; an automatic Case lookup the Web only records, and
+    // the production Worker runs it from the recorded work item.
     builder.Services.AddSingleton(VehicleLookupAvailability.ProductionLive);
     builder.Services.AddLiveVehicleLookupAdapter(
         DvlaDvsaProductionOptions.Create(key => builder.Configuration[key]));

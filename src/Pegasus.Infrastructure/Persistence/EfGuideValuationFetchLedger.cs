@@ -1,6 +1,7 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -294,6 +295,43 @@ internal sealed class EfGuideValuationFetchLedger(
             row.RetailValue,
             row.TradeValue,
             row.AnsweredAtUtc ?? DateTimeOffset.MinValue,
+            []);
+    }
+
+    public async Task<GuideValuationAnswer?> FindClearedAnswerAsync(
+        GuideValuationFetchKey key,
+        CaseWorkSelector work,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        (key, _) = await ResolveAsync(context, key, null, cancellationToken);
+        var workId = await CaseWorkScope.ResolveIdAsync(context, key.CaseId, work, cancellationToken);
+        var row = await Matching(context, key)
+            .AsNoTracking()
+            .Where(item => item.State == GuideValuationFetchModelConfiguration.Answered
+                && item.ClaimExpiresAtUtc <= nowUtc
+                && item.RetailValue != null
+                && item.TradeValue != null
+                && !context.CaseValuations.Any(card => card.WorkId == workId && card.PricedAtFetchId == item.Id))
+            .SingleOrDefaultAsync(cancellationToken);
+        if (row?.AnsweredAtUtc is not { } answeredAtUtc
+            || !await VehicleRegistrationChanges.ChangedSinceAsync(context, workId, answeredAtUtc, cancellationToken))
+        {
+            return null;
+        }
+
+        return new GuideValuationAnswer(
+            row.Id,
+            Enum.Parse<ValuationSource>(row.Source),
+            row.QuotedMonth ?? row.GuideMonth,
+            row.Registration,
+            row.Mileage,
+            row.MileageUnit,
+            row.RetailValue,
+            row.TradeValue,
+            answeredAtUtc,
             []);
     }
 

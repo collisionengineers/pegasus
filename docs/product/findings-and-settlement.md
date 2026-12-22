@@ -327,7 +327,9 @@ corner (operator, 5 December 2026: "Market Research should just have a toggle sw
 
 **Requests.** Choosing AI market research on the Valuation section puts a
 request for the Case and guide month on the AI job list, one at a time per
-Case; the job, its states and the agents that take it are in
+Case (one taken before a
+[registration change](vehicle-checks-and-valuations.md#registration-changes)
+no longer counts); the job, its states and the agents that take it are in
 [automation](automation.md). A result files the findings document as
 Valuation Evidence and writes the AI market research card for that month.
 It needs no Case edit lease and no Case version: the Case, its version and
@@ -349,7 +351,9 @@ recorded under that person's name, writes together or not at all:
   market research space ([documents](documents.md));
 - one AI market research card for the guide month, its retail the proposed
   value and no trade, replacing an earlier research card for that month (the
-  earlier figures stay in history);
+  earlier figures stay in history), except that research for a
+  [previous vehicle](vehicle-checks-and-valuations.md#registration-changes) is
+  filed beside the current card;
 - the Case history line "Market research submitted from Pegasus Desktop".
 
 Rules for a submission:
@@ -359,7 +363,9 @@ Rules for a submission:
 - It is accepted in every Case state except Closed, Report sent included,
   needs no edit lease or Case version, and moves no Case.
 - It completes any Queued or Taken market research request on the Case,
-  with the reason "Answered by market research from Pegasus Desktop".
+  with the reason "Answered by market research from Pegasus Desktop". After a
+  [registration change](vehicle-checks-and-valuations.md#registration-changes),
+  one naming another registration than the work's completes none.
 - The same submission sent again changes nothing and answers as the first
   did.
 - A Case with no Box folder yet cannot take one.
