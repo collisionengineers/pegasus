@@ -23,6 +23,7 @@ public sealed class WhatsAppReadsPersistenceTests
     private const string OtherChat = "447700900302@s.whatsapp.net";
     private const string GroupChat = "120363043077428456@g.us";
     private static readonly DateTimeOffset At = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+    private static readonly string[] SearchMatchNames = ["A garage", "Oakwood group", "Other garage"];
 
     [Fact]
     public async Task ABatchWaitsForAnotherReadersBatchAndTreatsItsMessageAsStored()
@@ -485,13 +486,13 @@ public sealed class WhatsAppReadsPersistenceTests
 
         var all = await reads.ListChatsAsync(new(WhatsAppChatScope.All, "needle", 0, 50), CancellationToken.None);
         Assert.Equal(3, all.Total);
-        Assert.Equal(new[] { "A garage", "Oakwood group", "Other garage" },
+        Assert.Equal(SearchMatchNames,
             all.Chats.Select(chat => chat.Name).OrderBy(name => name));
-        var searchRead = Assert.Single(counter.Statements.Where(sql =>
+        var searchRead = Assert.Single(counter.Statements, sql =>
             sql.Contains("[RetainedWhatsAppMessages]", StringComparison.Ordinal)
             && sql.Contains("[Body]", StringComparison.Ordinal)
             && sql.Contains("[Caption]", StringComparison.Ordinal)
-            && sql.Contains("[FreshRegistrationsJson]", StringComparison.Ordinal)));
+            && sql.Contains("[FreshRegistrationsJson]", StringComparison.Ordinal));
         Assert.Contains("DISTINCT", searchRead, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("[WhatsAppChats]", searchRead, StringComparison.Ordinal);
         // A single JSON parameter keeps the SQL shape fixed for both rare and
