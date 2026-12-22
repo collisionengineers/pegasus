@@ -95,6 +95,12 @@ public sealed class RetainedMailDismissalPersistenceTests
         Assert.True(marked.IsMarked);
         Assert.False(marked.IsReplay);
         Assert.True((await MarkAsync(database, mark))!.IsReplay);
+        // The same key with another reason, or in another case, is not that act.
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => MarkAsync(database, mark with { Reason = "Something else." }));
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => MarkAsync(database, mark with { OperationKey = "MCP:MARK-1" }));
+        Assert.True((await MarkAsync(database, mark))!.IsReplay);
         Assert.False((await MarkAsync(database, mark with { OperationKey = "mcp:mark-2" }))!.IsReplay);
 
         var remove = new RemoveResponseNeededRequest(
