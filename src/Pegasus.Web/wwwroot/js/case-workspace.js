@@ -3610,6 +3610,10 @@
                 return;
             }
             if (next.hasAttribute('data-reads-registration')) { readRegistration(next); }
+            // A post that comes back on the first report changes the page's
+            // address, which the section links and the next catch up read: the
+            // browser loads it.
+            if (next.querySelector('[data-lands-on-first-report]')) { next.submit(); return; }
             submitInPlace(next, button);
         }
         if (submitting) {

@@ -110,9 +110,9 @@ public static class PhotoLinkUrls
 }
 
 /// <summary>
-/// The rate-limit partition of a capture caller: the IPv4 address, or the
-/// /64 prefix of an IPv6 one, because a phone network hands one subscriber a
-/// whole /64 and a per-address limit there bounds nothing.
+/// The rate-limit partition of a capture caller or a staff sign-in: the IPv4
+/// address, or the /64 prefix of an IPv6 one, because a network hands one
+/// subscriber a whole /64 and a per-address limit there bounds nothing.
 /// </summary>
 public static class ClientPartition
 {

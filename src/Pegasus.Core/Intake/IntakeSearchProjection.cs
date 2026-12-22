@@ -6,18 +6,7 @@ namespace Pegasus.Core.Intake;
 /// </summary>
 public static class IntakeSearchProjection
 {
-    /// <summary>
-    /// Whether the route unwrapped a Collision Engineers forward: the effective
-    /// sender differs from every transport sender.
-    /// </summary>
-    public static bool IsStaffForward(MailRouteEvaluationResult? routeDecision) =>
-        routeDecision?.EffectiveSender is { } effectiveSender
-        && routeDecision.TransportIdentities.All(identity =>
-            !string.Equals(identity.Address, effectiveSender.Address, StringComparison.OrdinalIgnoreCase));
-
-    public static IReadOnlyList<IntakeSearchDocument> Create(
-        IntakeSourceReadResult readResult,
-        MailRouteEvaluationResult? routeDecision)
+    public static IReadOnlyList<IntakeSearchDocument> Create(IntakeSourceReadResult readResult)
     {
         ArgumentNullException.ThrowIfNull(readResult);
 
@@ -41,26 +30,13 @@ public static class IntakeSearchProjection
         }
 
         var documents = new List<IntakeSearchDocument>();
-        var effectiveSender = routeDecision?.EffectiveSender;
-        var isStaffForward = IsStaffForward(routeDecision);
-        List<IntakeContentFragment>? rootFragments = null;
-        if (isStaffForward
-            && effectiveSender is not null
-            && grouped.TryGetValue(effectiveSender.SourceLabel, out var originalFragments))
-        {
-            rootFragments = originalFragments;
-        }
-        else
-        {
-            grouped.TryGetValue(string.Empty, out rootFragments);
-        }
-        if (rootFragments is not null)
+        if (grouped.TryGetValue(string.Empty, out var rootFragments))
         {
             var body = CombineSearchText(rootFragments);
             documents.Add(new(
                 "message body",
                 null,
-                body is null ? null : StaffForwardBodyCleaner.Clean(body, isStaffForward)));
+                body is null ? null : MailBodyText.Clean(body)));
         }
         foreach (var descriptor in readResult.AttachmentRecords.OrderBy(item => item.Ordinal))
         {

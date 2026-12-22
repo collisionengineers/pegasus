@@ -11,7 +11,6 @@ public sealed class RetainedMailConversationPolicyTests
 {
     private const string Jane = "jane@example.com";
     private const string Desk = "desk@collisionengineers.co.uk";
-    private const string Staff = "alex@collisionengineers.co.uk";
     private const string OriginalHash = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
 
     private static readonly DateTimeOffset Start = new(2026, 11, 2, 9, 0, 0, TimeSpan.Zero);
@@ -27,7 +26,6 @@ public sealed class RetainedMailConversationPolicyTests
         Assert.Equal<Guid?>([earlier.Id, later.Id], stack.Select(row => row.Id));
         Assert.Equal("The first message of the two.", stack[0].Text);
         Assert.Equal((DateTimeOffset?)earlier.ReceivedAtUtc, stack[0].ReceivedAtUtc);
-        Assert.Null(stack[0].ForwardedByAddress);
     }
 
     [Fact]
@@ -147,49 +145,6 @@ public sealed class RetainedMailConversationPolicyTests
     }
 
     [Fact]
-    public void AStaffForwardOfAMessageIsThatMessageForwardedByStaff()
-    {
-        var forward = Kept(
-            0,
-            Staff,
-            Block("Jane Doe", Jane, "02 November 2026 09:00", "Please inspect AB12CDE.") + "\n\n"
-                + Block("Desk", Desk, "01 November 2026 16:00", "Send us the details."),
-            effectiveSender: Jane);
-
-        var stack = RetainedMailConversationPolicy.Build([forward]);
-
-        Assert.Collection(
-            stack,
-            quoted =>
-            {
-                Assert.Null(quoted.Id);
-                Assert.Equal("Send us the details.", quoted.Text);
-            },
-            row =>
-            {
-                Assert.Equal(forward.Id, row.Id);
-                Assert.Equal("Jane Doe", row.SenderDisplayName);
-                Assert.Equal(Jane, row.SenderAddress);
-                Assert.Equal(Staff, row.ForwardedByAddress);
-                Assert.Equal(forward.ToAddresses, row.ToAddresses);
-                Assert.Equal("Please inspect AB12CDE.", row.Text);
-            });
-    }
-
-    [Fact]
-    public void AStaffForwardWithWordsOfItsOwnKeepsThemUnderTheOriginalSender()
-    {
-        var forward = Kept(0, Staff, "Please look at this one.", effectiveSender: Jane, name: "Alex");
-
-        var row = Assert.Single(RetainedMailConversationPolicy.Build([forward]));
-
-        Assert.Null(row.SenderDisplayName);
-        Assert.Equal(Jane, row.SenderAddress);
-        Assert.Equal(Staff, row.ForwardedByAddress);
-        Assert.Equal("Please look at this one.", row.Text);
-    }
-
-    [Fact]
     public void NoKeptMessagesIsAnEmptyConversation() =>
         Assert.Empty(RetainedMailConversationPolicy.Build([]));
 
@@ -260,13 +215,11 @@ public sealed class RetainedMailConversationPolicyTests
         string senderAddress,
         string body,
         RetainedMailDirection direction = RetainedMailDirection.Received,
-        string? effectiveSender = null,
         string? name = null) => new(
         Guid.NewGuid(),
         direction,
         name,
         senderAddress,
-        effectiveSender,
         [Desk],
         [],
         Start.AddMinutes(minutes),

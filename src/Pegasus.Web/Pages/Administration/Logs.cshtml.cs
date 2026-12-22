@@ -525,7 +525,7 @@ public sealed partial class LogsModel(
     private static bool IsAiJobReference(ActionLogRow row) =>
         string.Equals(row.Area, AiJobArea, StringComparison.Ordinal);
 
-    private static bool IsCaseReference(ActionLogRow row) =>
+    internal static bool IsCaseReference(ActionLogRow row) =>
         string.Equals(row.Area, "Case", StringComparison.OrdinalIgnoreCase)
         // An MCP call is recorded in the Automation Actor's area, in the
         // connector's or in Pegasus Desktop's, by who it was made for.
@@ -545,6 +545,8 @@ public sealed partial class LogsModel(
             or "pegasus_case_activity_action"
             or "pegasus_valuation_list"
             or "pegasus_valuation_save"
+            or "pegasus_valuation_get"
+            or "pegasus_valuation_preview"
             // The Automation's own Glass's session is found by its Case.
             or "pegasus_glass_session_get"
             or "pegasus_glass_session_act"
@@ -558,12 +560,14 @@ public sealed partial class LogsModel(
             or "pegasus_estimate_save"
             or "pegasus_estimate_list"
             or "pegasus_estimate_get"
+            or "pegasus_estimate_preview"
             or "pegasus_estimate_act"
             or "pegasus_assessment_get"
             or "pegasus_assessment_update"
             or "pegasus_case_action"
             or "pegasus_report_list"
             or "pegasus_report_action"
+            or "pegasus_report_artifact_download"
             or "pegasus_document_action"
             or "pegasus_report_wording_get"
             or "pegasus_report_wording_save"
@@ -574,6 +578,20 @@ public sealed partial class LogsModel(
             // A mail send is recorded against the Case it is filed under (the
             // Triage Case for a Triage reply).
             or "pegasus_mail_send"
+            or "pegasus_whatsapp_link_case"
+            or "pegasus_whatsapp_unlink_case"
+            // A Triage is a Case.
+            or "pegasus_triage_get"
+            or "pegasus_triage_source_download"
+            or "pegasus_triage_await_information"
+            or "pegasus_triage_record_finding"
+            or "pegasus_triage_response_evidence"
+            or "pegasus_triage_complete"
+            or "pegasus_triage_cancel"
+            or "pegasus_triage_reopen"
+            or "pegasus_triage_case_link"
+            or "pegasus_triage_assign"
+            or "pegasus_triage_note_add"
             // A dismissed record is a Case, an Unidentified item or an AI job;
             // only a Case resolves to a reference here.
             or "pegasus_work_centre_dismiss";

@@ -758,20 +758,12 @@ public sealed class MessageModel(
         }
     }
 
-    /// <summary>A message's recipients line: its forwarder and its To and Cc recipients.</summary>
-    private static List<string> RouteParts(RetainedMailDetail detail) =>
-        RouteParts(IndexModel.ForwarderLine(detail.Summary), detail.ToAddresses, detail.CcAddresses);
-
+    /// <summary>A message's recipients line: its To and Cc recipients.</summary>
     private static List<string> RouteParts(
-        string? forwarder,
         IReadOnlyList<string> toAddresses,
         IReadOnlyList<string> ccAddresses)
     {
         var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(forwarder))
-        {
-            parts.Add($"Forwarded by {forwarder}");
-        }
         if (toAddresses.Count > 0)
         {
             parts.Add($"To {string.Join(", ", toAddresses)}");
@@ -792,11 +784,13 @@ public sealed class MessageModel(
     {
         var summary = Detail.Summary;
         var openedId = summary.Id;
-        // The opened message names its sender as the record always has: the
-        // proven original sender of a staff forward, whose forwarder is on
-        // its recipients line.
-        var openedName = IndexModel.ForwarderLine(summary) is null ? summary.SenderDisplayName : null;
+        // The opened message names its sender as the record does, by the
+        // address its route decision holds. The display name belongs to the
+        // message's own sender, so it is shown only beside that address.
         var openedAddress = summary.EffectiveSenderAddress ?? summary.SenderAddress;
+        var openedName = string.Equals(openedAddress, summary.SenderAddress, StringComparison.OrdinalIgnoreCase)
+            ? summary.SenderDisplayName
+            : null;
         if (Detail.Conversation is not { Count: > 0 } conversation)
         {
             return
@@ -806,7 +800,7 @@ public sealed class MessageModel(
                     Detail.Folder == MailFolderScope.Sent ? RetainedMailDirection.Sent : RetainedMailDirection.Received,
                     openedName,
                     openedAddress,
-                    RouteParts(Detail),
+                    RouteParts(Detail.ToAddresses, Detail.CcAddresses),
                     summary.ReceivedAtUtc,
                     quotedSentLocal: null,
                     quotedSentText: null,
@@ -825,14 +819,12 @@ public sealed class MessageModel(
             rows.Add(Row(
                 message.Id is { } id ? id.ToString("D") : $"quoted-{++quoted}",
                 message.Direction,
-                // A staff forward's row names its original sender where the forwarded
-                // header gave a name: the record itself knows only the address.
-                isOpened ? openedName ?? message.SenderDisplayName : message.SenderDisplayName,
+                isOpened ? openedName : message.SenderDisplayName,
                 isOpened ? openedAddress : message.SenderAddress,
                 // The opened message's line is the record's own, as it always read.
                 isOpened
-                    ? RouteParts(Detail)
-                    : RouteParts(message.ForwardedByAddress, message.ToAddresses, message.CcAddresses),
+                    ? RouteParts(Detail.ToAddresses, Detail.CcAddresses)
+                    : RouteParts(message.ToAddresses, message.CcAddresses),
                 message.ReceivedAtUtc,
                 message.QuotedSentLocal,
                 message.QuotedSentText,
@@ -2376,10 +2368,6 @@ public sealed class MessageModel(
         var value = summary.Subject?.Trim() ?? string.Empty;
         return mode switch
         {
-            // Only a staff forward held in instructions@ drops its "FW:" here.
-            StaffMailComposeMode.Reply or StaffMailComposeMode.ReplyAll
-                when StaffMailAnswer.OriginalSender(summary.MailboxAddress, summary.SenderAddress, summary.EffectiveSenderAddress) is not null =>
-                StaffMailReplySubject.For(summary.Subject, summary.SenderAddress, summary.EffectiveSenderAddress),
             StaffMailComposeMode.Reply or StaffMailComposeMode.ReplyAll
                 when value.StartsWith("Re:", StringComparison.OrdinalIgnoreCase) => value,
             StaffMailComposeMode.Reply or StaffMailComposeMode.ReplyAll => $"Re: {value}".TrimEnd(),

@@ -50,9 +50,6 @@ public sealed class MultiFormatGenuineCorpusWebTests(ITestOutputHelper output)
         Assert.Equal(PrincipalMailRoutePolicy.Key, route.PolicyKey);
         Assert.Equal(PrincipalMailRoutePolicy.Version, route.PolicyVersion);
         AssertRoutePredicate(route, "direct.sender-exactly-one", matched: true);
-        AssertRoutePredicate(route, "forward.staff-transport", matched: false);
-        AssertRoutePredicate(route, "forward.original-exactly-one", matched: false);
-        AssertRoutePredicate(route, "forward.original-external", matched: false);
         AssertRoutePredicate(route, "direct.principal-identity", matched: true);
         AssertRoutePredicate(route, "intermediary.accepted-policy", matched: false);
 

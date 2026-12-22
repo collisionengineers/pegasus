@@ -20,28 +20,16 @@ public sealed record RetainedMailReplyTarget(
     IReadOnlyList<string> WriterAddresses)
 {
     /// <summary>
-    /// A staff forward with a proven original sender was written by that sender,
-    /// and an answer to it names the message that was forwarded, the first one
-    /// the forward names. Any other e-mail was written by its From, who may ask
-    /// for the answer at its Reply-To, and is named by its own Message-ID.
+    /// An e-mail was written by its From, who may ask for the answer at its
+    /// Reply-To, and is named by its own Message-ID.
     /// </summary>
     public static RetainedMailReplyTarget For(
         string? messageIdentity,
-        IReadOnlyList<string> namedIdentities,
         string? senderAddress,
-        string? effectiveSenderAddress,
         IReadOnlyList<string> replyToAddresses)
     {
-        ArgumentNullException.ThrowIfNull(namedIdentities);
         ArgumentNullException.ThrowIfNull(replyToAddresses);
-        var forwardedFrom = PrincipalMailRoutePolicy.StaffForwardOriginalSender(senderAddress, effectiveSenderAddress);
-        IEnumerable<string?> identities = forwardedFrom is null
-            ? [messageIdentity]
-            : [messageIdentity, namedIdentities.Count > 0 ? namedIdentities[0] : null];
-        IEnumerable<string?> writers = forwardedFrom is null
-            ? [senderAddress, .. replyToAddresses]
-            : [forwardedFrom];
-        return new(Present(identities), Present(writers));
+        return new(Present([messageIdentity]), Present([senderAddress, .. replyToAddresses]));
     }
 
     private static string[] Present(IEnumerable<string?> values) =>

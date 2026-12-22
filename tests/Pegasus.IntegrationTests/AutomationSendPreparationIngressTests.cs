@@ -86,46 +86,6 @@ public sealed class AutomationSendPreparationIngressTests
     }
 
     [Fact]
-    public async Task ReplyToStaffForwardOutsideInstructionsKeepsItsForwardPrefix()
-    {
-        var mail = new RecordingStaffMailSend();
-        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
-        using var host = WithMailSend(factory, mail, Holding("forward-outside-instructions", Other));
-        var caseId = await SeedAcceptedCaseAsync(host);
-        var messageId = await AutomationSendIngressTests.SeedRetainedMessageAsync(host, "forward-outside-instructions", Other);
-        await using (var scope = host.Services.CreateAsyncScope())
-        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
-        {
-            var receiptId = (await db.Cases.SingleAsync(item => item.Id == caseId)).OriginIntakeReceiptId!.Value;
-            var receipt = await db.IntakeReceipts.SingleAsync(item => item.Id == receiptId);
-            receipt.SourceChannel = "mailbox";
-            var message = await db.RetainedMailboxMessages.SingleAsync(item => item.Id == messageId);
-            message.ExternalReceiptToken = receipt.ExternalReceiptToken;
-            message.Subject = "FW: The labour rate";
-            message.SenderAddress = "staff@collisionengineers.co.uk";
-            var route = await db.IntakeMailRouteDecisions.SingleOrDefaultAsync(item => item.IntakeReceiptId == receiptId);
-            if (route is null)
-            {
-                route = new IntakeMailRouteDecisionEntity
-                {
-                    IntakeReceiptId = receiptId, Disposition = "accepted", PredicatesJson = "[]", Reason = "test",
-                    PolicyKey = "test", PolicyVersion = 1, TransportIdentitiesJson = "[]", OriginalIdentitiesJson = "[]"
-                };
-                db.IntakeMailRouteDecisions.Add(route);
-            }
-            route.EffectiveSenderAddress = "handler@principal.example";
-            await db.SaveChangesAsync();
-        }
-        using var client = host.CreateClient();
-        var token = await RequestTokenAsync(client, SendingAndMail);
-        using var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_send_prepare", new
-        {
-            mode = "reply", caseId, messageId
-        }));
-        Assert.Equal("Re: FW: The labour rate", (await ReadStructuredContentAsync(response)).GetProperty("subject").GetString());
-    }
-
-    [Fact]
     public async Task AReportsPlanAndSendersAreReadWithoutSending()
     {
         var mail = new RecordingStaffMailSend();

@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Actors;
 using Pegasus.Core.Identity;
 using Pegasus.Infrastructure.Persistence;
 
@@ -236,6 +237,50 @@ public sealed partial class StaffSignInSecurityTests
         Assert.Equal(client.BaseAddress!.Authority, signInRedirect.Authority);
         Assert.Equal("/Account/SignIn", signInRedirect.AbsolutePath);
         Assert.Equal(1, userLookupCounter.ExecutedUserLookupCommands);
+    }
+
+    /// <summary>
+    /// An IPv6 caller holds a whole /64, so the sign-in limit counts it as one
+    /// client: moving between addresses inside it buys no further attempts.
+    /// </summary>
+    [Fact]
+    public async Task SignInRequestsFromOneIpv6Slash64ShareOneLimit()
+    {
+        await using var testDatabase = await LocalDbTestDatabase.CreateAsync(migrate: false);
+        using var factory = new ConfiguredWebApplicationFactory(
+            "Production",
+            new Dictionary<string, string?>
+            {
+                ["Runtime:Profile"] = "Production",
+                ["ConnectionStrings:Pegasus"] = testDatabase.ConnectionString,
+                ["Features:LocalIntake"] = "false",
+                ["Features:LocalDocumentCustody"] = "false"
+            });
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<PegasusDbContext>().Database.MigrateAsync();
+        }
+
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost:7139")
+        });
+
+        async Task<HttpStatusCode> SignInPageAsync(string address)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/Account/SignIn");
+            request.Headers.Add("X-Forwarded-For", address);
+            using var response = await client.SendAsync(request);
+            return response.StatusCode;
+        }
+
+        for (var attempt = 1; attempt <= StaffSessionPolicy.SignInAttemptsPerClientPerMinute; attempt++)
+        {
+            Assert.Equal(HttpStatusCode.OK, await SignInPageAsync($"2001:db8:1:2::{attempt:x}"));
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, await SignInPageAsync("2001:db8:1:2:ffff:ffff:ffff:ffff"));
+        Assert.Equal(HttpStatusCode.OK, await SignInPageAsync("2001:db8:1:3::1"));
     }
 
     [Fact]

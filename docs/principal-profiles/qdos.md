@@ -17,16 +17,10 @@ Owner: `src/Pegasus.Core/Intake/PrincipalMailRoutePolicy.cs`
 - **Accepted direct domains** (operator decision 2026-08-03, exact
   whole-domain equality — no suffix or subdomain widening):
   `qdosassist.co.uk`, `qdoslaw.co.uk`, `qdosassists.co.uk`.
-- **Staff forward unwrapping**: when the single transport sender is on
-  `collisionengineers.co.uk` (a desk forward), the effective sender is the
-  single **external** original sender proved from attached-original or
-  inline-forwarded-original evidence. Zero or multiple original senders, or a
-  staff-domain original, yields no effective sender — the route fails closed.
 - Route identity is a separate fact from classification and case association;
   each has its own policy (below).
 
-Presentation of the effective sender (bold original sender, "Forwarded by"
-context, no desk noise) is owned by the Mail pages and
+Presentation of the effective sender is owned by the Mail pages and
 `src/Pegasus.Core/Intake/RetainedMail.cs` (`EffectiveSenderAddress`).
 
 ## 2. Message-type classification
@@ -252,7 +246,7 @@ Corpus tests: `tests/Pegasus.IntegrationTests/QdosMappingExtractionTests.cs`
 
 ## 6. Body display and excerpts
 
-Owner: `src/Pegasus.Core/Intake/StaffForwardBodyCleaner.cs` (the one owner of
+Owner: `src/Pegasus.Core/Intake/MailBodyText.cs` (the one owner of
 body-display policy; the Mail pages and
 `src/Pegasus.Web/Presentation/MailBodyPresentation.cs` consume it).
 
@@ -299,6 +293,6 @@ copy. Selected images render on the case Evidence tab and are retained in Box.
 | Which case does it belong to? | `src/Pegasus.Core/Intake/CaseMatching/PrincipalCaseMatchPolicy.cs` + [Principals](../product/principals.md) |
 | What case type is allocated? | `src/Pegasus.Core/Intake/IntakeAllocation.cs` (from the classification decision) |
 | What fields are extracted, and how? | `src/Pegasus.Core/Intake/DirectPrincipals/Qdos/QdosInstructionExtractionPolicy.cs` + `src/Pegasus.Core/Intake/InstructionFieldExtraction.cs` |
-| What does the operator see? | the `OperatorLabels` partial class files under `src/Pegasus.Web/Presentation/`, `MailClassificationSelection.cs`, `MailBodyPresentation.cs`, `src/Pegasus.Core/Intake/StaffForwardBodyCleaner.cs` |
+| What does the operator see? | the `OperatorLabels` partial class files under `src/Pegasus.Web/Presentation/`, `MailClassificationSelection.cs`, `MailBodyPresentation.cs`, `src/Pegasus.Core/Intake/MailBodyText.cs` |
 | Which images become evidence? | `src/Pegasus.Core/Intake/InstructionEvidenceImages.cs` |
 | Behaviour owners | `docs/frd/frd-02-intake-and-source-identity.md`, `docs/frd/frd-05-documents-extraction-and-custody.md`, `docs/frd/frd-08-email-mailbox-and-background-processing.md` |

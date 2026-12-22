@@ -878,6 +878,24 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     /// <summary>
+    /// Create audit offered beside Generate report comes back on another view:
+    /// the browser loads that post, after the unsent change has landed, so the
+    /// page's address moves with it.
+    /// </summary>
+    [Fact]
+    public void AnEarlyCreateAuditIsLoadedByTheBrowserAfterTheUnsentChange()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+        var proceed = FunctionBody(script, "function proceed() {");
+        var queued = proceed.IndexOf("commitWaiters.push(", StringComparison.Ordinal);
+        var loaded = proceed.IndexOf(
+            "if (next.querySelector('[data-lands-on-first-report]')) { next.submit(); return; }", StringComparison.Ordinal);
+        var posted = proceed.IndexOf("submitInPlace(next, button);", StringComparison.Ordinal);
+        Assert.True(queued >= 0 && loaded > queued && posted > loaded);
+    }
+
+    /// <summary>
     /// Every button that opens the Send report composer, and the Generate
     /// report form, carries the words the alert check's go-on button reads.
     /// </summary>

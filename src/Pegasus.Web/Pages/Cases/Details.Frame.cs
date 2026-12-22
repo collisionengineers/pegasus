@@ -175,6 +175,17 @@ public sealed partial class DetailsModel
             ? report.Id : null;
 
     /// <summary>
+    /// The view Create audit comes back on while it is offered beside Generate
+    /// report: the first report's, so the next Generate report makes that
+    /// report and not the Audit's. Null when the offer is not showing, and
+    /// while the report readiness is unread.
+    /// </summary>
+    public string? CreateAuditReturnView =>
+        CanCreateAudit && ReportDraftPreparation is { CanGenerate: true }
+        && NextAction(ReportNotReadyRequirements)?.OffersCreateAudit == true
+            ? PrimaryViewRoute : null;
+
+    /// <summary>
     /// Assign Engineer is live: a Review or With Engineer Case (#1213) whose
     /// data the viewer may act on, with an eligible Engineer to choose. Its
     /// dialog renders, and the Actions menu and the Next action both open it
@@ -468,7 +479,10 @@ public sealed partial class DetailsModel
     /// Create audit (v29 P5): the Case gains its Audit work and from then on
     /// reads its Audit view. It posts in place with the lease handling of the
     /// other Actions-menu lifecycle actions and lands back on this Case's
-    /// default view with no notice; a refusal states Core's reason.
+    /// default view with no notice; a refusal states Core's reason. Pressed
+    /// while it is offered beside Generate report, the browser loads the post
+    /// and a created Audit lands on the first report's Report section
+    /// (<see cref="CreateAuditReturnView"/>).
     /// </summary>
     public Task<IActionResult> OnPostCreateAuditAsync(
         Guid id,
@@ -476,8 +490,10 @@ public sealed partial class DetailsModel
         string operationKey,
         string? editLeaseToken,
         Guid? confirmedReplacement,
-        CancellationToken cancellationToken) =>
-        ExecuteCaseCommandUnderLeaseAsync(
+        CancellationToken cancellationToken)
+    {
+        var created = false;
+        return ExecuteCaseCommandUnderLeaseAsync(
             id,
             expectedVersion,
             editLeaseToken,
@@ -489,12 +505,19 @@ public sealed partial class DetailsModel
                         ContinuesSession: !string.IsNullOrWhiteSpace(editLeaseToken), RendersReplacement: true,
                         ConfirmsReplacement: true, ConfirmedReplacement: confirmedReplacement),
                     cancellationToken);
+                created = true;
                 PresentPrimaryReportChange(id, "create_audit", result);
                 return null;
             },
             exception => exception is AuditCreationException refusal
                 ? refusal.Message
-                : CaseCommandRefused);
+                : CaseCommandRefused,
+            // A refused press made no Audit, so it names no view: the page's
+            // address would keep it and turn a later redraw to the first report.
+            caseId => created
+                ? RedirectToDetails(caseId)
+                : RedirectToPage("/Cases/Details", new { id = caseId, section = ReturnSection }));
+    }
 
     public Task<IActionResult> OnPostUndoAuditAsync(
         Guid id,
