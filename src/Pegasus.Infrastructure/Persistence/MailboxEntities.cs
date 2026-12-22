@@ -96,6 +96,12 @@ internal sealed class RetainedMailboxMessageEntity
     // Dismissed from the incoming scopes by a member of staff; null while it is not.
     public DateTimeOffset? DismissedAtUtc { get; set; }
     public string? DismissedBySubjectId { get; set; }
+    // Marked as needing a response by the Automation Actor, and the tag's
+    // removal, which also covers a template's tag and is never undone.
+    public DateTimeOffset? ResponseNeededAtUtc { get; set; }
+    public string? ResponseNeededBySubjectId { get; set; }
+    public DateTimeOffset? ResponseNeededRemovedAtUtc { get; set; }
+    public string? ResponseNeededRemovedBySubjectId { get; set; }
     public List<RetainedMailboxAttachmentEntity> Attachments { get; } = [];
 }
 
@@ -166,6 +172,7 @@ internal sealed class IntakeMailClassificationDecisionEntity : IApplicationManag
     public bool OpensQuery { get; set; }
     public string? QueryCategoryType { get; set; }
     public string? QueryCategory { get; set; }
+    public bool NeedsResponse { get; set; }
     public required string PredicatesJson { get; set; }
     public required string Reason { get; set; }
     public required string PolicyKey { get; set; }

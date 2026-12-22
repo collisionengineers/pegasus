@@ -965,7 +965,7 @@ public sealed class AutomationMailIngressTests
                 operationKey = "mcp:mail-unknown-action"
             })))
         {
-            Assert.Contains("dismiss or restore", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            Assert.Contains("dismiss, restore", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
         using (var response = await PostMcpAsync(
@@ -1161,6 +1161,65 @@ public sealed class AutomationMailIngressTests
             using var document = await ReadJsonRpcAsync(refused);
             Assert.True(document.RootElement.GetProperty("result").GetProperty("isError").GetBoolean());
             Assert.Contains("not found", document.RootElement.ToString(), StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// The Automation Actor marks a message Response Needed with its reason and
+    /// removes the tag, and the read carries it. A removed tag is not set again.
+    /// </summary>
+    [Fact]
+    public async Task ResponseNeededIsMarkedAndRemovedThroughMailAction()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var ids = await SeedRetainedAsync(mcpFactory, count: 1);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, "automation.mail");
+
+        using (var response = await PostMcpAsync(
+            client,
+            token,
+            ToolCallPayload(2, "pegasus_mail_action", new
+            {
+                messageId = ids[0],
+                action = "response_needed",
+                reason = "The sender asks when the report will be ready.",
+                operationKey = "mcp:mail-mark"
+            })))
+        {
+            var marked = await ReadStructuredContentAsync(response);
+            Assert.True(marked.GetProperty("isResponseNeededMarked").GetBoolean());
+            Assert.False(marked.GetProperty("isResponseNeededRemoved").GetBoolean());
+        }
+
+        using (var response = await PostMcpAsync(
+            client, token, ToolCallPayload(3, "pegasus_mail_get", new { messageId = ids[0] })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.Equal("response_needed", detail.GetProperty("summary").GetProperty("responseTag").GetString());
+        }
+
+        using (var response = await PostMcpAsync(
+            client,
+            token,
+            ToolCallPayload(4, "pegasus_mail_action", new
+            {
+                messageId = ids[0],
+                action = "remove_response_needed",
+                operationKey = "mcp:mail-unmark"
+            })))
+        {
+            var removed = await ReadStructuredContentAsync(response);
+            Assert.True(removed.GetProperty("isResponseNeededRemoved").GetBoolean());
+        }
+
+        using (var response = await PostMcpAsync(
+            client, token, ToolCallPayload(5, "pegasus_mail_get", new { messageId = ids[0] })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            var summary = detail.GetProperty("summary");
+            Assert.True(!summary.TryGetProperty("responseTag", out var tag) || tag.ValueKind == JsonValueKind.Null);
         }
     }
 

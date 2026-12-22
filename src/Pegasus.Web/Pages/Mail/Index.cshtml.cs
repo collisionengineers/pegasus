@@ -26,6 +26,7 @@ public sealed class IndexModel(
     GetRetainedMailFreshness getFreshness,
     DismissRetainedMail dismissRetainedMail,
     RestoreRetainedMail restoreRetainedMail,
+    RemoveResponseNeeded removeResponseNeeded,
     IApprovedMailboxStore approvedMailboxes,
     IStaffMailSend? staffMailSend = null) : StaffPageModel
 {
@@ -362,6 +363,47 @@ public sealed class IndexModel(
         }
 
         TempData["Confirmation"] = OperatorLabels.Inbox.RestoredNotice;
+        return RedirectToList();
+    }
+
+    /// <summary>The x on a row's Response Needed: the tag goes for everyone and the row stays.</summary>
+    public async Task<IActionResult> OnPostRemoveResponseNeededAsync(
+        Guid id,
+        string? operationKey,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+        if (!TryParseListContext())
+        {
+            return NotFound();
+        }
+
+        try
+        {
+            var result = await removeResponseNeeded.ExecuteAsync(
+                new(id, actor, string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey),
+                cancellationToken);
+            if (result is null)
+            {
+                return NotFound();
+            }
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+        catch (ArgumentException)
+        {
+            return NotFound();
+        }
+        catch (RetainedMailResponseTagRefusedException)
+        {
+            // A stale x: the reloaded page shows what stands now.
+        }
+
         return RedirectToList();
     }
 

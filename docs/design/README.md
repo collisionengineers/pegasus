@@ -267,10 +267,10 @@ picks the tone. `.status--plain` drops the chip's dot.
 
 | Modifier | Tone | Typical labels |
 | --- | --- | --- |
-| `.status--amber` | `--amber` on `--amber-bg` | Not ready, Held, No Case Found, Unidentified, pending, stale, chase due |
+| `.status--amber` | `--amber` on `--amber-bg` | Not ready, Held, No Case Found, Unidentified, Response Needed, pending, stale, chase due |
 | `.status--navy` | `--navy` on `--navy-bg` | Review, With Engineer, Editing, Unread, finding recorded |
 | `.status--blue` | `--blue` on `--blue-bg` | Running, Repairable, an opened photo link |
-| `.status--green` | `--green` on `--green-bg` | Report sent, Sent, Linked, Case created, Saved, Roadworthy, Working |
+| `.status--green` | `--green` on `--green-bg` | Report sent, Sent, Replied, Linked, Case created, Saved, Roadworthy, Working |
 | `.status--purple` | `--purple` on `--purple-bg` | Query |
 | `.status--urgent` | white on `--red` (5.60:1 WCAG AA) | Urgent |
 | `.status--red` | `--danger` on `--danger-bg` | Failed, Could not be read, Unavailable, Rejected, Unroadworthy, Overdue |

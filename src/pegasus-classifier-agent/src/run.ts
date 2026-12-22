@@ -57,7 +57,7 @@ export const HiddenTicksToFail = 4;
  * to two lookups, a Case search, a classification or a leave, and one
  * of a link, a Case, a Triage or a query.
  */
-export const TurnsPerEmail = 8;
+export const TurnsPerEmail = 9;
 
 /** The run's turn cap: the e-mails' calls beside the list and the closing summary. */
 export function turnBudget(batchSize: number): number {

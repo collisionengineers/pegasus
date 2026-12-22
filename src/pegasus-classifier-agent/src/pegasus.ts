@@ -423,6 +423,18 @@ export class PegasusMail {
     return this.call("pegasus_mail_open_query", args);
   }
 
+  /**
+   * Marks a message Response Needed. Pegasus leaves one already marked, or
+   * whose tag was removed, as it is, and says which.
+   */
+  markResponseNeeded(args: {
+    messageId: string;
+    reason: string;
+    operationKey: string;
+  }): Promise<{ isResponseNeededMarked: boolean; isResponseNeededRemoved: boolean }> {
+    return this.call("pegasus_mail_action", { ...args, action: "response_needed" });
+  }
+
   /** The text the intake reader extracted from one attachment, bounded; never the bytes. */
   attachmentText(messageId: string, attachmentOrdinal: number, maximumCharacters: number): Promise<MailAttachmentText> {
     return this.call("pegasus_mail_attachment_text", { messageId, attachmentOrdinal, maximumCharacters });

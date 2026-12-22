@@ -880,6 +880,19 @@
         var form = caseForm();
         if (commitPending || (form && Array.prototype.some.call(form.elements, unsentControl))) { commitNow(); }
     });
+    // A page that arrives asking (?dialog=registration-change) holds what was
+    // proposed in the box, which the Case does not hold: the box's default is
+    // the held registration again, and the question is answered as one asked
+    // here.
+    (function () {
+        var dialog = registrationDialog();
+        var box = registrationBox();
+        if (!box || !dialog || !dialog.hasAttribute('data-dialog-open-on-load')) { return; }
+        var proposed = box.value;
+        box.defaultValue = dialog.querySelector('[data-registration-old]').textContent.trim();
+        box.value = proposed;
+        registrationAsked = true;
+    }());
     // A dialog's Cancel is a link for the page without script; with script it
     // only closes the dialog.
     document.addEventListener('click', function (event) {
@@ -1066,7 +1079,17 @@
     // the change goes by beacon, and the lease lapses by server time.
     // The beacon takes its own key and the same lease guard as a save.
     function needsLeavingSave() {
-        return commitTimer !== null || commitPending || saveState.deferred || saveState.phase === 'saving';
+        // An open registration question holds back whatever else is unsent;
+        // its own box alone is no change to send.
+        return commitTimer !== null || commitPending || saveState.deferred || saveState.phase === 'saving'
+            || (registrationAsked && unsentBesideRegistration());
+    }
+    function unsentBesideRegistration() {
+        var form = caseForm();
+        var box = registrationBox();
+        return !!form && Array.prototype.some.call(form.elements, function (control) {
+            return control !== box && unsentControl(control);
+        });
     }
     window.addEventListener('pagehide', function () {
         if (saveState.phase === 'stopped' || saveState.phase === 'read' || !needsLeavingSave()) { return; }
@@ -1878,9 +1901,12 @@
         var scope = key.scope ? document.getElementById(key.scope) : document;
         return scope ? scope.querySelectorAll(key.like)[key.at] || null : null;
     }
+    // What a landed registration change cleared is the previous vehicle's: none
+    // of it is put back into the sections drawn afresh.
     function unsentValues(root) {
-        return Array.prototype.filter.call(
-            root.querySelectorAll('input[id], textarea[id]'), unsentControl).map(function (control) {
+        return Array.prototype.filter.call(root.querySelectorAll('input[id], textarea[id]'), function (control) {
+            return unsentControl(control) && !(clearedUnread && control.closest('[data-registration-held]'));
+        }).map(function (control) {
             return { id: control.id, control: control, kind: focusKind(control), value: control.value, checked: control.checked };
         });
     }

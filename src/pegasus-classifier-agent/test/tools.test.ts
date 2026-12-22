@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import { FixturePegasus, type Fixture } from "../src/fixture-pegasus.js";
 import type { IntakeDetail, MailClassification } from "../src/pegasus.js";
 import { SystemPrompt, WorkTypes } from "../src/prompt.js";
-import { appearsIn, AttachmentTextLimit, BodyLimit, createClassifierTools, newOutcomes } from "../src/tools.js";
+import { appearsIn, AttachmentTextLimit, BodyLimit, createClassifierTools, newOutcomes, ToolNames } from "../src/tools.js";
 import { candidate, harness, mail, timedOut, type Harness } from "./support.js";
 
 describe("classify_email", () => {
@@ -93,6 +93,66 @@ describe("classify_email cancellation", () => {
     const result = await run.call("classify_email", { messageId: detail.summary.id, category: "cancellation", reason: "The sender cancels." });
     assert.equal(result.isError, false, result.text);
     assert.equal(result.text, "Classified as cancellation.");
+  });
+});
+
+describe("the classifier's tools", () => {
+  it("serves exactly the tools a run allows", () => {
+    const tools = createClassifierTools({
+      pegasus: new FixturePegasus({ candidates: [] }),
+      batch: new Map(),
+      outcomes: newOutcomes(),
+      dryRun: false,
+      log: () => {},
+    });
+    assert.deepEqual(tools.map((item) => String(item.name)).sort(), [...ToolNames].map(String).sort());
+  });
+});
+
+describe("mark_response_needed", () => {
+  it("marks a listed e-mail without giving it an outcome", async () => {
+    const detail = mail();
+    const run = harness([candidate(detail)]);
+    const result = await run.call("mark_response_needed", { messageId: detail.summary.id, reason: "The sender asks when the report will be ready." });
+    assert.equal(result.isError, false);
+    assert.equal(result.text, "Marked Response Needed.");
+    assert.deepEqual(run.pegasus.writes.map((write) => [write.kind, write.detail]), [
+      ["response-needed", "Classifier agent: The sender asks when the report will be ready."],
+    ]);
+    assert.equal(run.outcomes.verdicts.size, 0);
+  });
+
+  it("says so when staff removed the tag", async () => {
+    const detail = mail();
+    const pegasus = new FixturePegasus({ candidates: [candidate(detail)], removedResponseTags: [detail.summary.id] });
+    const run = harness([candidate(detail)], { pegasus });
+    const result = await run.call("mark_response_needed", { messageId: detail.summary.id, reason: "A chaser." });
+    assert.equal(result.isError, false);
+    assert.match(result.text, /^Staff removed Response Needed/);
+    assert.equal(pegasus.writes.length, 0);
+  });
+
+  it("refuses an unlisted e-mail and one staff have decided", async () => {
+    const listed = mail();
+    const run = harness([candidate(listed)]);
+    const unlisted = await run.call("mark_response_needed", { messageId: randomUUID(), reason: "A chaser." });
+    assert.equal(unlisted.isError, true);
+
+    const decided = mail();
+    const staffDecided = new FixturePegasus({ candidates: [candidate({ ...decided, classification: { ...decided.classification!, currentActor: "staff:1" } })] });
+    const second = harness([candidate(decided)], { pegasus: staffDecided });
+    const refused = await second.call("mark_response_needed", { messageId: decided.summary.id, reason: "A chaser." });
+    assert.equal(refused.isError, true);
+    assert.equal(run.pegasus.writes.length + staffDecided.writes.length, 0);
+  });
+
+  it("writes nothing in a dry run", async () => {
+    const detail = mail();
+    const run = harness([candidate(detail)], { dryRun: true });
+    const result = await run.call("mark_response_needed", { messageId: detail.summary.id, reason: "A chaser." });
+    assert.equal(result.isError, false);
+    assert.match(result.text, /^Dry run/);
+    assert.equal(run.pegasus.writes.length, 0);
   });
 });
 

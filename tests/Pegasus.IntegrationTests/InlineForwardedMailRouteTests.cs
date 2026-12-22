@@ -204,6 +204,34 @@ public sealed class InlineForwardedMailRouteTests
         Assert.Null(route.EffectiveSender);
     }
 
+    /// <summary>
+    /// A colleague's own header proves no outside sender, so a name-only header
+    /// before one leaves the body proving nobody (the attached original, when
+    /// there is one, decides).
+    /// </summary>
+    [Fact]
+    public async Task ANameOnlyHeaderAfterOnlyAStaffHeaderProvesNoSender()
+    {
+        var result = await ReadAsync(ThreadForward(
+            StaffSignature + StaffReplyBlock + NameOnlyBlock + PrincipalRequestBlock));
+
+        Assert.DoesNotContain(result.TransportEvidence,
+            item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal);
+        Assert.Equal(MailRouteDisposition.NeedsSorting, new PrincipalMailRoutePolicy().Evaluate(result).Disposition);
+    }
+
+    [Fact]
+    public async Task ANameOnlyHeaderAfterAnOutsideHeaderBelowAStaffOneIsHistory()
+    {
+        var result = await ReadAsync(ThreadForward(
+            StaffSignature + StaffReplyBlock + PrincipalRequestBlock + NameOnlyBlock));
+        var route = new PrincipalMailRoutePolicy().Evaluate(result);
+
+        Assert.Equal("morgan.claims@qdosassist.co.uk", Assert.Single(result.TransportEvidence,
+            item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal).Value);
+        Assert.Equal(MailRouteDisposition.Accepted, route.Disposition);
+    }
+
     [Theory]
     [InlineData("bad@")]
     [InlineData("one@qdosassist.co.uk; two@qdosassist.co.uk")]

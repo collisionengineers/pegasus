@@ -1425,8 +1425,10 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         // its own bar on top of it, because an ambiguous body must not prove a
         // route. The shape and the bar are different rules.
         //
-        // The first block proves the original sender. A later name-only block
-        // is history; address-shaped values still have to be unambiguous.
+        // A name-only block after an outside address has been proved is
+        // history. Before one, as after a colleague's own header, it may be
+        // the original sender's and nothing is proved. Address-shaped values
+        // still have to be unambiguous.
         var blocks = StaffForwardBodyCleaner.ForwardedHeaderPattern.Matches(body);
         if (blocks.Count == 0)
         {
@@ -1435,13 +1437,14 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
         var blockSenders = new List<string>();
         var skippedName = false;
+        var outsideProved = false;
         for (var index = 0; index < blocks.Count; index++)
         {
             var from = blocks[index].Groups["from"].Value;
             if (string.IsNullOrWhiteSpace(from)) return false;
             if (!from.Contains('@'))
             {
-                if (index == 0) return false;
+                if (!outsideProved) return false;
                 skippedName = true;
                 continue;
             }
@@ -1451,23 +1454,26 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                 return false;
             }
             blockSenders.Add(addresses[0]);
+            outsideProved |= IsOutsideAddress(addresses[0]);
         }
 
         var distinctSenders = blockSenders
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        var multipleOutside = distinctSenders.Count(address => TryGetMailboxDomain(address, out var domain)
-            && !string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase)) > 1;
+        var multipleOutside = distinctSenders.Count(IsOutsideAddress) > 1;
         if ((skippedName || multipleOutside) && StaffForwardBodyCleaner.HasUnreadForwardedHeader(body, blocks))
         {
             return false;
         }
         senders = distinctSenders.Length == 1
             ? distinctSenders
-            : distinctSenders.Where(address => TryGetMailboxDomain(address, out var domain)
-                && !string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase)).ToArray();
+            : distinctSenders.Where(IsOutsideAddress).ToArray();
         return senders.Length > 0;
     }
+
+    private static bool IsOutsideAddress(string address) =>
+        TryGetMailboxDomain(address, out var domain)
+        && !string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase);
 
     private static bool TryGetMailboxDomain(string address, out string domain)
     {
@@ -2460,7 +2466,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
         public bool IsIncomplete { get; set; }
 
-        /// <summary>An image budget stopped image extraction; the text was all read, so the read is not incomplete.</summary>
+        /// <summary>An image budget stopped image extraction; the embedded text was all read, so the read is not incomplete.</summary>
         public bool ImageBudgetStopped { get; set; }
 
         public IntakeEmailSummary? RootEmail { get; set; }
@@ -2643,7 +2649,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         }
 
         /// <summary>
-        /// An image budget stops image extraction only. The text of every
+        /// An image budget stops image extraction only. The embedded text of every
         /// page is still read, so the read is not incomplete: the intake runs
         /// its route, sender, classification and extraction on that text, and
         /// the stop is carried as <see cref="ReadAccumulator.ImageBudgetStopped"/>,

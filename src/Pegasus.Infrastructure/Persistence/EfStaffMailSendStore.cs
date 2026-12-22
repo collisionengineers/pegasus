@@ -973,7 +973,7 @@ internal sealed class EfStaffMailSendStore(
         value.Purpose, value.ContextId, value.ContextVersion, value.OriginalRetainedMessageId,
         value.ReconciliationContinuation, value.DraftImmutableId);
 
-    private sealed record Recipients(
+    internal sealed record Recipients(
         IReadOnlyList<StaffMailRecipient> To,
         IReadOnlyList<StaffMailRecipient> Cc);
 }

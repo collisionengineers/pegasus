@@ -11,15 +11,17 @@ namespace Pegasus.Infrastructure.Persistence;
 /// action-history entry keyed by the operation, so a retried post returns the
 /// committed state rather than writing a second entry. Neither act touches the
 /// classification, the intake receipt or any link, and an open Unidentified item
-/// is left open.
+/// is left open. Marking and removing Response Needed are recorded the same way.
 /// </summary>
 internal sealed class EfRetainedMailDismissalStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
-    TimeProvider timeProvider) : IRetainedMailDismissalStore
+    TimeProvider timeProvider) : IRetainedMailDismissalStore, IRetainedMailResponseTagStore
 {
     private const string AggregateType = "retained_mail";
     private const string DismissedEventKind = "retained_mail_dismissed";
     private const string RestoredEventKind = "retained_mail_restored";
+    private const string MarkedEventKind = "retained_mail_response_needed";
+    private const string UnmarkedEventKind = "retained_mail_response_needed_removed";
 
     public Task<RetainedMailDismissal?> DismissAsync(
         DismissRetainedMailRequest request,
@@ -30,6 +32,88 @@ internal sealed class EfRetainedMailDismissalStore(
         RestoreRetainedMailRequest request,
         CancellationToken cancellationToken) =>
         ApplyAsync(request.MessageId, request.Actor, request.OperationKey, dismiss: false, cancellationToken);
+
+    public Task<RetainedMailResponseState?> MarkAsync(
+        MarkResponseNeededRequest request,
+        CancellationToken cancellationToken) =>
+        ApplyResponseAsync(
+            request.MessageId, request.Actor, request.OperationKey, MarkedEventKind, request.Reason, cancellationToken);
+
+    public Task<RetainedMailResponseState?> RemoveAsync(
+        RemoveResponseNeededRequest request,
+        CancellationToken cancellationToken) =>
+        ApplyResponseAsync(
+            request.MessageId, request.Actor, request.OperationKey, UnmarkedEventKind, null, cancellationToken);
+
+    private async Task<RetainedMailResponseState?> ApplyResponseAsync(
+        Guid messageId,
+        ActionActor actor,
+        string operationKey,
+        string eventKind,
+        string? reason,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+
+        var message = await FindForUpdateAsync(context, messageId, cancellationToken);
+        if (message is null)
+        {
+            return null;
+        }
+
+        var replay = await FindReplayAsync(
+            context, messageId, actor, operationKey, eventKind, reason, cancellationToken);
+        if (replay is not null)
+        {
+            var state = JsonSerializer.Deserialize<ResponseState>(replay.AfterJson ?? "{}")
+                ?? throw new InvalidDataException("The persisted response tag replay is invalid.");
+            await transaction.CommitAsync(cancellationToken);
+            return state.ToResult(messageId, isReplay: true);
+        }
+
+        var before = ResponseState.Of(message);
+        // A removed tag never returns, and a tag already there is not set again,
+        // so neither writes a second history entry.
+        var unchanged = eventKind == MarkedEventKind
+            ? before.MarkedAtUtc is not null || before.RemovedAtUtc is not null
+            : before.RemovedAtUtc is not null;
+        if (unchanged)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return before.ToResult(messageId, isReplay: false);
+        }
+
+        var offered = eventKind == MarkedEventKind
+            ? RetainedMailResponseTagPolicy.CanMark(
+                EfRetainedMailboxMessageStore.ParseFolderScope(message.FolderScope))
+            : RetainedMailResponseTagPolicy.CanRemove(
+                await EfRetainedMailboxMessageStore.ResponseTagAsync(context, messageId, cancellationToken));
+        if (!offered)
+        {
+            throw new RetainedMailResponseTagRefusedException(eventKind == MarkedEventKind
+                ? "Only a received message can be marked Response Needed."
+                : "The message does not show Response Needed, so there is no tag to remove.");
+        }
+
+        var now = timeProvider.GetUtcNow();
+        if (eventKind == MarkedEventKind)
+        {
+            message.ResponseNeededAtUtc = now;
+            message.ResponseNeededBySubjectId = actor.SubjectId;
+        }
+        else
+        {
+            message.ResponseNeededRemovedAtUtc = now;
+            message.ResponseNeededRemovedBySubjectId = actor.SubjectId;
+        }
+
+        var after = ResponseState.Of(message);
+        context.ActionHistory.Add(History(messageId, actor, operationKey, eventKind, now, reason, before, after));
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return after.ToResult(messageId, isReplay: false);
+    }
 
     private async Task<RetainedMailDismissal?> ApplyAsync(
         Guid messageId,
@@ -54,20 +138,10 @@ internal sealed class EfRetainedMailDismissalStore(
             return null;
         }
 
-        var replay = await context.ActionHistory.AsNoTracking()
-            .SingleOrDefaultAsync(
-                item => item.AggregateType == AggregateType && item.CorrelationId == operationKey,
-                cancellationToken);
+        var replay = await FindReplayAsync(
+            context, messageId, actor, operationKey, eventKind, reason: null, cancellationToken);
         if (replay is not null)
         {
-            if (replay.AggregateId != messageId.ToString("D")
-                || replay.EventKind != eventKind
-                || replay.ActorSubjectId != actor.SubjectId)
-            {
-                throw new InvalidOperationException(
-                    "The operation key was already used for a different dismissal.");
-            }
-
             var state = JsonSerializer.Deserialize<DismissalState>(replay.AfterJson ?? "{}")
                 ?? throw new InvalidDataException("The persisted dismissal replay is invalid.");
             await transaction.CommitAsync(cancellationToken);
@@ -88,7 +162,55 @@ internal sealed class EfRetainedMailDismissalStore(
         }
 
         var after = new DismissalState(message.DismissedAtUtc, message.DismissedBySubjectId);
-        context.ActionHistory.Add(new ActionHistoryEntity
+        context.ActionHistory.Add(History(messageId, actor, operationKey, eventKind, now, null, before, after));
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new(messageId, after.DismissedAtUtc is not null, after.DismissedAtUtc, after.DismissedBy, IsReplay: false);
+    }
+
+    /// <summary>
+    /// The committed act of this operation key, refusing a key used for another
+    /// act. The index matches a key whatever its case, so what was recorded is
+    /// compared again exactly.
+    /// </summary>
+    private static async Task<ActionHistoryEntity?> FindReplayAsync(
+        PegasusDbContext context,
+        Guid messageId,
+        ActionActor actor,
+        string operationKey,
+        string eventKind,
+        string? reason,
+        CancellationToken cancellationToken)
+    {
+        var replay = await context.ActionHistory.AsNoTracking()
+            .SingleOrDefaultAsync(
+                item => item.AggregateType == AggregateType && item.CorrelationId == operationKey,
+                cancellationToken);
+        if (replay is not null
+            && (replay.AggregateId != messageId.ToString("D")
+                || replay.EventKind != eventKind
+                || replay.ActorKind != actor.Kind.ToString()
+                || replay.ActorSubjectId != actor.SubjectId
+                || !string.Equals(replay.CorrelationId, operationKey, StringComparison.Ordinal)
+                || !string.Equals(replay.Reason, reason, StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException(
+                "The operation key was already used for a different act on a message.");
+        }
+
+        return replay;
+    }
+
+    private static ActionHistoryEntity History<TState>(
+        Guid messageId,
+        ActionActor actor,
+        string operationKey,
+        string eventKind,
+        DateTimeOffset occurredAtUtc,
+        string? reason,
+        TState before,
+        TState after) =>
+        new()
         {
             Id = Guid.NewGuid(),
             AggregateType = AggregateType,
@@ -98,18 +220,14 @@ internal sealed class EfRetainedMailDismissalStore(
             ActorSubjectId = actor.SubjectId,
             ActorRolesJson = JsonSerializer.Serialize(
                 actor.Roles.OrderBy(role => role).Select(role => role.ToString())),
-            OccurredAtUtc = now,
+            OccurredAtUtc = occurredAtUtc,
             Outcome = "succeeded",
             CorrelationId = operationKey,
-            Reason = null,
+            Reason = reason,
             BeforeJson = JsonSerializer.Serialize(before),
             AfterJson = JsonSerializer.Serialize(after),
             PolicyVersion = "retained-mail-dismissal-v1"
-        });
-        await context.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        return new(messageId, after.DismissedAtUtc is not null, after.DismissedAtUtc, after.DismissedBy, IsReplay: false);
-    }
+        };
 
     private static Task<RetainedMailboxMessageEntity?> FindForUpdateAsync(
         PegasusDbContext context,
@@ -125,4 +243,20 @@ internal sealed class EfRetainedMailDismissalStore(
     }
 
     private sealed record DismissalState(DateTimeOffset? DismissedAtUtc, string? DismissedBy);
+
+    private sealed record ResponseState(
+        DateTimeOffset? MarkedAtUtc,
+        string? MarkedBy,
+        DateTimeOffset? RemovedAtUtc,
+        string? RemovedBy)
+    {
+        public static ResponseState Of(RetainedMailboxMessageEntity message) => new(
+            message.ResponseNeededAtUtc,
+            message.ResponseNeededBySubjectId,
+            message.ResponseNeededRemovedAtUtc,
+            message.ResponseNeededRemovedBySubjectId);
+
+        public RetainedMailResponseState ToResult(Guid messageId, bool isReplay) =>
+            new(messageId, MarkedAtUtc is not null, RemovedAtUtc is not null, isReplay);
+    }
 }

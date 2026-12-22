@@ -1391,7 +1391,11 @@ public sealed partial class DetailsModel(
         }
         var jobs = await caseAiJobs;
         AiDrafts = AiDraftPolicy.Drafts(jobs, details.Data.RequiredAiDraftTargetDays);
-        PendingMarketResearch = MarketResearchPolicy.PendingOf(jobs);
+        // The store also knows of a registration change since it was taken;
+        // it is read only where a request waits.
+        PendingMarketResearch = MarketResearchPolicy.PendingOf(jobs) is null
+            ? null
+            : await aiJobs.GetPendingMarketResearchAsync(id, cancellationToken);
     }
 
     public Task<IActionResult> OnPostClaimLeaseAsync(

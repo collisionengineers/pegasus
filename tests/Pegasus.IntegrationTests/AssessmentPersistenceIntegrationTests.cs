@@ -4143,6 +4143,200 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             .SingleAsync());
     }
 
+    /// <summary>
+    /// A request still waiting at a registration change is taken afterwards,
+    /// so it researches the new vehicle and stays the Case's pending one.
+    /// </summary>
+    [Fact]
+    public async Task AResearchRequestWaitingAtARegistrationChangeStaysPending()
+    {
+        await using var harness = await Harness.CreateAsync(shared);
+        var outcome = await harness.AcceptAsync("research-waiting-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        await SetReportPreparationAsync(harness.Factory, caseId);
+        var jobs = new EfAiJobStore(harness.Factory, harness.Clock);
+        var waiting = await jobs.CreateAsync(
+            new(
+                AiJobKind.MarketResearch,
+                AiJobSubjectKind.Case,
+                caseId,
+                outcome.Identity.Reference,
+                "Research comparable vehicles.",
+                null,
+                null,
+                harness.EngineerActor,
+                "research-waiting-create",
+                AiJobPolicy.DefaultExpiry),
+            CancellationToken.None);
+        harness.Advance(TimeSpan.FromMinutes(1));
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            VehicleRegistrationChanges.Record(
+                context, caseId, caseId, harness.EngineerActor,
+                "research-waiting-change", "AB12CDE", "BB22BBB", harness.Clock.GetUtcNow());
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(
+            waiting.JobId,
+            (await jobs.GetPendingMarketResearchAsync(caseId, CancellationToken.None))?.JobId);
+    }
+
+    /// <summary>
+    /// A request taken before a registration change stops being the Case's
+    /// pending one, so asking again is a request of its own; the old answer,
+    /// landing after the new one, is filed beside it and never over it.
+    /// </summary>
+    [Fact]
+    public async Task AResearchRequestForThePreviousVehicleGivesWayToANewOne()
+    {
+        await using var harness = await Harness.CreateAsync(shared);
+        var outcome = await harness.AcceptAsync("research-change-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        await SetReportPreparationAsync(harness.Factory, caseId);
+        var jobs = new EfAiJobStore(harness.Factory, harness.Clock);
+        var complete = new CompleteMarketResearchAiJob(new EfMarketResearchAiJobCompletionStore(
+            harness.Factory, new MarketResearchDocumentContentStore(), harness.Clock));
+        async Task<AiJobRecord> AskAndTakeAsync(string key)
+        {
+            var created = await jobs.CreateAsync(
+                new(
+                    AiJobKind.MarketResearch,
+                    AiJobSubjectKind.Case,
+                    caseId,
+                    outcome.Identity.Reference,
+                    "Research comparable vehicles.",
+                    null,
+                    null,
+                    harness.EngineerActor,
+                    $"{key}-create",
+                    AiJobPolicy.DefaultExpiry),
+                CancellationToken.None);
+            return await jobs.TransitionAsync(
+                new(
+                    created.JobId,
+                    created.Version,
+                    AiJobState.Taken,
+                    harness.AutomationActor,
+                    $"{key}-take",
+                    LeaseExpiresAtUtc: harness.Clock.GetUtcNow() + AiJobPolicy.LeaseDuration),
+                CancellationToken.None);
+        }
+        Task<MarketResearchAiJobCompletion> AnswerAsync(AiJobRecord job, string key, byte content, decimal retail) =>
+            complete.ExecuteAsync(
+                new(
+                    job.JobId,
+                    job.Version,
+                    caseId,
+                    harness.AutomationActor,
+                    $"{key}-complete",
+                    $"{key}.pdf",
+                    "application/pdf",
+                    new[] { content },
+                    new DateOnly(2031, 5, 6),
+                    new TimeOnly(10, 30),
+                    42000,
+                    retail),
+                CancellationToken.None);
+
+        var previous = await AskAndTakeAsync("research-previous");
+        harness.Advance(TimeSpan.FromMinutes(1));
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            VehicleRegistrationChanges.Record(
+                context, caseId, caseId, harness.EngineerActor,
+                "research-change", "AB12CDE", "BB22BBB", harness.Clock.GetUtcNow());
+            await context.SaveChangesAsync();
+        }
+        harness.Advance(TimeSpan.FromMinutes(1));
+
+        Assert.Null(await jobs.GetPendingMarketResearchAsync(caseId, CancellationToken.None));
+        var current = await AskAndTakeAsync("research-current");
+        Assert.Equal(
+            current.JobId,
+            (await jobs.GetPendingMarketResearchAsync(caseId, CancellationToken.None))?.JobId);
+        var answered = await AnswerAsync(current, "research-current", 1, 9000m);
+        var late = await AnswerAsync(previous, "research-previous", 2, 12000m);
+
+        Assert.NotEqual(answered.Valuation.ValuationId, late.Valuation.ValuationId);
+        var listed = Assert.Single(await harness.Valuations.ListForCaseAsync(
+            caseId, CaseWorkSelector.Current, CancellationToken.None));
+        Assert.Equal(answered.Valuation.ValuationId, listed.ValuationId);
+        Assert.Equal(9000m, listed.Details.RetailValue);
+    }
+
+    /// <summary>
+    /// A submission as Pegasus Desktop sends it: the registration it names is
+    /// judged once, as it arrives, whatever spacing or punctuation it has.
+    /// </summary>
+    [Fact]
+    public async Task ADesktopSubmissionIsReadByTheVehicleItWasFiledFor()
+    {
+        await using var harness = await Harness.CreateAsync(shared);
+        var outcome = await harness.AcceptAsync("research-submitted-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        await SetReportPreparationAsync(harness.Factory, caseId);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            VehicleRegistrationChanges.Record(
+                context, caseId, caseId, harness.EngineerActor,
+                "research-submitted-change", "ZZ99ZZZ", "AB12CDE", harness.Clock.GetUtcNow());
+            await context.SaveChangesAsync();
+        }
+        var store = new EfMarketResearchSubmissionStore(
+            harness.Factory, new MarketResearchDocumentContentStore(), harness.Clock);
+        async Task<Guid> SubmitAsync(string key, string registration, decimal proposed)
+        {
+            harness.Advance(TimeSpan.FromMinutes(1));
+            var record = new MarketResearchRecord(
+                MarketResearchSubmissionPolicy.SchemaVersion, null, null, registration, null, 42000,
+                null, null, null, [],
+                new MarketResearchRecordValue(1, null, null, null, null, null, proposed, "average", null),
+                null);
+            var command = new SubmitMarketResearchCommand(
+                caseId, harness.EngineerActor, key, MarketResearchReview.Accepted,
+                new DateOnly(2031, 5, 1), record, [], "staff:research");
+            MarketResearchSubmissionPolicy.Validate(command);
+            var recordJson = MarketResearchSubmissionPolicy.RecordJson(record);
+            var submission = await store.SubmitAsync(
+                new(command, MarketResearchSubmissionPolicy.InputHash(command, recordJson), recordJson, []),
+                CancellationToken.None);
+            return submission.ValuationId;
+        }
+        async Task<Guid> ListedAsync() => Assert.Single(await harness.Valuations.ListForCaseAsync(
+            caseId, CaseWorkSelector.Current, CancellationToken.None)).ValuationId;
+
+        var works = await SubmitAsync("research-works", "ab12.\tcde", 9000m);
+        Assert.Equal(works, await ListedAsync());
+
+        // Research for another vehicle leaves the work's request waiting.
+        var jobs = new EfAiJobStore(harness.Factory, harness.Clock);
+        var waiting = await jobs.CreateAsync(
+            new(
+                AiJobKind.MarketResearch,
+                AiJobSubjectKind.Case,
+                caseId,
+                outcome.Identity.Reference,
+                "Research comparable vehicles.",
+                null,
+                null,
+                harness.EngineerActor,
+                "research-submitted-waiting",
+                AiJobPolicy.DefaultExpiry),
+            CancellationToken.None);
+        var another = await SubmitAsync("research-another", "BB22 BBB", 12000m);
+        Assert.NotEqual(works, another);
+        Assert.Equal(works, await ListedAsync());
+        Assert.Equal(
+            waiting.JobId,
+            (await jobs.GetPendingMarketResearchAsync(caseId, CancellationToken.None))?.JobId);
+
+        // Only blank space names no vehicle, to the writer and the reader alike.
+        Assert.Equal(works, await SubmitAsync("research-unnamed", "\t", 9500m));
+        Assert.Equal(works, await ListedAsync());
+        Assert.Null(await jobs.GetPendingMarketResearchAsync(caseId, CancellationToken.None));
+    }
+
     [Fact]
     public async Task MarketResearchCompletionTreatsALapsedLeaseAsQueuedAndWritesNothing()
     {

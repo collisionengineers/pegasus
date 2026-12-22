@@ -113,6 +113,9 @@ public sealed record RetainedMailSummary(
     /// <summary>When the message was dismissed from the incoming scopes; null while it is not.</summary>
     public DateTimeOffset? DismissedAtUtc { get; init; }
 
+    /// <summary>Whether a received e-mail waits for our answer or has had one; none on a sent one.</summary>
+    public RetainedMailResponseTag ResponseTag { get; init; }
+
     /// <summary>
     /// The version of the message's classification decision, the one a
     /// correction from the list must name; null while it has no decision.
@@ -522,12 +525,14 @@ public sealed class CorrectRetainedMailClassification(
                 current.Current.PolicyVersion,
                 caseType,
                 current.Current.Category == category ? current.Current.StandaloneAuditReport : null,
-                current.Current.IsReplyContext)
+                current.Current.IsReplyContext,
+                needsResponse: current.Current.NeedsResponse)
             : MailClassificationResult.Unclassified(
                 current.Current.Predicates,
                 reason,
                 current.Current.PolicyKey,
-                current.Current.PolicyVersion);
+                current.Current.PolicyVersion,
+                needsResponse: current.Current.NeedsResponse);
         MailClassificationCorrectionResult result;
         try
         {

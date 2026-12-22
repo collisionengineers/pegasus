@@ -516,14 +516,16 @@ public sealed class MailWorkspaceWebTests
     /// statements are not already on the Case header read the page makes for
     /// Place on Hold and Close case.
     /// </summary>
-    private const int InboxMessageCommands = 20;
+    private const int InboxMessageCommands = 22;
 
     /// <summary>
     /// The v42 ledger adds two batched reads over the page's rows — the linked
     /// Cases' type, Principal and vehicle for the Case cell, and the rows' open
-    /// queries for the Query chip — and the Principal filter's one list.
+    /// queries for the Query chip — and the Principal filter's one list. The
+    /// response tag adds two more batched reads here and on the message: the
+    /// Sent items and the Pegasus replies that answer the page's e-mails.
     /// </summary>
-    private const int InboxListCommands = 12;
+    private const int InboxListCommands = 14;
 
     /// <summary>
     /// The Inbox list reads nothing once per row: the same request over six
@@ -3035,6 +3037,74 @@ public sealed class MailWorkspaceWebTests
 
         Assert.Contains("No dismissed messages.", await GetHtmlAsync(client, "/Inbox?folder=dismissed"), StringComparison.Ordinal);
         Assert.Contains($"data-mail-row=\"{dismissedId:D}\"", await GetHtmlAsync(client, "/Inbox"), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// #2946: Response Needed shows on the row and in the message head, each
+    /// with its x, and the x removes it for everyone.
+    /// </summary>
+    [Fact]
+    public async Task TheSubjectLineShowsTheResponseTagAndItsRemoveButton()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var ids = await SeedAsync(factory, FirstMailboxId, FirstMailboxAddress, count: 2);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var contextFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await contextFactory.CreateDbContextAsync();
+            foreach (var message in await context.RetainedMailboxMessages.ToListAsync())
+            {
+                message.ResponseNeededAtUtc = NowUtc;
+                message.ResponseNeededBySubjectId = "automation";
+            }
+            await context.SaveChangesAsync();
+        }
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        var list = await GetHtmlAsync(client, "/Inbox");
+        var rowForm = ResponseTagForm(MailRow(list, ids[0]));
+        Assert.Contains("Response Needed", rowForm, StringComparison.Ordinal);
+        Assert.Contains("title=\"Remove Response Needed\"", rowForm, StringComparison.Ordinal);
+        using (var removed = await client.PostAsync(
+            WebUtility.HtmlDecode(FormAction(rowForm)),
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = FormInput(list, "__RequestVerificationToken"),
+                ["id"] = ids[0].ToString("D"),
+                ["operationKey"] = FormInput(rowForm, "operationKey")
+            })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, removed.StatusCode);
+            Assert.Equal("/Inbox", removed.Headers.Location?.OriginalString);
+        }
+        Assert.DoesNotContain(
+            "data-response-tag", MailRow(await GetHtmlAsync(client, "/Inbox"), ids[0]), StringComparison.Ordinal);
+
+        var page = await GetHtmlAsync(client, $"/Inbox/{ids[1]:D}");
+        var headForm = ResponseTagForm(page);
+        using (var removed = await client.PostAsync(
+            WebUtility.HtmlDecode(FormAction(headForm)),
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = FormInput(page, "__RequestVerificationToken"),
+                ["operationKey"] = FormInput(headForm, "operationKey")
+            })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, removed.StatusCode);
+            Assert.Contains(ids[1].ToString("D"), removed.Headers.Location?.OriginalString, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.DoesNotContain(
+            "data-response-tag", await GetHtmlAsync(client, $"/Inbox/{ids[1]:D}"), StringComparison.Ordinal);
+    }
+
+    private static string ResponseTagForm(string html)
+    {
+        var form = Regex.Match(
+            html,
+            "<form\\b[^>]*\\bhandler=RemoveResponseNeeded\\b[^>]*>[\\s\\S]*?</form>",
+            RegexOptions.IgnoreCase);
+        Assert.True(form.Success, "The Response Needed tag was not rendered.");
+        return form.Value;
     }
 
     [Fact]

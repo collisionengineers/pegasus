@@ -10,7 +10,7 @@ public sealed class PrincipalMailClassificationPolicyTests
     public void PolicyKeyAndVersionAreStable()
     {
         Assert.Equal("principal_mail_classification", PrincipalMailClassificationPolicy.Key);
-        Assert.Equal(14, PrincipalMailClassificationPolicy.Version);
+        Assert.Equal(15, PrincipalMailClassificationPolicy.Version);
     }
 
     /// <summary>
@@ -99,6 +99,40 @@ public sealed class PrincipalMailClassificationPolicyTests
         Assert.Null(result.Category);
         Assert.False(result.OpensQuery);
         Assert.Equal(MailClassificationOutcome.Unclassified, result.Outcome);
+    }
+
+    [Theory]
+    [InlineData(null, "Triage Only Request. Please find attached our client's images.", true)]
+    [InlineData("Engineer Triage - Our Claim Reference 47939/1", "Please advise.", true)]
+    [InlineData("FW: Engineer Triage - Our Claim Reference 47939/1", "Please advise.", true)]
+    [InlineData("RE: Engineer Triage - Our Claim Reference 47939/1", "Thank you.", false)]
+    [InlineData(null, "The client has confirmed that they do not agree with the figure for the pre-accident value of their vehicle.", true)]
+    [InlineData(null, "we note that we have heard nothing further from you since then.", true)]
+    [InlineData("Automatic reply: (EREF8) RTA", "we note that we have heard nothing further from you since then.", false)]
+    [InlineData(null, "Thank you, that is received.", false)]
+    public void OnlyTheResponseTemplatesMarkAnEmailAsNeedingAResponse(string? subject, string body, bool expected)
+    {
+        Assert.Equal(expected, Classify(subject: subject, body: body).NeedsResponse);
+    }
+
+    [Fact]
+    public void AQuotedChaseDoesNotMarkTheReplyThatQuotesIt()
+    {
+        var result = new PrincipalMailClassificationPolicy("QDOS").Classify(new(
+            IntakeSourceReadStatus.Readable,
+            [
+                new(IntakeEvidenceSource.EmailBody, "message body", "Thank you, that is received."),
+                new(
+                    IntakeEvidenceSource.EmailBody,
+                    "message body",
+                    "we note that we have heard nothing further from you since then.",
+                    IntakeSourceLocator.ForMessagePart(IntakeMessagePart.QuotedHistory))
+            ],
+            [],
+            [],
+            false));
+
+        Assert.False(result.NeedsResponse);
     }
 
     [Fact]
@@ -784,8 +818,9 @@ public sealed class PrincipalMailClassificationPolicyTests
     {
         var result = Classify(body: "Anything at all.");
 
-        // Version 4 dropped the three Case update notices (operator, 27 October 2026).
-        Assert.Equal(8, result.Predicates.Count);
+        // Version 4 dropped the three Case update notices (operator, 27 October 2026);
+        // version 14 records the report chase as a response tell.
+        Assert.Equal(9, result.Predicates.Count);
         Assert.Equal(
             result.Predicates.Count,
             result.Predicates.Select(predicate => predicate.Key).Distinct(StringComparer.Ordinal).Count());

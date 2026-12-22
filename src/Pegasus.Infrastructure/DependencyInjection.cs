@@ -173,6 +173,9 @@ public static class DependencyInjection
         services.AddScoped<CorrectRetainedMailClassification>();
         services.AddScoped<IRetainedMailDismissalStore, EfRetainedMailDismissalStore>();
         services.AddScoped<DismissRetainedMail>();
+        services.AddScoped<IRetainedMailResponseTagStore, EfRetainedMailDismissalStore>();
+        services.AddScoped<MarkResponseNeeded>();
+        services.AddScoped<RemoveResponseNeeded>();
         services.AddScoped<RestoreRetainedMail>();
         services.AddScoped<GetRetainedMailFreshness>();
         services.AddScoped<GetRetainedMailAttachmentText>();
