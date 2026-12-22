@@ -45,6 +45,7 @@ public sealed partial class ConnectorActorTableTests
         ("Pegasus.Core/Intake/IntakeAllocation.cs", 1, "Automatic allocation and the Automation Actor make a PCH e-mail Inspection an Inspection + Audit; a member of staff's own choice stands, through their connector too."),
         ("Pegasus.Core/Intake/ReconcileUnidentifiedDestinations.cs", 1, "Names a system recorder, not a caller."),
         ("Pegasus.Core/Intake/RetainedMail.cs", 1, "The kind's prefix in a recorded actor string; a member of staff is written staff."),
+        ("Pegasus.Core/Intake/RetainedMailResponseTag.cs", 1, "Marking Response Needed is the Automation Actor's alone, as staff have no control that adds the tag; a member of staff is refused it, through their connector and from Pegasus Desktop too, and may remove the tag."),
         ("Pegasus.Core/Intake/Unidentified/UnidentifiedContracts.cs", 2, "Admits both kinds."),
         ("Pegasus.Core/Operations/ClassifierRuns.cs", 1, "The classifier's record of its own runs is the Automation Actor's alone; a member of staff is refused it."),
         ("Pegasus.Core/Operations/StaffMailSendEngine.cs", 2, "Admits both kinds; a member of staff's send re-reads their account, and the Automation Actor's and a connector's the Automation switch."),
