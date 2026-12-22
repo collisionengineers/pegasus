@@ -477,7 +477,10 @@ internal static class CaseDataFieldWriter
 
     /// <summary>
     /// Removes every make, model and year row when the registration changes, so
-    /// each reads empty and a lookup of the new registration may fill it.
+    /// each reads empty and a lookup of the new registration may fill it. The
+    /// instruction's vehicle description goes with them: it stands in for an
+    /// empty make and model on the estimate, and it describes the previous
+    /// vehicle.
     /// </summary>
     public static void RemovePreviousVehicleIdentity(
         PegasusDbContext context,
@@ -486,7 +489,8 @@ internal static class CaseDataFieldWriter
         var rows = snapshot.Fields
             .Where(item => item.FieldName is CaseDataFieldNames.VehicleMake
                 or CaseDataFieldNames.VehicleModel
-                or CaseDataFieldNames.VehicleYear)
+                or CaseDataFieldNames.VehicleYear
+                or CaseDataFieldNames.VehicleDescription)
             .ToArray();
         foreach (var row in rows)
         {
