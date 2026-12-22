@@ -158,6 +158,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<StandingPhotoLinkEntity> StandingPhotoLinks => Set<StandingPhotoLinkEntity>();
     internal DbSet<StandingPhotoLinkAddressEntity> StandingPhotoLinkAddresses => Set<StandingPhotoLinkAddressEntity>();
     internal DbSet<IntegrationLoginEntity> IntegrationLogins => Set<IntegrationLoginEntity>();
+    internal DbSet<VehicleHistoryCheckAnswerEntity> VehicleHistoryCheckAnswers => Set<VehicleHistoryCheckAnswerEntity>();
 
 
 
@@ -1297,6 +1298,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
         EmailTemplateModelConfiguration.Configure(builder);
         WorkCentreDismissalModelConfiguration.Configure(builder);
         GuideValuationFetchModelConfiguration.Configure(builder);
+        VehicleHistoryCheckAnswerModelConfiguration.Configure(builder);
         PhotoCaptureModelConfiguration.Configure(builder);
         WhatsAppModelConfiguration.Configure(builder);
     }

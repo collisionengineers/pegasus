@@ -9685,6 +9685,30 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.VehicleHistoryCheckAnswerEntity", b =>
+                {
+                    b.Property<Guid>("CaseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Registration")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("AnswerJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset>("AnsweredAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<long?>("RecordedCaseVersion")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("CaseId", "Registration");
+
+                    b.ToTable("VehicleHistoryCheckAnswers", (string)null);
+                });
+
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.VehicleLookupObservationEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -12217,6 +12241,15 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasOne("Pegasus.Infrastructure.Persistence.PegasusIdentityUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.VehicleHistoryCheckAnswerEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.CaseEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CaseId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

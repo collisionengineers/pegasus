@@ -64,7 +64,7 @@ $wipeTables = @(
     'ScheduledMail', 'SentEmailEvidence', 'StaffMailSendOperations', 'StaffNotifications', 'StandaloneAuditEvidence',
     'Triage', 'TriageFindings', 'TriageHistory', 'TriageResponseEvidenceLinks',
     'UnidentifiedHistory', 'UnidentifiedItems',
-    'VehicleLookupObservations', 'VehicleLookupRequests', 'WorkCentreDismissals'
+    'VehicleHistoryCheckAnswers', 'VehicleLookupObservations', 'VehicleLookupRequests', 'WorkCentreDismissals'
 )
 # Preserved only where the schema has it. TriageSequences went on 24 September
 # 2026 (a Triage Case takes its reference from CaseSequences); EmailTemplates
