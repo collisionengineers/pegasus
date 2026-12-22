@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import { FixturePegasus, type Fixture } from "../src/fixture-pegasus.js";
 import type { IntakeDetail, MailClassification } from "../src/pegasus.js";
 import { SystemPrompt } from "../src/prompt.js";
-import { appearsIn, AttachmentTextLimit, BodyLimit, createClassifierTools, newOutcomes } from "../src/tools.js";
+import { appearsIn, AttachmentTextLimit, BodyLimit, createClassifierTools, newOutcomes, ToolNames } from "../src/tools.js";
 import { candidate, harness, mail, timedOut, type Harness } from "./support.js";
 
 describe("classify_email", () => {
@@ -93,6 +93,19 @@ describe("classify_email cancellation", () => {
     const result = await run.call("classify_email", { messageId: detail.summary.id, category: "cancellation", reason: "The sender cancels." });
     assert.equal(result.isError, false, result.text);
     assert.equal(result.text, "Classified as cancellation.");
+  });
+});
+
+describe("the classifier's tools", () => {
+  it("serves exactly the tools a run allows", () => {
+    const tools = createClassifierTools({
+      pegasus: new FixturePegasus({ candidates: [] }),
+      batch: new Map(),
+      outcomes: newOutcomes(),
+      dryRun: false,
+      log: () => {},
+    });
+    assert.deepEqual(tools.map((item) => String(item.name)).sort(), [...ToolNames].map(String).sort());
   });
 });
 
