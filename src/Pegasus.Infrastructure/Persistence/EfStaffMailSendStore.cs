@@ -321,6 +321,19 @@ internal sealed class EfStaffMailSendStore(
         DateTimeOffset? submittedAtUtc, DateTimeOffset? observedSentAtUtc,
         string? failureCode, CancellationToken cancellationToken, ScheduledMailFence? schedule = null)
     {
+        await using var strategyContext = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var strategy = strategyContext.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(() => TransitionOnceAsync(
+            actorSubjectId, operationId, expectedVersion, state, stage, draftImmutableId,
+            submittedAtUtc, observedSentAtUtc, failureCode, schedule, cancellationToken));
+    }
+
+    private async Task<StaffMailOperation> TransitionOnceAsync(
+        string actorSubjectId, Guid operationId, long expectedVersion,
+        StaffMailState state, StaffMailAttemptStage? stage, string? draftImmutableId,
+        DateTimeOffset? submittedAtUtc, DateTimeOffset? observedSentAtUtc,
+        string? failureCode, ScheduledMailFence? schedule, CancellationToken cancellationToken)
+    {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = schedule is null && state is not (StaffMailState.Sending or StaffMailState.Failed)
             ? null : await db.Database.BeginReadCommittedAsync(cancellationToken);

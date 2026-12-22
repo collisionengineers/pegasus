@@ -2085,6 +2085,17 @@ public sealed class MessageModel(
             return await ReloadAsync(actor, id, cancellationToken);
         }
 
+        // An accepted rejection e-mail is done: back on the Case it was sent
+        // from, with no dialogue.
+        if (IsRejectionInstructionReply && ReturnCase is { } rejectedCaseId
+            && CorrespondenceOperation?.State is StaffMailState.Submitted or StaffMailState.Sent)
+        {
+            // Nothing reopens to read the notice, so it must not wait for the
+            // message's next opening.
+            CorrespondenceNotice = null;
+            return LandOnCase(rejectedCaseId, open: null, compose: null, mailOperationId: null);
+        }
+
         var failedRejection = IsRejectionInstructionReply && CorrespondenceOperation?.State == StaffMailState.Failed;
         return LandOn(id, ModeCode(mode), CorrespondenceOperation?.Id,
             failedRejection ? Template : null,

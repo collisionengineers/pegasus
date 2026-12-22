@@ -1,0 +1,55 @@
+@model Pegasus.Web.Presentation.WhatsAppPictureTileView
+@using Wa = Pegasus.Web.Presentation.OperatorLabels.WhatsApp
+@{
+    var pictures = Model.Set.Pictures;
+    var first = pictures[0];
+    var sentAt = Wa.ChatListTime(pictures[^1].TimestampUtc, Model.NowUtc);
+    var sender = Wa.SenderDisplayName(
+        first.FromMe, first.IsCollisionEngineersSender, first.SenderName, first.SenderPhone, first.ChatName);
+    // The first picture with something to show stands for the set.
+    var cover = pictures.FirstOrDefault(picture => picture.FileKept) ?? pictures.FirstOrDefault(picture => picture.HasThumbnail);
+    var holders = pictures.Select(picture => picture.IntakeRecord).OfType<Pegasus.Core.Intake.AttachmentOutcomeRecord>().DistinctBy(record => record.Id).ToList();
+    var cases = holders.Count > 0 ? [] : pictures.SelectMany(picture => picture.Cases).DistinctBy(chip => chip.CaseId).ToList();
+    var state = Pegasus.Web.Pages.WhatsApp.OverviewModel.PictureState(Model.Set);
+}
+<div class="gallery-item" data-wa-picture="@first.MessageId">
+    <a class="gallery-image" asp-page="/WhatsApp/Index" asp-route-chatId="@first.ChatId" asp-route-messageId="@first.MessageId" aria-label="@Wa.OpenInWhatsApp: @first.ChatName, @sentAt">
+        @if (cover is null)
+        {
+            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-image")" /></svg>
+        }
+        else if (cover.FileKept)
+        {
+            <img src="@Url.Page("/WhatsApp/Media", new { messageId = cover.MessageId })" alt="" loading="lazy" />
+        }
+        else
+        {
+            <img src="@Url.Page("/WhatsApp/Media", new { messageId = cover.MessageId, thumbnail = true })" alt="" loading="lazy" class="wa-thumb-preview" />
+        }
+        @if (pictures.Count > 1)
+        {
+            <span class="wa-album-tile-badge">@Wa.AlbumPhotosCount(pictures.Count)</span>
+        }
+    </a>
+    <div class="gallery-caption">
+        <strong><a class="gallery-chat" asp-page="/WhatsApp/Index" asp-route-chatId="@first.ChatId" asp-route-messageId="@first.MessageId" title="@first.ChatName">@first.ChatName</a></strong>
+        <small>@(string.Equals(sender, first.ChatName, StringComparison.Ordinal) ? null : $"{sender} · ")@sentAt</small>
+        @if (holders.Count > 0 || cases.Count > 0)
+        {
+            <span class="wa-chips">
+                @foreach (var holder in holders)
+                {
+                    <partial name="Shared/_WhatsAppIntakeChip" model="holder" />
+                }
+                @foreach (var chip in cases)
+                {
+                    <span class="wa-case-chip" data-wa-case-chip="@chip.CaseId"><a asp-page="/Cases/Details" asp-route-id="@chip.CaseId" asp-route-section="files">@chip.CaseReference</a></span>
+                }
+            </span>
+        }
+        @if (state is not null)
+        {
+            <small>@state</small>
+        }
+    </div>
+</div>

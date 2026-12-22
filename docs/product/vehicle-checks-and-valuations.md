@@ -1002,7 +1002,8 @@ asking again asks again, and a paid source (Cazana, CAP) charges again.
   history", "No recent MOT" and "MOT readings disagree" read as on a Case. The
   rest of the page is offered only when a service describes the vehicle. A
   lookup is the only act a page load performs: the Experian check and each
-  valuation run only from their own button, one call per press.
+  valuation run only from their own button, one call per press. After a paid
+  POST, its answer remains visible even if the refreshed lookup has no evidence.
 - **Vehicle history.** Run Experian check shows the wording a Case would
   record. Under it, whether or not Experian is connected, is the Case
   calculator's previous total loss: a tick box, then −10 % or −20 %, with the

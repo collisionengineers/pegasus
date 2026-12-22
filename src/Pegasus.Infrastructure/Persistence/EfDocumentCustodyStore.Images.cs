@@ -7,6 +7,7 @@ using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Support;
 using Pegasus.Infrastructure.Custody;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -185,7 +186,7 @@ internal sealed partial class EfDocumentCustodyStore
             catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
             {
                 // A later sweep can retry this copy without delaying other Cases.
-                LogCopyReleaseFailure(logger, copy.Id, target, exception.GetType().Name);
+                LogCopyReleaseFailure(logger, copy.Id, target, ExceptionLogText.TypeOrSql(exception));
             }
         }
 

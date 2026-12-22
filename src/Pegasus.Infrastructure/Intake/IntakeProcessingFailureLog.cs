@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Support;
 
 namespace Pegasus.Infrastructure.Intake;
 
@@ -112,8 +113,11 @@ internal sealed partial class IntakeProcessingFailureLog(
         }
 
         var root = exception.GetBaseException();
+        var rootDescription = ExceptionLogText.SqlErrorNumber(root) is { } sqlNumber
+            ? $"root {IntakeLogFields.TypeName(root)} (SQL error {sqlNumber}): {root.Message}"
+            : $"root {IntakeLogFields.TypeName(root)}: {root.Message}";
         return $"{asset}{cause.FailureCode} {IntakeLogFields.TypeName(exception)}: {exception.Message}"
-            + $" (root {IntakeLogFields.TypeName(root)}: {root.Message}, HTTP status {IntakeLogFields.HttpStatus(exception)})";
+            + $" ({rootDescription}, HTTP status {IntakeLogFields.HttpStatus(exception)})";
     }
 
     [LoggerMessage(

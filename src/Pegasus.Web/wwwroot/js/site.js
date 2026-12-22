@@ -66,7 +66,9 @@
 
     // A click on a backdrop counts only when the press began on it too:
     // a text selection dragged out of the dialog and released on the
-    // backdrop fires its click there, and must not close the dialog.
+    // backdrop fires its click there, and must not close the dialog. Nor
+    // does the second click of a double click: the first press opened the
+    // dialog over what was being pressed.
     function onBackdropClick(backdrop, handler) {
         var pressedOnBackdrop = false;
         backdrop.addEventListener('pointerdown', function (event) {
@@ -75,6 +77,7 @@
         backdrop.addEventListener('click', function (event) {
             var pressed = pressedOnBackdrop;
             pressedOnBackdrop = false;
+            if (event.detail > 1) { return; }
             if (pressed && event.target === backdrop) {
                 handler(event);
             }

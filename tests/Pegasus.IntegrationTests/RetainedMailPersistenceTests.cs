@@ -2117,7 +2117,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         // association or on no association.
         var frame = await scope.ServiceProvider
             .GetRequiredService<ICaseQueryStore>()
-            .GetPageFrameAsync(caseId, CaseWorkSelector.Current, CancellationToken.None);
+            .GetPageFrameAsync(caseId, CancellationToken.None);
         Assert.Equal(sharedFirstId, frame!.LinkedCancellationMessageId);
     }
 

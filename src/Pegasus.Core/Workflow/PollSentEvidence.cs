@@ -4,6 +4,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
+using Pegasus.Core.Support;
 using Pegasus.Core.Triage;
 
 namespace Pegasus.Core.Workflow;
@@ -313,7 +314,7 @@ public sealed class PollSentEvidence(
                     {
                         attempted++;
                         failed++;
-                        firstFailure ??= $"{exception.GetType().Name}: {exception.Message}";
+                        firstFailure ??= ExceptionLogText.Describe(exception);
                     }
                 }
             }

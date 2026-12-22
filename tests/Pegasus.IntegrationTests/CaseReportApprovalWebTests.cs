@@ -160,10 +160,12 @@ public sealed class CaseReportApprovalWebTests
         var evidence = DetectedEvidence();
         var store = new RecordingCaseDetailsStore
         {
-            State = state,
-            AvailableReportSentEvidence = hasEvidence ? [evidence] : []
+            State = state
         };
-        using var workspace = await EnterEditModeAsync(store, _ => { });
+        using var workspace = await EnterEditModeAsync(
+            store,
+            services => Substitute<IAvailableReportSentEvidenceQueries>(
+                services, new MatchingReportEvidenceQueries(hasEvidence ? [evidence] : [])));
 
         var html = await workspace.GetWorkspaceAsync();
 
@@ -208,8 +210,7 @@ public sealed class CaseReportApprovalWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            AssignedEngineerId = Guid.NewGuid(),
-            AvailableReportSentEvidence = evidence
+            AssignedEngineerId = Guid.NewGuid()
         };
         var generations = new CaseViewsWebTests.ReportsPerWork(store.CaseId);
         using var workspace = await EnterEngineerEditModeAsync(
@@ -270,7 +271,9 @@ public sealed class CaseReportApprovalWebTests
     private sealed class MatchingReportEvidenceQueries(
         RetainedApprovedMailboxReportSentEvidence[] evidence) : IAvailableReportSentEvidenceQueries
     {
-        public Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ListAsync(
+        public Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ListForWorkAsync(
+            Guid caseId,
+            CaseWorkSelector work,
             CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>>(evidence);
 

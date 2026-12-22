@@ -28,6 +28,9 @@ public sealed class IndexModel(VehicleTools tools) : StaffPageModel
     /// <summary>DVLA or DVSA described the vehicle, so the rest of the page is offered.</summary>
     public bool HasVehicle => Answer?.Result.HasEvidence == true;
 
+    /// <summary>Show the answers just requested even when the later lookup had no evidence.</summary>
+    public bool ShowAnswers => HasVehicle || History is not null || Valuation is not null;
+
     public VehicleToolsHistory? History { get; private set; }
 
     public VehicleToolsValuation? Valuation { get; private set; }

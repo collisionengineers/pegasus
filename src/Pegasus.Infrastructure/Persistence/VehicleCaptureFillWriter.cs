@@ -9,6 +9,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.Intake.ThirdPartyReports;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Support;
 using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 
@@ -168,7 +169,7 @@ internal sealed partial class EfVehicleCaptureFill(
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
-            LogNotFilled(logger, caseId, exception.GetType().Name);
+            LogNotFilled(logger, caseId, ExceptionLogText.TypeOrSql(exception));
         }
     }
 

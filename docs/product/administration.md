@@ -352,7 +352,7 @@ stored whatever the host composes. What each does is in
 - Where at least one reader is configured under `WhatsApp:Readers:<id>:Token`,
   a **WhatsApp** panel stands below the table with an overall state chip, one
   row per configured reader (including readers that have never reported) and an
-  **Open WhatsApp** link opening `/WhatsApp` ([whatsapp](whatsapp.md)). Where
+  **Open WhatsApp** link to the landing page ([whatsapp](whatsapp.md)). Where
   no WhatsApp reader is configured, the panel is absent and nothing is read for
   it.
 

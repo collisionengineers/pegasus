@@ -10,6 +10,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Support;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 
@@ -2468,7 +2469,7 @@ public sealed partial class ReconcilePendingArtifactCustody
                 }
                 // The sweep swallows the failure, so this line is the only place that says why.
                 LogAttemptFailed(
-                    logger, candidate.Version.Id, exception.GetType().Name, exception.Message);
+                    logger, candidate.Version.Id, exception.GetType().Name, ExceptionLogText.MessageWithSql(exception));
                 await RecordAttemptAsync(
                     candidate.Version.Id,
                     FailedOutcome,
@@ -2758,7 +2759,7 @@ public sealed partial class ReconcilePendingArtifactCustody
         }
         catch (Exception exception)
         {
-            LogAttemptNotRecorded(logger, versionId, exception.GetType().Name, exception.Message);
+            LogAttemptNotRecorded(logger, versionId, exception.GetType().Name, ExceptionLogText.MessageWithSql(exception));
         }
     }
 
