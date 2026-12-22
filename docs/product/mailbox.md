@@ -68,9 +68,7 @@ settings ([administration](administration.md)).
   arrived in is in its own To. A staff message that names the mailbox only in
   Cc or Bcc, To holding someone else (a reply sent in Outlook and copied to
   instructions@ to log it), is our own message: it shows as sent by its staff
-  sender with its whole text, and nothing calls it forwarded. Forwards are
-  answered from the mailbox that forwarded them
-  ([reports-and-sending](reports-and-sending.md)).
+  sender with its whole text, and nothing calls it forwarded.
 - The Brego valuation account's mailbox is read only for Brego's sign-in
   mail and is not an approved mailbox
   ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md)).
@@ -579,17 +577,6 @@ instruction tidy.
   request e-mail a Triage Case was opened from) that Pegasus held when the
   send was prepared and that sit in a mailbox a move may run in. A
   dismissed message is among them. Mail arriving after the send stays.
-- A staff forward held in instructions@, or in the hosted test instance's
-  own mailbox, takes its original with it, linked to the Case or not: the one
-  message it was made from (its `In-Reply-To`, else the last of its
-  `References`). Earlier messages of that thread go only when themselves
-  linked to the Case.
-- Where Pegasus holds no copy of the original, the Worker finds it in the
-  forwarding mailbox by that Message-ID, in whatever folder, and moves it,
-  provided a move may run in that mailbox. Its Sent Items copy is left.
-- An original that stands linked to another Case is left as that Case's open
-  work; it goes with a ticked send on that Case.
-- A forward sent as an attachment names no original, so it is moved alone.
 - A retained message whose stored identity no longer resolves is looked up in
   its mailbox by the Message-ID Pegasus retained, in whatever folder. Found
   in Deleted Items it counts as already moved; found elsewhere it is moved; it

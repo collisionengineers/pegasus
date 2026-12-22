@@ -2376,10 +2376,6 @@ public sealed class MessageModel(
         var value = summary.Subject?.Trim() ?? string.Empty;
         return mode switch
         {
-            // Only a staff forward held in instructions@ drops its "FW:" here.
-            StaffMailComposeMode.Reply or StaffMailComposeMode.ReplyAll
-                when StaffMailAnswer.OriginalSender(summary.MailboxAddress, summary.SenderAddress, summary.EffectiveSenderAddress) is not null =>
-                StaffMailReplySubject.For(summary.Subject, summary.SenderAddress, summary.EffectiveSenderAddress),
             StaffMailComposeMode.Reply or StaffMailComposeMode.ReplyAll
                 when value.StartsWith("Re:", StringComparison.OrdinalIgnoreCase) => value,
             StaffMailComposeMode.Reply or StaffMailComposeMode.ReplyAll => $"Re: {value}".TrimEnd(),

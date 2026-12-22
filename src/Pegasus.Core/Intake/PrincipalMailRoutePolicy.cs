@@ -15,31 +15,6 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
     private const string StaffTransportDomain = "collisionengineers.co.uk";
 
     /// <summary>
-    /// The approved mailbox staff forward Principal mail into from desk@,
-    /// info@ and engineers@; a staff forward it holds is answered as
-    /// though the original had arrived directly.
-    /// </summary>
-    public const string StaffForwardMailboxAddress = "instructions@" + StaffTransportDomain;
-
-    /// <summary>
-    /// The hosted test instance's own mailbox, never approved on
-    /// production. Staff forward into it as they do into instructions@, and
-    /// the Delete case correspondence tidy treats a forward it holds the same
-    /// way. It is answered as itself:
-    /// the ruling names instructions@ alone.
-    /// </summary>
-    public const string TestInstanceMailboxAddress = "pegasustest@" + StaffTransportDomain;
-
-    /// <summary>
-    /// Whether the mailbox at <paramref name="address"/> is one staff forward
-    /// received mail into, so that the original of a forward it holds goes
-    /// with the forward when a Case's correspondence is tidied.
-    /// </summary>
-    public static bool HoldsStaffForwards(string? address) =>
-        string.Equals(address?.Trim(), StaffForwardMailboxAddress, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(address?.Trim(), TestInstanceMailboxAddress, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
     /// Exact direct sender identities from the supplied reference and original
     /// instructions. An identity containing @ is one mailbox, never its domain.
     /// This is the one runtime list of the direct routes, also read by customer
@@ -231,30 +206,6 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
             ],
             IsStaffCopy = true
         };
-    }
-
-    /// <summary>
-    /// The sender a reply to a Collision Engineers staff forward answers: the
-    /// proven original sender, when the transport sender is on the staff domain
-    /// and the forward was unwrapped to an external original. Otherwise null,
-    /// and the reply answers the message's own Reply-To or From, so a forward
-    /// inside the Principal's own organisation is answered to its direct sender.
-    /// </summary>
-    public static string? StaffForwardOriginalSender(
-        string? transportSenderAddress,
-        string? effectiveSenderAddress)
-    {
-        if (string.IsNullOrWhiteSpace(transportSenderAddress)
-            || string.IsNullOrWhiteSpace(effectiveSenderAddress)
-            || !TryGetMailboxDomain(transportSenderAddress.Trim(), out var transportDomain)
-            || !string.Equals(transportDomain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase)
-            || !TryGetMailboxDomain(effectiveSenderAddress.Trim(), out var originalDomain)
-            || string.Equals(originalDomain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        return effectiveSenderAddress.Trim();
     }
 
     public MailRouteEvaluationResult Evaluate(

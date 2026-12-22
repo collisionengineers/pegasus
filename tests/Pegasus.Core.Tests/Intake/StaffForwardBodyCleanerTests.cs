@@ -22,16 +22,6 @@ public sealed class StaffForwardBodyCleanerTests
         "Please find attached the audit instruction for the vehicle.";
 
     [Fact]
-    public void OneOutsideSenderKeepsTheFirstHeadersRecipients()
-    {
-        const string body = "From: staff@collisionengineers.co.uk\nSent: today\nTo: first@example.com\nCc: first-copy@example.com\nSubject: Reply\n\n"
-            + "From: handler@qdosassist.co.uk\nSent: yesterday\nTo: second@example.com\nCc: second-copy@example.com\nSubject: Request";
-        var (to, cc) = StaffForwardBodyCleaner.ForwardedRecipients(body, "handler@qdosassist.co.uk");
-        Assert.Equal(["first@example.com"], to);
-        Assert.Equal(["first-copy@example.com"], cc);
-    }
-
-    [Fact]
     public void StripsContentIdTokens()
     {
         var cleaned = StaffForwardBodyCleaner.Clean(
@@ -271,65 +261,28 @@ public sealed class StaffForwardBodyCleanerTests
             StaffForwardBodyCleaner.ForwardedSenderAddress(CopiedForward));
     }
 
-    [Fact]
-    public void ReadsTheOriginalsRecipientsFromItsForwardedHeader()
-    {
-        var (to, cc) = StaffForwardBodyCleaner.ForwardedRecipients(CopiedForward);
-
-        Assert.Equal(["desk@collisionengineers.co.uk"], to);
-        Assert.Equal(["NewClaims@qdosassist.co.uk"], cc);
-    }
-
-    [Fact]
-    public void ReadsEveryCopiedAddressWhetherNamedOrBare()
-    {
-        var body =
-            "From: Robin Anderson <randerson@qdosassist.co.uk>\n" +
-            "Sent: 21 August 2026 11:18 PM\n" +
-            "To: desk@collisionengineers.co.uk\n" +
-            "Cc: Anderson, Robin <robin@qdosassist.co.uk>; claims@qdosassist.co.uk, team@qdosassist.co.uk\n" +
-            "Bcc: hidden@qdosassist.co.uk\n" +
-            "Subject: Claim\n\nBody";
-
-        var (to, cc) = StaffForwardBodyCleaner.ForwardedRecipients(body);
-
-        Assert.Equal(["desk@collisionengineers.co.uk"], to);
-        Assert.Equal(["robin@qdosassist.co.uk", "claims@qdosassist.co.uk", "team@qdosassist.co.uk"], cc);
-    }
-
     /// <summary>
-    /// Outlook's text/plain forward writes a recipient as
+    /// Outlook's text/plain form writes an address as
     /// "Name &lt;addr&lt;mailto:addr&gt;&gt;"; each address is read once, as
     /// itself, never as "mailto:addr". Expected addresses are "|"-separated.
     /// </summary>
     [Theory]
     [InlineData("a",
-        "To: Engineers <engineers@collisionengineers.co.uk<mailto:engineers@collisionengineers.co.uk>>", "",
-        "engineers@collisionengineers.co.uk", "")]
+        "Engineers <engineers@collisionengineers.co.uk<mailto:engineers@collisionengineers.co.uk>>",
+        "engineers@collisionengineers.co.uk")]
     [InlineData("b",
-        "To: desk@collisionengineers.co.uk", "Cc: Qdos NewClaims <NewClaims@qdosassist.co.uk<mailto:NewClaims@qdosassist.co.uk>>",
-        "desk@collisionengineers.co.uk", "NewClaims@qdosassist.co.uk")]
+        "Qdos NewClaims <NewClaims@qdosassist.co.uk<mailto:NewClaims@qdosassist.co.uk>>",
+        "NewClaims@qdosassist.co.uk")]
     [InlineData("c",
-        "To: a@qdosassist.co.uk; Claims Team <c@qdosassist.co.uk>, e@qdosassist.co.uk", "",
-        "a@qdosassist.co.uk|c@qdosassist.co.uk|e@qdosassist.co.uk", "")]
+        "a@qdosassist.co.uk; Claims Team <c@qdosassist.co.uk>, e@qdosassist.co.uk",
+        "a@qdosassist.co.uk|c@qdosassist.co.uk|e@qdosassist.co.uk")]
     [InlineData("d",
-        "To: desk@collisionengineers.co.uk; Desk <DESK@collisionengineers.co.uk>", "Cc: claims@qdosassist.co.uk",
-        "desk@collisionengineers.co.uk", "claims@qdosassist.co.uk")]
-    public void ReadsEachRecipientAddressOnceWhateverItsForm(
-        string row, string toLine, string ccLine, string expectedTo, string expectedCc)
+        "desk@collisionengineers.co.uk; Desk <DESK@collisionengineers.co.uk>",
+        "desk@collisionengineers.co.uk")]
+    public void ReadsEachAddressOnALineOnceWhateverItsForm(string row, string line, string expected)
     {
         Assert.NotEmpty(row);
-        var body =
-            "From: Robin Anderson <randerson@qdosassist.co.uk>\n" +
-            "Sent: 21 August 2026 11:18 PM\n" +
-            toLine + "\n" +
-            (ccLine.Length == 0 ? string.Empty : ccLine + "\n") +
-            "Subject: Claim\n\nBody";
-
-        var (to, cc) = StaffForwardBodyCleaner.ForwardedRecipients(body);
-
-        Assert.Equal(expectedTo.Split('|', StringSplitOptions.RemoveEmptyEntries), to);
-        Assert.Equal(expectedCc.Split('|', StringSplitOptions.RemoveEmptyEntries), cc);
+        Assert.Equal(expected.Split('|'), StaffForwardBodyCleaner.HeaderAddresses(line));
     }
 
     [Fact]
@@ -344,15 +297,6 @@ public sealed class StaffForwardBodyCleanerTests
         Assert.Equal(
             "randerson@qdosassist.co.uk",
             StaffForwardBodyCleaner.ForwardedSenderAddress(body));
-    }
-
-    [Fact]
-    public void ABodyWithNoForwardedHeaderHasNoOriginalRecipients()
-    {
-        var (to, cc) = StaffForwardBodyCleaner.ForwardedRecipients("Please find attached.");
-
-        Assert.Empty(to);
-        Assert.Empty(cc);
     }
 
     [Fact]
@@ -397,25 +341,5 @@ public sealed class StaffForwardBodyCleanerTests
     {
         Assert.Equal(string.Empty, StaffForwardBodyCleaner.Clean(string.Empty, isStaffForward: true));
         Assert.Equal(string.Empty, StaffForwardBodyCleaner.Clean("   \r\n  ", isStaffForward: false));
-    }
-
-    [Theory]
-    [InlineData("a", "FW: Engineer Triage AB12CDE", "Engineer Triage AB12CDE")]
-    [InlineData("b", "Fw: Engineer Triage", "Engineer Triage")]
-    [InlineData("c", "Fwd: FW:  Engineer Triage", "Engineer Triage")]
-    [InlineData("d", "FW: RE: Engineer Triage", "RE: Engineer Triage")]
-    [InlineData("e", "RE: FW: Engineer Triage", "RE: FW: Engineer Triage")]
-    [InlineData("f", "Forward planning", "Forward planning")]
-    [InlineData("g", "FW:", "")]
-    public void AStaffForwardsSubjectLosesItsLeadingForwardPrefixes(string row, string subject, string expected)
-    {
-        Assert.NotEmpty(row);
-        Assert.Equal(expected, StaffForwardBodyCleaner.WithoutForwardPrefixes(subject));
-    }
-
-    [Fact]
-    public void AMissingSubjectIsEmpty()
-    {
-        Assert.Equal(string.Empty, StaffForwardBodyCleaner.WithoutForwardPrefixes(null));
     }
 }

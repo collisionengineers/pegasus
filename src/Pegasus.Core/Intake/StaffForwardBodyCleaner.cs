@@ -95,41 +95,6 @@ public static partial class StaffForwardBodyCleaner
     }
 
     /// <summary>
-    /// The subject without the leading "FW:" and "Fwd:" prefixes a staff
-    /// forward added, in any case and however many there are; any "Re:" after
-    /// them stays. One pass over the text.
-    /// </summary>
-    public static string WithoutForwardPrefixes(string? subject)
-    {
-        var value = subject?.Trim() ?? string.Empty;
-        var start = 0;
-        while (true)
-        {
-            while (start < value.Length && char.IsWhiteSpace(value[start]))
-            {
-                start++;
-            }
-
-            if (StartsWithAt(value, start, "FW:"))
-            {
-                start += 3;
-            }
-            else if (StartsWithAt(value, start, "Fwd:"))
-            {
-                start += 4;
-            }
-            else
-            {
-                return value[start..];
-            }
-        }
-
-        static bool StartsWithAt(string text, int index, string prefix) =>
-            text.Length - index >= prefix.Length
-            && string.Compare(text, index, prefix, 0, prefix.Length, StringComparison.OrdinalIgnoreCase) == 0;
-    }
-
-    /// <summary>
     /// The original sender named by a forwarded body's own header block —
     /// the address on its "From:" line. Read straight from the retained
     /// body so the operator surface can name the real sender from the first
@@ -149,34 +114,6 @@ public static partial class StaffForwardBodyCleaner
 
         var addresses = HeaderAddresses(boundary.Groups["from"].Value);
         return addresses.Count == 1 ? addresses[0] : null;
-    }
-
-    /// <summary>
-    /// The addresses on a forwarded body's own "To:" and "Cc:" lines: who the
-    /// original message was sent to and copied, so a staff forward is answered
-    /// as though the original had arrived directly (operator, 3 November
-    /// 2026). Empty when the body has no forwarded header; a part carrying no
-    /// address is skipped.
-    /// </summary>
-    public static (IReadOnlyList<string> To, IReadOnlyList<string> Cc) ForwardedRecipients(
-        string body, string? originalSender = null)
-    {
-        ArgumentNullException.ThrowIfNull(body);
-        var blocks = ForwardedHeaderRegex().Matches(body).Cast<Match>().ToArray();
-        var outsideSenders = blocks.SelectMany(match => HeaderAddresses(match.Groups["from"].Value))
-            .Where(address => !address.EndsWith("@collisionengineers.co.uk", StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).Count();
-        var boundary = outsideSenders < 2 ? blocks.FirstOrDefault() : blocks.FirstOrDefault(match =>
-            originalSender is null || HeaderAddresses(match.Groups["from"].Value)
-                .Any(address => string.Equals(address, originalSender, StringComparison.OrdinalIgnoreCase)));
-        if (boundary is null)
-        {
-            return ([], []);
-        }
-
-        return (
-            HeaderAddresses(boundary.Groups["to"].Value),
-            HeaderAddresses(string.Join(' ', boundary.Groups["cc"].Captures.Select(capture => capture.Value))));
     }
 
     /// <summary>Whether a sender-like line is outside every readable forwarded header.</summary>
