@@ -28,6 +28,10 @@
                 _ => "Storing…"
             };
             <li>
+                @if (image.SplitForm is { } splitForm)
+                {
+                    <input type="checkbox" class="gallery-tick" name="receiptIds" value="@image.IntakeReceiptId" form="@splitForm" aria-label="@OperatorLabels.SplitImages.Select(image.FileName)" data-gallery-tick />
+                }
                 @if (!image.IsStored)
                 {
                     <span class="gallery-item" data-gallery-placeholder>

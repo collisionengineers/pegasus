@@ -345,6 +345,9 @@ public sealed record ImageIntakeImage(
     /// <summary>The retained asset's content hash, which names its address.</summary>
     public string? ContentHash { get; init; }
 
+    /// <summary>The image is the received file itself, not one taken from an e-mail or a PDF.</summary>
+    public bool IsReceivedFile { get; init; }
+
     /// <summary>
     /// The crop and rotation recorded on the image (no tags). It is null only
     /// when no preparation row exists; a cleared crop keeps its row, with

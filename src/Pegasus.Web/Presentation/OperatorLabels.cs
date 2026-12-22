@@ -907,6 +907,7 @@ public static partial class OperatorLabels
         "image_intake_registered" => "Vehicle images registered",
         "image_intake_registration_reasserted" => "Vehicle images re-registered",
         "image_intake_registration_corrected" => "Registration corrected",
+        "image_intake_split" or "image_intake_split_from" => "Images split",
         "merged_into_instruction_case" => "Merged into Instruction-initiated Case",
         "staff_closed" => "Staff-closed",
         "image_initiated_case_merged" => "Image-initiated Case merged in",

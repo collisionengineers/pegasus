@@ -179,13 +179,36 @@ public sealed class EfIntakeSubmissionGroupStore(
             sourceIdentity.ExternalReceiptToken))
         {
             var group = await FindAsync(sourceIdentity.Channel, parentToken, cancellationToken);
-            if (group is not null)
+            if (group is null)
             {
-                return group;
+                continue;
             }
+
+            // The token carries the member's ordinal, and a split keeps it. A
+            // group without that ordinal may have had the picture split off,
+            // so its membership, not its token, then names its group.
+            return group.Members.Any(member => string.Equals(
+                    GroupedIntakeMemberToken.Create(parentToken, member.Ordinal),
+                    sourceIdentity.ExternalReceiptToken, StringComparison.Ordinal))
+                ? group
+                : await FindByMembershipAsync(sourceIdentity, cancellationToken) ?? group;
         }
 
         return null;
+    }
+
+    private async Task<IntakeSubmissionGroup?> FindByMembershipAsync(
+        IntakeSourceIdentity sourceIdentity,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var channel = EfIntakeReceiptStore.ToCode(sourceIdentity.Channel);
+        var groupId = await (
+            from staged in context.IntakeStagedReceipts.AsNoTracking()
+            join member in context.IntakeSubmissionGroupMembers.AsNoTracking() on staged.Id equals member.StagedReceiptId
+            where staged.SourceChannel == channel && staged.ExternalReceiptToken == sourceIdentity.ExternalReceiptToken
+            select (Guid?)member.GroupId).SingleOrDefaultAsync(cancellationToken);
+        return groupId is { } id ? await GetAsync(id, cancellationToken) : null;
     }
 
     public Task<IntakeSubmissionGroup> GetOrCreateAsync(
@@ -477,8 +500,8 @@ public sealed class EfIntakeSubmissionGroupStore(
         }
 
         var members = group.Members.OrderBy(item => item.Ordinal).ToArray();
-        if (members.Length != group.ExpectedMemberCount
-            || members.Select((member, ordinal) => member.Ordinal != ordinal).Any(value => value))
+        // The ordinals are unique in the group, and a split leaves gaps in them.
+        if (members.Length != group.ExpectedMemberCount)
         {
             return DiscardIntakeSubmissionGroupResult.Conflict(
                 "This submission is incomplete. Wait for every file to finish.");
@@ -608,7 +631,7 @@ public sealed class EfIntakeSubmissionGroupStore(
         var failed = new List<Guid>();
         for (var index = 0; index < members.Length; index++)
         {
-            if (members[index].Ordinal != index || !work.TryGetValue(stagedIds[index], out var item))
+            if (!work.TryGetValue(stagedIds[index], out var item))
             {
                 throw new IntakeVersionConflictException();
             }

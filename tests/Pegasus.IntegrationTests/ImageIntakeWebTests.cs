@@ -386,6 +386,55 @@ public sealed class ImageIntakeWebTests
     }
 
     /// <summary>
+    /// Split images on a record being edited: every picture but the one it was
+    /// registered from has a tick that posts with the dialog, and the split
+    /// pictures become a record both histories name.
+    /// </summary>
+    [Fact]
+    public async Task StaffSplitTickedPicturesOffARecordTheyAreEditing()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var recordId = await RegisterGroupAsync(factory, client, 3, "AB12 CDE");
+        await ImageIntakeTestData.ProcessImageCaseCustodyAsync(factory);
+        Assert.DoesNotContain("data-gallery-tick",
+            await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{recordId:D}"), StringComparison.Ordinal);
+        var edit = await ClaimEditAsync(factory, client, recordId);
+        var ticks = Regex.Matches(edit.Html, "<input type=\"checkbox\" class=\"gallery-tick\"[^>]*value=\"(?<id>[^\"]+)\" form=\"split-images-form\" aria-label=\"Select shot-[23]\\.png\"");
+        Assert.Equal(2, ticks.Count);
+        Assert.Contains("data-dialog-open=\"split-images-dialog\"", edit.Html, StringComparison.Ordinal);
+
+        async Task<HttpResponseMessage> SplitAsync(params string[] receiptIds) => await client.PostAsync(
+            $"/VehicleImages/{recordId:D}?handler=SplitImages",
+            new FormUrlEncodedContent([
+                new("__RequestVerificationToken", await IntakeWebDriver.GetAntiforgeryTokenAsync(client)),
+                new("expectedVersion", edit.ExpectedVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                new("editLeaseToken", edit.EditLeaseToken),
+                new("vehicleRegistration", "xy34 zzz"),
+                new("reason", "Another car."),
+                .. receiptIds.Select(id => new KeyValuePair<string, string>("receiptIds", id))
+            ]));
+
+        using (var refused = await SplitAsync())
+        {
+            Assert.Contains("Select the images to split.", await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        }
+        using (var split = await SplitAsync(ticks[1].Groups["id"].Value))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, split.StatusCode);
+        }
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var made = Assert.Single(await scope.ServiceProvider.GetRequiredService<IImageIntakeQueries>()
+            .SearchByRegistrationAsync("XY34ZZZ", CancellationToken.None));
+        Assert.Contains("Images split to XY34ZZZ-01. Another car.",
+            await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{recordId:D}"), StringComparison.Ordinal);
+        Assert.Contains("Images split from AB12CDE-01. Another car.",
+            await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{made.Id:D}"), StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A multi-file upload no registration was read from is one Unidentified
     /// item for the whole group. Register images on that item takes the
     /// registration and registers the group as one vehicle-images record,

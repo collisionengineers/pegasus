@@ -75,6 +75,9 @@ public sealed partial class DetailsModel(
     /// </summary>
     public IReadOnlyList<IntakeReceipt> MaterialReceipts { get; private set; } = [];
 
+    /// <summary>The receipts whose picture Split images offers.</summary>
+    public IReadOnlySet<Guid> SplittableReceipts => ImageIntakeSplitRules.SplittableReceipts(Context);
+
     /// <summary>The retained originals and non-image e-mail attachments.</summary>
     public IReadOnlyList<RetainedIntakeFile> RetainedFiles { get; private set; } = [];
 
@@ -305,6 +308,25 @@ public sealed partial class DetailsModel(
                 var record = await intakeActions.RegisterItemImagesAsync(
                     actor, context, vehicleRegistration, reason, operationKey, cancellationToken);
                 return OperatorLabels.RegisterImages.Registered(record.ImageIntakeReference);
+            },
+            cancellationToken);
+
+    /// <summary>Split images: the ticked pictures become a Vehicle images record; the item keeps the rest and stays open.</summary>
+    public Task<IActionResult> OnPostSplitImagesAsync(
+        Guid id,
+        Guid[] receiptIds,
+        string? vehicleRegistration,
+        string? reason,
+        string operationKey,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(
+            id,
+            "split_images",
+            async (actor, context) =>
+            {
+                var split = await intakeActions.SplitItemImagesAsync(
+                    actor, context, receiptIds, vehicleRegistration, reason ?? string.Empty, operationKey, cancellationToken);
+                return OperatorLabels.RegisterImages.Registered(split.Record.ImageIntakeReference);
             },
             cancellationToken);
 

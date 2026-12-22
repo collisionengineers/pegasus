@@ -45,6 +45,12 @@ public sealed record GalleryImage(
     string? ContentHash = null)
 {
     /// <summary>
+    /// The form a tick on the tile posts its receipt to, where the image may be
+    /// split off its record; null draws no tick.
+    /// </summary>
+    public string? SplitForm { get; init; }
+
+    /// <summary>
     /// The tile source: every pre-Case image that can be rendered shows a
     /// rendering at tile size (the intake asset route's <c>size=thumb</c>),
     /// prepared or not: the recorded region, or the whole frame when nothing is

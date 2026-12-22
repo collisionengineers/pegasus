@@ -178,6 +178,44 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Equal(nameof(UnidentifiedState.Open), await db.UnidentifiedItems.Select(row => row.State).SingleAsync());
     }
 
+    /// <summary>
+    /// A set with two cars, its first picture split off: that picture's message
+    /// neither chooses the Case of the set it was sent in nor is linked to it.
+    /// </summary>
+    [Fact]
+    public async Task APictureSplitOffASetNoLongerSpeaksForIt()
+    {
+        using var host = new IntakeWebApplicationFactory("Development", true, new SweepClock(),
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var first = await CreateDestinationAsync(services, "MJ68WFB");
+        var second = await CreateDestinationAsync(services, "AB12CDE");
+        await SettlePicturesAsync(database, services);
+        await using var db = await database.CreateContextAsync();
+        var messages = await db.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
+            .ToDictionaryAsync(row => row.ProviderMessageId);
+        var item = await db.UnidentifiedItems.AsNoTracking().SingleAsync();
+        var made = await services.GetRequiredService<SplitImageIntake>().ExecuteAsync(new(
+            IntakeRecord.Unidentified(item.Id), [messages["shot-0"].IntakeReceiptId!.Value], "XY34ZZZ",
+            LinkActor(), "split-first", "Another car."), default);
+
+        await LinkAsync(database, first, "shot-0");
+        await LinkAsync(database, second, "shot-1");
+        var candidate = Assert.Single(await services.GetRequiredService<ILinkedWhatsAppBurstStore>()
+            .ListLinkedBurstsAsync(5, default));
+        Assert.Equal(second, candidate.CaseId);
+        Assert.Null(candidate.ImageIntakeId);
+
+        string[] kept = [WhatsAppBurstIntake.MemberToken(messages["shot-0"].Id, 1)];
+        var rest = await EfImageSourceResolution.WindowAsync(db, kept, default);
+        Assert.Equal(messages["shot-1"].Id, Assert.Single(rest!.Members));
+        var split = await EfImageSourceResolution.WindowAsync(db, [made.Record.Origin.SourceIdentity.ExternalReceiptToken], default);
+        Assert.Equal(messages["shot-0"].Id, Assert.Single(split!.Members));
+        Assert.Equal(nameof(UnidentifiedState.Open), await db.UnidentifiedItems.Select(row => row.State).SingleAsync());
+    }
+
     [Fact]
     public async Task ClosingVehicleImagesAfterDiscoveryKeepsTheRecordAndItsChip()
     {

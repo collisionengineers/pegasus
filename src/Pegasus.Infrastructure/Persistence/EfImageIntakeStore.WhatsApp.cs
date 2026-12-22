@@ -52,7 +52,9 @@ public sealed partial class EfImageIntakeStore
 
         // A size cut is transport, not grouping: the parts of a cut run are judged
         // on every surviving picture of the whole run, any other claim on its own.
+        // A picture split off to another record says nothing about this one.
         var claimIds = due.Select(row => row.FirstMessageId).Distinct().ToArray();
+        var splitOff = SplitOffTokens(db);
         var judgedRows = await (
             from claim in db.Set<WhatsAppBurstClaimEntity>()
             where EF.Parameter(claimIds).Contains(claim.FirstMessageId)
@@ -60,7 +62,7 @@ public sealed partial class EfImageIntakeStore
             where part.FirstMessageId == claim.FirstMessageId || (claim.RunKey != null && part.RunKey == claim.RunKey)
             join member in db.Set<WhatsAppBurstClaimMemberEntity>() on part.FirstMessageId equals member.FirstMessageId
             join message in db.Set<RetainedWhatsAppMessageEntity>() on member.MessageId equals message.Id
-            where message.RevokedAtUtc == null
+            where message.RevokedAtUtc == null && !splitOff.Contains(member.MemberToken)
             select new { ClaimId = claim.FirstMessageId, PartId = part.FirstMessageId, member.MessageId })
             .AsNoTracking().ToArrayAsync(cancellationToken);
         if (judgedRows.Length == 0)
@@ -228,12 +230,15 @@ public sealed partial class EfImageIntakeStore
             .Where(claim => claim.FirstMessageId == burst.FirstMessageId)
             .Select(claim => new { claim.TypedRegistration, claim.StaffChosen, claim.RunKey }).SingleAsync(cancellationToken);
 
-        // The parts of a run cut by size are judged on every surviving picture of the run.
+        // The parts of a run cut by size are judged on every surviving picture of the run
+        // that was not split off to another record.
+        var splitOff = SplitOffTokens(db);
         var judged = claimed.RunKey is { } runKey
             ? await (from sibling in db.Set<WhatsAppBurstClaimEntity>()
                      join member in db.Set<WhatsAppBurstClaimMemberEntity>() on sibling.FirstMessageId equals member.FirstMessageId
                      join message in db.Set<RetainedWhatsAppMessageEntity>() on member.MessageId equals message.Id
                      where sibling.RunKey == runKey && message.RevokedAtUtc == null
+                         && !splitOff.Contains(member.MemberToken)
                      orderby member.MessageId
                      select member.MessageId).ToArrayAsync(cancellationToken)
             : ids;

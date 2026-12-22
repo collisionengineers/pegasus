@@ -7,7 +7,7 @@ using Pegasus.Core.Triage;
 namespace Pegasus.Web.Intake;
 
 /// <summary>
-/// The two staff acts a receipt offers besides Create case, run the same way
+/// The staff acts a receipt or an item offers besides Create case, run the same way
 /// from the Unidentified record and the Inbox message page: the offer is
 /// re-checked, the Core command runs, a reading the registration used is
 /// confirmed, and the Unidentified item is settled against the destination the
@@ -19,6 +19,7 @@ public sealed partial class StaffIntakeActions(
     GetIntakeOfferedActions offers,
     IImageIntakeOriginResolver originResolver,
     IRegisterImageIntake registerImageIntake,
+    SplitImageIntake splitImages,
     ICreateTriageFromIntake createTriage,
     IVrmSuggestionStore vrmSuggestions,
     IIntakeReceiptQueries receipts,
@@ -118,6 +119,40 @@ public sealed partial class StaffIntakeActions(
 
         return RegisterImagesAsync(
             actor, receipt, vehicleRegistration, reason, operationKey, cancellationToken);
+    }
+
+    /// <summary>
+    /// Split images on an Unidentified item: the chosen receipts' pictures
+    /// become a Vehicle images record under the registration given and the item
+    /// keeps the rest. The same key repeated answers with the record it made.
+    /// </summary>
+    public async Task<SplitImageIntakeOutcome> SplitItemImagesAsync(
+        ActionActor actor,
+        UnidentifiedItemContext context,
+        IReadOnlyList<Guid> receiptIds,
+        string? vehicleRegistration,
+        string reason,
+        string operationKey,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var request = new SplitImageIntakeRequest(
+            IntakeRecord.Unidentified(context.Item.Id), receiptIds,
+            ImageIntakeLifecycleRules.NormalizeRegistrationInput(vehicleRegistration), actor, operationKey, reason);
+        if (await splitImages.FindReplayAsync(request, cancellationToken) is { } replayed)
+        {
+            return new(replayed, IsReplay: true);
+        }
+        if (!ImageIntakeSplitRules.SplittableReceipts(context).IsSupersetOf(receiptIds))
+        {
+            throw new InvalidOperationException(ImageIntakeSplitRules.NotOffered);
+        }
+
+        var split = await splitImages.ExecuteAsync(request, cancellationToken);
+        await ConfirmMatchingReadingsAsync(
+            [.. receiptIds.Distinct().SelectMany(id => context.MemberReadings[id])],
+            split.Record, actor, cancellationToken);
+        return split;
     }
 
     /// <summary>The Triage creation's operation key for the caller's own key.</summary>

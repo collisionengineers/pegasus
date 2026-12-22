@@ -91,6 +91,85 @@ public sealed class ImageCaseCustodyIntegrationTests
         }
     }
 
+    /// <summary>
+    /// A split takes one picture to a record of its own, folder and all: each
+    /// record shows its own pictures, names the other in its history, and the
+    /// new record then folds into its Case while the original keeps its files.
+    /// </summary>
+    [Fact]
+    public async Task ASplitMovesThePictureAndItsFileToARecordThatMergesOnItsOwn()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var processor = services.GetRequiredService<IProcessQueuedCustody>();
+        var store = services.GetRequiredService<IImageIntakeStore>();
+        var split = services.GetRequiredService<SplitImageIntake>();
+        var (record, receipts) = await RegisterPhotographsAsync(
+            factory, client, services, ["one.png", "two.png", "three.png"]);
+
+        async Task<SplitImageIntakeRequest> RequestAsync(string key, params Guid[] chosen) => new(
+            IntakeRecord.VehicleImages(record.Id), chosen, "XY34ZZZ", StaffActor(), key, "Another car.")
+        {
+            ExpectedVersion = record.LifecycleVersion,
+            EditLeaseToken = (await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
+                new(EditScopeKind.ImageIntake, record.Id, record.LifecycleVersion, StaffActor(), $"lease-{key}"),
+                CancellationToken.None)).Token
+        };
+
+        // Not while its folder is still being stored, and never the picture it was registered from.
+        var early = await RequestAsync("split-early", receipts[2]);
+        Assert.Equal(ImageIntakeSplitRules.NotOffered,
+            (await Assert.ThrowsAsync<InvalidOperationException>(() => split.ExecuteAsync(early, default))).Message);
+        await processor.ExecuteAsync(
+            await WorkIdAsync(services, record.Id, ExternalWorkKinds.CreateImageCaseCustody), CancellationToken.None);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => split.ExecuteAsync(
+            early with { OperationKey = "split-origin", ReceiptIds = [receipts[0]] }, default));
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => split.ExecuteAsync(
+            early with { OperationKey = "split-stale", ExpectedVersion = record.LifecycleVersion + 1 }, default));
+
+        var request = early with { OperationKey = "split-one" };
+        var made = await split.ExecuteAsync(request, default);
+        var again = await split.ExecuteAsync(request, default);
+        Assert.False(made.IsReplay);
+        Assert.True(again.IsReplay);
+        Assert.Equal(made.Record.Id, again.Record.Id);
+        await Assert.ThrowsAsync<ImageIntakeOperationConflictException>(() => split.ExecuteAsync(
+            request with { ReceiptIds = [receipts[1]] }, default));
+
+        Assert.Equal("XY34ZZZ-01", made.Record.ImageIntakeReference);
+        Assert.Equal(receipts[2], made.Record.Origin.ReceiptId);
+        Assert.Equal(receipts[..2], (await store.ListImagesAsync(record.Id, default)).Select(image => image.ReceiptId));
+        Assert.Equal(receipts[2], Assert.Single(await store.ListImagesAsync(made.Record.Id, default)).ReceiptId);
+        Assert.Equal("Images split to XY34ZZZ-01. Another car.",
+            Assert.Single(await store.ListHistoryAsync(record.Id, default)).Reason);
+        Assert.Equal($"Images split from {record.ImageIntakeReference}. Another car.",
+            Assert.Single(await store.ListHistoryAsync(made.Record.Id, default)).Reason);
+        // A lookup by the picture's own token follows it to its new group.
+        var moved = await services.GetRequiredService<IIntakeSubmissionGroupStore>()
+            .FindForMemberSourceAsync(made.Record.Origin.SourceIdentity, default);
+        Assert.Equal(made.Record.SubmissionGroupId, moved!.Id);
+
+        var create = await WorkIdAsync(services, made.Record.Id, ExternalWorkKinds.CreateImageCaseCustody);
+        await processor.ExecuteAsync(create, default);
+        var cases = Path.Combine(factory.ArtifactDirectory, "custody", "cases");
+        var ids = await PhotographIdsAsync(services, receipts);
+        var name = $"003-{ids[2]:N}";
+        Assert.True(File.Exists(Path.Combine(cases, made.Record.Id.ToString("N"), "images", name, "content")));
+        Assert.Equal(2, Directory.GetDirectories(Path.Combine(cases, record.Id.ToString("N"), "images")).Length);
+
+        var (caseId, root) = await SeedCaseWithFolderAsync(services, receipts[2], "IMG26021", imagesComplete: false);
+        await processor.ExecuteAsync(await LinkAndMergeAsync(services, made.Record, [receipts[2]], caseId), default);
+        Assert.True(File.Exists(Path.Combine(cases, caseId.ToString("N"), "images", name, "content")));
+        await using var db = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var folders = await db.IntakeAssets.Where(asset => ids.Contains(asset.Id))
+            .ToDictionaryAsync(asset => asset.Id, asset => asset.BoxParentFolderId);
+        Assert.Equal([$"cases/{record.Id:N}", $"cases/{record.Id:N}", root], ids.Select(id => folders[id]).ToArray());
+        Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, (await store.GetAsync(record.Id, default))!.State);
+    }
+
     [Fact]
     public async Task AStrayFileStopsTheFoldButLeavesNoClaimBlockingAHandAddOrASecondMerge()
     {

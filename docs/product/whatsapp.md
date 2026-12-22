@@ -226,7 +226,10 @@ past retention with it and the system never links it again.
   inside a stretch: an image, whether sent as a photograph or as a file of
   any image media type, reaches a Case only through its own set, its own evidence or staff.
   A sticker is not a picture. A neighbour never extends a stretch. A
-  pending or failed merge supplies no link.
+  pending or failed merge supplies no link. A picture
+  [split off](image-intake.md#image-intake-records) to another record belongs
+  to that record: its message follows that record's Case, never the Case of
+  the set it was sent in, and its links do not choose a Case for that set.
 - These are ordinary standing links by `whatsapp-association`, with reason
   `image_on_case` for the photographs' messages and `image_correspondence`
   for the others. Even **No Case needed** or **Pre-Pegasus** keeps its mark

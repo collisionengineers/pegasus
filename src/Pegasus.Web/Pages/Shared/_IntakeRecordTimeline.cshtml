@@ -54,7 +54,8 @@
         {
             title = OperatorLabels.HistoryEvent(image.EventType);
             reason = image.Reason;
-            if (image.EventType == "image_intake_registration_corrected" && reason.StartsWith(title, StringComparison.Ordinal))
+            if (image.EventType is "image_intake_registration_corrected" or "image_intake_split" or "image_intake_split_from"
+                && reason.StartsWith(title, StringComparison.Ordinal))
             {
                 return reason;
             }

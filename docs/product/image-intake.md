@@ -557,6 +557,27 @@ Instruction-initiated Case".
   and the record's Box folder keep their names, and pairing runs again on the
   corrected registration. A replay of the original registration still returns
   the record. Merged and Staff-closed records cannot be corrected.
+- **Split images** is for a record whose pictures show two vehicles. While
+  editing a record Awaiting instruction, staff with the casework right tick
+  pictures, press Split images, and give the other vehicle's registration and
+  a reason. The ticked pictures become a new Vehicle images record under that
+  registration, with its own next Image reference, and pairing runs on it. The
+  original keeps its reference, its registration, its known Principal and the
+  rest of its pictures; the new record starts with no known Principal.
+  - Only a picture that arrived as a file of its own can be ticked: one of a
+    WhatsApp set, a multi-file upload or a photo link. The pictures inside one
+    e-mail or one PDF stay together, and a record made of them offers no
+    Split images.
+  - The picture the record was registered from has no tick, because it
+    carries the record's identity. To keep the other vehicle there, split the
+    rest off and correct the original's registration.
+  - It is not offered once a picture is linked to a Case, once the record is
+    merged or closed, or while the record's Box folder is not stored.
+  - Each record's History names the other: "Images split to {reference}." or
+    "Images split from {reference}.", then the reason. A reason has at most
+    440 characters. Each picture keeps its receipt, crop, tags and readings.
+    The pictures move to the new record's Box folder
+    ([documents](documents.md#vehicle-images-folders)).
 - Editing the record takes a record-scoped edit lease
   ([case-workspace](case-workspace.md)). A second editor asks the holder to
   hand it over, exactly as for a Case, and the page offers Ask to edit, the
@@ -724,9 +745,9 @@ There is no separate "blocked" outcome.
   Unplaceable non-image material from the Principal API or Automation gets
   no item. A Triage request waiting for its Principal or registration is in
   No Case Found, never Unidentified.
-- One item covers one source occurrence or one submission group. Group
-  membership is permanent; each member keeps its own file name, receipt,
-  custody and chronology.
+- One item covers one source occurrence or one submission group. A member
+  leaves its group only by Split images; each member keeps its own file name,
+  receipt, custody and chronology.
 - Mailbox photographs that register a Vehicle images record leave the Inbox's
   No Case Found scope immediately (and stay out if staff later close the
   record). Until the record merges into a Case, the Inbox shows its Image
@@ -761,10 +782,12 @@ There is no separate "blocked" outcome.
 - **Actions.** Staff with the casework right may link the material to a
   Case, create a Case from it, register its images, open a Triage, send it
   to AI ([automation](automation.md)), dismiss a registration reading, close
-  it with a free-text reason, and reopen it with a reason. An upload group's
+  it with a free-text reason, reopen it with a reason, and split images off
+  it. An upload group's
   item is linked from its upload's own page. The Automation Actor lists and
   looks items up by exact U-reference, and resolves, closes, reopens,
-  registers images and dismisses readings through the same Core commands.
+  registers images, splits images and dismisses readings through the same
+  Core commands.
 - **Register images** on an upload group's item registers the whole group as
   one Image intake under the registration staff enter, while no member has
   reached a Case or an Image intake. The item resolves to that record. For an
@@ -776,6 +799,14 @@ There is no separate "blocked" outcome.
   back to the chat's single registration only when the photographs offered no
   pending reading. Staff always confirm; nothing registers by itself from chat
   text.
+- **Split images** on an upload group's item registers only the ticked
+  pictures, as a new Vehicle images record under the registration staff
+  enter, with a reason. It is offered with Register images, for the same
+  kinds of picture as on a [Vehicle images record](#image-intake-records),
+  while the item holds more than one. At least one picture must stay. The
+  item stays open with the rest, and its History and the new record's name
+  each other. A pending reading of a ticked picture that agrees with the
+  registration is confirmed.
 - **Resolving** needs an operation key, the expected version, a reason and a
   destination that exists. Each resolution appends permanent history with
   actor, time, target and before and after state. A replay returns the

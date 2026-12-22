@@ -211,6 +211,10 @@
                         <input type="hidden" name="editLeaseToken" value="@Model.EditLease!.Token" />
                     </form>
                     <p id="image-intake-edit-heartbeat-status" class="notice notice--danger" role="alert" hidden></p>
+                    @if (Model.SplittableReceipts.Count > 0)
+                    {
+                        <button type="button" class="btn" data-dialog-open="split-images-dialog">@OperatorLabels.SplitImages.Action</button>
+                    }
                     <button type="button" class="btn btn--danger" data-dialog-open="image-intake-close-dialog">Close with reason</button>
                 }
                 @if (Model.WatchesEditRequests)
@@ -241,6 +245,7 @@
                         <div class="panel-section">
                             @if (Model.Images.Count > 0)
                             {
+                                var splittable = Model.IsEditing ? Model.SplittableReceipts : new HashSet<Guid>();
                                 var gallery = Model.Images
                                     .Select(item =>
                                     {
@@ -257,7 +262,10 @@
                                             IntakeReceiptId: item.ReceiptId,
                                             Preparation: item.AssetId is { } preparationAssetId ? Model.Preparations.GetValueOrDefault(preparationAssetId) : null,
                                             CustodyState: item.CustodyState,
-                                            ContentHash: item.ContentHash);
+                                            ContentHash: item.ContentHash)
+                                        {
+                                            SplitForm = splittable.Contains(item.ReceiptId) ? SplitImagesDialog.FormId : null
+                                        };
                                     })
                                     .ToArray();
                                 if (awaiting)
@@ -428,6 +436,14 @@
             ["editLeaseToken"] = Model.EditLease!.Token
         }
     })" />
+    if (Model.SplittableReceipts.Count > 0)
+    {
+        <partial name="Shared/_SplitImagesDialog" model="@(new SplitImagesDialog(Model.Detail.Record.Id, new Dictionary<string, string>
+        {
+            ["expectedVersion"] = Model.Detail.LifecycleVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["editLeaseToken"] = Model.EditLease!.Token
+        }))" />
+    }
 }
 
 <div data-mail-dialog-root></div>

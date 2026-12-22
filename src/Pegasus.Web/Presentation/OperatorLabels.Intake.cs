@@ -558,4 +558,12 @@ public static partial class OperatorLabels
 
         public static string Registered(string reference) => $"Registered as vehicle images {reference}.";
     }
+
+    /// <summary>Split images: chosen pictures leave their record for one of their own.</summary>
+    public static class SplitImages
+    {
+        public const string Action = "Split images";
+
+        public static string Select(string fileName) => $"Select {fileName}";
+    }
 }
