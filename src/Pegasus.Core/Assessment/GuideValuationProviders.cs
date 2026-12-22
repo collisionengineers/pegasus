@@ -479,20 +479,24 @@ public sealed class FetchGuideValuation(
             ? new DateOnly(entered.Year, entered.Month, 1)
             : GuideValuationFetchPolicy.DefaultMonth(request.Source, data, today);
 
-        // A paid ask is not repeated while a card holds its answer: the claim
-        // is taken before the provider is asked, so two presses at once ask it once.
         var key = GuideValuationFetchPolicy.Key(
             request.CaseId, request.Source, guideMonth, registration, mileage, mileageUnit, today);
+        // Paid for, and the card since blanked by a registration change that
+        // has been changed back: the stored answer fills it again, whatever
+        // another work's card holds.
+        if (await _ledger.FindClearedAnswerAsync(key, request.Work, now, cancellationToken)
+            is { RetailValue: { } retail, TradeValue: { } trade } cleared)
+        {
+            return new(retail, trade, cleared.GuideMonth, mileage) { AnswerId = cleared.Id };
+        }
+
+        // A paid ask is not repeated while a card holds its answer: the claim
+        // is taken before the provider is asked, so two presses at once ask it once.
         var claim = await _ledger.TryClaimAsync(
             key, request.Actor, now, now.Add(GuideValuationFetchPolicy.ClaimDuration), cancellationToken);
         if (claim is null)
         {
-            // Paid for, and the card since blanked by a registration change
-            // that has been changed back: the stored answer fills it again.
-            var cleared = await _ledger.FindClearedAnswerAsync(key, request.Work, now, cancellationToken);
-            return cleared is { RetailValue: { } retail, TradeValue: { } trade }
-                ? new GuideValuationQuote(retail, trade, cleared.GuideMonth, mileage) { AnswerId = cleared.Id }
-                : throw new GuideValuationAlreadyFetchedException(request.Source);
+            throw new GuideValuationAlreadyFetchedException(request.Source);
         }
 
         GuideValuationQuote quote;

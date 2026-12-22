@@ -363,7 +363,9 @@ Rules for a submission:
 - It is accepted in every Case state except Closed, Report sent included,
   needs no edit lease or Case version, and moves no Case.
 - It completes any Queued or Taken market research request on the Case,
-  with the reason "Answered by market research from Pegasus Desktop".
+  with the reason "Answered by market research from Pegasus Desktop". After a
+  [registration change](vehicle-checks-and-valuations.md#registration-changes),
+  one naming another registration than the work's completes none.
 - The same submission sent again changes nothing and answers as the first
   did.
 - A Case with no Box folder yet cannot take one.

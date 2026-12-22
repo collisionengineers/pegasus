@@ -234,6 +234,8 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         long version = 0;
         async Task SaveAsync(string name, string? registration, ValuationDetails? entry)
         {
+            // A card saved at the instant of a change is the previous vehicle's.
+            harness.Advance(TimeSpan.FromMinutes(1));
             var lease = await harness.AcquireLeaseAsync(caseId, version, actor, $"changed-back-{name}-lease");
             var saved = await store.SaveAsync(
                 new SaveCaseWorkspaceRequest(caseId, lease.Version, actor, $"changed-back-{name}", null, lease.Token)
@@ -266,8 +268,13 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         Assert.Null(await ledger.FindClearedAnswerAsync(
             key, CaseWorkSelector.Current, harness.Clock.GetUtcNow(), CancellationToken.None));
         await using var read = await harness.Factory.CreateDbContextAsync();
-        Assert.Equal(
-            1, await read.CaseValuations.CountAsync(item => item.WorkId == caseId && item.PricedAtFetchId == answerId));
+        var priced = await read.CaseValuations.AsNoTracking()
+            .SingleAsync(item => item.WorkId == caseId && item.PricedAtFetchId == answerId);
+        var listed = Assert.Single(
+            await harness.Valuations.ListForCaseAsync(caseId, CaseWorkSelector.Current, CancellationToken.None),
+            item => item.ValuationId == priced.Id);
+        Assert.Equal(17000m, listed.Details.RetailValue);
+        Assert.Equal(16000m, listed.Details.TradeValue);
     }
 
     private sealed class PausedGuide(ValuationSource source) : IGuideValuationProvider

@@ -1185,7 +1185,10 @@ no record means on.
   the first submission. It never sets the Engineer's Value.
 - It completes the market research job waiting on that Case, Queued or
   Taken, with the reason "Answered by market research from Pegasus
-  Desktop", naming the person. No client transition reaches that completion.
+  Desktop", naming the person. After a
+  [registration change](vehicle-checks-and-valuations.md#registration-changes),
+  a submission naming another registration completes no job. No client
+  transition reaches that completion.
 - How the Case shows a submission is
   [findings-and-settlement](findings-and-settlement.md)'s.
 

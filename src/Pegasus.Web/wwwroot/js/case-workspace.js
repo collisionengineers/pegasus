@@ -1003,9 +1003,17 @@
     // the change goes by beacon, and the lease lapses by server time.
     // The beacon takes its own key and the same lease guard as a save.
     function needsLeavingSave() {
-        // An open registration question holds back whatever else is unsent.
+        // An open registration question holds back whatever else is unsent;
+        // its own box alone is no change to send.
         return commitTimer !== null || commitPending || saveState.deferred || saveState.phase === 'saving'
-            || registrationAsked;
+            || (registrationAsked && unsentBesideRegistration());
+    }
+    function unsentBesideRegistration() {
+        var form = caseForm();
+        var box = registrationBox();
+        return !!form && Array.prototype.some.call(form.elements, function (control) {
+            return control !== box && unsentControl(control);
+        });
     }
     window.addEventListener('pagehide', function () {
         if (saveState.phase === 'stopped' || saveState.phase === 'read' || !needsLeavingSave()) { return; }

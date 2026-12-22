@@ -4305,13 +4305,32 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var works = await SubmitAsync("research-works", "ab12.\tcde", 9000m);
         Assert.Equal(works, await ListedAsync());
 
+        // Research for another vehicle leaves the work's request waiting.
+        var jobs = new EfAiJobStore(harness.Factory, harness.Clock);
+        var waiting = await jobs.CreateAsync(
+            new(
+                AiJobKind.MarketResearch,
+                AiJobSubjectKind.Case,
+                caseId,
+                outcome.Identity.Reference,
+                "Research comparable vehicles.",
+                null,
+                null,
+                harness.EngineerActor,
+                "research-submitted-waiting",
+                AiJobPolicy.DefaultExpiry),
+            CancellationToken.None);
         var another = await SubmitAsync("research-another", "BB22 BBB", 12000m);
         Assert.NotEqual(works, another);
         Assert.Equal(works, await ListedAsync());
+        Assert.Equal(
+            waiting.JobId,
+            (await jobs.GetPendingMarketResearchAsync(caseId, CancellationToken.None))?.JobId);
 
         // Only blank space names no vehicle, to the writer and the reader alike.
         Assert.Equal(works, await SubmitAsync("research-unnamed", "\t", 9500m));
         Assert.Equal(works, await ListedAsync());
+        Assert.Null(await jobs.GetPendingMarketResearchAsync(caseId, CancellationToken.None));
     }
 
     [Fact]

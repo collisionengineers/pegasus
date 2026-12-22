@@ -118,7 +118,13 @@ internal sealed class EfMarketResearchSubmissionStore(
             await WriteAsync(staged, documents, written, filingAvailable, cancellationToken);
 
             var recordedAt = LondonCalendar.TimeAt(now);
-            var answered = await CompleteWaitingRequestAsync(context, command, operationKey, now, cancellationToken);
+            // Research naming another vehicle than the work's answers none of
+            // its requests, which stay open for an agent to complete.
+            var workId = await CaseWorkScope.CurrentIdAsync(context, command.CaseId, cancellationToken);
+            var answered = await VehicleRegistrationChanges.IsForAnotherVehicleAsync(
+                    context, workId, command.Record.Registration, begunAtUtc: null, cancellationToken)
+                ? null
+                : await CompleteWaitingRequestAsync(context, command, operationKey, now, cancellationToken);
             var (valuation, previousVehicle) = await MarketResearchFiling.WriteCardAsync(
                 context,
                 workflow,

@@ -27,7 +27,7 @@ by the operator.
 | Case creation | `create-case` | New case for the Principal code (default `AX`) with a claimant, a claim number and the registration (default `AB12CDE`) opens the new Case with no error | — |
 | Case record | `case-details` | the Case page renders its record and loads its workspace script | a Case |
 | Manual upload | `upload` | the files are accepted and the upload lands on the Case, the upload status or the group page | files passed with `-UploadFiles` |
-| Vehicle lookup | `vehicle-lookup` | the Case's lookup opens its dialog and its line shows an answer, not a failure | `Features__LiveVehicleLookup`; a real registration (`-Registration`) |
+| Vehicle lookup | `vehicle-lookup` | the Case's lookup opens its dialog with an answer to pick from, not a failure | `Features__LiveVehicleLookup`; a real registration (`-Registration`) |
 | Box custody | `documents` | the Files section renders; an uploaded file is listed within 90 s; with Box custody, the Case folder is confirmed in Box within 150 s | `Features__LiveBoxCustody` for the Box check |
 | Glass's control | `glass-control` | the Launch control is hidden when Glass's is not composed; when it is, the step records whether Launch shows, which needs the account's own Glass's credential and an editable Case | `Features__LiveGlass` |
 | Principal API | `principal-api` | an unauthenticated submission to `/api/principal/v1/submissions` is refused with 401 | `Features__PrincipalApi` |

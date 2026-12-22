@@ -515,7 +515,8 @@ public sealed class CaseWorkspaceScriptContractTests
     /// <summary>
     /// The registration question's edges: what a landed change cleared is not
     /// put back from the previous drawing; a tab closed while the question is
-    /// open still sends the other unsent changes; and a page that arrives
+    /// open sends the other unsent changes, and nothing where there are none;
+    /// and a page that arrives
     /// asking answers Cancel with the held registration.
     /// </summary>
     [Fact]
@@ -527,7 +528,8 @@ public sealed class CaseWorkspaceScriptContractTests
             "return unsentControl(control) && !(clearedUnread && control.closest('[data-registration-held]'));",
             script, StringComparison.Ordinal);
         Assert.Contains(
-            "saveState.phase === 'saving'\n            || registrationAsked;", script, StringComparison.Ordinal);
+            "saveState.phase === 'saving'\n            || (registrationAsked && unsentBesideRegistration());", script, StringComparison.Ordinal);
+        Assert.Contains("return control !== box && unsentControl(control);", script, StringComparison.Ordinal);
         Assert.Contains("!dialog.hasAttribute('data-dialog-open-on-load')", script, StringComparison.Ordinal);
         Assert.Contains(
             "box.defaultValue = dialog.querySelector('[data-registration-old]').textContent.trim();\n"
