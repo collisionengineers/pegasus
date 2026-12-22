@@ -603,6 +603,10 @@ extraction-engine, deployment, adapter or version terms. "Provider" is never
 operator copy; "Principal" is the word. These remain valid code
 identifiers. Review enforces this list; no CI check does.
 
+It is written "e-mail" and "e-mails", never "email", in everything a person
+reads, connector tool text included. A value or name a connector passes
+(`email`) keeps its own spelling.
+
 ## Accessibility
 
 The staff pages support keyboard and pointer use, screen readers, 200% zoom,
