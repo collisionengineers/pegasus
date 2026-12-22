@@ -94,9 +94,9 @@ public interface IRetainedMessageMover
 
     /// <summary>
     /// The messages of the mailbox that carry this Message-ID, in whichever
-    /// folders they sit: how the original of a staff forward is found when
-    /// Pegasus holds no copy of it. The Message-ID is given with or
-    /// without its angle brackets.
+    /// folders they sit: how a message whose stored identity no longer
+    /// resolves is found. The Message-ID is given with or without its angle
+    /// brackets.
     /// </summary>
     Task<IReadOnlyList<MailboxMessageLocation>> FindMessagesAsync(
         string mailboxIdentity,

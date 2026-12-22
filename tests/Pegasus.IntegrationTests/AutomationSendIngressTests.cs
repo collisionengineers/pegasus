@@ -868,7 +868,7 @@ public sealed class AutomationSendIngressTests
         }));
         var caseId = await SeedAcceptedCaseAsync(mcpFactory);
         var messageId = await SeedRetainedMessageAsync(mcpFactory, graphId, address);
-        instructions.Value = new CaseInstructionEmail(messageId, mailbox.Id, address, "immutable", null, null, null, null, null);
+        instructions.Value = new CaseInstructionEmail(messageId, mailbox.Id, "immutable", null, null, null);
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, SendScopes);
         var version = await GetWorkflowVersionAsync(mcpFactory, caseId);

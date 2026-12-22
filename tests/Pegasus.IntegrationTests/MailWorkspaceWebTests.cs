@@ -2379,14 +2379,14 @@ public sealed class MailWorkspaceWebTests
     }
 
     [Fact]
-    public async Task ARefusedStaffForwardShowsItsReasonOnceInBothMessageHeadsUntilLinked()
+    public async Task ARefusedRouteShowsItsReasonOnceInBothMessageHeadsUntilLinked()
     {
         using var factory = new IntakeWebApplicationFactory();
         var messageId = Assert.Single(await SeedAsync(factory, FirstMailboxId, FirstMailboxAddress, count: 1));
-        const string reason = "A staff-forwarded message requires exactly one consistent original sender.";
+        const string reason = "Mail route evaluation requires exactly one consistent transport sender address.";
         await StoreClassificationAsync(factory, FirstMailboxId, FirstMailboxId + "-0",
             refusedRoute: new(MailRouteDisposition.NeedsSorting, null, [], reason, "fixture", 1,
-                [new("rowan.staff@collisionengineers.co.uk", "transport")], [], null));
+                [new("sender@example.invalid", "transport")], [], null));
         using var client = IntakeWebDriver.CreateClient(factory);
         var paths = new[] { $"/Inbox/{messageId:D}", $"/Inbox/{messageId:D}?handler=Dialog" };
         foreach (var path in paths)
@@ -2685,8 +2685,13 @@ public sealed class MailWorkspaceWebTests
         Assert.Empty(await context.IntakeMailClassificationHistory.ToListAsync());
     }
 
+    /// <summary>
+    /// A decision recorded while staff forwards were unwrapped names the
+    /// original sender's address, never beside the name of the member of
+    /// staff who sent the message here.
+    /// </summary>
     [Fact]
-    public async Task AForwardedMessageShowsTheProvenOriginalSenderAndItsForwarder()
+    public async Task AStoredForwardDecisionNamesItsOriginalSenderWithoutTheMessagesSenderName()
     {
         using var factory = new IntakeWebApplicationFactory();
         var ids = await SeedAsync(factory, FirstMailboxId, FirstMailboxAddress, count: 1);
@@ -2696,12 +2701,10 @@ public sealed class MailWorkspaceWebTests
         var inbox = await GetHtmlAsync(client, "/Inbox");
         var detail = await GetHtmlAsync(client, "/Inbox/" + ids[0].ToString("D"));
 
-        // The ledger's Sender cell is the proved original sender. The forwarder
-        // is on the record's route line, not the row.
         Assert.Contains("original@qdosassist.co.uk", MailRow(inbox, ids[0]), StringComparison.Ordinal);
-        Assert.Contains("original@qdosassist.co.uk", detail, StringComparison.Ordinal);
-        Assert.Contains("Forwarded by A Sender", detail, StringComparison.Ordinal);
-        Assert.Contains("sender@example.invalid", detail, StringComparison.Ordinal);
+        Assert.Contains("<strong>original@qdosassist.co.uk</strong>", detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("<strong>A Sender</strong>", detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("Forwarded by", detail, StringComparison.Ordinal);
     }
 
     [Fact]

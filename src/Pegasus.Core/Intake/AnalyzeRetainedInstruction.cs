@@ -171,8 +171,7 @@ public sealed class AnalyzeRetainedInstruction(
     IRetainedInstructionAnalysisStore store,
     IIntakeOcrOperationStore ocrOperations,
     TimeProvider timeProvider,
-    VehicleRegistrationCandidateLookup? vehicleRegistrationCandidateLookup = null,
-    IApprovedMailboxStore? approvedMailboxes = null) : IAnalyzeRetainedInstruction
+    VehicleRegistrationCandidateLookup? vehicleRegistrationCandidateLookup = null) : IAnalyzeRetainedInstruction
 {
     private static readonly JsonSerializerOptions LocatorJsonOptions = new()
     {
@@ -333,20 +332,6 @@ public sealed class AnalyzeRetainedInstruction(
                     ActorLabel(request.Actor),
                     receipt.SourceIdentity),
                 cancellationToken);
-            // The same rule intake applied: a staff message only copied to the
-            // mailbox it arrived in is read as our own message. It is a fact of
-            // the received message itself, never of an e-mail attached to it.
-            if (approvedMailboxes is not null
-                && receipt.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
-                && readAsset.Id == IntakeFileIdentity.SourceAsset(receipt)?.Id)
-            {
-                ordinaryReadResult = PrincipalMailRoutePolicy.AsReceived(
-                    ordinaryReadResult,
-                    await PollApprovedInbox.ArrivalMailboxAsync(
-                        approvedMailboxes,
-                        receipt.SourceIdentity.ExternalReceiptToken,
-                        cancellationToken));
-            }
             if (ordinaryReadResult.ScannedPdfPages
                 .Select(candidate => candidate.SourceLabel)
                 .Distinct(StringComparer.Ordinal)

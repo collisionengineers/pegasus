@@ -1106,7 +1106,7 @@ public sealed class PollApprovedInbox(
     /// of desk@'s answer. It is not handed to intake; the Sent copy is the
     /// record, so only where the mailbox is also Outgoing, which is what reads
     /// its Sent Items. The rule keys on the
-    /// receiving mailbox alone, so a staff forward from one approved mailbox
+    /// receiving mailbox alone, so a message one approved mailbox sends
     /// into another is unaffected.
     /// </summary>
     private async Task<bool> IsOwnReplyCopyAsync(
@@ -1119,30 +1119,6 @@ public sealed class PollApprovedInbox(
             lease.MailboxAddress,
             ApprovedMailboxRouteScope.Outgoing,
             cancellationToken);
-
-    /// <summary>
-    /// The address of the approved mailbox a polled message arrived in, read
-    /// from the mailbox id in the receipt token <c>PrepareMessage</c> writes, so
-    /// it is known before the message row is kept (intake is submitted first).
-    /// Null for a token no poll wrote.
-    /// </summary>
-    public static async Task<string?> ArrivalMailboxAsync(
-        IApprovedMailboxStore mailboxes,
-        string externalReceiptToken,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(mailboxes);
-        ArgumentNullException.ThrowIfNull(externalReceiptToken);
-        if (!externalReceiptToken.StartsWith("36:", StringComparison.Ordinal)
-            || externalReceiptToken.Length <= 39
-            || !Guid.TryParseExact(externalReceiptToken.AsSpan(3, 36), "D", out var mailboxId))
-        {
-            return null;
-        }
-
-        return (await mailboxes.ListAsync(cancellationToken))
-            .SingleOrDefault(mailbox => mailbox.Id == mailboxId)?.Address;
-    }
 
     private static PreparedMessage PrepareMessage(
         ApprovedInboxPollLease lease,

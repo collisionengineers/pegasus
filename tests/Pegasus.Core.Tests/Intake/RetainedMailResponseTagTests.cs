@@ -14,7 +14,7 @@ public sealed class RetainedMailResponseTagTests
     private static readonly ActionActor Automation = ActionActor.Automation("client");
 
     private static readonly RetainedMailReplyTarget Target =
-        RetainedMailReplyTarget.For(Identity, [], Writer, Writer, []);
+        RetainedMailReplyTarget.For(Identity, Writer, []);
 
     [Fact]
     public void AReplyToTheSenderIsRepliedAndAForwardToSomeoneElseIsNot()
@@ -35,24 +35,9 @@ public sealed class RetainedMailResponseTagTests
     [Fact]
     public void AReplyToAddressIsTheWriterToo()
     {
-        var target = RetainedMailReplyTarget.For(
-            Identity, [], "no-reply@principal.example", "no-reply@principal.example", [Writer]);
+        var target = RetainedMailReplyTarget.For(Identity, "no-reply@principal.example", [Writer]);
 
         Assert.True(RetainedMailResponseTagPolicy.IsReplied(target, [new([Identity], [Writer])], []));
-    }
-
-    [Fact]
-    public void AStaffForwardIsAnsweredToItsOriginalSenderNamingTheMessageItForwarded()
-    {
-        const string forwarder = "desk@collisionengineers.co.uk";
-        var target = RetainedMailReplyTarget.For(
-            "<forward@collisionengineers.co.uk>", [Identity], forwarder, Writer, []);
-
-        Assert.Equal(["<forward@collisionengineers.co.uk>", Identity], target.MessageIdentities);
-        Assert.Equal([Writer], target.WriterAddresses);
-        Assert.True(RetainedMailResponseTagPolicy.IsReplied(target, [new([Identity], [Writer])], []));
-        // The forward itself names the original and goes to our own mailbox.
-        Assert.False(RetainedMailResponseTagPolicy.IsReplied(target, [new([Identity], [forwarder])], []));
     }
 
     [Theory]
