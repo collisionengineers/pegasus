@@ -1117,11 +1117,11 @@ public sealed class GenerateCaseReport(
             if (artifactTiming is not null)
             {
                 // A press records its documents for the Worker to file, so a
-                // document on its way to Box is its success.
+                // document recorded on its way to Box is its success.
                 var succeeded = result.Outcome == CaseReportGenerationOutcome.Generated
                     || (result.Outcome == CaseReportGenerationOutcome.Pending
                         && result.Generation!.Artifacts.Any(artifact => artifact.Kind == request.Kind
-                            && artifact.Filing == CaseReportArtifactFiling.BeingStored));
+                            && CaseReportDeliveryPolicy.IsDeliverable(artifact)));
                 System.Diagnostics.Activity.Current?.SetStatus(succeeded
                     ? System.Diagnostics.ActivityStatusCode.Ok : System.Diagnostics.ActivityStatusCode.Error);
             }
