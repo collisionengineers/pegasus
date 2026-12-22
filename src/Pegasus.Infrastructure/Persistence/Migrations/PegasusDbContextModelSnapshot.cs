@@ -1869,13 +1869,15 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.ToTable("Cases", null, t =>
                         {
-                            t.HasCheckConstraint("CK_Cases_AuditReference", "[AuditReference] IS NULL OR ([Type] = N'inspection_and_audit' AND [AuditReference] = N'a.' + [Reference]) OR ([Type] = N'audit' AND LEFT([Reference], 2) = N'a.' AND LEN([Reference]) > 2 AND [AuditReference] = STUFF([Reference], 1, 2, N'ap.'))");
+                            t.HasCheckConstraint("CK_Cases_AuditReference", "[AuditReference] IS NULL OR ([Type] = N'inspection' AND [AuditReference] = N'a.' + [Reference]) OR ([Type] = N'audit' AND LEFT([Reference], 2) = N'a.' AND LEN([Reference]) > 2 AND [AuditReference] = STUFF([Reference], 1, 2, N'ap.'))");
 
                             t.HasCheckConstraint("CK_Cases_AuditWorkflow", "[AuditWorkflow] IN ('original_engineer_report', 'garage_authorisation_and_invoice')");
 
                             t.HasCheckConstraint("CK_Cases_InitialState", "([Type] = N'triage' AND [InitialState] IS NULL) OR ([Type] <> N'triage' AND [InitialState] IS NOT NULL)");
 
                             t.HasCheckConstraint("CK_Cases_Sequence", "[Sequence] >= 1");
+
+                            t.HasCheckConstraint("CK_Cases_Type", "[Type] IN (N'inspection', N'audit', N'triage')");
 
                             t.HasCheckConstraint("CK_Cases_Version", "[Version] >= 0");
                         });
@@ -3300,6 +3302,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("ReportSentEvidenceId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("UndoneAtUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ReportApprovalId")
@@ -3311,13 +3316,16 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasFilter("[ReportSentEvidenceId] IS NOT NULL");
 
                     b.HasIndex("CaseId", "Kind")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("[UndoneAtUtc] IS NULL");
 
                     b.ToTable("CaseWorks", null, t =>
                         {
                             t.HasCheckConstraint("CK_CaseWorks_Kind", "[Kind] IN (N'primary', N'audit')");
 
                             t.HasCheckConstraint("CK_CaseWorks_PrimaryId", "[Kind] <> N'primary' OR [Id] = [CaseId]");
+
+                            t.HasCheckConstraint("CK_CaseWorks_Undone", "[UndoneAtUtc] IS NULL OR [Kind] = N'audit'");
                         });
                 });
 
@@ -3934,6 +3942,13 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<int>("Ordinal")
                         .HasColumnType("int");
 
+                    b.Property<DateTimeOffset?>("OriginalReportMarkedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("OriginalReportReadState")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<bool>("PreparationFullPage")
                         .HasColumnType("bit");
 
@@ -3978,6 +3993,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("DocumentId");
 
+                    b.HasIndex("OriginalReportReadState")
+                        .HasFilter("[SemanticRole] = N'AuditReport'");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("OriginalReportReadState"), new[] { "CaseId", "VersionId" });
+
                     b.HasIndex("VersionId");
 
                     b.HasIndex("CaseId", "DocumentId");
@@ -3995,6 +4015,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.ToTable("DocumentOccurrences", null, t =>
                         {
                             t.HasCheckConstraint("CK_DocumentOccurrences_Crop", "([CropLeft] IS NULL AND [CropTop] IS NULL AND [CropWidth] IS NULL AND [CropHeight] IS NULL) OR ([CropLeft] BETWEEN 0 AND 1 AND [CropTop] BETWEEN 0 AND 1 AND [CropWidth] > 0 AND [CropWidth] <= 1 AND [CropHeight] > 0 AND [CropHeight] <= 1 AND [CropLeft] + [CropWidth] <= 1 AND [CropTop] + [CropHeight] <= 1)");
+
+                            t.HasCheckConstraint("CK_DocumentOccurrences_OriginalReportReadState", "[OriginalReportReadState] IS NULL OR [OriginalReportReadState] IN (N'Read', N'NotRecognised', N'AwaitingOcr', N'Unreadable')");
 
                             t.HasCheckConstraint("CK_DocumentOccurrences_Rotation", "[RotationDegrees] IN (0, 90, 180, 270)");
                         });
@@ -4601,6 +4623,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("bigint");
 
+                    b.Property<Guid>("WorkId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ActiveAccountKey")
@@ -4615,6 +4640,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("WorkId");
 
                     b.ToTable("GlassRepairEstimateSessions", (string)null);
                 });
@@ -5359,7 +5386,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex("IntakeReceiptId", "AttemptNumber")
                         .IsUnique();
 
-                    b.ToTable("IntakeAllocationAttempts", (string)null);
+                    b.ToTable("IntakeAllocationAttempts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_IntakeAllocationAttempts_CaseType", "[CaseType] IS NULL OR [CaseType] IN (N'inspection', N'audit')");
+                        });
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.IntakeAssetEntity", b =>
@@ -5681,6 +5711,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.ToTable("IntakeMailClassificationDecisions", null, t =>
                         {
+                            t.HasCheckConstraint("CK_IntakeMailClassificationDecisions_CaseType", "[CaseType] IS NULL OR [CaseType] IN (N'inspection', N'audit')");
+
                             t.HasCheckConstraint("CK_IntakeMailClassificationDecisions_QueryCategory", "([OpensQuery] = 0 AND [QueryCategoryType] IS NULL AND [QueryCategory] IS NULL) OR ([OpensQuery] = 1 AND (([QueryCategoryType] = 'TpiQuery' AND [QueryCategory] IN ('Pav', 'Salvage', 'RepairCosts', 'Consistency')) OR ([QueryCategoryType] = 'ClientQuery' AND [QueryCategory] IN ('Pav', 'Salvage', 'RepairCosts')) OR ([QueryCategoryType] = 'Miscellaneous' AND [QueryCategory] IS NULL)))");
                         });
                 });
@@ -6947,6 +6979,49 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.OriginalReportValueEntity", b =>
+                {
+                    b.Property<Guid>("OccurrenceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("FieldPath")
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Label")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTimeOffset>("RecordedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("RecordedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("RecordedByKind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Value")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("OccurrenceId", "FieldPath", "Position");
+
+                    b.ToTable("OriginalReportValues", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_OriginalReportValues_Position", "[Position] >= 0");
+
+                            t.HasCheckConstraint("CK_OriginalReportValues_RecordedByKind", "[RecordedByKind] IN (N'Staff', N'Automation')");
+                        });
+                });
+
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.PegasusIdentityUser", b =>
                 {
                     b.Property<Guid>("Id")
@@ -7668,6 +7743,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("bigint");
 
+                    b.Property<Guid>("WorkflowProfileId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasDefaultValue(new Guid("3b8f0f52-6a0d-4c1e-9d57-2f4c6f1b7a10"));
+
                     b.HasKey("Id");
 
                     b.HasIndex("Code")
@@ -7684,6 +7764,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex("SuccessorId")
                         .IsUnique()
                         .HasFilter("[SuccessorId] IS NOT NULL");
+
+                    b.HasIndex("WorkflowProfileId");
 
                     b.ToTable("Principals", null, t =>
                         {
@@ -9031,6 +9113,39 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_StandingPhotoLinks_Kind", "[Kind] IN ('contact', 'website')");
 
                             t.HasCheckConstraint("CK_StandingPhotoLinks_Organization", "([Kind] = 'contact' AND [OrganizationId] IS NOT NULL) OR ([Kind] = 'website' AND [OrganizationId] IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.ThirdPartyInsurerEntity", b =>
+                {
+                    b.Property<string>("Name")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("AuditReports")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
+                    b.HasKey("Name");
+
+                    b.ToTable("ThirdPartyInsurers", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ThirdPartyInsurers_AuditReports", "[AuditReports] IN (N'allow', N'total_loss', N'never')");
+
+                            t.HasCheckConstraint("CK_ThirdPartyInsurers_Version", "[Version] > 0");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Name = "Hastings",
+                            AuditReports = "never",
+                            Version = 1
                         });
                 });
 
@@ -10735,16 +10850,6 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasColumnType("bit")
                         .HasDefaultValue(true);
 
-                    b.Property<bool>("RequireImages")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bit")
-                        .HasDefaultValue(true);
-
-                    b.Property<bool>("RequireInstructions")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bit")
-                        .HasDefaultValue(true);
-
                     b.Property<int>("ReviewTargetDays")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")
@@ -10801,14 +10906,103 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                             PhotoLinkStartLiveCameraOnly = true,
                             PhotoLinkStartMode = "guided",
                             PhotoLinkStartOriginals = true,
-                            RequireImages = true,
-                            RequireInstructions = true,
                             ReviewTargetDays = 1,
                             TriageTargetDays = 1,
                             UnidentifiedTargetDays = 0,
                             Version = 1,
                             WhatsAppAutoIngestLinkedChatImages = true,
                             WhatsAppRetentionDays = 14
+                        });
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WorkflowProfileEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("CreateAuditPrompt")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("never");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("RequireClaimNumber")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireClaimantName")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireImages")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireIncidentDate")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireInspectionAddress")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireVehicleMake")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireVehicleMileage")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireVehicleModel")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireVehicleRegistration")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("StandaloneAuditPrompt")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("never");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("WorkflowProfiles", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_WorkflowProfiles_CreateAuditPrompt", "[CreateAuditPrompt] IN (N'never', N'always', N'on_total_loss')");
+
+                            t.HasCheckConstraint("CK_WorkflowProfiles_Name", "[Name] <> ''");
+
+                            t.HasCheckConstraint("CK_WorkflowProfiles_StandaloneAuditPrompt", "[StandaloneAuditPrompt] IN (N'never', N'always', N'on_total_loss')");
+
+                            t.HasCheckConstraint("CK_WorkflowProfiles_Version", "[Version] > 0");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("3b8f0f52-6a0d-4c1e-9d57-2f4c6f1b7a10"),
+                            CreateAuditPrompt = "never",
+                            Name = "Default",
+                            RequireClaimNumber = true,
+                            RequireClaimantName = true,
+                            RequireImages = true,
+                            RequireIncidentDate = true,
+                            RequireInspectionAddress = true,
+                            RequireVehicleMake = true,
+                            RequireVehicleMileage = true,
+                            RequireVehicleModel = true,
+                            RequireVehicleRegistration = true,
+                            StandaloneAuditPrompt = "never",
+                            Version = 1
                         });
                 });
 
@@ -11585,6 +11779,12 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasForeignKey("CaseId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Pegasus.Infrastructure.Persistence.CaseWorkEntity", null)
+                        .WithMany()
+                        .HasForeignKey("WorkId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.GlassVehicleChoiceEntity", b =>
@@ -11962,6 +12162,15 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.OriginalReportValueEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.DocumentOccurrenceEntity", null)
+                        .WithMany()
+                        .HasForeignKey("OccurrenceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.PhotoCaptureBatchEntity", b =>
                 {
                     b.HasOne("Pegasus.Infrastructure.Persistence.PhotoCaptureEntity", null)
@@ -12047,6 +12256,12 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasForeignKey("SuccessorId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("Pegasus.Infrastructure.Persistence.WorkflowProfileEntity", "WorkflowProfile")
+                        .WithMany()
+                        .HasForeignKey("WorkflowProfileId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.Navigation("Organization");
 
                     b.Navigation("Predecessor");
@@ -12054,6 +12269,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Navigation("SequenceLineage");
 
                     b.Navigation("Successor");
+
+                    b.Navigation("WorkflowProfile");
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.PrincipalSubmissionEntity", b =>
