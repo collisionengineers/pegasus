@@ -313,6 +313,17 @@ public static class WhatsAppVehicleGrouping
                 returnVehicle = null;
             }
 
+            // Once an unsure album has separated, another album with an
+            // unaccepted read stays with it, regardless of the nearest plate.
+            // A plateless album keeps the existing behavior.
+            if (returnSet is not null && current is not null && album && albumAccepted.Length == 0
+                && !current.Any(index => vehicleOf[index] is not null)
+                && unit.Any(index => pictures[index].Read.Outcome == VrmRecognitionOutcomeKind.Suggested
+                    && !string.IsNullOrEmpty(pictures[index].Read.Registration)))
+            {
+                vehicle = previousVehicle;
+            }
+
             var separateUnsureAlbum = false;
             if (current is not null && album && albumAccepted.Length == 0)
             {
