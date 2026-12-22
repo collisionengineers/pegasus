@@ -608,8 +608,10 @@ public static class ReportDispatchPolicy
 
     /// <summary>
     /// "Rule {n}: {its conditions}", a group's conditions joined by ", " and
-    /// the groups by " or "; a Claim Source or Repairer it is met by is the
-    /// Case's own, and an "is not" condition reads "{fact} not {values}".
+    /// the groups by " or "; a Claim Source or Repairer "is" condition the
+    /// Case meets reads the Case's own, one it does not meet reads the
+    /// contacts the rule names, and an "is not" condition reads
+    /// "{fact} not {values}".
     /// </summary>
     private static string RuleLabel(int index, ReportSendingRule rule, ReportDispatchFacts facts)
     {
@@ -622,10 +624,10 @@ public static class ReportDispatchPolicy
             {
                 ReportSendingFact.ClaimSource => condition.Not
                     ? $"Claim Source not {Contacts(condition.Values)}"
-                    : $"Claim Source {facts.ClaimSourceName}".Trim(),
+                    : $"Claim Source {(Holds(condition, facts) ? facts.ClaimSourceName : Contacts(condition.Values))}".Trim(),
                 ReportSendingFact.Repairer => condition.Not
                     ? $"Repairer not {Contacts(condition.Values)}"
-                    : $"Repairer {facts.RepairerName}".Trim(),
+                    : $"Repairer {(Holds(condition, facts) ? facts.RepairerName : Contacts(condition.Values))}".Trim(),
                 ReportSendingFact.Outcome => $"Outcome{not} {string.Join(" or ", condition.Values.Select(value => OutcomeWords(value)))}",
                 ReportSendingFact.Sender => $"Sender{not} {string.Join(" or ", condition.Values)}",
                 ReportSendingFact.CaseType => $"Case type{not} {string.Join(" or ", condition.Values.Select(CaseTypeWords))}",
