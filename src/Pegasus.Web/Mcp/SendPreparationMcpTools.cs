@@ -457,7 +457,7 @@ internal sealed class SendPreparationMcpTools(
             mayReadMail ? [.. StaffMailReplyRecipients.TriageReply(detail).Select(recipient => new SendRecipientToolItem(recipient.Address, null))] : null,
             null,
             mayReadMail
-                ? StaffMailReplySubject.For(detail.Summary.Subject, detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress)
+                ? StaffMailReplySubject.For(detail.Summary.Subject)
                 : null,
             message,
             Attachments(await attachmentResolver.ListIntakeAsync(actor, origin.ReceiptId, cancellationToken)),
@@ -533,11 +533,7 @@ internal sealed class SendPreparationMcpTools(
             from,
             mayReadMail ? [.. to.Select(recipient => new SendRecipientToolItem(recipient.Address, null))] : null,
             mayReadMail ? [.. cc.Select(recipient => new SendRecipientToolItem(recipient.Address, null))] : null,
-            mayReadMail
-                ? StaffMailAnswer.OriginalSender(detail.Summary.MailboxAddress, detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress) is not null
-                    ? StaffMailReplySubject.For(detail.Summary.Subject, detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress)
-                    : StaffMailReplySubject.For(detail.Summary.Subject, null, null)
-                : null,
+            mayReadMail ? StaffMailReplySubject.For(detail.Summary.Subject) : null,
             null,
             attachments,
             false,

@@ -112,17 +112,15 @@ public sealed partial class MimeKitMailAsSentRenderer : IRenderMailAsSent
 
     private static readonly char[] ClassSeparators = [' ', '\t', '\n', '\r', '\f'];
 
-    public string Version => "s2";
+    public string Version => "s3";
 
-    public MailAsSentRendering? Render(ReadOnlyMemory<byte> original, bool isStaffForward, bool isStaffCopy)
+    public MailAsSentRendering? Render(ReadOnlyMemory<byte> original)
     {
         try
         {
             using var stream = OpenRead(original);
             using var message = MimeMessage.Load(stream);
-            var (shown, isAttachedOriginal) = isStaffCopy
-                ? (message, false)
-                : LocalEmailDisplayReader.ShownMessage(message);
+            var (shown, _) = LocalEmailDisplayReader.ShownMessage(message);
             var html = shown.HtmlBody;
             if (string.IsNullOrWhiteSpace(html) || html.Length > MaximumHtmlLength)
             {
@@ -130,9 +128,7 @@ public sealed partial class MimeKitMailAsSentRenderer : IRenderMailAsSent
             }
 
             var outline = new Outline(Tokenize(html));
-            var (start, end) = isStaffForward && !isAttachedOriginal
-                ? outline.ForwardedRange()
-                : outline.OwnRange();
+            var (start, end) = outline.OwnRange();
             return new MailAsSentRendering(Write(outline, start, end, new InlineImages(shown)));
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
@@ -470,39 +466,23 @@ public sealed partial class MimeKitMailAsSentRenderer : IRenderMailAsSent
     /// <summary>One run of visible text between block tags, with the tokens it lies between.</summary>
     /// <param name="Text">The text, whitespace collapsed and trimmed; never empty.</param>
     /// <param name="StartIndex">The first token after the tag that started the block.</param>
-    /// <param name="EndIndex">The tag that ended the block, or the token count at the end.</param>
-    private readonly record struct Block(string Text, int StartIndex, int EndIndex);
-
-    private enum BoundaryKind
-    {
-        /// <summary>An element that holds only the quoted message's header (Outlook's divRplyFwdMsg).</summary>
-        HeaderContainer,
-
-        /// <summary>An element that starts the quoted part and holds its header and text.</summary>
-        Wrapper,
-
-        /// <summary>A block whose text is a quoted header, found when no element marks one.</summary>
-        Text,
-    }
-
-    /// <summary>The start of a quoted message: the token index it begins at.</summary>
-    private readonly record struct Boundary(int Index, BoundaryKind Kind);
+    private readonly record struct Block(string Text, int StartIndex);
 
     /// <summary>
     /// The tokenised body read once: which tokens can be shown, the style
-    /// sheets, the blocks of text and the quoted-message boundaries in
-    /// document order.
+    /// sheets, the blocks of text and the token index each quoted message
+    /// begins at, in document order.
     /// </summary>
     private sealed class Outline
     {
         private readonly List<Block> blocks = [];
-        private readonly List<Boundary> boundaries;
+        private readonly List<int> boundaries;
 
         public Outline(List<HtmlToken> tokens)
         {
             Tokens = tokens;
             Visible = new bool[tokens.Count];
-            var markers = new List<Boundary>();
+            var markers = new List<int>();
             var borderDivs = new List<int>();
             var text = new StringBuilder();
             var blockStart = 0;
@@ -577,15 +557,15 @@ public sealed partial class MimeKitMailAsSentRenderer : IRenderMailAsSent
                 Visible[index] = true;
                 if (BlockElements.Contains(name))
                 {
-                    AddBlock(text, blockStart, index);
+                    AddBlock(text, blockStart);
                     blockStart = index + 1;
                 }
 
                 if (!tag.IsEndTag)
                 {
-                    if (MarkerKind(name, tag) is { } kind)
+                    if (IsQuoteMarker(name, tag))
                     {
-                        markers.Add(new Boundary(index, kind));
+                        markers.Add(index);
                     }
                     else if (name == "div" && IsBorderTopSeparator(tag))
                     {
@@ -594,7 +574,7 @@ public sealed partial class MimeKitMailAsSentRenderer : IRenderMailAsSent
                 }
             }
 
-            AddBlock(text, blockStart, tokens.Count);
+            AddBlock(text, blockStart);
             if (style is not null)
             {
                 Styles.Add(style.ToString());
@@ -615,11 +595,11 @@ public sealed partial class MimeKitMailAsSentRenderer : IRenderMailAsSent
                 if (first < blocks.Count
                     && blocks[first].Text.StartsWith("From:", StringComparison.OrdinalIgnoreCase))
                 {
-                    markers.Add(new Boundary(candidate, BoundaryKind.Wrapper));
+                    markers.Add(candidate);
                 }
             }
 
-            markers.Sort((left, right) => left.Index.CompareTo(right.Index));
+            markers.Sort();
             if (markers.Count > 0)
             {
                 boundaries = markers;
@@ -631,7 +611,7 @@ public sealed partial class MimeKitMailAsSentRenderer : IRenderMailAsSent
                 {
                     if (IsQuotedHeaderText(index))
                     {
-                        boundaries.Add(new Boundary(blocks[index].StartIndex, BoundaryKind.Text));
+                        boundaries.Add(blocks[index].StartIndex);
                     }
                 }
             }
@@ -648,77 +628,16 @@ public sealed partial class MimeKitMailAsSentRenderer : IRenderMailAsSent
         public (int Start, int End) OwnRange() =>
             boundaries.Count == 0
                 ? (0, Tokens.Count)
-                : (0, Backtrack(boundaries[0].Index, 0));
+                : (0, Backtrack(boundaries[0], 0));
 
-        /// <summary>
-        /// An inline forward's forwarded message: from the end of the first
-        /// quoted header to the next quoted message; the whole body when that
-        /// header's end cannot be found.
-        /// </summary>
-        public (int Start, int End) ForwardedRange()
-        {
-            if (boundaries.Count == 0)
-            {
-                return (0, Tokens.Count);
-            }
-
-            var start = HeaderEnd(boundaries[0]);
-            if (start < 0)
-            {
-                return (0, Tokens.Count);
-            }
-
-            var next = boundaries.FindIndex(boundary => boundary.Index >= start);
-            return (start, next < 0 ? Tokens.Count : Backtrack(boundaries[next].Index, start));
-        }
-
-        private void AddBlock(StringBuilder text, int start, int end)
+        private void AddBlock(StringBuilder text, int start)
         {
             var collapsed = Collapse(text.ToString());
             text.Clear();
             if (collapsed.Length > 0)
             {
-                blocks.Add(new Block(collapsed, start, end));
+                blocks.Add(new Block(collapsed, start));
             }
-        }
-
-        /// <summary>The token the quoted message's own text starts at, or -1.</summary>
-        private int HeaderEnd(Boundary boundary)
-        {
-            if (boundary.Kind == BoundaryKind.HeaderContainer)
-            {
-                var end = ElementEnd(boundary.Index);
-                return end < 0 ? -1 : end + 1;
-            }
-
-            var first = blocks.FindIndex(block => block.StartIndex >= boundary.Index);
-            if (first < 0)
-            {
-                return -1;
-            }
-
-            for (var index = first; index < blocks.Count && index < first + HeaderSearchBlocks; index++)
-            {
-                if (!blocks[index].Text.Contains("Subject:", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                // Start at the tag that ended the Subject block when it opens
-                // an element, so that element's content keeps its wrapper.
-                var after = blocks[index].EndIndex;
-                if (after >= Tokens.Count)
-                {
-                    return Tokens.Count;
-                }
-
-                return Tokens[after] is HtmlTagToken { IsEndTag: false } opening
-                    && !VoidElements.Contains(TagName(opening))
-                    ? after
-                    : after + 1;
-            }
-
-            return -1;
         }
 
         /// <summary>
@@ -745,41 +664,11 @@ public sealed partial class MimeKitMailAsSentRenderer : IRenderMailAsSent
                 _ => true,
             });
 
-        /// <summary>The index of the end tag that closes the element started at <paramref name="start"/>, or -1.</summary>
-        private int ElementEnd(int start)
-        {
-            if (Tokens[start] is not HtmlTagToken { IsEmptyElement: false } opening)
-            {
-                return -1;
-            }
-
-            var name = TagName(opening);
-            var depth = 0;
-            for (var index = start; index < Tokens.Count; index++)
-            {
-                if (!Visible[index]
-                    || Tokens[index] is not HtmlTagToken tag
-                    || tag.IsEmptyElement
-                    || TagName(tag) != name)
-                {
-                    continue;
-                }
-
-                depth += tag.IsEndTag ? -1 : 1;
-                if (depth == 0)
-                {
-                    return index;
-                }
-            }
-
-            return -1;
-        }
-
         /// <summary>
         /// Whether the block starts one of the quoted-header shapes the
         /// plain-text splitter reads: a separator line, an "On …
         /// wrote:" line, or Outlook's From, Sent and To lines, any Cc or Bcc,
-        /// then Subject (<see cref="StaffForwardBodyCleaner.ForwardedHeaderPattern"/>),
+        /// then Subject (<see cref="MailBodyText.ForwardedHeaderPattern"/>),
         /// one field to a block. A letter heading such as "From:" over
         /// "Date:" is not one, and stays in the text.
         /// </summary>
@@ -802,7 +691,7 @@ public sealed partial class MimeKitMailAsSentRenderer : IRenderMailAsSent
                 fields.Append(blocks[next].Text).Append('\n');
                 if (blocks[next].Text.StartsWith("Subject:", StringComparison.OrdinalIgnoreCase))
                 {
-                    var header = StaffForwardBodyCleaner.ForwardedHeaderPattern.Match(fields.ToString());
+                    var header = MailBodyText.ForwardedHeaderPattern.Match(fields.ToString());
                     return header.Success && header.Index == 0;
                 }
             }
@@ -810,27 +699,23 @@ public sealed partial class MimeKitMailAsSentRenderer : IRenderMailAsSent
             return false;
         }
 
-        private static BoundaryKind? MarkerKind(string name, HtmlTagToken tag)
+        /// <summary>
+        /// Whether the element marks where a quoted message begins: one that
+        /// holds only its header (Outlook's divRplyFwdMsg), or one that holds
+        /// the whole quoted part.
+        /// </summary>
+        private static bool IsQuoteMarker(string name, HtmlTagToken tag)
         {
             var id = AttributeValue(tag, "id");
             var classes = AttributeValue(tag, "class");
-            if (string.Equals(id, "divRplyFwdMsg", StringComparison.OrdinalIgnoreCase)
+            return string.Equals(id, "divRplyFwdMsg", StringComparison.OrdinalIgnoreCase)
                 || HasClass(classes, "OutlookMessageHeader")
-                || HasClass(classes, "moz-cite-prefix"))
-            {
-                return BoundaryKind.HeaderContainer;
-            }
-
-            if (string.Equals(id, "appendonsend", StringComparison.OrdinalIgnoreCase)
+                || HasClass(classes, "moz-cite-prefix")
+                || string.Equals(id, "appendonsend", StringComparison.OrdinalIgnoreCase)
                 || HasClass(classes, "gmail_quote")
                 || HasClass(classes, "gmail_quote_container")
                 || (name == "blockquote"
-                    && string.Equals(AttributeValue(tag, "type"), "cite", StringComparison.OrdinalIgnoreCase)))
-            {
-                return BoundaryKind.Wrapper;
-            }
-
-            return null;
+                    && string.Equals(AttributeValue(tag, "type"), "cite", StringComparison.OrdinalIgnoreCase));
         }
 
         private static bool IsBorderTopSeparator(HtmlTagToken tag) =>

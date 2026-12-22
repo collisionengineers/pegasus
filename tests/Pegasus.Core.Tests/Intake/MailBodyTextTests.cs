@@ -1,0 +1,269 @@
+using Pegasus.Core.Intake;
+
+namespace Pegasus.Core.Tests.Intake;
+
+/// <summary>
+/// The body policy: leaked inline-image content-id tokens are removed, the
+/// header block of a forwarded or quoted message is found, and the Principal's
+/// footer is trimmed.
+/// </summary>
+public sealed class MailBodyTextTests
+{
+    private const string ForwardedBody =
+        "[cid:4931302a-3f0a-4510-af7f-a979337b17ab]\n\n" +
+        "Alex Mercer\n" +
+        "IT Systems & Automations Developer\n" +
+        "Contact: engineers@collisionengineers.co.uk\n\n" +
+        "From: Nicholas Duncombe <nduncombe@qdosassist.co.uk>\n" +
+        "Sent: 12 August 2026 14:00\n" +
+        "To: desk@collisionengineers.co.uk\n" +
+        "Subject: (EREF18) RTA on 08/07/2026\n\n" +
+        "Please find attached the audit instruction for the vehicle.";
+
+    [Fact]
+    public void StripsContentIdTokens()
+    {
+        var cleaned = MailBodyText.Clean(
+            "See the logo [cid:image001.png@01D] and <cid:image002.png> here.");
+
+        Assert.DoesNotContain("cid:", cleaned, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("See the logo", cleaned, StringComparison.Ordinal);
+        Assert.Contains("here.", cleaned, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void StripsADescribedContentIdTokenWhole()
+    {
+        var cleaned = MailBodyText.Clean(
+            "Regards\n[Description: cid:image001.png@01CFFE99.1B78B2A0]\nClaims team");
+
+        Assert.DoesNotContain("Description", cleaned, StringComparison.Ordinal);
+        Assert.DoesNotContain("[", cleaned, StringComparison.Ordinal);
+        Assert.Contains("Claims team", cleaned, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ImagePlaceholderLinesAreDroppedAndBracketsInProseKept()
+    {
+        const string body =
+            "Please inspect the vehicle [urgent] today.\n"
+            + "[http://apps.abi.org.uk/tphire/Images/page_main/main_logo_16.gif]\n"
+            + "  [Company Logo]  \n"
+            + "[TEN Legal email banner FINAL]\n"
+            + "Kind regards";
+
+        var shown = MailBodyText.WithoutImagePlaceholderLines(body);
+
+        Assert.Equal("Please inspect the vehicle [urgent] today.\nKind regards", shown);
+    }
+
+    [Fact]
+    public void AForwardedBodyKeepsWhatItsSenderTypedAndStripsContentIds()
+    {
+        var cleaned = MailBodyText.Clean(ForwardedBody);
+
+        // Only the content-id token is removed.
+        Assert.Contains("Alex Mercer", cleaned, StringComparison.Ordinal);
+        Assert.Contains("Please find attached the audit instruction", cleaned, StringComparison.Ordinal);
+        Assert.DoesNotContain("cid:", cleaned, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void SplitForwardedHeaderSeparatesTheLeadingBlock()
+    {
+        const string body = """
+            From: Neil Duncombe <n@qdosassist.co.uk>
+            Sent: 12 August 2026
+            To: Desk <desk@ce.co.uk>
+            Subject: (EREF9) RTA
+
+            Neil Duncombe
+            Senior Claims Handler
+            """;
+
+        var (header, rest) = MailBodyText.SplitForwardedHeader(body);
+
+        Assert.Equal(4, header.Count);
+        Assert.StartsWith("From: Neil Duncombe", header[0], StringComparison.Ordinal);
+        Assert.StartsWith("Subject: (EREF9) RTA", header[3], StringComparison.Ordinal);
+        Assert.StartsWith("Neil Duncombe", rest, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SplitForwardedHeaderLeavesABodyWithoutTheLeadingBlockIntact()
+    {
+        const string body = """
+            Good morning
+
+            From: someone quoted later
+            Sent: x
+            To: y
+            Subject: z
+            """;
+
+        var (header, rest) = MailBodyText.SplitForwardedHeader(body);
+
+        Assert.Empty(header);
+        Assert.Equal(body, rest);
+    }
+
+    [Fact]
+    public void FreshBodyOfAReplyIsTheTextAboveTheQuotedHeader()
+    {
+        const string body = "Please assess AB12 CDE.\n\n"
+            + "From: Desk <desk@ce.co.uk>\nSent: 1 November 2026\nTo: Sender <s@example.test>\nSubject: RE: An older job\n\n"
+            + "The older vehicle was ZZ99 ZZZ.";
+
+        var fresh = MailBodyText.FreshBody(body);
+
+        Assert.Equal("Please assess AB12 CDE.\n", fresh);
+    }
+
+    [Fact]
+    public void FreshBodyWithNoQuotedHistoryIsTheWholeBody()
+    {
+        const string plain = "Please assess AB12 CDE.";
+        const string forwardOnly = "From: Principal <p@principal.test>\nSent: 2 November 2026\nTo: Desk <desk@ce.co.uk>\nSubject: New job\n\n"
+            + "Please assess AB12 CDE.";
+
+        Assert.Equal(plain, MailBodyText.FreshBody(plain));
+        Assert.Equal(forwardOnly, MailBodyText.FreshBody(forwardOnly));
+    }
+
+    [Fact]
+    public void PrincipalFooterIsTrimmedAtTheEarliestMarkerKeepingTheSignOff()
+    {
+        // The letter-with-signature shape measured in the corpus: the
+        // provider's message and sign-off, then the signature block opening
+        // with an image placeholder and running through decorated contact
+        // links, membership, registration and the disclaimer.
+        const string body = """
+            Our Client: Mr Cheddae Singh
+            Registration: J16DET
+
+            Please let us have your report as soon as possible.
+
+            Yours faithfully
+            Neil Duncombe
+            [https://www.qdosassist.co.uk/ASSIST-EMAIL-SIGNATURES/QAA%20Logo%2050.png]
+            0800 093 0982<tel:0800%20093%200982>
+            nduncombe@qdosassist.co.uk<mailto:nduncombe@qdosassist.co.uk>
+            Proud members of:
+            You are dealing with QDOS Accident Assistance Limited, registration number 5179995.
+            The registered office is C/O Higsons Chartered Accountants.
+            This email and any attachments are for the exclusive use of the intended recipient.
+            """;
+
+        var trimmed = MailBodyText.TrimPrincipalFooter(body);
+
+        Assert.Contains("Our Client: Mr Cheddae Singh", trimmed, StringComparison.Ordinal);
+        Assert.Contains("Please let us have your report as soon as possible.", trimmed, StringComparison.Ordinal);
+        Assert.EndsWith("Neil Duncombe", trimmed.TrimEnd(), StringComparison.Ordinal);
+        Assert.DoesNotContain("You are dealing with", trimmed, StringComparison.Ordinal);
+        Assert.DoesNotContain("[https://", trimmed, StringComparison.Ordinal);
+        Assert.DoesNotContain("<tel:", trimmed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ASignatureOnlyBodyIsShownWhole()
+    {
+        // Nine corpus bodies are footer from the first line — the live
+        // signature-only QDOS instructions. Trimming would leave nothing, so
+        // nothing is trimmed.
+        const string body = """
+            [https://www.qdosassist.co.uk/ASSIST-EMAIL-SIGNATURES/QAA%20Logo%2050.png]
+            0800 093 0982<tel:0800%20093%200982>
+            You are dealing with QDOS Accident Assistance Limited.
+            """;
+
+        Assert.Equal(body, MailBodyText.TrimPrincipalFooter(body));
+    }
+
+    [Fact]
+    public void AMarkerlessBodyIsShownWhole()
+    {
+        const string body = """
+            Please cancel this inspection for vehicle AB12 CDE.
+
+            Thanks,
+            Dawn
+            """;
+
+        Assert.Equal(body, MailBodyText.TrimPrincipalFooter(body));
+    }
+
+    /// <summary>
+    /// MAIL-011. U34: a QDOS triage instruction and its photograph went
+    /// unidentified, and the inbox rendered the message as from the
+    /// forwarding desk, because the header block carried a Cc line and the
+    /// pattern demanded To: and Subject: be adjacent. This is that block,
+    /// as retained.
+    /// </summary>
+    private const string CopiedForward =
+        "Contact: engineers@collisionengineers.co.uk\n\n" +
+        "________________________________\n" +
+        "From: Robin Anderson <randerson@qdosassist.co.uk>\n" +
+        "Sent: 21 August 2026 11:18 PM\n" +
+        "To: Desk <desk@collisionengineers.co.uk>\n" +
+        "Cc: Qdos NewClaims <NewClaims@qdosassist.co.uk>\n" +
+        "Subject: Engineer Triage - Our Claim Reference 47939/1\n\n" +
+        "Can you kindly advise if the vehicle would be considered repairable.";
+
+    /// <summary>
+    /// Outlook's text/plain form writes an address as
+    /// "Name &lt;addr&lt;mailto:addr&gt;&gt;"; each address is read once, as
+    /// itself, never as "mailto:addr". Expected addresses are "|"-separated.
+    /// </summary>
+    [Theory]
+    [InlineData("a",
+        "Engineers <engineers@collisionengineers.co.uk<mailto:engineers@collisionengineers.co.uk>>",
+        "engineers@collisionengineers.co.uk")]
+    [InlineData("b",
+        "Qdos NewClaims <NewClaims@qdosassist.co.uk<mailto:NewClaims@qdosassist.co.uk>>",
+        "NewClaims@qdosassist.co.uk")]
+    [InlineData("c",
+        "a@qdosassist.co.uk; Claims Team <c@qdosassist.co.uk>, e@qdosassist.co.uk",
+        "a@qdosassist.co.uk|c@qdosassist.co.uk|e@qdosassist.co.uk")]
+    [InlineData("d",
+        "desk@collisionengineers.co.uk; Desk <DESK@collisionengineers.co.uk>",
+        "desk@collisionengineers.co.uk")]
+    public void ReadsEachAddressOnALineOnceWhateverItsForm(string row, string line, string expected)
+    {
+        Assert.NotEmpty(row);
+        Assert.Equal(expected.Split('|'), MailBodyText.HeaderAddresses(line));
+    }
+
+    [Fact]
+    public void ACopiedRecipientBelongsToTheHeaderNotTheMessage()
+    {
+        var forwarded = CopiedForward[CopiedForward.IndexOf("From:", StringComparison.Ordinal)..]
+            .Replace("Subject: Engineer", "Bcc: Audit <audit@qdosassist.co.uk>\nSubject: Engineer", StringComparison.Ordinal);
+
+        var (headerLines, body) = MailBodyText.SplitForwardedHeader(
+            MailBodyText.Clean(forwarded));
+
+        Assert.Contains(headerLines, line => line.StartsWith("Cc:", StringComparison.Ordinal));
+        Assert.Contains(headerLines, line => line.StartsWith("Bcc:", StringComparison.Ordinal));
+        Assert.StartsWith("Can you kindly advise", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The shape is widened, not loosened: the block must still be an address
+    /// header that ends in Subject:.
+    /// </summary>
+    [Fact]
+    public void AHeaderWithoutASubjectIsStillNotAForwardedHeader()
+    {
+        var truncated = CopiedForward[..CopiedForward.IndexOf(
+            "Subject:", StringComparison.Ordinal)];
+
+        Assert.Empty(MailBodyText.SplitForwardedHeader(truncated).HeaderLines);
+    }
+
+    [Fact]
+    public void EmptyBodyIsReturnedEmpty()
+    {
+        Assert.Equal(string.Empty, MailBodyText.Clean(string.Empty));
+        Assert.Equal(string.Empty, MailBodyText.Clean("   \r\n  "));
+    }
+}

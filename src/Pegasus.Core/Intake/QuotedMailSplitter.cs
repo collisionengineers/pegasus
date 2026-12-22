@@ -35,7 +35,7 @@ public sealed record SplitMailBody(string OwnText, IReadOnlyList<QuotedMailMessa
 /// Splits an e-mail's text into its own words and the messages quoted beneath
 /// it. Four header shapes start a quoted message, which runs to the next
 /// header or the end: Outlook's From/Sent/To/Subject block (the
-/// <see cref="StaffForwardBodyCleaner.ForwardedHeaderPattern"/> the rest of
+/// <see cref="MailBodyText.ForwardedHeaderPattern"/> the rest of
 /// intake reads), Outlook's "-----Original Message-----" separator, an
 /// "On … wrote:" line over "&gt;"-quoted text, and Gmail's forwarded-message
 /// separator. A pure text policy that never throws; a date is read only from
@@ -168,7 +168,7 @@ public static partial class QuotedMailSplitter
         }
 
         var candidates = new List<QuotedHeader>();
-        foreach (Match match in StaffForwardBodyCleaner.ForwardedHeaderPattern.Matches(text))
+        foreach (Match match in MailBodyText.ForwardedHeaderPattern.Matches(text))
         {
             var fromAt = text[match.Index] == '\n' ? match.Index + 1 : match.Index;
             var startLine = LineOf(lineStarts, fromAt);
@@ -429,7 +429,7 @@ public static partial class QuotedMailSplitter
             return (null, null);
         }
 
-        var addresses = StaffForwardBodyCleaner.HeaderAddresses(value);
+        var addresses = MailBodyText.HeaderAddresses(value);
         var name = BracketGroupRegex().Replace(value, " ");
         name = BareAddressRegex().Replace(name, " ");
         name = WhitespaceRunRegex().Replace(name, " ").Trim(' ', '"', '\'', ',', ';', '*', '(', ')');
@@ -437,7 +437,7 @@ public static partial class QuotedMailSplitter
     }
 
     private static IReadOnlyList<string> Addresses(string? value) =>
-        string.IsNullOrWhiteSpace(value) ? [] : StaffForwardBodyCleaner.HeaderAddresses(value);
+        string.IsNullOrWhiteSpace(value) ? [] : MailBodyText.HeaderAddresses(value);
 
     /// <summary>
     /// Reads the date text in one of <see cref="DateFormats"/>, as its wall
