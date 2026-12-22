@@ -39,7 +39,7 @@ public sealed partial class DetailsModel
     public OriginalReportBoxView? OriginalReport => OriginalReportBoxView.Of(
         markedOriginalReports,
         Works is { HasAudit: true }
-            ? new(PrimaryViewName, (IsPrimaryView ? CurrentReportGeneration : OtherReportGeneration)?.Snapshot)
+            ? new(PrimaryViewName, PrimaryReportGeneration?.Snapshot)
             : null,
         ChosenOriginalReport,
         CanEditCaseFields);

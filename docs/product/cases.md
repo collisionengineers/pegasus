@@ -639,6 +639,14 @@ standing. Its own Sent evidence or current mark, including one added since
 Create audit, puts it at Report sent. If its earlier mark or evidence no
 longer stands it returns from Report sent to With Engineer.
 
+If an unsent primary report left out parts because the Audit followed it,
+Undo stales it. If it was deliverable Undo also presses Generate report for
+the primary work, so the report carries every part again; a failed press
+leaves the Audit undone and the old report stale. A primary report that has
+been sent or may have left is kept as issued. If a send that was Sending at
+Undo later definitively fails and no other send evidence counts, that report
+goes stale. A second Create audit reads the report afresh.
+
 The undone work leaves the views, queues, active fees, reports and sends.
 History, inactive work and filed bytes remain. Creating again starts a new
 work from the primary with the same reference and [folder](documents.md).

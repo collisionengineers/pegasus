@@ -78,6 +78,26 @@ public sealed class AutomationCaseLifecycleIngressTests
         await using var readScope = host.Services.CreateAsyncScope();
         await using var read = await readScope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
         Assert.Null((await read.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId)).EditLeaseHolder);
+
+        // The first report made since leaves those parts out, so Undo changes it back.
+        var auditWorkId = result.GetProperty("auditWorkId").GetGuid();
+        var report = await read.Set<CaseReportGenerationEntity>()
+            .SingleAsync(item => item.CaseId == caseId && item.WorkId == caseId);
+        var snapshot = System.Text.Json.Nodes.JsonNode.Parse(report.SnapshotJson)!;
+        snapshot["report"]!["omittedCourtParts"] = 7;
+        report.SnapshotJson = snapshot.ToJsonString();
+        report.State = nameof(CaseReportGenerationState.Confirmed);
+        await read.SaveChangesAsync();
+        using var undo = await PostMcpAsync(client, token, ToolCallPayload(712, "pegasus_case_action", new
+        {
+            caseId, expectedVersion = await GetWorkflowVersionAsync(host, caseId), auditWorkId,
+            reason = "Created in error", operationKey = "mcp:court-grant-undo", action = "undo_audit"
+        }));
+        var undone = await ReadStructuredContentAsync(undo);
+        Assert.Equal(documents ? "replace" : "stale", undone.GetProperty("primaryReport").GetString());
+        Assert.Equal(documents ? 2 : 0, generator.Calls);
+        Assert.Equal(nameof(CaseReportGenerationState.Stale), await read.Set<CaseReportGenerationEntity>().AsNoTracking()
+            .Where(item => item.Id == report.Id).Select(item => item.State).SingleAsync());
     }
 
     private sealed class RefusingAuditReportGenerator : IGenerateCaseReport

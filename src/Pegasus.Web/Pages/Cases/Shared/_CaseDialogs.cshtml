@@ -561,11 +561,13 @@
 {
     var undoFields = LeaseFields();
     undoFields["auditWorkId"] = auditToUndo.Id.ToString("D");
+    undoFields["confirmedReplacement"] = Model.UndoAuditReplacementGenerationId?.ToString("D");
     <partial name="Shared/_ReasonDialog" view-data="@(new ViewDataDictionary(ViewData)
     {
         ["DialogId"] = "case-undo-audit-dialog",
         ["DialogTitle"] = Frame.UndoAudit,
         ["DialogActionUrl"] = Url.Page("/Cases/Details", "UndoAudit", new { id = workflow.CaseId }),
+        ["DialogConsequence"] = Model.UndoAuditReplacementGenerationId is null ? null : Frame.ReplacesUnsentReport,
         ["DialogHiddenFields"] = undoFields
     })" />
 }
@@ -592,7 +594,7 @@
                 @if (leased) { <input type="hidden" name="editLeaseToken" value="@Model.LeaseToken" /> }
                 <input type="hidden" name="confirmedReplacement" value="@Model.CreateAuditReplacementGenerationId" />
                 <div class="dialog-body stack">
-                    @if (Model.CreateAuditReplacementGenerationId is not null) { <p>@Frame.CreateAuditReplacesReport</p> }
+                    @if (Model.CreateAuditReplacementGenerationId is not null) { <p>@Frame.ReplacesUnsentReport</p> }
                     <dl class="audit-facts">
                         <dt>@Frame.AuditDialogCase</dt><dd class="mono">@workflow.Identity.Reference</dd>
                         <dt>@Frame.AuditReference</dt><dd class="mono" data-audit-reference>@Model.ProposedAuditReference</dd>

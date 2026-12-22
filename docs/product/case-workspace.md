@@ -219,7 +219,7 @@ report's own, a Held Case included; otherwise the first that applies:
 | Place on Hold / Release Hold | Not closed | Reason; optional Review on date |
 | Correct principal | Not closed, where the Case's origin allows | |
 | Create audit | Instructed Case. Opens the Audit view. The dialog states the Case/PO, the [Audit reference](cases.md#create-audit) and the Engineer. When it will replace the unsent first report, it says "This replaces the unsent first report." | Nothing |
-| Undo audit | [Unsent further Audit](cases.md#undo-audit) while the Case is open and outside Held. Returns to the primary work | Reason |
+| Undo audit | [Unsent further Audit](cases.md#undo-audit) while the Case is open and outside Held. Returns to the primary work. When it will replace the unsent first report, it says "This replaces the unsent first report." | Reason |
 | Close case | Outcomes Core permits | Outcome, reason; "E-mail the Principal" for Collision Engineers rejected |
 
 ## Editing and saving

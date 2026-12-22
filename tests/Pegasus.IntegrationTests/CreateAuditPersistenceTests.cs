@@ -586,6 +586,146 @@ public sealed class CreateAuditPersistenceTests
             (await read.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == secondId)).State);
     }
 
+    private const ReportCourtParts AllCourtParts = (ReportCourtParts)7;
+
+    /// <summary>A Case with its Audit, and a first report made since that leaves out <paramref name="omitted"/>.</summary>
+    private static async Task<(Guid AuditId, Guid ReportId)> SeedAuditedCourtReportAsync(
+        Harness harness, ReportCourtParts omitted, bool deliverable = true)
+    {
+        await SeedCourtReportAsync(harness, deliverable: false);
+        var audit = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-undo-setup"), default);
+        Assert.Equal(AuditPrimaryReportIntent.Stale, audit.Intent);
+        return (audit.AuditWorkId, await SeedCourtReportAsync(harness, deliverable, ordinal: 100, omitted));
+    }
+
+    private static async Task<string> GenerationStateAsync(Harness harness, Guid generationId)
+    {
+        await using var read = await harness.ContextAsync();
+        return await read.Set<CaseReportGenerationEntity>().Where(item => item.Id == generationId)
+            .Select(item => item.State).SingleAsync();
+    }
+
+    private static async Task<(EfStaffMailSendStore Journal, StaffMailOperation Send)> StartCourtSendAsync(
+        Harness harness, Guid generationId, string operationKey)
+    {
+        var journal = new EfStaffMailSendStore(harness.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+        var command = new StaffMailSendCommand(harness.Actor, Guid.NewGuid(), 1, StaffMailPurpose.CaseReport,
+            generationId, 1, StaffMailComposeMode.New, null, [new("recipient@example.test", null)], [],
+            "Subject", "Body", [], operationKey);
+        var send = await journal.PrepareAsync(command, new string('a', 64), DateTimeOffset.UtcNow, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, default);
+        send = await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, default);
+        return (journal, await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null, default));
+    }
+
+    [Theory]
+    [InlineData(true, true, true, AuditPrimaryReportIntent.Replace)]
+    [InlineData(true, true, false, AuditPrimaryReportIntent.Stale)]
+    [InlineData(true, false, true, AuditPrimaryReportIntent.Stale)]
+    [InlineData(false, true, true, AuditPrimaryReportIntent.None)]
+    public async Task UndoRemakesAnUnsentFirstReportThatLeftPartsOut(
+        bool omitted, bool deliverable, bool renders, AuditPrimaryReportIntent expected)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var (auditId, reportId) = await SeedAuditedCourtReportAsync(
+            harness, omitted ? AllCourtParts : ReportCourtParts.None, deliverable);
+        var before = await GenerationStateAsync(harness, reportId);
+        var undo = harness.Services.GetRequiredService<UndoAudit>();
+        var request = (await harness.UndoRequestAsync(auditId, "court-undo")) with { RendersReplacement = renders };
+
+        var result = await undo.ExecuteAsync(request, default);
+
+        Assert.Equal(expected, result.Intent);
+        Assert.Equal(expected == AuditPrimaryReportIntent.None ? before : nameof(CaseReportGenerationState.Stale),
+            await GenerationStateAsync(harness, reportId));
+        var replay = await undo.ExecuteAsync(request, default);
+        Assert.True(replay.IsReplay);
+        Assert.Equal((result.Intent, result.CommittedVersion, result.State),
+            (replay.Intent, replay.CommittedVersion, replay.State));
+        await Assert.ThrowsAsync<CaseOperationConflictException>(
+            () => undo.ExecuteAsync(request with { RendersReplacement = !renders }, default));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheUndoDialogMustConfirmTheReportItWouldReplace(bool namedAnother)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var (auditId, reportId) = await SeedAuditedCourtReportAsync(harness, AllCourtParts);
+        var request = (await harness.UndoRequestAsync(auditId, "court-undo-confirm")) with
+        {
+            RendersReplacement = true, ConfirmsReplacement = true,
+            ConfirmedReplacement = namedAnother ? Guid.NewGuid() : null
+        };
+        await Assert.ThrowsAsync<CaseVersionConflictException>(
+            () => harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(request, default));
+        Assert.Equal(nameof(CaseReportGenerationState.Confirmed), await GenerationStateAsync(harness, reportId));
+        await using var read = await harness.ContextAsync();
+        Assert.Equal(auditId, await CaseWorkScope.CurrentIdAsync(read, harness.CaseId, default));
+    }
+
+    /// <summary>
+    /// A send in flight at Undo keeps the report until it fails. A second
+    /// Audit made meanwhile wants the same parts left out, so nothing changes.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailedSendAfterUndoStalesTheReportUnlessAnAuditFollowsItAgain(bool createsAgain)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var (auditId, reportId) = await SeedAuditedCourtReportAsync(harness, AllCourtParts);
+        var (journal, send) = await StartCourtSendAsync(harness, reportId, "court-undo-inflight");
+        var undone = await harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(
+            (await harness.UndoRequestAsync(auditId, "court-undo-sending")) with { RendersReplacement = true }, default);
+        Assert.Equal(AuditPrimaryReportIntent.None, undone.Intent);
+        if (createsAgain)
+        {
+            var again = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-create-again"), default);
+            Assert.Equal(AuditPrimaryReportIntent.None, again.Intent);
+        }
+
+        await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
+            StaffMailState.Failed, StaffMailAttemptStage.Send, "draft", null, null, "graph_rejected_403", default);
+
+        Assert.Equal(createsAgain ? nameof(CaseReportGenerationState.Confirmed) : nameof(CaseReportGenerationState.Stale),
+            await GenerationStateAsync(harness, reportId));
+    }
+
+    /// <summary>
+    /// The first report sent and returned while no Audit stood stays a sent
+    /// report when a second Audit follows the undone one.
+    /// </summary>
+    [Fact]
+    public async Task ASendReturnedAfterUndoStillCountsWhenTheAuditIsCreatedAgain()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var (auditId, _) = await SeedAuditedCourtReportAsync(harness, AllCourtParts);
+        await harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(
+            await harness.UndoRequestAsync(auditId, "court-undo-first"), default);
+        var reportId = await SeedCourtReportAsync(harness, deliverable: true, ordinal: 101);
+        await using (var setup = await harness.ContextAsync())
+        {
+            var workflow = await setup.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.State = nameof(CaseLifecycleState.ReportSent);
+            workflow.ReportSentEvidenceId = harness.EvidenceId;
+            (await setup.CaseReportSentEvidence.SingleAsync(item => item.Id == harness.EvidenceId)).CaseId = harness.CaseId;
+            await setup.SaveChangesAsync();
+        }
+        var (version, token) = await harness.ClaimAsync("court-return-between");
+        await harness.Workflows.ReturnToEngineerAsync(new(harness.CaseId, version, harness.Actor,
+            "court-return-between-audits", "The report needs more work.", token), default);
+
+        var again = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-second-audit"), default);
+
+        Assert.Equal(AuditPrimaryReportIntent.None, again.Intent);
+        Assert.Equal(nameof(CaseReportGenerationState.Confirmed), await GenerationStateAsync(harness, reportId));
+    }
+
     [Fact]
     public async Task APrimaryCarriedAsTheSecondReportCountsAsHavingLeft()
     {
@@ -744,7 +884,8 @@ public sealed class CreateAuditPersistenceTests
         else await Assert.ThrowsAsync<ReportSendNotReadyException>(Start);
     }
 
-    private static async Task<Guid> SeedCourtReportAsync(Harness harness, bool deliverable, int ordinal = 99)
+    private static async Task<Guid> SeedCourtReportAsync(
+        Harness harness, bool deliverable, int ordinal = 99, ReportCourtParts omitted = ReportCourtParts.None)
     {
         await using var context = await harness.ContextAsync();
         var workflow = await context.CaseWorkflows.Include(item => item.Case).ThenInclude(item => item.Principal)
@@ -755,6 +896,7 @@ public sealed class CreateAuditPersistenceTests
         var generationId = Guid.NewGuid();
         var json = JsonNode.Parse(ReportGenerationSnapshotFixture.Json(harness.CaseId, "court-fixture"))!.AsObject();
         json["report"]!["outcome"] = 0;
+        if (omitted != ReportCourtParts.None) json["report"]!["omittedCourtParts"] = (int)omitted;
         context.Set<CaseReportGenerationEntity>().Add(new()
         {
             Id = generationId, CaseId = harness.CaseId, WorkId = harness.CaseId, CaseVersion = workflow.Version,
@@ -3418,6 +3560,7 @@ public sealed class CreateAuditPersistenceTests
                     services.AddScoped<IGenerateCaseReport, RefusingReportGenerator>();
                     services.AddScoped<CaseReportActs>();
                     services.AddScoped<ICreateAudit, Pegasus.Core.Lifecycle.CreateAudit>();
+                    services.AddScoped<UndoAudit>();
                 });
             try
             {

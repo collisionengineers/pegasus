@@ -7,7 +7,7 @@ namespace Pegasus.Infrastructure.Persistence;
 
 public sealed partial class EfCreateAuditStore
 {
-    private const string UndoEventKind = "audit_undone";
+    internal const string UndoEventKind = "audit_undone";
 
     private sealed record PrimaryStanding(
         string State,
@@ -30,7 +30,9 @@ public sealed partial class EfCreateAuditStore
         var fingerprint = CaseOperationReplay.Hash(JsonSerializer.Serialize(new
         {
             request.CaseId, request.AuditWorkId, request.ExpectedVersion,
-            request.Actor.Kind, request.Actor.SubjectId, request.Reason
+            request.Actor.Kind, request.Actor.SubjectId, request.Reason,
+            request.ContinuesSession, request.RendersReplacement,
+            request.ConfirmsReplacement, request.ConfirmedReplacement
         }));
         if (await FindEventAsync(context, caseId, request.OperationKey, cancellationToken) is { } replay)
         {
@@ -43,8 +45,15 @@ public sealed partial class EfCreateAuditStore
                 .Select(row => row.AfterJson).SingleAsync(cancellationToken);
             var committed = JsonSerializer.Deserialize<UndoAuditResult>(json!)
                 ?? throw new InvalidDataException("Missing committed Undo audit result.");
+            var (observed, documents) = await ReadReplacementAsync(
+                context, caseId, committed.Intent,
+                kind => AuditReplacementKeys.ForUndo(committed.AuditWorkId, kind), cancellationToken);
+            var retainedToken = await RetainedTokenAsync(context, request, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
-            return committed with { IsReplay = true };
+            return committed with
+            {
+                IsReplay = true, Observed = observed, ReplacementDocuments = documents, RetainedSessionToken = retainedToken
+            };
         }
 
         var now = timeProvider.GetUtcNow();
@@ -73,6 +82,10 @@ public sealed partial class EfCreateAuditStore
             || await context.CaseDeclaredReportSends.AnyAsync(
                 mark => mark.WorkId == primary.Id && mark.UndoneAtUtc == null, cancellationToken);
         var restored = AuditPolicy.RestoredState(Enum.Parse<CaseLifecycleState>(standing.State), primarySent);
+        // Without the Audit the primary report is the Case's only one again,
+        // so the parts it left out are the ones that change it.
+        var primaryReport = await ChangePrimaryReportAsync(
+            context, workflow, primary.Id, request, report => report.OmittedCourtParts, now, cancellationToken);
         var beforeVersion = workflow.Version;
         var beforeJson = JsonSerializer.Serialize(new
         {
@@ -106,12 +119,16 @@ public sealed partial class EfCreateAuditStore
             due.Version++;
         }
         var actor = await ActorNameAsync(context, request.Actor, cancellationToken);
-        CaseMutationGuard.Complete(workflow);
-        var result = new UndoAuditResult(caseId, audit.Id, reference, restored, workflow.Version, IsReplay: false);
+        var issuedToken = CompleteWrite(workflow, request, primaryReport.Intent, now);
+        var result = new UndoAuditResult(caseId, audit.Id, reference, restored, IsReplay: false)
+        {
+            Intent = primaryReport.Intent, IssuedSessionToken = issuedToken, CommittedVersion = workflow.Version
+        };
         CaseMutationHistory.Add(
             context, workflow, request.Actor, request.OperationKey, request.Reason, UndoEventKind,
             fingerprint, beforeVersion, workflow.Version, beforeJson, JsonSerializer.Serialize(result),
-            "undo-audit-v1", now, noteReason: AuditPolicy.UndoHistoryLine(reference, actor));
+            "undo-audit-v1", now, noteReason: AuditPolicy.UndoHistoryLine(reference, actor),
+            resultJson: primaryReport.ResultJson(audit.Id));
 
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

@@ -89,7 +89,7 @@ public static class CaseWorkspaceLabels
         public const string CorrectPrincipal = "Correct principal";
         public const string CreateAudit = "Create audit";
         public const string UndoAudit = "Undo audit";
-        public const string CreateAuditReplacesReport = "This replaces the unsent first report.";
+        public const string ReplacesUnsentReport = "This replaces the unsent first report.";
         public const string MarkReportSent = "Mark report sent";
         public const string ExportCase = "Export case";
         public const string LogQuery = "Log query";

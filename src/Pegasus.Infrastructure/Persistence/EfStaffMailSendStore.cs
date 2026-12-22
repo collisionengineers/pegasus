@@ -411,16 +411,16 @@ internal sealed class EfStaffMailSendStore(
         PegasusDbContext db, Guid caseId, StaffMailSendOperationEntity send,
         DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var auditId = await db.ActiveCaseWorks.AsNoTracking().Where(work => work.CaseId == caseId
-                && work.Kind == CaseWorkKinds.Audit).Select(work => (Guid?)work.Id).SingleOrDefaultAsync(cancellationToken);
-        if (auditId is null) return;
+        // The last Create audit or Undo audit decides: a later one read the
+        // report afresh, and recorded the sends in flight that spared it.
         var resultJson = await db.CaseWorkflowEvents.AsNoTracking()
-            .Where(item => item.CaseId == caseId && item.EventType == EfCreateAuditStore.EventKind)
+            .Where(item => item.CaseId == caseId && (item.EventType == EfCreateAuditStore.EventKind
+                || item.EventType == EfCreateAuditStore.UndoEventKind))
             .OrderByDescending(item => item.AfterVersion).Select(item => item.ResultJson)
             .FirstOrDefaultAsync(cancellationToken);
         if (resultJson is null) return;
         var held = JsonSerializer.Deserialize<AuditSendHold>(resultJson);
-        if (held?.AuditWorkId != auditId || held.SendingOperationIds is not { Length: > 0 } recordedSends
+        if (held?.SendingOperationIds is not { Length: > 0 } recordedSends
             || held.AffectedPrimaryGenerationIds is not { Length: > 0 } affected) return;
         var carriedPrimary = await db.Set<CaseReportGenerationEntity>().AsNoTracking().AnyAsync(item =>
             item.CaseId == caseId && item.WorkId == caseId
@@ -438,7 +438,7 @@ internal sealed class EfStaffMailSendStore(
                 CaseReportStaleReasons.ReportContentChanged, now);
     }
 
-    private sealed record AuditSendHold(Guid AuditWorkId, Guid[]? SendingOperationIds, Guid[]? AffectedPrimaryGenerationIds);
+    private sealed record AuditSendHold(Guid[]? SendingOperationIds, Guid[]? AffectedPrimaryGenerationIds);
 
     private static async Task RequireCurrentReportAsync(
         PegasusDbContext db, Guid caseId, Guid generationId, CancellationToken cancellationToken)

@@ -554,7 +554,9 @@ public sealed class CaseViewsWebTests
         Assert.Contains($"name=\"auditWorkId\" value=\"{work.Id:D}\"", page, StringComparison.Ordinal);
         Assert.Contains("case-undo-audit-dialog_reason", page, StringComparison.Ordinal);
         Assert.Contains("handler=UndoAudit", page, StringComparison.Ordinal);
+        Assert.DoesNotContain(Frame.ReplacesUnsentReport, page, StringComparison.Ordinal);
 
+        var confirmed = Guid.NewGuid();
         using var response = await workspace.Client.PostAsync(
             $"/Cases/{store.CaseId:D}?handler=UndoAudit",
             Form(workspace.AntiforgeryToken,
@@ -563,11 +565,14 @@ public sealed class CaseViewsWebTests
                 ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
                 ("operationKey", "6b6b6c6d6e6f60616263646566676869"),
                 ("reason", "  Created in error  "),
+                ("confirmedReplacement", confirmed.ToString("D")),
                 ("editLeaseToken", store.LeaseToken)));
         AssertPrg(response, store.CaseId, expectedQuery: string.Empty);
         var request = Assert.Single(undo.Requests);
         Assert.Equal("Created in error", request.Reason);
         Assert.Equal(work.Id, request.AuditWorkId);
+        Assert.True(request is { ContinuesSession: true, RendersReplacement: true, ConfirmsReplacement: true });
+        Assert.Equal(confirmed, request.ConfirmedReplacement);
         AssertClaimant(workspace, request.Actor);
     }
 
@@ -591,7 +596,7 @@ public sealed class CaseViewsWebTests
         {
             Requests.Add(request);
             return Task.FromResult(new UndoAuditResult(request.CaseId, request.AuditWorkId,
-                AuditReference, CaseLifecycleState.ReportSent, request.ExpectedVersion + 1, false));
+                AuditReference, CaseLifecycleState.ReportSent, false) { CommittedVersion = request.ExpectedVersion + 1 });
         }
     }
 
@@ -1863,12 +1868,79 @@ public sealed class CaseViewsWebTests
             var confirmed = $"name=\"confirmedReplacement\" value=\"{reports.Audit!.Id:D}\"";
             if (anySend)
             {
-                Assert.DoesNotContain(Frame.CreateAuditReplacesReport, html, StringComparison.Ordinal);
+                Assert.DoesNotContain(Frame.ReplacesUnsentReport, html, StringComparison.Ordinal);
                 Assert.DoesNotContain(confirmed, html, StringComparison.Ordinal);
             }
             else
             {
-                Assert.Contains(Frame.CreateAuditReplacesReport, html, StringComparison.Ordinal);
+                Assert.Contains(Frame.ReplacesUnsentReport, html, StringComparison.Ordinal);
+                Assert.Contains(confirmed, html, StringComparison.Ordinal);
+            }
+        }
+        AssertDialog(await workspace.GetWorkspaceAsync());
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{store.CaseId:D}?handler=Save")
+        {
+            Content = workspace.MutationForm(Guid.NewGuid().ToString("N"), "Claim corrected",
+                ("claimantName", "Updated claimant"), ("section", "claim"))
+        };
+        request.Headers.Add("X-Requested-With", "fetch");
+        request.Headers.Accept.ParseAdd("text/html");
+        using var response = await workspace.Client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        AssertDialog(await response.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>
+    /// Undo audit names the unsent first report it makes again, on the page
+    /// and on a save's redrawn dialogs, though the Audit has no report yet.
+    /// </summary>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task TheUndoAuditDialogNamesOnlyAnUnsentReportThatLeftPartsOut(bool anySend, bool omitted)
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation, SummaryCaseType = CaseType.Inspection,
+            AssignedEngineerId = Guid.NewGuid(), AcceptWorkspaceSaves = true
+        };
+        store.GiveAudit(InspectionSentAtUtc);
+        var first = ReportsPerWork.Generation(store.CaseId, Reference, CaseWorkKind.Primary);
+        var reports = new ReportsPerWork(store.CaseId)
+        {
+            Audit = null,
+            Inspection = first with
+            {
+                Snapshot = first.Snapshot with
+                {
+                    Report = first.Snapshot.Report with
+                    {
+                        OmittedCourtParts = omitted ? ReportCourtParts.StatementPage : ReportCourtParts.None
+                    }
+                }
+            }
+        };
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            Substitute<ISaveCaseWorkspace>(services, store);
+            Substitute<ICaseReportGenerationStore>(services, reports);
+            Substitute<ICaseReportSendHistoryQueries>(services, new SendsPerWork { AnySent = anySend });
+            Substitute<ICaseReportSnapshotSource>(services,
+                new AssessmentReportDraftWebTests.FakeProjectionSource(AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
+        }, keepDatabase: true);
+        void AssertDialog(string html)
+        {
+            Assert.Contains("case-undo-audit-dialog_reason", html, StringComparison.Ordinal);
+            var confirmed = $"name=\"confirmedReplacement\" value=\"{first.Id:D}\"";
+            if (anySend || !omitted)
+            {
+                Assert.DoesNotContain(Frame.ReplacesUnsentReport, html, StringComparison.Ordinal);
+                Assert.DoesNotContain(confirmed, html, StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.Contains(Frame.ReplacesUnsentReport, html, StringComparison.Ordinal);
                 Assert.Contains(confirmed, html, StringComparison.Ordinal);
             }
         }

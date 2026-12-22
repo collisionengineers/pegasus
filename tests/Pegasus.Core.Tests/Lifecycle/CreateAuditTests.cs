@@ -286,6 +286,89 @@ public sealed class CreateAuditTests
         Assert.Single(publisher.Published);
     }
 
+    [Theory]
+    [InlineData(AuditPrimaryReportIntent.Replace, false, 1)]
+    [InlineData(AuditPrimaryReportIntent.Replace, true, 0)]
+    [InlineData(AuditPrimaryReportIntent.Stale, false, 0)]
+    [InlineData(AuditPrimaryReportIntent.None, false, 0)]
+    public async Task UndoPressesItsOwnReplacementOnce(AuditPrimaryReportIntent intent, bool replay, int presses)
+    {
+        var auditId = Guid.NewGuid();
+        var store = new RecordingUndoStore { Intent = intent, Replay = replay };
+        var generator = new RecordingReportGenerator();
+        var acts = new CaseReportActs(new NoAssessmentAccess(), new NoDispatchFacts(), TimeProvider.System, generator);
+        var result = await new UndoAudit(store, acts).ExecuteAsync(UndoRequest(auditId), default);
+
+        Assert.Equal(intent, result.Intent);
+        Assert.Equal(presses, generator.Requests.Count);
+        Assert.Equal("Created in error", Assert.Single(store.Requests).Reason);
+        if (presses == 0)
+        {
+            return;
+        }
+
+        var report = generator.Requests[0];
+        Assert.Equal(CaseWorkSelector.Primary, report.Work);
+        Assert.Equal(9, report.ExpectedCaseVersion);
+        Assert.Equal("next-token", report.LeaseToken);
+        Assert.Equal(AuditReplacementKeys.ForUndo(auditId, CaseReportArtifactKind.AssessmentReport), report.OperationKey);
+        Assert.NotEqual(AuditReplacementKeys.For(auditId, CaseReportArtifactKind.AssessmentReport), report.OperationKey);
+        Assert.Equal(CaseReportGenerationOutcome.NotReady, Assert.Single(result.ReplacementDocuments).Outcome);
+    }
+
+    [Fact]
+    public async Task AFailedReportPressStillReturnsTheUndoneAudit()
+    {
+        var store = new RecordingUndoStore { Intent = AuditPrimaryReportIntent.Replace };
+        var generator = new RecordingReportGenerator { Failure = new IOException("fixture failure") };
+        var acts = new CaseReportActs(new NoAssessmentAccess(), new NoDispatchFacts(), TimeProvider.System, generator);
+        var result = await new UndoAudit(store, acts).ExecuteAsync(UndoRequest(Guid.NewGuid()), default);
+        Assert.Equal(CaseLifecycleState.ReportPreparation, result.State);
+        Assert.Equal(AuditPrimaryReportObservation.Failed, result.Observed);
+        Assert.IsType<IOException>(Assert.Single(result.ReplacementDocuments).Failure);
+    }
+
+    /// <summary>Undo writes its result to history, which must never hold a live edit token.</summary>
+    [Fact]
+    public void TheCommittedResultKeepsItsDecisionAndNoSessionToken()
+    {
+        var result = new UndoAuditResult(CaseId, Guid.NewGuid(), "a.QDOS26214", CaseLifecycleState.Review, false)
+        {
+            Intent = AuditPrimaryReportIntent.Replace, CommittedVersion = 9,
+            IssuedSessionToken = "issued-token", RetainedSessionToken = "retained-token"
+        };
+        var json = System.Text.Json.JsonSerializer.Serialize(result);
+        Assert.DoesNotContain("-token", json, StringComparison.Ordinal);
+        var read = System.Text.Json.JsonSerializer.Deserialize<UndoAuditResult>(json)!;
+        Assert.Equal(
+            (result.AuditWorkId, result.State, result.Intent, result.CommittedVersion, false),
+            (read.AuditWorkId, read.State, read.Intent, read.CommittedVersion, read.IsReplay));
+    }
+
+    private static UndoAuditRequest UndoRequest(Guid auditId) =>
+        new(CaseId, 4, Staff, "undo-audit", " Created in error ", "lease-token", auditId, RendersReplacement: true);
+
+    private sealed class RecordingUndoStore : IUndoAuditStore
+    {
+        public List<UndoAuditRequest> Requests { get; } = [];
+        public AuditPrimaryReportIntent Intent { get; init; }
+        public bool Replay { get; init; }
+
+        public Task<UndoAuditResult> UndoAsync(UndoAuditRequest request, CancellationToken cancellationToken)
+        {
+            // A failed press reads the committed act back: one request to assert on.
+            if (Requests.Count == 0)
+            {
+                Requests.Add(request);
+            }
+            return Task.FromResult(new UndoAuditResult(
+                request.CaseId, request.AuditWorkId, "a.QDOS26214", CaseLifecycleState.ReportPreparation, Replay)
+            {
+                Intent = Intent, IssuedSessionToken = "next-token", CommittedVersion = 9
+            });
+        }
+    }
+
     [Fact]
     public async Task OnlyAnActorAllowedCaseworkMayCreateAnAudit()
     {

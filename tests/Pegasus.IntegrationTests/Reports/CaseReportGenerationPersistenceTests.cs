@@ -2402,6 +2402,22 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             item.OperationKey == AuditReplacementKeys.For(created.AuditWorkId, CaseReportArtifactKind.AssessmentReport));
         var replacement = await real.Store.GetAsync(harness.StaffActor, harness.CaseId, artifact.GenerationId, default);
         Assert.Equal((ReportCourtParts)7, replacement!.Snapshot.Report.OmittedCourtParts);
+        if (failure != "success") return;
+
+        // Undo makes the first report again with the parts it had left out.
+        var version = await read.CaseWorkflows.AsNoTracking().Where(item => item.CaseId == harness.CaseId)
+            .Select(item => item.Version).SingleAsync();
+        var undone = await new UndoAudit(new EfCreateAuditStore(harness.Factory, Harness.Clock), acts).ExecuteAsync(
+            new(harness.CaseId, version, harness.StaffActor, harness.Key("audit-undo"), "Created in error",
+                harness.Lease.Token, created.AuditWorkId, RendersReplacement: true), default);
+        Assert.Equal(AuditPrimaryReportIntent.Replace, undone.Intent);
+        Assert.Equal(AuditPrimaryReportObservation.Made, undone.Observed);
+        Assert.Equal(nameof(CaseReportGenerationState.Stale), (await read.Set<CaseReportGenerationEntity>().AsNoTracking()
+            .SingleAsync(item => item.Id == artifact.GenerationId)).State);
+        var restored = await read.Set<GeneratedCaseArtifactEntity>().AsNoTracking().SingleAsync(item =>
+            item.OperationKey == AuditReplacementKeys.ForUndo(created.AuditWorkId, CaseReportArtifactKind.AssessmentReport));
+        var full = await real.Store.GetAsync(harness.StaffActor, harness.CaseId, restored.GenerationId, default);
+        Assert.Equal(ReportCourtParts.None, full!.Snapshot.Report.OmittedCourtParts);
     }
 
     private sealed class NoopAuditPublisher : ICommittedExternalWorkPublisher
@@ -3422,7 +3438,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         var renderer = new RecordingRenderer(harness)
         {
             // Freeze has committed. The renderer has not yet returned any bytes to custody.
-            Before = () => new UndoAudit(audits).ExecuteAsync(new(
+            Before = () => new UndoAudit(audits, ActsFor(harness.Generate(
+                new RecordingCustody(harness), new RefusingRenderer()))).ExecuteAsync(new(
                 caseId, lease.Version, actor, harness.Key("undo"),
                 "Created in error", lease.Token, auditId), default)
         };

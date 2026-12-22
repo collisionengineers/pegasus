@@ -454,7 +454,8 @@ and other Case work.
   including the Held and send checks. A replacement gets a new work id.
   With Cases alone, `create_audit` stales an unsent primary report that the
   Audit changes. With Documents too it also renders a replacement when the
-  old report was deliverable. `primaryReport` gives the intent (`none`,
+  old report was deliverable. `undo_audit` does the same to an unsent primary
+  report that left parts out because the Audit followed it. `primaryReport` gives the intent (`none`,
   `stale` or `replace`); `primaryReportResult` gives the recorded report's
   filing, or null when no report was recorded under the replacement key.
   If the press fails as a whole, it says "The automation action failed."

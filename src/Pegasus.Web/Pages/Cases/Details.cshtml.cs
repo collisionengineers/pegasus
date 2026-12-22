@@ -877,7 +877,10 @@ public sealed partial class DetailsModel(
         var senders = generated
             ? reads.Start(token => caseMailSenders.OptionsAsync(id, token))
             : null;
-        var otherHistory = generated && OtherReportGeneration is not null
+        // The send form names both reports; the Undo audit dialog names a
+        // first report it would replace, which only an unsent one is.
+        var otherHistory = OtherReportGeneration is not null
+            && (generated || UndoAuditReplacementGenerationId is not null)
             ? reads.Start(token => reportSendHistory.GetAsync(id, otherWork, token))
             : null;
         // Whether Glass's asks first needs the spec on the screen and
