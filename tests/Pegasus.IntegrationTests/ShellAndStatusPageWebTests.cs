@@ -823,6 +823,42 @@ public sealed class ShellAndStatusPageWebTests
     }
 
     /// <summary>
+    /// WhatsApp stands straight after Inbox for every member of staff, on the
+    /// rail and in the palette, where a reader is configured.
+    /// </summary>
+    [Fact]
+    public async Task TheRailAndPaletteShowWhatsAppToAUserWhereAReaderIsConfigured()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var configured = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-shell-token");
+            builder.ConfigureServices(services =>
+                services.PostConfigure<Microsoft.AspNetCore.Authentication.PolicySchemeOptions>(
+                    "Pegasus",
+                    options => options.ForwardDefaultSelector = static _ =>
+                        Microsoft.AspNetCore.Identity.IdentityConstants.ApplicationScheme));
+        });
+        await using (var scope = configured.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider
+                .GetRequiredService<Microsoft.AspNetCore.Identity.UserManager<PegasusIdentityUser>>();
+            var user = new PegasusIdentityUser { Id = Guid.NewGuid(), UserName = "wa-rail-user", IsEnabled = true, MustChangePassword = false };
+            Assert.True((await users.CreateAsync(user, "Password-1")).Succeeded);
+            Assert.True((await users.AddToRoleAsync(user, StaffRole.User.ToString())).Succeeded);
+        }
+
+        using var client = await WhatsAppPagesWebTests.SignInAsync(configured, "wa-rail-user", "Password-1");
+        var html = await client.GetStringAsync("/WhatsApp/Overview");
+        var palette = await client.GetStringAsync("/Notifications?handler=ShellDialog&name=command");
+
+        Assert.DoesNotContain("href=\"/Administration\"", html, StringComparison.Ordinal);
+        Assert.Matches("href=\"/Inbox\"[^>]*>[\\s\\S]*?</a>\\s*<a [^>]*href=\"/WhatsApp/Overview\"[^>]*>\\s*<svg[^>]*><use href=\"[^\"]*#icon-message-square\"", html);
+        Assert.Matches("<a (?=[^>]*data-nav-whatsapp)(?=[^>]*aria-current=\"page\")", html);
+        Assert.Matches("data-route=\"/Inbox\">[\\s\\S]*?</button>\\s*<button [^>]*data-route=\"/WhatsApp/Overview\" data-command-whatsapp>", palette);
+    }
+
+    /// <summary>
     /// Ctrl U looks for the rail's Upload link, which the server paints, so it
     /// works without the palette having been opened.
     /// </summary>

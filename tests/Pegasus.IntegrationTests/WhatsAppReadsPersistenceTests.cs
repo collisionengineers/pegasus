@@ -418,6 +418,72 @@ public sealed class WhatsAppReadsPersistenceTests
     }
 
     [Fact]
+    public async Task TheOverviewCountsPicturesAndLinkedMessagesInOfficeDays()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        // Office days in summer time: today began at 23:00 UTC on 5 May, the seven days on 29 April.
+        var todayStart = new DateTimeOffset(2031, 5, 5, 23, 0, 0, TimeSpan.Zero);
+        var periodStart = new DateTimeOffset(2031, 4, 29, 23, 0, 0, TimeSpan.Zero);
+        static WhatsAppMessageInput Picture(string id, string chat, DateTimeOffset at) =>
+            Message(id, chat, at, null) with { MessageType = "image", MimeType = "image/jpeg", FileName = id + ".jpg" };
+        await ApplyAsync(
+            database,
+            Picture("too-old", ContactChat, periodStart.AddSeconds(-1)),
+            Picture("first-day", ContactChat, periodStart),
+            Picture("yesterday", ContactChat, todayStart.AddSeconds(-30)),
+            Picture("midnight", ContactChat, todayStart),
+            Picture("ours", ContactChat, todayStart.AddMinutes(1)) with { FromMe = true },
+            Picture("sticker", ContactChat, todayStart.AddMinutes(2)) with { MessageType = "sticker" },
+            Picture("deleted", ContactChat, todayStart.AddMinutes(3)) with { RevokedAtUtc = At },
+            Picture("set-1", OtherChat, At),
+            Picture("set-2", OtherChat, At.AddSeconds(30)),
+            Picture("set-3", OtherChat, At.AddSeconds(60)),
+            Message("words", OtherChat, At.AddSeconds(70), "and one more"),
+            Picture("after-words", OtherChat, At.AddSeconds(80)),
+            Picture("private", GroupChat, At));
+        await database.ExecuteAsync($"UPDATE WhatsAppChats SET AuditSeedCategory = N'Private' WHERE ChatJid = N'{GroupChat}'");
+
+        var caseA = await SeedCaseAsync(database, 61);
+        var caseB = await SeedCaseAsync(database, 62);
+        foreach (var id in new[] { "set-1", "set-2", "set-3", "too-old", "first-day", "yesterday", "private" })
+        {
+            await LinkAsync(database, caseA, id, automatic: false);
+        }
+
+        await LinkAsync(database, caseB, "too-old", automatic: true);
+        await LinkAsync(database, caseB, "words", automatic: true);
+        await LinkAsync(database, caseB, "midnight", automatic: false, ended: true);
+        await LinkedAtAsync("first-day", todayStart.AddSeconds(-1));
+        await LinkedAtAsync("yesterday", periodStart.AddSeconds(-1));
+
+        var chats = new ReadWhatsAppChats(new EfWhatsAppReads(Factory(database)));
+        var overview = await chats.OverviewAsync(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), At, CancellationToken.None);
+
+        Assert.True(overview.HasChats);
+        Assert.Equal(new WhatsAppOverviewFigure(5, 7), overview.PicturesReceived);
+        // "too-old" was linked today, to two Cases, and counts once.
+        Assert.Equal(new WhatsAppOverviewFigure(5, 6), overview.MessagesLinked);
+        Assert.Equal(
+            "after-words | set-1 set-2 set-3 | midnight | yesterday | first-day",
+            string.Join(" | ", overview.LatestPictures.Select(set =>
+                string.Join(' ', set.Pictures.Select(picture => picture.ProviderMessageId)))));
+        Assert.Equal(
+            ["QDOS31061 set-1 3 3", "QDOS31061 too-old 2 1", "QDOS31062 too-old 1 1", "QDOS31062 words 1 1"],
+            overview.LatestLinked
+                .Select(row => $"{row.CaseReference} {row.Latest.ProviderMessageId} {row.Messages} {row.LatestPictures}")
+                .Order(StringComparer.Ordinal));
+
+        async Task LinkedAtAsync(string providerMessageId, DateTimeOffset at)
+        {
+            var messageId = await MessageIdAsync(database, providerMessageId);
+            await using var context = await database.CreateContextAsync();
+            await context.Set<WhatsAppMessageCaseLinkEntity>()
+                .Where(link => link.MessageId == messageId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(link => link.LinkedAtUtc, at));
+        }
+    }
+
+    [Fact]
     public async Task TheChatListIsSearchedByPhoneByRegistrationAndByContactName()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

@@ -11,8 +11,9 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>
 /// What the Case page and the WhatsApp page read of the retained messages.
 /// Every read is one page of at most 100 messages, newest first, and one
-/// more read for the Case chips of that page. Kept pictures without a
-/// direct filing share one custody lookup across the page.
+/// more read for the Case chips of that page; the landing page reads the
+/// messages of its listed sets at once. Kept pictures without a direct filing
+/// share one custody lookup across the page.
 /// </summary>
 internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contextFactory) : IWhatsAppReads
 {
@@ -350,6 +351,265 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
             .ToListAsync(cancellationToken);
 
         return new(rows, total);
+    }
+
+    public async Task<WhatsAppOverview> ReadOverviewAsync(
+        DateTimeOffset todayStartUtc,
+        DateTimeOffset periodStartUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var shown = ShownByDefault(context.Set<WhatsAppChatEntity>());
+        if (!await shown.AnyAsync(cancellationToken))
+        {
+            return WhatsAppOverview.NoChats;
+        }
+
+        var messages = context.Set<RetainedWhatsAppMessageEntity>();
+        // From the chats to their messages since the period began, the order of
+        // the index on chat and time. Pictures by WhatsAppContentTypes.IsPicture.
+        var pictures =
+            from chat in shown
+            join message in messages on chat.Id equals message.ChatId
+            where message.TimestampUtc >= periodStartUtc
+                && message.RevokedAtUtc == null
+                && !message.FromMe
+                && !message.IsCollisionEngineersSender
+                && message.MessageType != "sticker"
+                && (message.MessageType == WhatsAppContentTypes.Image
+                    || (message.MimeType != null && message.MimeType.StartsWith("image/")))
+            select message;
+        var linked =
+            from link in context.Set<WhatsAppMessageCaseLinkEntity>()
+            join message in messages on link.MessageId equals message.Id
+            join chat in shown on message.ChatId equals chat.Id
+            where link.UnlinkedAtUtc == null && link.LinkedAtUtc >= periodStartUtc
+            select new { link.MessageId, message.ChatId, link.CaseId, link.LinkedAtUtc };
+
+        var picturesReceived = await FigureAsync(
+            pictures.Select(message => message.TimestampUtc), todayStartUtc, cancellationToken);
+        // A message linked to two Cases counts once.
+        var messagesLinked = await FigureAsync(
+            linked.GroupBy(item => item.MessageId).Select(group => group.Max(item => item.LinkedAtUtc)),
+            todayStartUtc,
+            cancellationToken);
+
+        // The newest pictures the listed sets could hold between them. Only
+        // where more than that arrived in sets sent side by side can the
+        // oldest listed set lack its first pictures.
+        var pictureSets = picturesReceived.Period == 0
+            ? []
+            : SetsOf(await SetHeadsAsync(
+                    context,
+                    pictures.OrderByDescending(message => message.TimestampUtc)
+                        .ThenByDescending(message => message.Id)
+                        .Take(WhatsAppOverview.MaximumPictureSets * WhatsAppPictureSets.MaximumPictures),
+                    cancellationToken))
+                .OrderBy(set => set[^1].Order)
+                .Take(WhatsAppOverview.MaximumPictureSets)
+                .ToList();
+
+        var pairs = messagesLinked.Period == 0
+            ? []
+            : await linked
+                .GroupBy(item => new { item.ChatId, item.CaseId })
+                .Select(group => new
+                {
+                    group.Key.ChatId,
+                    group.Key.CaseId,
+                    Messages = group.Count(),
+                    LinkedAtUtc = group.Max(item => item.LinkedAtUtc)
+                })
+                .OrderByDescending(pair => pair.LinkedAtUtc)
+                .ThenBy(pair => pair.ChatId)
+                .ThenBy(pair => pair.CaseId)
+                .Take(WhatsAppOverview.MaximumLinkedRows)
+                .ToListAsync(cancellationToken);
+        var latest = new List<(Guid CaseId, DateTimeOffset LinkedAtUtc, int Messages, List<SetHead> Set)>(pairs.Count);
+        if (pairs.Count > 0)
+        {
+            var oldestUtc = pairs[^1].LinkedAtUtc;
+            var caseIds = pairs.Select(pair => pair.CaseId).Distinct().ToList();
+            var candidates = await linked
+                .Where(item => item.LinkedAtUtc >= oldestUtc && caseIds.Contains(item.CaseId))
+                .ToListAsync(cancellationToken);
+            var candidateIds = candidates.Select(item => item.MessageId).Distinct().ToList();
+            var linkedSets = SetsOf(await SetHeadsAsync(
+                context, messages.Where(message => candidateIds.Contains(message.Id)), cancellationToken));
+            foreach (var pair in pairs)
+            {
+                // Of the messages linked last, the one sent last.
+                var ids = candidates
+                    .Where(item => item.ChatId == pair.ChatId
+                        && item.CaseId == pair.CaseId
+                        && item.LinkedAtUtc == pair.LinkedAtUtc)
+                    .Select(item => item.MessageId)
+                    .ToHashSet();
+                var set = linkedSets
+                    .Where(item => item.Any(head => ids.Contains(head.Id)))
+                    .MinBy(item => item.Where(head => ids.Contains(head.Id)).Min(head => head.Order));
+                if (set is not null)
+                {
+                    latest.Add((pair.CaseId, pair.LinkedAtUtc, pair.Messages, set));
+                }
+            }
+        }
+
+        var rowIds = pictureSets.SelectMany(set => set).Select(head => head.Id)
+            .Concat(latest.Select(item => item.Set[0].Id))
+            .Distinct()
+            .ToList();
+        Dictionary<Guid, WhatsAppMessageRow> rows = rowIds.Count == 0
+            ? new()
+            : (await PageAsync(
+                    context,
+                    messages.Where(message => rowIds.Contains(message.Id)),
+                    new WhatsAppPage(null, null, rowIds.Count),
+                    cancellationToken))
+                .ToDictionary(row => row.MessageId);
+
+        // A message deleted, or unlinked, between the reads is left out.
+        var latestLinked = new List<WhatsAppLinkedMessages>(latest.Count);
+        foreach (var item in latest)
+        {
+            if (rows.TryGetValue(item.Set[0].Id, out var row)
+                && row.Cases.FirstOrDefault(chip => chip.CaseId == item.CaseId) is { } standing)
+            {
+                latestLinked.Add(new(
+                    item.CaseId, standing.CaseReference, item.LinkedAtUtc, item.Messages, row, item.Set.Count));
+            }
+        }
+
+        return new WhatsAppOverview(
+            true,
+            picturesReceived,
+            messagesLinked,
+            [
+                .. pictureSets
+                    .Select(set => set.Where(head => rows.ContainsKey(head.Id)).Select(head => rows[head.Id]).ToList())
+                    .Where(set => set.Count > 0)
+                    .Select(set => new WhatsAppReceivedPictures(set))
+            ],
+            latestLinked);
+    }
+
+    /// <summary>One figure in one command, so today never exceeds the period.</summary>
+    private static async Task<WhatsAppOverviewFigure> FigureAsync(
+        IQueryable<DateTimeOffset> instants, DateTimeOffset todayStartUtc, CancellationToken cancellationToken)
+    {
+        var counts = await instants
+            .GroupBy(_ => 1)
+            .Select(group => new
+            {
+                Period = group.Count(),
+                Today = group.Count(instant => instant >= todayStartUtc)
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        return counts is null ? new(0, 0) : new(counts.Today, counts.Period);
+    }
+
+    /// <summary>
+    /// What places a message in a set, without its row: its position among the
+    /// messages read (0 the newest) and the message straight before it in its chat.
+    /// </summary>
+    private sealed record SetHead(Guid Id, Guid ChatId, int Order, Guid? PreviousId, WhatsAppPictureSetPart Part);
+
+    private static async Task<List<SetHead>> SetHeadsAsync(
+        PegasusDbContext context,
+        IQueryable<RetainedWhatsAppMessageEntity> messages,
+        CancellationToken cancellationToken)
+    {
+        var every = context.Set<RetainedWhatsAppMessageEntity>();
+        var read = await (
+                from message in messages
+                join chat in context.Set<WhatsAppChatEntity>() on message.ChatId equals chat.Id
+                orderby message.TimestampUtc descending, message.Id descending
+                select new
+                {
+                    message.Id,
+                    message.ChatId,
+                    chat.DisplayName,
+                    message.FromMe,
+                    message.IsCollisionEngineersSender,
+                    message.SenderDisplayName,
+                    message.SenderPhoneNormalized,
+                    message.TimestampUtc,
+                    message.MessageType,
+                    message.MimeType,
+                    message.TriageDisposition,
+                    ShowsPicture = message.RevokedAtUtc == null
+                        && (message.FileHash != null || message.FileName != null || message.Thumbnail != null),
+                    CarriesWords = !string.IsNullOrWhiteSpace(message.Body)
+                        || !string.IsNullOrWhiteSpace(message.Caption)
+                        || !string.IsNullOrWhiteSpace(message.QuotedBody)
+                        || !string.IsNullOrWhiteSpace(message.QuotedStanzaId),
+                    PreviousId = every
+                        .Where(other => other.ChatId == message.ChatId
+                            && other.TimestampUtc <= message.TimestampUtc
+                            && (other.TimestampUtc < message.TimestampUtc || other.Id.CompareTo(message.Id) < 0))
+                        .OrderByDescending(other => other.TimestampUtc)
+                        .ThenByDescending(other => other.Id)
+                        .Select(other => (Guid?)other.Id)
+                        .FirstOrDefault()
+                })
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+        var ids = read.Select(item => item.Id).ToList();
+        var cases = (await context.Set<WhatsAppMessageCaseLinkEntity>()
+                .AsNoTracking()
+                .Where(link => ids.Contains(link.MessageId) && link.UnlinkedAtUtc == null)
+                .Select(link => new { link.MessageId, link.CaseId })
+                .ToListAsync(cancellationToken))
+            .ToLookup(link => link.MessageId, link => link.CaseId);
+        return
+        [
+            .. read.Select((item, order) => new SetHead(
+                item.Id,
+                item.ChatId,
+                order,
+                item.PreviousId,
+                new WhatsAppPictureSetPart(
+                    item.ShowsPicture && WhatsAppContentTypes.IsPicture(item.MessageType, item.MimeType),
+                    WhatsAppPictureSets.SenderKey(
+                        item.FromMe,
+                        item.IsCollisionEngineersSender,
+                        item.SenderDisplayName,
+                        item.SenderPhoneNormalized,
+                        item.DisplayName),
+                    item.TimestampUtc,
+                    item.CarriesWords,
+                    item.TriageDisposition,
+                    [.. cases[item.Id]])))
+        ];
+    }
+
+    /// <summary>
+    /// The heads as the sets the chat shows them in, each oldest first; a
+    /// message that is no picture, or stands alone, is a set of one.
+    /// </summary>
+    private static List<List<SetHead>> SetsOf(List<SetHead> newestFirst)
+    {
+        var sets = new List<List<SetHead>>();
+        foreach (var chat in newestFirst.GroupBy(head => head.ChatId))
+        {
+            List<SetHead>? set = null;
+            foreach (var head in chat.OrderByDescending(head => head.Order))
+            {
+                if (set is not null
+                    && head.PreviousId == set[^1].Id
+                    && WhatsAppPictureSets.Continues(set[0].Part, set[^1].Part, head.Part, set.Count))
+                {
+                    set.Add(head);
+                }
+                else
+                {
+                    set = [head];
+                    sets.Add(set);
+                }
+            }
+        }
+
+        return sets;
     }
 
     private static IQueryable<WhatsAppChatEntity> FilterChats(PegasusDbContext context, WhatsAppChatQuery query)

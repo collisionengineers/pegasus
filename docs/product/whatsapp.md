@@ -778,21 +778,48 @@ from the contact of the chats its messages stand linked from.
   it differs from the Case's recorded physical address
   ([case-workspace](case-workspace.md#inspection-details)). The record's own
   rules are [image-intake](image-intake.md#image-intake-records)'s.
-- **Administration › Integrations and the WhatsApp page.** WhatsApp is not in
-  the left rail or command palette. Where at least one reader is configured
-  under `WhatsApp:Readers:<id>:Token`, **Administration › Integrations**
-  (Administrators only) shows a **WhatsApp** panel listing every configured
-  reader (named by its configured id and last reported machine name, including
-  readers that have never reported) with its state and last recorded report
-  time, and a link opening `/WhatsApp`; other staff reach `/WhatsApp` from
-  a Case's **Open in WhatsApp** link. On `/WhatsApp`, the header status reads
+- **The landing page.** Where at least one reader is configured, **WhatsApp**
+  stands after Inbox in the left rail and the command palette for every member
+  of staff and opens `/WhatsApp/Overview`. Its header carries the readers'
+  status, **All chats** (opens the chat view) and Refresh. The status reads
   current while any configured reader is current, and shows a warning only when
-  none is current.
-  `/WhatsApp` shows under Administration (for Administrators the rail marks
-  **Administration** current and the header carries a **Back to Integrations**
-  link; the eyebrow reads **Administration** and the page keeps the full
-  content width without the Administration side navigation so the two-pane
-  workbench fits at 1366 px). The left pane offers scope tabs (**All chats**,
+  none is current; the chat view's header shows the same.
+  - **Waiting** counts the suggested links, the chats that need a Case and the
+    unread chats. Each figure opens the chat view on the tab of that name and
+    equals the number that tab lists. Beneath stand the first five
+    **Suggested links** and the first five **Needs Case** chats, as the chat
+    view shows them, each list with a link to the whole of it. **Confirm** and
+    **Dismiss** act on the landing page in one click and stay there.
+  - **Activity** gives two figures, each for today and for the last 7 days,
+    today included, in office days. **Pictures received** counts each picture
+    sent to Collision Engineers and not deleted by its sender, collected or
+    not, on the day it was sent. **Messages linked to Cases** counts each
+    message with a standing Case link, made by Pegasus or by staff, on the day
+    it was linked; a message linked to two Cases counts once. A message with
+    no Case link that [retention](#retention) has deleted is not counted, so
+    with fewer than 7 retention days the longer figure covers only what is
+    still kept.
+  - Beneath, **Pictures received** shows the latest twelve sets of pictures
+    of those days, a set being what the thread groups as one album: its chat,
+    sender and time, the number of photos, the Vehicle images or Unidentified
+    record or the Cases that hold it, and where its files are when that is the
+    same for all of them. **Messages linked to Cases** has one row for each
+    chat and Case, at most ten, latest link first, with the latest message and
+    how many were linked.
+  - Private and CE internal chats are left out of every figure and list. With
+    no other chat known the page reads *No chats yet.* When the Waiting or the
+    Activity half cannot be read it says *WhatsApp messages could not be
+    loaded.* and the other half still shows.
+- **Administration › Integrations** (Administrators only) shows a **WhatsApp**
+  panel where at least one reader is configured under
+  `WhatsApp:Readers:<id>:Token`, listing every configured reader (named by its
+  configured id and last reported machine name, including readers that have
+  never reported) with its state and last recorded report time, and an **Open
+  WhatsApp** link to the landing page.
+- **The chat view.** `/WhatsApp`, titled **Chats** under the eyebrow
+  **WhatsApp**, with **Back to WhatsApp** to the landing page; a Case's **Open
+  in WhatsApp** link opens it at a message. The rail marks **WhatsApp** on
+  both pages. The left pane offers scope tabs (**All chats**,
   **Needs Case**, **Unread**, **Groups**, **Direct**, **Suggested links**),
   search, and two filters
   (**Contact** and **Category** with one *Business* entry, which lists the
