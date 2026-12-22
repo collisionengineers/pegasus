@@ -482,6 +482,49 @@ public sealed class CreateAuditPersistenceTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASecondSendStartedAfterCreateAuditStalesTheReportWhenBothSendsFail(bool originalFailsFirst)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var generationId = await SeedCourtReportAsync(harness, deliverable: true);
+        var journal = new EfStaffMailSendStore(harness.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+
+        async Task<StaffMailOperation> StartSendAsync(string operationKey)
+        {
+            var command = new StaffMailSendCommand(harness.Actor, Guid.NewGuid(), 1, StaffMailPurpose.CaseReport,
+                generationId, 1, StaffMailComposeMode.New, null, [new("recipient@example.test", null)], [],
+                "Subject", "Body", [], operationKey);
+            var operation = await journal.PrepareAsync(command, new string('a', 64), DateTimeOffset.UtcNow, default);
+            operation = await journal.TransitionAsync(harness.Actor.SubjectId, operation.Id, operation.Version,
+                StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, default);
+            operation = await journal.TransitionAsync(harness.Actor.SubjectId, operation.Id, operation.Version,
+                StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, default);
+            return await journal.TransitionAsync(harness.Actor.SubjectId, operation.Id, operation.Version,
+                StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null, default);
+        }
+
+        var original = await StartSendAsync("court-overlap-original");
+        var audit = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-overlap-audit"), default);
+        Assert.Equal(AuditPrimaryReportIntent.None, audit.Intent);
+        var later = await StartSendAsync("court-overlap-later");
+        var first = originalFailsFirst ? original : later;
+        var second = originalFailsFirst ? later : original;
+        await journal.TransitionAsync(harness.Actor.SubjectId, first.Id, first.Version,
+            StaffMailState.Failed, StaffMailAttemptStage.Send, "draft", null, null, "graph_rejected_403", default);
+        await using (var read = await harness.ContextAsync())
+        {
+            Assert.Equal(nameof(CaseReportGenerationState.Confirmed),
+                (await read.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
+        }
+        await journal.TransitionAsync(harness.Actor.SubjectId, second.Id, second.Version,
+            StaffMailState.Failed, StaffMailAttemptStage.Send, "draft", null, null, "graph_rejected_403", default);
+        await using var after = await harness.ContextAsync();
+        Assert.Equal(nameof(CaseReportGenerationState.Stale),
+            (await after.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
+    }
+
+    [Theory]
     [InlineData("graph_rejected_403", "ahead")]
     [InlineData("report_not_ready", "equal")]
     public async Task AFailedSendStalesTheNewerReportTheAuditActuallySpared(string failureCode, string clock)

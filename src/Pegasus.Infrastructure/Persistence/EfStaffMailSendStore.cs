@@ -403,8 +403,13 @@ internal sealed class EfStaffMailSendStore(
             .FirstOrDefaultAsync(cancellationToken);
         if (resultJson is null) return;
         var held = JsonSerializer.Deserialize<AuditSendHold>(resultJson);
-        if (held?.AuditWorkId != auditId || held.SendingOperationIds?.Contains(send.Id) != true
+        if (held?.AuditWorkId != auditId || held.SendingOperationIds is not { Length: > 0 } recordedSends
             || held.AffectedPrimaryGenerationIds is not { Length: > 0 } affected) return;
+        var carriedPrimary = await db.Set<CaseReportGenerationEntity>().AsNoTracking().AnyAsync(item =>
+            item.CaseId == caseId && item.WorkId == caseId
+            && (item.Id == send.ContextId || item.Id == send.SecondContextId), cancellationToken);
+        if (!carriedPrimary || !await db.Set<StaffMailSendOperationEntity>().AsNoTracking().AnyAsync(item =>
+                recordedSends.Contains(item.Id) && item.State == StaffMailState.Failed, cancellationToken)) return;
         var generations = await db.Set<CaseReportGenerationEntity>().Where(item =>
             item.CaseId == caseId && item.WorkId == caseId && item.SupersededById == null
             && item.State != nameof(CaseReportGenerationState.Stale)
