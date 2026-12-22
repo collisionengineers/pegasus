@@ -190,11 +190,10 @@ recorded it (typed values included):
   over the current card. One naming none counts from when the newest request it answered
   was taken, or asked if nobody took it, and with no request from when it
   arrived. Each work keeps its own boundary; an Audit starts from the
-  Inspection's as it stood when the Audit was created. Research taken between a
-  registration change made while an Audit stands, on either work, and that
-  Audit's [Undo](cases.md#undo-audit) never counts as the Inspection's, even
-  if the two registrations match again by then; asking again makes a new
-  request.
+  Inspection's as it stood when the Audit was created. Research taken while an
+  Audit stands is of the Audit's vehicle. After [Undo audit](cases.md#undo-audit)
+  it counts as the Inspection's only where the two held the same registration
+  at the Undo and the Audit's was not changed after the request was taken.
 - The Experian check: the Vehicle history text and the previous-total-loss
   pre-selection. A fresh check brings it back, and Experian's pre-selection
   after a change is as on a new Case.

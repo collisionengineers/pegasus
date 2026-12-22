@@ -112,6 +112,8 @@ public sealed partial class EfCreateAuditStore
         }
 
         await RestoreChaseAsync(context, workflow, restored, standing, now, cancellationToken);
+        await VehicleRegistrationChanges.RecordUndoAsync(
+            context, caseId, audit.Id, request.Actor, request.OperationKey, now, cancellationToken);
         var actor = await ActorNameAsync(context, request.Actor, cancellationToken);
         var issuedToken = CompleteWrite(workflow, request, primaryReport.Intent, now);
         var result = new UndoAuditResult(caseId, audit.Id, reference, restored, IsReplay: false)
@@ -132,7 +134,8 @@ public sealed partial class EfCreateAuditStore
     /// <summary>
     /// Only a Not ready Case is chased, for the reason and at the time it was
     /// before Create audit. An Audit created before its history kept those is
-    /// chased as any Case entering Not ready is, for the reason its due work holds.
+    /// chased from now, as any Case entering Not ready is, for the reason its
+    /// due work holds.
     /// </summary>
     private static async Task RestoreChaseAsync(
         PegasusDbContext context, CaseWorkflowEntity workflow, CaseLifecycleState restored,
@@ -154,6 +157,8 @@ public sealed partial class EfCreateAuditStore
         else
         {
             var reason = workflow.DueWork?.MissingMaterialReason;
+            // A chase scheduled while the Audit stood does not carry over.
+            CaseChaseState.Stop(workflow);
             await CaseDueWorkScheduler.ScheduleAsync(
                 context, workflow, workflow.DueWork?.DueBy, now, cancellationToken);
             workflow.DueWork!.MissingMaterialReason = reason ?? workflow.DueWork.MissingMaterialReason;

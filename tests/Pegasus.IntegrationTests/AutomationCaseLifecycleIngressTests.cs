@@ -176,6 +176,12 @@ public sealed class AutomationCaseLifecycleIngressTests
             action = "create_audit", editLeaseToken }));
         var second = await ReadStructuredContentAsync(again);
         Assert.NotEqual(auditWorkId, second.GetProperty("auditWorkId").GetGuid());
+        await using (var scope = host.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            (await db.CaseWorkflows.SingleAsync(item => item.CaseId == caseId)).State = nameof(CaseLifecycleState.Review);
+            await db.SaveChangesAsync();
+        }
         using var lateCreate = await PostMcpAsync(client, token, ToolCallPayload(717, "pegasus_case_action", arguments));
         var createdFirst = await ReadStructuredContentAsync(lateCreate);
         using var lateUndo = await PostMcpAsync(client, token, ToolCallPayload(718, "pegasus_case_action", undoArguments));

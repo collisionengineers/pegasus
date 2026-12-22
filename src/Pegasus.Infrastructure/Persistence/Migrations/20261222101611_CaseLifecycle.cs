@@ -238,8 +238,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                 values: new object[] { new Guid("3b8f0f52-6a0d-4c1e-9d57-2f4c6f1b7a10"), "never", "Default", true, true, true, true, true, true, true, true, true, "never", 1 });
 
             // Before selection, Glass's always started on the current work. There
-            // was at most one further work and no Undo. A retained source or result
-            // specification corroborates the launch and can settle a tie. Discarded
+            // was at most one further work and no Undo. The work a result was filed
+            // on decides, since a session opened before Create audit could be filed
+            // after it. With no result the launch time decides, and a retained source
+            // specification corroborates it and can settle a tie. Discarded
             // specifications no longer exist.
             migrationBuilder.Sql(
                 """
