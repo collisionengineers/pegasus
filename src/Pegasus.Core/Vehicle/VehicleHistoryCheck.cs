@@ -61,6 +61,45 @@ public interface IVehicleHistoryCheckProvider
 }
 
 /// <summary>
+/// The paid answers, one for a Case and registration, waiting to be recorded
+/// or already recorded. The save that records one marks it with the Case
+/// version it made, in the save's own transaction.
+/// </summary>
+public interface IVehicleHistoryCheckAnswers
+{
+    /// <summary>
+    /// Waits until no other check of this Case and registration is running,
+    /// and holds that until disposed.
+    /// </summary>
+    Task<IAsyncDisposable> HoldAsync(Guid caseId, string registration, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The answer a check that began with the Case at
+    /// <paramref name="observedVersion"/> uses: one not yet recorded, or one
+    /// first recorded since that version.
+    /// </summary>
+    Task<VehicleHistoryCheckResult?> FindAsync(
+        Guid caseId,
+        string registration,
+        long observedVersion,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether <paramref name="check"/> is already recorded under its operation
+    /// key; a key that recorded a different request is a conflict. The fields
+    /// the provider's answer fills are not part of the comparison.
+    /// </summary>
+    Task<bool> IsRecordedAsync(SaveAssessmentRequest check, CancellationToken cancellationToken);
+
+    /// <summary>Keeps the answer, not yet recorded, in place of an earlier one.</summary>
+    Task KeepAsync(
+        Guid caseId,
+        string registration,
+        VehicleHistoryCheckResult answer,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>
 /// The check could not answer: no provider is connected, or the connected one
 /// failed. The page says the same either way, and the provider logs why.
 /// </summary>
@@ -219,12 +258,17 @@ public sealed record RunVehicleHistoryCheckRequest(
 /// the work's Vehicle history, together with whether any write-off was found so
 /// Valuation pre-selects Previous total loss while no valuation is saved, through
 /// the same assessment save, guards and history as a staff edit. A vehicle
-/// Experian does not hold writes nothing.
+/// Experian does not hold writes nothing. The answer is kept before the save,
+/// so a refused save loses nothing: the next check at that registration
+/// records the kept answer without asking Experian again. One check runs at a
+/// time for a Case and registration, and one made before an answer was
+/// recorded uses that answer.
 /// </summary>
 public sealed class RunVehicleHistoryCheck(
     IEnumerable<IVehicleHistoryCheckProvider> providers,
     ICaseDataQueries caseData,
-    SaveAssessment saveAssessment)
+    SaveAssessment saveAssessment,
+    IVehicleHistoryCheckAnswers answers)
 {
     /// <summary>The reason the Case history records for the save.</summary>
     public const string Reason = "Experian vehicle history check recorded.";
@@ -235,6 +279,8 @@ public sealed class RunVehicleHistoryCheck(
         caseData ?? throw new ArgumentNullException(nameof(caseData));
     private readonly SaveAssessment _saveAssessment =
         saveAssessment ?? throw new ArgumentNullException(nameof(saveAssessment));
+    private readonly IVehicleHistoryCheckAnswers _answers =
+        answers ?? throw new ArgumentNullException(nameof(answers));
 
     /// <summary>Whether a provider is connected, so the page offers the check only where it can run.</summary>
     public bool IsConnected => _provider is not null;
@@ -282,28 +328,53 @@ public sealed class RunVehicleHistoryCheck(
             throw new AcceptedVehicleRegistrationConflictException(request.CaseId);
         }
 
-        var result = await provider.CheckAsync(registration, cancellationToken);
-        ArgumentNullException.ThrowIfNull(result);
-        if (!result.VehicleFound)
+        // The save this check makes, less what the answer fills.
+        var save = new SaveAssessmentRequest(
+            request.CaseId,
+            request.ExpectedVersion,
+            request.Actor,
+            request.OperationKey,
+            Reason,
+            request.EditLeaseToken,
+            new Dictionary<string, string?>(StringComparer.Ordinal))
         {
-            return VehicleHistoryCheckOutcome.NotFound;
+            HistoryCheckRegistration = registration,
+        };
+        // One check at a time for a Case and registration, to the end of its
+        // save: a second waits, then finds what the first left.
+        await using var held = await _answers.HoldAsync(request.CaseId, registration, cancellationToken);
+        // A repeat of a check already recorded asks and writes nothing, and
+        // leaves any answer still waiting.
+        if (await _answers.IsRecordedAsync(save, cancellationToken))
+        {
+            return VehicleHistoryCheckOutcome.Recorded;
+        }
+
+        // The version read as this check began, not the caller's: an assistant
+        // may still present an older one after the answer was recorded.
+        var result = await _answers.FindAsync(
+            request.CaseId, registration, data.Version, cancellationToken);
+        if (result is null)
+        {
+            result = await provider.CheckAsync(registration, cancellationToken);
+            ArgumentNullException.ThrowIfNull(result);
+            if (!result.VehicleFound)
+            {
+                return VehicleHistoryCheckOutcome.NotFound;
+            }
+
+            // The answer is paid for: it is kept even if the request is abandoned here.
+            await _answers.KeepAsync(request.CaseId, registration, result, CancellationToken.None);
         }
 
         await _saveAssessment.ExecuteAsync(
-            new(
-                request.CaseId,
-                request.ExpectedVersion,
-                request.Actor,
-                request.OperationKey,
-                Reason,
-                request.EditLeaseToken,
-                new Dictionary<string, string?>(StringComparer.Ordinal)
+            save with
+            {
+                Fields = new Dictionary<string, string?>(StringComparer.Ordinal)
                 {
                     [AssessmentVocabulary.HistoryCheck] = VehicleHistoryCheckNarrative.Compose(result),
-                })
-            {
+                },
                 HistoryCheckPreviousTotalLoss = result.WriteOffs.Count > 0,
-                HistoryCheckRegistration = registration,
             },
             cancellationToken);
         return VehicleHistoryCheckOutcome.Recorded;

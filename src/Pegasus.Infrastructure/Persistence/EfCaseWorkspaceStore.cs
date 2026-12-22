@@ -596,7 +596,7 @@ public sealed class EfCaseWorkspaceStore(
                 request.Actor,
                 request.OperationKey,
                 adoption,
-                guideEntries?.Written ?? [],
+                guideEntries?.Posted ?? [],
                 postedGuide,
                 string.Equals(
                     CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VatStatus),

@@ -86,6 +86,15 @@ public sealed class AutomationReportArtifactIngressTests
             Assert.Contains("pegasus_report_artifact_download", description, StringComparison.Ordinal);
             var download = Assert.Single(toolList, item => item.GetProperty("name").GetString() == "pegasus_report_artifact_download");
             Assert.Contains("Open report", download.GetProperty("description").GetString(), StringComparison.Ordinal);
+            // A companion document does not wait for the report's filing.
+            var action = Assert.Single(toolList, item => item.GetProperty("name").GetString() == "pegasus_report_action");
+            const string companionGate = "whether or not its report's filing is confirmed yet";
+            Assert.Contains(companionGate, action.GetProperty("description").GetString(), StringComparison.Ordinal);
+            Assert.Contains(
+                companionGate,
+                action.GetProperty("inputSchema").GetProperty("properties").GetProperty("generationId")
+                    .GetProperty("description").GetString(),
+                StringComparison.Ordinal);
         }
         CaseReportReadinessResult expectedReadiness;
         await using (var scope = host.Services.CreateAsyncScope())

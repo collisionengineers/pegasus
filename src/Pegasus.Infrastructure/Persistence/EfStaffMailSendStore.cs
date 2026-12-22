@@ -789,10 +789,14 @@ internal sealed class EfStaffMailSendStore(
             caseId = cases is [{ } onlyCase] ? onlyCase : null;
             if (caseId is not null)
             {
-                var generated = await db.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
-                    .Where(value => carriedIds.Contains(value.GenerationId)
-                        && value.VersionId != null && value.Sha256 != null)
-                    .Select(value => new { VersionId = value.VersionId!.Value, Sha256 = value.Sha256! })
+                // A document still on its way to Box carries its hash on its
+                // version until the filing confirms the artifact's own.
+                var generated = await (
+                        from artifact in db.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
+                        join version in db.Set<DocumentVersionEntity>().AsNoTracking()
+                            on artifact.VersionId equals (Guid?)version.Id
+                        where carriedIds.Contains(artifact.GenerationId)
+                        select new { VersionId = version.Id, Sha256 = artifact.Sha256 ?? version.Sha256 })
                     .ToArrayAsync(cancellationToken);
                 var frozen = attachments
                     .Select(value => (value.VersionId, value.Sha256))

@@ -1415,7 +1415,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             channel.Sent.OfType<Microsoft.ApplicationInsights.DataContracts.DependencyTelemetry>()
                 .Where(item => item.Context.Operation.Id == requestActivity.TraceId.ToHexString()),
             item => item.Name == "report.artifact");
-        Assert.False(artifactTiming.Success);
+        // The document is recorded on its way to Box, which is the press's success.
+        Assert.True(artifactTiming.Success);
         var freeze = Assert.Single(channel.Sent.OfType<Microsoft.ApplicationInsights.DataContracts.DependencyTelemetry>(),
             item => item.Name == "report.freeze" && item.Context.Operation.ParentId == artifactTiming.Id);
         foreach (var name in new[] { "report.freeze.lookup", "report.freeze.inputs", "report.freeze.lock",
@@ -1649,14 +1650,15 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.True(await EfCaseReportGenerationStore.ConfirmArtifactAsync(
             confirming, request, CancellationToken.None));
 
-        // Another connection cannot take the row meanwhile. Old code held nothing here.
+        // Another connection cannot take the row meanwhile. The probe reads the
+        // clustered key, which is what a change to the row locks.
         await using (var probe = new Microsoft.Data.SqlClient.SqlConnection(
             confirming.Database.GetConnectionString()))
         {
             await probe.OpenAsync();
             await using var command = probe.CreateCommand();
             command.CommandText =
-                "SELECT [Id] FROM [CaseReportGenerations] WITH (UPDLOCK, NOWAIT) WHERE [Id] = @id";
+                "SELECT [State] FROM [CaseReportGenerations] WITH (UPDLOCK, NOWAIT, INDEX([PK_CaseReportGenerations])) WHERE [Id] = @id";
             command.Parameters.AddWithValue("@id", generationId);
             var refused = await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(
                 () => command.ExecuteScalarAsync());

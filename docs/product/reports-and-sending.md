@@ -142,9 +142,11 @@ names and sending rules.
   customer Principal's FAO ticks even when that record has typed lines.
 - The statement of truth is Core's accepted wording; no Case edits it. Its
   Glass's guide sentence prints only with **Disclose guide source** on and a
-  Glass's guide used. **Include statement of truth** off leaves out its
-  heading and the two court declarations; the parts-price caveat, fee-note
-  paragraph and sign-off still print.
+  Glass's guide used: a current Glass's card holds a retail or trade figure,
+  or the latest applied calculation was made from a Glass's card, even one
+  cleared since. **Include statement of truth** off leaves out its heading and
+  the two court declarations; the parts-price caveat, fee-note paragraph and
+  sign-off still print.
 - Vehicle Details prints the template's eight facts; unprinted facts
   (transmission, colour, MOT expiry, equity) stale nothing. "Vehicle
   located at:" prints the place, or Image Based Assessment, whether or not

@@ -141,7 +141,8 @@ public sealed class VehicleHistoryCheckTests
     {
         var store = new RecordingAssessmentStore();
         var provider = new CapturingProvider(VehicleHistoryCheckResult.Found([]));
-        var check = new RunVehicleHistoryCheck([provider], new FixedCaseData("AB12 CDE"), new SaveAssessment(store));
+        var check = new RunVehicleHistoryCheck(
+            [provider], new FixedCaseData("AB12 CDE"), new SaveAssessment(store), new KeptHistoryAnswers());
 
         var outcome = await check.ExecuteAsync(
             new(Guid.NewGuid(), 7, Engineer, "op-typed", "lease-1", "ab12 cde"), default);
@@ -165,6 +166,34 @@ public sealed class VehicleHistoryCheckTests
             Assert.Single(save.Fields).Value);
     }
 
+    /// <summary>
+    /// A paid answer whose save is refused is kept: the next check records it
+    /// without asking Experian again.
+    /// </summary>
+    [Fact]
+    public async Task ARefusedSaveKeepsThePaidAnswerAndTheNextCheckDoesNotAskAgain()
+    {
+        var request = Request();
+        var provider = new AnsweringProvider(VehicleHistoryCheckResult.Found([], plateChangeOnRecord: true));
+        var store = new RecordingAssessmentStore
+        {
+            Refusal = new CaseVersionConflictException(request.CaseId, request.ExpectedVersion, 8)
+        };
+        var check = new RunVehicleHistoryCheck(
+            [provider], new FixedCaseData("AB12CDE"), new SaveAssessment(store), new KeptHistoryAnswers());
+
+        await Assert.ThrowsAsync<CaseVersionConflictException>(() => check.ExecuteAsync(request, default));
+        store.Refusal = null;
+        var outcome = await check.ExecuteAsync(
+            request with { ExpectedVersion = 8, OperationKey = "op-2" }, default);
+
+        Assert.Equal(VehicleHistoryCheckOutcome.Recorded, outcome);
+        Assert.Equal(1, provider.Calls);
+        Assert.Equal(
+            VehicleHistoryCheckNarrative.FoundLead + "\n" + VehicleHistoryCheckNarrative.PlateChangeLine,
+            Assert.Single(store.Saves[^1].Fields).Value);
+    }
+
     [Fact]
     public async Task AVehicleExperianDoesNotHoldWritesNothing()
     {
@@ -179,7 +208,8 @@ public sealed class VehicleHistoryCheckTests
     public async Task WithNoProviderTheCheckIsUnavailableAndNotConnected()
     {
         var store = new RecordingAssessmentStore();
-        var check = new RunVehicleHistoryCheck([], new FixedCaseData("AB12CDE"), new SaveAssessment(store));
+        var check = new RunVehicleHistoryCheck(
+            [], new FixedCaseData("AB12CDE"), new SaveAssessment(store), new KeptHistoryAnswers());
 
         Assert.False(check.IsConnected);
         await Assert.ThrowsAsync<VehicleHistoryCheckUnavailableException>(() => check.ExecuteAsync(Request(), default));
@@ -307,8 +337,8 @@ public sealed class VehicleHistoryCheckTests
             : AutomaticRequestDoubles.Open());
         var caseData = new FixedCaseData("AB12CDE");
         var historyCheck = reason == "offline"
-            ? new RunVehicleHistoryCheck([], caseData, new SaveAssessment(saves))
-            : new RunVehicleHistoryCheck([provider], caseData, new SaveAssessment(saves));
+            ? new RunVehicleHistoryCheck([], caseData, new SaveAssessment(saves), new KeptHistoryAnswers())
+            : new RunVehicleHistoryCheck([provider], caseData, new SaveAssessment(saves), new KeptHistoryAnswers());
 
         var outcome = await AutomaticRequestDoubles.Runner(
                 new NoGuideValuations(), caseData, store, Now, historyCheck: historyCheck, leases: leases)
@@ -421,12 +451,13 @@ public sealed class VehicleHistoryCheckTests
             caseData,
             store,
             Now,
-            historyCheck: new RunVehicleHistoryCheck([provider], caseData, new SaveAssessment(saves)),
+            historyCheck: new RunVehicleHistoryCheck(
+                [provider], caseData, new SaveAssessment(saves), new KeptHistoryAnswers()),
             leases: leases);
     }
 
     private static RunVehicleHistoryCheck Check(IVehicleHistoryCheckProvider provider, RecordingAssessmentStore store) =>
-        new([provider], new FixedCaseData("AB12CDE"), new SaveAssessment(store));
+        new([provider], new FixedCaseData("AB12CDE"), new SaveAssessment(store), new KeptHistoryAnswers());
 
     private static RunVehicleHistoryCheckRequest Request() =>
         new(Guid.NewGuid(), 7, Engineer, "op-1", "lease-1", "AB12CDE");
@@ -492,12 +523,19 @@ public sealed class VehicleHistoryCheckTests
     {
         public List<SaveAssessmentRequest> Saves { get; } = [];
 
+        public Exception? Refusal { get; set; }
+
         public Task<CaseAssessmentProjection?> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task<CaseAssessmentProjection> SaveAsync(SaveAssessmentRequest request, CancellationToken cancellationToken)
         {
             Saves.Add(request);
+            if (Refusal is not null)
+            {
+                return Task.FromException<CaseAssessmentProjection>(Refusal);
+            }
+
             return Task.FromResult(new CaseAssessmentProjection(
                 request.CaseId,
                 "CASE-1",
