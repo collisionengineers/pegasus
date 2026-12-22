@@ -50,7 +50,11 @@ public sealed record RetainedMailReplyTarget(
             .ToArray();
 }
 
-/// <summary>One kept Sent item: the Message-IDs it names and who it went to (To and Cc).</summary>
+/// <summary>
+/// One kept Sent item: the Message-IDs it names and who it went to (To and Cc).
+/// A reply header drops the angle brackets a retained Message-ID may keep, so
+/// whoever builds this offers each named identity in both forms.
+/// </summary>
 public sealed record RetainedMailSentItem(
     IReadOnlyList<string> NamedIdentities,
     IReadOnlyList<string> Recipients);

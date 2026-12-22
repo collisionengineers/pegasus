@@ -2605,7 +2605,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
 
     /// <summary>
     /// #2946: a reply sent from Outlook is a kept Sent item naming the e-mail
-    /// it answers, so an e-mail that needed a response reads Replied once that
+    /// it answers, without the angle brackets its Graph Message-ID is kept with, so an e-mail that needed a response reads Replied once that
     /// reply goes to its writer. One that never needed it shows no tag.
     /// </summary>
     [Fact]
@@ -2621,15 +2621,15 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, received));
 
         await RetainAsync(database, NamingReply(
-            SentReply("reply-elsewhere", "Passed on."), "<reply-received@example.invalid>", "garage@example.invalid"));
+            SentReply("reply-elsewhere", "Passed on."), "reply-received@example.invalid", "garage@example.invalid"));
         Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, received));
 
         await RetainAsync(database, NamingReply(
-            SentReply("reply-sent", "Booked for Thursday."), "<reply-received@example.invalid>", "sender@example.invalid"));
+            SentReply("reply-sent", "Booked for Thursday."), "reply-received@example.invalid", "sender@example.invalid"));
         Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, received));
 
         await RetainAsync(database, NamingReply(
-            SentReply("reply-invoice", "Paid."), "<reply-untagged@example.invalid>", "sender@example.invalid"));
+            SentReply("reply-invoice", "Paid."), "reply-untagged@example.invalid", "sender@example.invalid"));
         Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, untagged));
     }
 
@@ -2643,12 +2643,15 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
     {
         const string deskMailboxId = "desk-mailbox";
         const string deskAddress = "desk@collisionengineers.co.uk";
-        const string original = "<original@qdosassist.co.uk>";
+        const string original = "original@qdosassist.co.uk";
         var database = await shared.FreshAsync();
         await SeedPollStateAsync(database);
         await SeedPollStateAsync(database, deskMailboxId, deskAddress);
         var forward = Message("message-forwarded", senderAddress: deskAddress, senderDisplayName: "Desk");
-        forward = forward with { Metadata = forward.Metadata with { InReplyToIdentities = [original] } };
+        forward = forward with
+        {
+            Metadata = forward.Metadata with { InReplyToIdentities = [AsReplyHeader(original)] }
+        };
         await RetainAsync(database, forward);
         await StoreForwardRouteAsync(database, forward, deskAddress, "original@qdosassist.co.uk");
         await MarkAsync(database, forward);
@@ -2662,6 +2665,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         {
             Folder = MailFolderScope.Sent
         };
+        sentForward = InConversation(sentForward, "desk-conversation");
         await RetainAsync(database, NamingReply(sentForward, original, "intake@collisionengineers.co.uk"));
         Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, forward));
 
@@ -2673,7 +2677,53 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         {
             Folder = MailFolderScope.Sent
         };
-        await RetainAsync(database, NamingReply(answer, original, "original@qdosassist.co.uk"));
+        await RetainAsync(database, NamingReply(
+            InConversation(answer, "desk-conversation"), original, "original@qdosassist.co.uk"));
+        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, forward));
+    }
+
+    /// <summary>
+    /// #2946: where no Sent copy of the forward is kept, the original the
+    /// forwarding mailbox received, under its bracketed Graph Message-ID, leads
+    /// to the conversation that answered it.
+    /// </summary>
+    [Fact]
+    public async Task AForwardIsRepliedThroughTheOriginalItsForwarderReceived()
+    {
+        const string deskMailboxId = "desk-mailbox";
+        const string deskAddress = "desk@collisionengineers.co.uk";
+        const string original = "held-original@qdosassist.co.uk";
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        await SeedPollStateAsync(database, deskMailboxId, deskAddress);
+        var forward = Message("message-forwarded", senderAddress: deskAddress, senderDisplayName: "Desk");
+        forward = forward with
+        {
+            Metadata = forward.Metadata with { InReplyToIdentities = [AsReplyHeader(original)] }
+        };
+        await RetainAsync(database, forward);
+        await StoreForwardRouteAsync(database, forward, deskAddress, "original@qdosassist.co.uk");
+        await MarkAsync(database, forward);
+        await RetainAsync(database, InConversation(
+            Message(
+                "desk-original",
+                senderAddress: "original@qdosassist.co.uk",
+                internetMessageIdentity: $"<{original}>",
+                mailboxId: deskMailboxId,
+                mailboxAddress: deskAddress),
+            "desk-conversation"));
+        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, forward));
+
+        var answer = Message(
+            "held-original-answer",
+            senderAddress: deskAddress,
+            mailboxId: deskMailboxId,
+            mailboxAddress: deskAddress) with
+        {
+            Folder = MailFolderScope.Sent
+        };
+        await RetainAsync(database, NamingReply(
+            InConversation(answer, "desk-conversation"), original, "original@qdosassist.co.uk"));
         Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, forward));
     }
 
@@ -2726,7 +2776,20 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
     private static RetainedMailboxMessage NamingReply(
         RetainedMailboxMessage sent, string named, string recipient) => sent with
     {
-        Metadata = sent.Metadata with { InReplyToIdentities = [named], ToAddresses = [recipient] }
+        Metadata = sent.Metadata with { InReplyToIdentities = [AsReplyHeader(named)], ToAddresses = [recipient] }
+    };
+
+    /// <summary>
+    /// A Message-ID as it is stored from a reply header: canonical, and given
+    /// here without the angle brackets MimeKit strips.
+    /// </summary>
+    private static string AsReplyHeader(string identity) =>
+        MailboxMessageIdentity.CanonicalizeInternetMessageIdentity(identity);
+
+    private static RetainedMailboxMessage InConversation(
+        RetainedMailboxMessage message, string conversation) => message with
+    {
+        Metadata = message.Metadata with { ConversationIdentity = conversation }
     };
 
     private static async Task MarkAsync(LocalDbTestDatabase database, RetainedMailboxMessage message)
