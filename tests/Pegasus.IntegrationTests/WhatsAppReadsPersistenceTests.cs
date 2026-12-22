@@ -499,7 +499,7 @@ public sealed class WhatsAppReadsPersistenceTests
         await LinkedAtAsync(database, "set-1", At.AddDays(-8));
         await LinkedAtAsync(database, "set-2", At.AddMinutes(1));
         await LinkedAtAsync(database, "set-3", At.AddMinutes(2));
-        // Only the second picture of this set is linked; the first is still the one shown.
+        // Only the second of these two pictures is linked, so they are two sets, not one.
         await LinkedAtAsync(database, "part-2", At.AddMinutes(3));
 
         var chats = new ReadWhatsAppChats(new EfWhatsAppReads(Factory(database)));
@@ -507,9 +507,9 @@ public sealed class WhatsAppReadsPersistenceTests
             ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), At, CancellationToken.None);
 
         Assert.Equal(
-            "part-1 2 of 1, set-1 3 of 3, elsewhere 1 of 1",
-            string.Join(", ", overview.LatestLinked.Select(row =>
-                $"{row.Latest.ProviderMessageId} {row.LatestPictures} of {row.Messages}")));
+            "part-2: pictures 1, linked 1 | set-1: pictures 3, linked 3 | elsewhere: pictures 1, linked 1",
+            string.Join(" | ", overview.LatestLinked.Select(row =>
+                $"{row.Latest.ProviderMessageId}: pictures {row.LatestPictures}, linked {row.Messages}")));
     }
 
     [Fact]
