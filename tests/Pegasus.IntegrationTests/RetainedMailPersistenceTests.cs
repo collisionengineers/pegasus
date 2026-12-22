@@ -2605,7 +2605,8 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
 
     /// <summary>
     /// #2946: a reply sent from Outlook is a kept Sent item naming the e-mail
-    /// it answers, so the e-mail reads Replied once that reply goes to its writer.
+    /// it answers, so an e-mail that needed a response reads Replied once that
+    /// reply goes to its writer. One that never needed it shows no tag.
     /// </summary>
     [Fact]
     public async Task AnOutlookReplyFromTheHoldingMailboxShowsReplied()
@@ -2614,15 +2615,22 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         await SeedPollStateAsync(database);
         var received = Message("reply-received", subject: "Inspection");
         await RetainAsync(database, received);
-        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, received));
+        await MarkAsync(database, received);
+        var untagged = Message("reply-untagged", subject: "Invoice");
+        await RetainAsync(database, untagged);
+        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, received));
 
         await RetainAsync(database, NamingReply(
             SentReply("reply-elsewhere", "Passed on."), "<reply-received@example.invalid>", "garage@example.invalid"));
-        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, received));
+        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, received));
 
         await RetainAsync(database, NamingReply(
             SentReply("reply-sent", "Booked for Thursday."), "<reply-received@example.invalid>", "sender@example.invalid"));
         Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, received));
+
+        await RetainAsync(database, NamingReply(
+            SentReply("reply-invoice", "Paid."), "<reply-untagged@example.invalid>", "sender@example.invalid"));
+        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, untagged));
     }
 
     /// <summary>
@@ -2643,6 +2651,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         forward = forward with { Metadata = forward.Metadata with { InReplyToIdentities = [original] } };
         await RetainAsync(database, forward);
         await StoreForwardRouteAsync(database, forward, deskAddress, "original@qdosassist.co.uk");
+        await MarkAsync(database, forward);
 
         var sentForward = Message(
             "forward-sent",
@@ -2654,7 +2663,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
             Folder = MailFolderScope.Sent
         };
         await RetainAsync(database, NamingReply(sentForward, original, "intake@collisionengineers.co.uk"));
-        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, forward));
+        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, forward));
 
         var answer = Message(
             "original-answer",
@@ -2679,12 +2688,13 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         await SeedPollStateAsync(database);
         var received = Message("pegasus-received");
         await RetainAsync(database, received);
+        await MarkAsync(database, received);
         var receivedId = await RetainedIdAsync(database, received);
 
         var operationId = await SeedReplyOperationAsync(
             database, receivedId, StaffMailPurpose.GeneralCorrespondence, "sender@example.invalid",
             StaffMailState.Submitted);
-        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, received));
+        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, received));
 
         await using (var context = await database.CreateContextAsync())
         {
@@ -2697,7 +2707,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
 
     [Theory]
     [InlineData(StaffMailPurpose.CaseReport, "reports@principal.example.invalid", RetainedMailResponseTag.Replied)]
-    [InlineData(StaffMailPurpose.CaseChaser, "garage@example.invalid", RetainedMailResponseTag.None)]
+    [InlineData(StaffMailPurpose.CaseChaser, "garage@example.invalid", RetainedMailResponseTag.ResponseNeeded)]
     [InlineData(StaffMailPurpose.CaseChaser, "sender@example.invalid", RetainedMailResponseTag.Replied)]
     public async Task APegasusReplyCountsByWhoItGoesToUnlessItSendsTheReport(
         StaffMailPurpose purpose, string recipient, RetainedMailResponseTag expected)
@@ -2706,6 +2716,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         await SeedPollStateAsync(database);
         var received = Message("purpose-received");
         await RetainAsync(database, received);
+        await MarkAsync(database, received);
         await SeedReplyOperationAsync(
             database, await RetainedIdAsync(database, received), purpose, recipient, StaffMailState.Sent);
 
@@ -2717,6 +2728,16 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
     {
         Metadata = sent.Metadata with { InReplyToIdentities = [named], ToAddresses = [recipient] }
     };
+
+    private static async Task MarkAsync(LocalDbTestDatabase database, RetainedMailboxMessage message)
+    {
+        var id = await RetainedIdAsync(database, message);
+        await using var context = await database.CreateContextAsync();
+        var retained = await context.RetainedMailboxMessages.SingleAsync(item => item.Id == id);
+        retained.ResponseNeededAtUtc = ReceivedAtUtc;
+        retained.ResponseNeededBySubjectId = "automation";
+        await context.SaveChangesAsync();
+    }
 
     private static async Task<RetainedMailResponseTag> ResponseTagAsync(
         LocalDbTestDatabase database, RetainedMailboxMessage message)
@@ -2771,7 +2792,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         return operationId;
     }
 
-    private static Task StoreForwardRouteAsync(
+    private static Task<IntakeReceipt> StoreForwardRouteAsync(
         LocalDbTestDatabase database,
         RetainedMailboxMessage message,
         string forwarder,
