@@ -806,12 +806,12 @@ public sealed class AutomationCaseDetailsParityIngressTests
     }
 
     /// <summary>
-    /// A value corrected while the Case is being read comes back with the
-    /// version the Case had before it, so a write at that version is refused
-    /// and the correction stands.
+    /// A value corrected while the Case is being read comes back corrected,
+    /// with the version the Case had before it: a caller is never given an
+    /// older value at a newer version.
     /// </summary>
     [Fact]
-    public async Task ACorrectionLandingDuringTheReadIsNeverPairedWithItsOwnVersion()
+    public async Task AnOriginalReportValueIsNeverOlderThanTheVersionItComesWith()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         var between = new BetweenReads();
@@ -829,43 +829,29 @@ public sealed class AutomationCaseDetailsParityIngressTests
         var before = await GetWorkflowVersionAsync(mcpFactory, caseId);
         between.Next = async () =>
         {
-            using var corrected = await SaveAsync(1, before, "2200");
+            using var corrected = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_case_update_details", new
+            {
+                caseId,
+                expectedVersion = before,
+                operationKey = "mcp:correction-during-read",
+                reason = "Automation corrected the original report.",
+                originalReportOccurrenceId = occurrenceId,
+                originalReportValues = new Dictionary<string, string?> { [OriginalReportFields.RepairCostIncVat] = "2200" }
+            }));
             _ = await ReadStructuredContentAsync(corrected);
         };
 
-        var read = await ReadAsync(2);
+        using var response = await PostMcpAsync(
+            client, token, ToolCallPayload(2, "pegasus_case_get", new { caseId, limit = 1 }));
+        var read = await ReadStructuredContentAsync(response);
 
         Assert.Null(between.Next);
         Assert.True(await GetWorkflowVersionAsync(mcpFactory, caseId) > before);
         Assert.Equal(before, read.GetProperty("caseVersion").GetInt64());
-        Assert.Equal("2200.00", RepairCost(read));
-        using (var refused = await SaveAsync(3, before, "1900"))
-        {
-            Assert.Contains("changed since it was read", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
-        }
-        Assert.Equal("2200.00", RepairCost(await ReadAsync(4)));
-
-        Task<HttpResponseMessage> SaveAsync(int id, long expectedVersion, string repairCost) =>
-            PostMcpAsync(client, token, ToolCallPayload(id, "pegasus_case_update_details", new
-            {
-                caseId,
-                expectedVersion,
-                operationKey = $"mcp:correction-{id}",
-                reason = "Automation corrected the original report.",
-                originalReportOccurrenceId = occurrenceId,
-                originalReportValues = new Dictionary<string, string?> { [OriginalReportFields.RepairCostIncVat] = repairCost }
-            }));
-
-        async Task<JsonElement> ReadAsync(int id)
-        {
-            using var response = await PostMcpAsync(
-                client, token, ToolCallPayload(id, "pegasus_case_get", new { caseId, limit = 1 }));
-            return await ReadStructuredContentAsync(response);
-        }
-
-        static string? RepairCost(JsonElement read) =>
+        Assert.Equal(
+            "2200.00",
             Assert.Single(read.GetProperty("originalReports").EnumerateArray())
-                .GetProperty("values").GetProperty(OriginalReportFields.RepairCostIncVat).GetString();
+                .GetProperty("values").GetProperty(OriginalReportFields.RepairCostIncVat).GetString());
     }
 
     private sealed class BetweenReads

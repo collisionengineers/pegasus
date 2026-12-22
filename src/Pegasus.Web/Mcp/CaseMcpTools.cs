@@ -383,9 +383,8 @@ internal sealed class CaseMcpTools(
                 var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
                     getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 // The frame and data are the Case save's own read. The marked
-                // original reports are read after it: a save between the two
-                // leaves the version returned behind, so a write at it is
-                // refused and never replaces a value the caller has not seen.
+                // original reports are read after it, so their values are never
+                // older than the version returned with them.
                 var header = await getCaseEditBasis.ExecuteAsync(
                     new(caseId, context.Actor, selector), cancellationToken)
                     ?? throw new McpException("The case was not found.");
