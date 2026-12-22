@@ -2176,9 +2176,83 @@ public sealed class QdosAllocationRecoveryTests
     private const string SecondInstructionBody =
         "QDOS instruction\r\nClaimant Name: Mrs Rowan Sample\r\nClaim Number: 71204/1\r\nVehicle Registration: XY21 ABC\r\nDate of Incident: 01/05/2031";
 
-    private static IntakeWebApplicationFactory NewInstructionReplyFactory() => new(
+    /// <summary>
+    /// Two copies of one instruction processed together: the second is past its
+    /// reads when the first commits its Case, so the sequence lock refuses it.
+    /// Thirty seconds later the retry links it to that Case and no allocation
+    /// of its own stands. The two message rows share no Message-ID here: the
+    /// copy is found from the one in the receipt token, which is there before
+    /// either row is kept.
+    /// </summary>
+    [Fact]
+    public async Task TheCopyRefusedUnderTheLockIsRetriedAndLinked()
+    {
+        var clock = new MovableClock(IntakeWebApplicationFactory.FixedUtcNow);
+        using var factory = NewInstructionReplyFactory(clock);
+        await AllocationTestData.SeedPrincipalAsync(factory.Services, "QDOS");
+        Guid firstMailbox;
+        Guid secondMailbox;
+        await using (var setup = factory.Services.CreateAsyncScope())
+        {
+            await using var context = await setup.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            firstMailbox = await TestMailboxId.EnsureApprovedAsync(
+                context, "first-copy", "first-copy@example.test", clock.GetUtcNow().AddDays(-1));
+            secondMailbox = await TestMailboxId.EnsureApprovedAsync(
+                context, "second-copy", "second-copy@example.test", clock.GetUtcNow().AddDays(-1));
+            await context.SaveChangesAsync();
+        }
+
+        await using var firstScope = factory.Services.CreateAsyncScope();
+        await using var secondScope = factory.Services.CreateAsyncScope();
+        var firstMail = new QueuedMail(firstScope.ServiceProvider, factory.Services);
+        var firstStaged = Guid.Empty;
+        var firstProcessed = false;
+        var secondMail = new QueuedMail(secondScope.ServiceProvider, factory.Services, async () =>
+        {
+            if (!firstProcessed)
+            {
+                firstProcessed = true;
+                await firstMail.Processor.ExecuteAsync(firstStaged);
+            }
+        });
+        var email = InstructionEmail("first-instruction.eml", FirstInstructionBody);
+        var messageIdentity = $"rfc:{new string('C', 64)}";
+        firstStaged = await firstMail.ReceiveAsync(email, $"36:{firstMailbox:D}{messageIdentity}");
+        var secondStaged = await secondMail.ReceiveAsync(email, $"36:{secondMailbox:D}{messageIdentity}");
+
+        Assert.Equal(
+            QueuedIntakeProcessingOutcome.RetryScheduled,
+            await secondMail.Processor.ExecuteAsync(secondStaged));
+        Assert.True(firstProcessed);
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+
+        clock.Advance(TimeSpan.FromSeconds(30));
+        await secondMail.DispatchAsync(secondStaged);
+        var second = await secondMail.ProcessAsync(secondStaged);
+
+        var evaluation = Assert.IsType<IntakeEvaluationRevision>(
+            await firstMail.WorkStore.GetCompletedEvaluationAsync(firstStaged, CancellationToken.None));
+        var first = await firstMail.ReceiptAsync(evaluation.ProcessedReceiptId);
+        var caseId = Assert.IsType<Guid>(first.CurrentCaseId);
+        Assert.Equal(caseId, second.CurrentCaseId);
+        Assert.Null(second.AllocationState);
+        Assert.Equal(0, await AttemptCountAsync(factory.Services, second.Id));
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+        await using var verify = await secondScope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var linked = await verify.IntakeManualAssociations
+            .AsNoTracking()
+            .SingleAsync(item => item.IntakeReceiptId == second.Id);
+        Assert.Equal(AssociateRetainedMailWithCase.SameMessagePolicyKey, linked.MatchPolicyKey);
+    }
+
+    private static IntakeWebApplicationFactory NewInstructionReplyFactory(TimeProvider? clock = null) => new(
         "Development",
         true,
+        clock,
         useIntegrationTestAuthentication: true,
         initializeDevelopmentOffline: false,
         mailClassificationPolicy: new InstructionOrFollowUpClassificationPolicy());
@@ -2353,7 +2427,10 @@ public sealed class QdosAllocationRecoveryTests
         private readonly TimeProvider clock;
         private readonly PromoteAssociatedIntakeCaseEvidence promotion;
 
-        public QueuedMail(IServiceProvider services, IServiceProvider rootServices)
+        public QueuedMail(
+            IServiceProvider services,
+            IServiceProvider rootServices,
+            Func<Task>? beforeAllocation = null)
         {
             this.services = services;
             RootServices = rootServices;
@@ -2361,8 +2438,9 @@ public sealed class QdosAllocationRecoveryTests
             artifactStore = services.GetRequiredService<IIntakeArtifactStore>();
             promotion = services.GetRequiredService<PromoteAssociatedIntakeCaseEvidence>();
             WorkStore = new RetainingWorkStore(services.GetRequiredService<IIntakeWorkStore>(), rootServices);
+            var allocate = services.GetRequiredService<IAllocateIntake>();
             Allocation = new EvidenceObservingAllocateIntake(
-                services.GetRequiredService<IAllocateIntake>(),
+                beforeAllocation is null ? allocate : new AllocatesAfter(allocate, beforeAllocation),
                 services.GetRequiredService<EfIntakeMutationStore>());
             Processor = CreateMailAssociationProcessor(
                 services,
@@ -2384,7 +2462,7 @@ public sealed class QdosAllocationRecoveryTests
 
         public ProcessQueuedIntake Processor { get; }
 
-        public async Task<Guid> ReceiveAsync(TestEmail email)
+        public async Task<Guid> ReceiveAsync(TestEmail email, string? receiptToken = null)
         {
             var received = await new ReceiveIntake(artifactStore, WorkStore, clock, new DiscardingCommittedWorkPublisher()).ExecuteAsync(
                 new(
@@ -2393,10 +2471,16 @@ public sealed class QdosAllocationRecoveryTests
                     email.Content,
                     clock.GetUtcNow(),
                     "system-worker:approved-inbox-poller",
-                    new(IntakeSourceChannel.Mailbox, Guid.NewGuid().ToString("N"))),
+                    new(IntakeSourceChannel.Mailbox, receiptToken ?? Guid.NewGuid().ToString("N"))),
                 $"mailbox-submit:{Guid.NewGuid():N}");
+            await DispatchAsync(received.StagedReceiptId);
+            return received.StagedReceiptId;
+        }
+
+        public async Task DispatchAsync(Guid stagedReceiptId)
+        {
             var dispatch = Assert.IsType<IntakeWorkItem>(await WorkStore.ClaimDispatchAsync(
-                received.StagedReceiptId,
+                stagedReceiptId,
                 clock.GetUtcNow(),
                 TimeSpan.FromMinutes(1),
                 CancellationToken.None));
@@ -2405,7 +2489,6 @@ public sealed class QdosAllocationRecoveryTests
                 Assert.IsType<string>(dispatch.LeaseToken),
                 clock.GetUtcNow(),
                 CancellationToken.None);
-            return received.StagedReceiptId;
         }
 
         /// <summary>
@@ -2686,6 +2769,38 @@ public sealed class QdosAllocationRecoveryTests
             events.Add("allocation");
             CurrentCaseIdSeen = receipt.CurrentCaseId;
             return inner.AttemptAutomaticAsync(receipt, evaluationId, cancellationToken);
+        }
+
+        public Task<IntakeAllocationResult> AttemptStaffCreateAsync(
+            AcceptIntakeRequest request,
+            CancellationToken cancellationToken = default) =>
+            inner.AttemptStaffCreateAsync(request, cancellationToken);
+
+        public Task<IntakeAllocationResult> RetryAsync(
+            RetryIntakeAllocationRequest request,
+            CancellationToken cancellationToken = default) =>
+            inner.RetryAsync(request, cancellationToken);
+    }
+
+    private sealed class MovableClock(DateTimeOffset startUtc) : TimeProvider
+    {
+        private DateTimeOffset now = startUtc;
+
+        public override DateTimeOffset GetUtcNow() => now;
+
+        public void Advance(TimeSpan duration) => now = now.Add(duration);
+    }
+
+    /// <summary>Runs <paramref name="before"/> between the processor's reads and its allocation.</summary>
+    private sealed class AllocatesAfter(IAllocateIntake inner, Func<Task> before) : IAllocateIntake
+    {
+        public async Task<IntakeAllocationResult?> AttemptAutomaticAsync(
+            IntakeReceipt receipt,
+            Guid evaluationId,
+            CancellationToken cancellationToken = default)
+        {
+            await before();
+            return await inner.AttemptAutomaticAsync(receipt, evaluationId, cancellationToken);
         }
 
         public Task<IntakeAllocationResult> AttemptStaffCreateAsync(

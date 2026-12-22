@@ -33,6 +33,10 @@ internal sealed class EfThreadSiblingAssociationCandidates(
         var inbox = EfRetainedMailboxMessageStore.ToCode(MailFolderScope.Inbox);
         var holdingNoCase = CurrentIntakeAssociations.ReceiptsHoldingNoCase(context);
         var linked = CurrentIntakeAssociations.LinkedReceiptIds(context);
+        // The messages that stand filed: linked to a Case, or a Triage opened.
+        var filed = context.IntakeReceipts.Where(other => other.SourceChannel == Mailbox
+            && (linked.Contains(other.Id)
+                || context.Triage.Any(triage => triage.OriginReceiptId == other.Id)));
         var listed =
             from work in context.IntakeWorkItems.AsNoTracking()
             join receipt in context.IntakeReceipts.AsNoTracking()
@@ -53,18 +57,19 @@ internal sealed class EfThreadSiblingAssociationCandidates(
                 && !context.IntakeSubmissionGroups.Any(submissionGroup => submissionGroup.DiscardedAtUtc != null
                     && context.IntakeSubmissionGroupMembers.Any(member => member.GroupId == submissionGroup.Id
                         && member.StagedReceiptId == work.StagedReceiptId))
-                && context.RetainedMailboxMessages.Any(sibling =>
-                    ((message.ConversationIdentity != null
-                            && sibling.MailboxId == message.MailboxId
-                            && sibling.ConversationIdentity == message.ConversationIdentity)
-                        || (message.CanonicalInternetMessageIdentity != null
-                            && sibling.FolderScope == inbox
-                            && sibling.CanonicalInternetMessageIdentity == message.CanonicalInternetMessageIdentity))
-                    && sibling.ExternalReceiptToken != message.ExternalReceiptToken
-                    && context.IntakeReceipts.Any(other => other.SourceChannel == Mailbox
-                        && other.ExternalReceiptToken == sibling.ExternalReceiptToken
-                        && (linked.Contains(other.Id)
-                            || context.Triage.Any(triage => triage.OriginReceiptId == other.Id))))
+                // Two EXISTS, not one with both keys: each then seeks its own index.
+                && (context.RetainedMailboxMessages.Any(sibling =>
+                        message.ConversationIdentity != null
+                        && sibling.MailboxId == message.MailboxId
+                        && sibling.ConversationIdentity == message.ConversationIdentity
+                        && sibling.ExternalReceiptToken != message.ExternalReceiptToken
+                        && filed.Any(other => other.ExternalReceiptToken == sibling.ExternalReceiptToken))
+                    || context.RetainedMailboxMessages.Any(sibling =>
+                        message.CanonicalInternetMessageIdentity != null
+                        && sibling.FolderScope == inbox
+                        && sibling.CanonicalInternetMessageIdentity == message.CanonicalInternetMessageIdentity
+                        && sibling.ExternalReceiptToken != message.ExternalReceiptToken
+                        && filed.Any(other => other.ExternalReceiptToken == sibling.ExternalReceiptToken)))
             select new { receipt.Id, work.CompletedAtUtc };
         return await listed
             .OrderBy(row => row.CompletedAtUtc)

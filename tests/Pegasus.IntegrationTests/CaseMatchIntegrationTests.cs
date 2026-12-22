@@ -406,6 +406,65 @@ public sealed class CaseMatchIntegrationTests
         Assert.Equal(first, query.IntakeReceiptId);
     }
 
+    /// <summary>
+    /// Mail is handed to processing before its message row is kept: the copy is
+    /// still found, from the Message-ID in the receipt token.
+    /// </summary>
+    [Fact]
+    public async Task ACopyIsFoundBeforeItsMessageIsKept()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var caseId = (await harness.AcceptAsync("unkept-copy-accept")).Identity.CaseId;
+        var identity = $"rfc:{new string('E', 64)}";
+        var first = await harness.SeedRetainedMailReceiptAsync(
+            $"36:{TestMailboxId.From("mailbox-1"):D}{identity}", null, null);
+        var second = await harness.SeedAdditionalReceiptAsync(
+            $"36:{TestMailboxId.From("mailbox-2"):D}{identity}");
+        var store = new EfIntakeMutationStore(harness.Factory);
+        await AssociateAsync(store, first, caseId);
+
+        var copies = await store.GetCopiesAsync(second, CancellationToken.None);
+
+        Assert.Equal([caseId], copies.HeldCaseIds);
+        Assert.Equal([caseId], copies.LinkableCaseIds);
+        Assert.False(copies.TriageOpened);
+    }
+
+    /// <summary>
+    /// The copy's Case is read again as the link is written: one that staff
+    /// moved or unlinked in between is not written.
+    /// </summary>
+    [Fact]
+    public async Task ASameMessageLinkYieldsOnceTheCopyNoLongerHoldsTheCase()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var held = (await harness.AcceptAsync("moved-copy-accept")).Identity.CaseId;
+        var other = (await harness.AcceptAsync("moved-copy-other")).Identity.CaseId;
+        var first = await harness.SeedRetainedMailReceiptAsync(
+            "moved-copy-first", null, null, messageIdentity: "<moved-copy@example.test>");
+        var second = await harness.SeedRetainedMailReceiptAsync(
+            "moved-copy-second", null, null,
+            mailboxId: "mailbox-2", messageIdentity: "<moved-copy@example.test>");
+        var store = new EfIntakeMutationStore(harness.Factory);
+        await AssociateAsync(store, first, held);
+
+        await Assert.ThrowsAsync<IntakeAssociationConflictException>(() => store.AssociateFromMatchAsync(
+            new AutomaticCaseAssociationRequest(
+                second,
+                other,
+                AssociateRetainedMailWithCase.SameMessagePolicyKey,
+                AssociateRetainedMailWithCase.SameMessagePolicyVersion,
+                "system-worker:intake-processing",
+                $"same-message-association:{second:N}",
+                "Seeded association for the test.",
+                null),
+            StartUtc,
+            CancellationToken.None));
+
+        await using var verify = await harness.Factory.CreateDbContextAsync();
+        Assert.False(await verify.IntakeManualAssociations.AnyAsync(item => item.IntakeReceiptId == second));
+    }
+
     /// <summary>The same link before the report is sent opens no query.</summary>
     [Fact]
     public async Task AutomaticLinkOpensNothingBeforeTheReportIsSent()

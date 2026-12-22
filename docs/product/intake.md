@@ -258,25 +258,6 @@ case decision and no claim-reference or registration candidates after date
 narrowing, thread and reply headers alone do not associate it. Allocation
 follows the existing gates; an e-mail left without a Case waits in No Case Found.
 
-**A second copy of an e-mail** takes the first copy's Case or Triage and opens
-nothing of its own. A copy is another Inbox message, in any approved mailbox,
-with the same Message-ID and, for a staff forward with a proven original
-sender, the message it forwarded. Each copy keeps its own receipt and Inbox
-row.
-
-- When the copies hold exactly one current, unarchived Case or Triage, the
-  message is linked to it ahead of the recorded case match, the four signals,
-  the new-instruction rule and an Ambiguous case match. The link raises no
-  arrival notice.
-- While a copy holds a Case, the message allocates none. When copies hold
-  several, or an archived one, nothing links it and it waits for staff. It
-  opens no Triage once a copy has opened one or is linked to one.
-- The allocation and Triage writes check this again under the sequence lock, so
-  two copies processed together still make one; the one refused is tried again
-  and takes the other's. A member of staff may still make a Case or a Triage
-  from either copy.
-- A forward processed before the message it forwards is not found by this rule.
-
 - The subject's registration is read for every sender, so a follow-up with
   no instruction (an insurer's report forwarded under "Your Reg: …") files on
   the one Case that carries it. It is a current, prefix or suffix plate,
@@ -305,6 +286,27 @@ row.
   any association row, it stays for staff.
 - A link refused because the evidence changed under it is retried like a
   technical failure; it does not fail the e-mail.
+
+**A second copy of an e-mail** takes the first copy's Case or Triage and opens
+nothing of its own. A copy is another Inbox message, in any approved mailbox,
+with the same Message-ID and, for a staff forward with a proven original
+sender, the message it forwarded. Each copy keeps its own receipt and Inbox
+row.
+
+- When the copies hold exactly one current, unarchived Case or Triage, the
+  message is linked to it ahead of the recorded case match, the four signals,
+  the new-instruction rule and an Ambiguous case match. The link raises no
+  arrival notice.
+- While a copy holds a Case, the message allocates none. When copies hold
+  several, or an archived one, nothing links it and it waits for staff. It
+  opens no Triage once a copy has opened one; a copy only linked to a Case or
+  to an older Triage does not stop it. A copy that joined a Case and also
+  opened a Triage places the e-mail on the Case.
+- The allocation and Triage writes check this again under the sequence lock, so
+  two copies processed together still make one; the one refused is tried again
+  and takes the other's. A member of staff may still make a Case or a Triage
+  from either copy.
+- A forward processed before the message it forwards is not found by this rule.
 
 ### Associations
 
@@ -467,7 +469,7 @@ ways:
 - A request in reply form (RE:, FW: RE:) opens no Triage when its thread
   already holds a Case or Triage; it links there. A second copy of a request
   ([above](#automatic-association-of-e-mail)) opens none once another copy has
-  opened a Triage or is linked to one; a copy that only holds a Case does not
+  opened a Triage; a copy only linked to a Case or to an older Triage does not
   stop it. Other requests open as usual.
 - A request whose registration intake cannot read waits in No Case Found.
   Staff open it from there, or the classifier does with a registration

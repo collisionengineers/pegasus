@@ -53,7 +53,10 @@ internal static class CurrentIntakeAssociations
     /// other Inbox message, in any mailbox, with a Message-ID the receipt's
     /// message is named by (<see cref="RetainedMailReplyTarget"/>: its own,
     /// and the forwarded message's for a staff forward with a proven original
-    /// sender). Never the receipt itself; empty when it is not mailbox mail.
+    /// sender). Its own Message-ID is also read from the receipt token
+    /// (<see cref="PollApprovedInbox.CopyTokens"/>), which holds before either
+    /// message row is kept. Never the receipt itself; empty when it is not
+    /// mailbox mail.
     /// </summary>
     internal static async Task<Guid[]> CopyReceiptIdsAsync(
         PegasusDbContext context,
@@ -66,12 +69,13 @@ internal static class CurrentIntakeAssociations
                 where receipt.Id == receiptId && receipt.SourceChannel == mailbox
                 from retained in context.RetainedMailboxMessages
                     .Where(item => item.ExternalReceiptToken == receipt.ExternalReceiptToken)
+                    .DefaultIfEmpty()
                 select new
                 {
-                    retained.ExternalReceiptToken,
-                    retained.CanonicalInternetMessageIdentity,
-                    retained.InReplyToIdentitiesJson,
-                    retained.SenderAddress,
+                    receipt.ExternalReceiptToken,
+                    retained!.CanonicalInternetMessageIdentity,
+                    retained!.InReplyToIdentitiesJson,
+                    retained!.SenderAddress,
                     EffectiveSenderAddress = receipt.MailRouteDecision == null
                         ? null
                         : receipt.MailRouteDecision.EffectiveSenderAddress
@@ -82,27 +86,33 @@ internal static class CurrentIntakeAssociations
             return [];
         }
 
+        var tokens = PollApprovedInbox.CopyTokens(
+                message.ExternalReceiptToken,
+                await context.ApprovedMailboxes
+                    .AsNoTracking()
+                    .Select(item => item.Id)
+                    .ToListAsync(cancellationToken))
+            .ToList();
         var identities = RetainedMailReplyTarget.For(
             message.CanonicalInternetMessageIdentity,
             EfIntakeMutationStore.DeserializeReplyIdentities(message.InReplyToIdentitiesJson),
             message.SenderAddress,
             message.EffectiveSenderAddress,
             []).MessageIdentities;
-        if (identities.Count == 0)
+        if (identities.Count > 0)
         {
-            return [];
+            var lookup = EfIntakeMutationStore.ReplyIdentityLookup(identities);
+            var inbox = EfRetainedMailboxMessageStore.ToCode(MailFolderScope.Inbox);
+            tokens.AddRange(await context.RetainedMailboxMessages
+                .AsNoTracking()
+                .Where(item => item.FolderScope == inbox
+                    && item.CanonicalInternetMessageIdentity != null
+                    && lookup.Contains(item.CanonicalInternetMessageIdentity)
+                    && item.ExternalReceiptToken != message.ExternalReceiptToken)
+                .Select(item => item.ExternalReceiptToken)
+                .ToListAsync(cancellationToken));
         }
 
-        var lookup = EfIntakeMutationStore.ReplyIdentityLookup(identities);
-        var inbox = EfRetainedMailboxMessageStore.ToCode(MailFolderScope.Inbox);
-        var tokens = await context.RetainedMailboxMessages
-            .AsNoTracking()
-            .Where(item => item.FolderScope == inbox
-                && item.CanonicalInternetMessageIdentity != null
-                && lookup.Contains(item.CanonicalInternetMessageIdentity)
-                && item.ExternalReceiptToken != message.ExternalReceiptToken)
-            .Select(item => item.ExternalReceiptToken)
-            .ToListAsync(cancellationToken);
         return tokens.Count == 0
             ? []
             : await context.IntakeReceipts
@@ -115,11 +125,15 @@ internal static class CurrentIntakeAssociations
     }
 
     /// <summary>
-    /// The Cases the other copies of the receipt's e-mail hold, as
-    /// <see cref="HeldCaseIdsAsync"/> reads them. None for a receipt that has
-    /// itself opened a Triage, so processing the first copy again is unchanged.
+    /// Where the other copies of the receipt's e-mail are placed, and whether
+    /// one of them opened a Triage. Each copy is placed once: on the Case it
+    /// stands linked to, else on the Triage Case it opened, so one copy that
+    /// joined a Case and also opened its Triage places the e-mail on the Case.
+    /// A copy only linked to an older Triage has opened none. Nothing for a
+    /// receipt that has itself opened a Triage, so processing the first copy
+    /// again is unchanged.
     /// </summary>
-    internal static async Task<Guid[]> CasesHeldByCopiesAsync(
+    internal static async Task<(Guid[] HeldCaseIds, bool TriageOpened)> CopyPlacesAsync(
         PegasusDbContext context,
         Guid receiptId,
         CancellationToken cancellationToken)
@@ -129,26 +143,30 @@ internal static class CurrentIntakeAssociations
             || await context.Triage.AsNoTracking()
                 .AnyAsync(item => item.OriginReceiptId == receiptId, cancellationToken))
         {
-            return [];
+            return ([], false);
         }
 
-        return await HeldCaseIdsAsync(
-            context,
-            context.IntakeReceipts.Where(item => copies.Contains(item.Id)),
-            cancellationToken);
+        var opened = await context.IntakeReceipts
+            .AsNoTracking()
+            .Where(item => copies.Contains(item.Id))
+            .Select(item => new
+            {
+                item.Id,
+                TriageCaseId = context.Triage
+                    .Where(triage => triage.OriginReceiptId == item.Id)
+                    .Select(triage => (Guid?)triage.CaseId)
+                    .FirstOrDefault()
+            })
+            .ToListAsync(cancellationToken);
+        var current = (await ReadAsync(context, copies, cancellationToken)).Current;
+        var held = opened
+            .Select(copy => current.TryGetValue(copy.Id, out var link) ? link.CaseId : copy.TriageCaseId)
+            .OfType<Guid>()
+            .Distinct()
+            .Order()
+            .ToArray();
+        return (held, opened.Any(copy => copy.TriageCaseId is not null));
     }
-
-    /// <summary>
-    /// Whether a copy of the receipt's e-mail opened a Triage or is linked to a
-    /// Triage Case, among the Cases <see cref="CasesHeldByCopiesAsync"/> read.
-    /// </summary>
-    internal static async Task<bool> AnyIsTriageCaseAsync(
-        PegasusDbContext context,
-        Guid[] caseIds,
-        CancellationToken cancellationToken) =>
-        caseIds.Length > 0
-        && await context.Triage.AsNoTracking()
-            .AnyAsync(item => caseIds.Contains(item.CaseId), cancellationToken);
 
     /// <summary>
     /// The receipts that stand linked to no Case, read in the order the

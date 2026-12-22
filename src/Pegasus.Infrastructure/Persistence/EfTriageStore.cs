@@ -586,11 +586,8 @@ public sealed class EfTriageStore(
         // caller looked; the sequence lock makes that commit visible here. A
         // member of staff is not refused.
         if (actor.Kind != ActorKind.Staff
-            && await CurrentIntakeAssociations.AnyIsTriageCaseAsync(
-                context,
-                await CurrentIntakeAssociations.CasesHeldByCopiesAsync(
-                    context, request.Origin.ReceiptId, cancellationToken),
-                cancellationToken))
+            && (await CurrentIntakeAssociations.CopyPlacesAsync(
+                context, request.Origin.ReceiptId, cancellationToken)).TriageOpened)
         {
             throw new IntakeAssociationConflictException(IntakeAssociationMessages.AlreadyHasCase);
         }

@@ -1133,15 +1133,47 @@ public sealed class PollApprovedInbox(
     {
         ArgumentNullException.ThrowIfNull(mailboxes);
         ArgumentNullException.ThrowIfNull(externalReceiptToken);
-        if (!externalReceiptToken.StartsWith("36:", StringComparison.Ordinal)
-            || externalReceiptToken.Length <= 39
-            || !Guid.TryParseExact(externalReceiptToken.AsSpan(3, 36), "D", out var mailboxId))
+        if (!TryReadMailboxId(externalReceiptToken, out var mailboxId))
         {
             return null;
         }
 
         return (await mailboxes.ListAsync(cancellationToken))
             .SingleOrDefault(mailbox => mailbox.Id == mailboxId)?.Address;
+    }
+
+    /// <summary>
+    /// The receipt tokens the same e-mail has in the other mailboxes, from the
+    /// Message-ID hash <c>PrepareMessage</c> writes into the token, so a copy
+    /// is found before either message row is kept (intake is submitted first).
+    /// None for a token no poll wrote, or a message with no Message-ID.
+    /// </summary>
+    public static IReadOnlyList<string> CopyTokens(string externalReceiptToken, IEnumerable<Guid> mailboxIds)
+    {
+        ArgumentNullException.ThrowIfNull(externalReceiptToken);
+        ArgumentNullException.ThrowIfNull(mailboxIds);
+        if (!TryReadMailboxId(externalReceiptToken, out var own)
+            || !externalReceiptToken.AsSpan(MailboxTokenPrefixLength).StartsWith("rfc:", StringComparison.Ordinal))
+        {
+            return [];
+        }
+
+        var identity = externalReceiptToken[MailboxTokenPrefixLength..];
+        return mailboxIds
+            .Where(mailboxId => mailboxId != own)
+            .Select(mailboxId => $"36:{mailboxId:D}{identity}")
+            .ToArray();
+    }
+
+    /// <summary>The length of <c>36:{mailbox id}</c>, which opens a polled receipt token.</summary>
+    private const int MailboxTokenPrefixLength = 39;
+
+    private static bool TryReadMailboxId(string externalReceiptToken, out Guid mailboxId)
+    {
+        mailboxId = default;
+        return externalReceiptToken.StartsWith("36:", StringComparison.Ordinal)
+            && externalReceiptToken.Length > MailboxTokenPrefixLength
+            && Guid.TryParseExact(externalReceiptToken.AsSpan(3, 36), "D", out mailboxId);
     }
 
     private static PreparedMessage PrepareMessage(

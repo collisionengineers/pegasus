@@ -202,8 +202,8 @@ public sealed class EfCaseAcceptanceStore(
         // visible here, so only one of two copies allocates. A member of staff
         // may still make a Case from either.
         if (request.Actor.Kind != ActorKind.Staff
-            && (await CurrentIntakeAssociations.CasesHeldByCopiesAsync(
-                context, request.IntakeReceiptId, cancellationToken)).Length > 0)
+            && (await CurrentIntakeAssociations.CopyPlacesAsync(
+                context, request.IntakeReceiptId, cancellationToken)).HeldCaseIds.Length > 0)
         {
             throw new IntakeAssociationConflictException(IntakeAssociationMessages.AlreadyHasCase);
         }

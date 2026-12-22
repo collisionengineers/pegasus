@@ -501,6 +501,19 @@ internal sealed class EfIntakeMutationStore(
             return AutomaticCaseAssociationOutcome.AlreadyAssociated;
         }
 
+        // A copy's Case was read before this transaction, and staff may have
+        // moved or unlinked it since. Read it again here.
+        if (request.MatchPolicyKey == AssociateRetainedMailWithCase.SameMessagePolicyKey)
+        {
+            var places = await CurrentIntakeAssociations.CopyPlacesAsync(
+                context, request.IntakeReceiptId, cancellationToken);
+            if (places.HeldCaseIds is not [var copyCaseId] || copyCaseId != request.CaseId)
+            {
+                throw new IntakeAssociationConflictException(
+                    "The retained-mail matching evidence changed before association; the automatic association yields.");
+            }
+        }
+
         if (request.ExpectedEvidenceFingerprint is { } expectedFingerprint)
         {
             var currentEvidence = await LoadMailAssociationEvidenceAsync(
@@ -2089,14 +2102,14 @@ internal sealed class EfIntakeMutationStore(
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var held = await CurrentIntakeAssociations.CasesHeldByCopiesAsync(
+        var (held, triageOpened) = await CurrentIntakeAssociations.CopyPlacesAsync(
             context, intakeReceiptId, cancellationToken);
         return held.Length == 0
             ? SameMailCopies.None
             : new(
                 held,
                 await LinkableCaseIdsAsync(context, held, cancellationToken),
-                await CurrentIntakeAssociations.AnyIsTriageCaseAsync(context, held, cancellationToken));
+                triageOpened);
     }
 
     /// <summary>

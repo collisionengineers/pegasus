@@ -528,11 +528,6 @@ public sealed class TriageReferenceAllocationTests
     }
 
     /// <summary>
-    /// One receipt with its retained accepted-match evidence and its
-    /// evaluation revision — everything Triage creation requires, and nothing
-    /// that races.
-    /// </summary>
-    /// <summary>
     /// The store refuses the second copy of an e-mail once the first has
     /// opened its Triage; a member of staff is not refused.
     /// </summary>
@@ -565,6 +560,39 @@ public sealed class TriageReferenceAllocationTests
         Assert.Equal(2, (await ListTriageAsync(services)).Count);
     }
 
+    /// <summary>
+    /// A copy that is only linked to an older Triage has opened none, so the
+    /// other copy still may; once it has, the first is refused. Counting the
+    /// link would leave the request with no Triage of its own.
+    /// </summary>
+    [Fact]
+    public async Task ACopyLinkedToAnOlderTriageDoesNotStopTheOtherOpeningOne()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var older = await PrepareAsync(services, "AB12CDE", "TRIAGE-OLDER", IntakeSourceChannel.Mailbox);
+        var first = await PrepareAsync(services, "AB12CDE", "TRIAGE-LINKED-A", IntakeSourceChannel.Mailbox);
+        var second = await PrepareAsync(services, "AB12CDE", "TRIAGE-LINKED-B", IntakeSourceChannel.Mailbox);
+        await AllocationTestData.RetainCopyAsync(
+            services, first.SourceIdentity.ExternalReceiptToken, "first", "<LINKED@EXAMPLE.TEST>");
+        await AllocationTestData.RetainCopyAsync(
+            services, second.SourceIdentity.ExternalReceiptToken, "second", "<LINKED@EXAMPLE.TEST>");
+        var olderTriage = await CreateAsync(services, older, "triage-linked:older");
+        await MailboxIntakeTestData.LinkReceiptAsync(services, first.ReceiptId, olderTriage.CaseId);
+
+        await CreateAsync(services, second, "triage-linked:second");
+        await Assert.ThrowsAsync<IntakeAssociationConflictException>(
+            () => CreateAsync(services, first, "triage-linked:first"));
+
+        Assert.Equal(2, (await ListTriageAsync(services)).Count);
+    }
+
+    /// <summary>
+    /// One receipt with its retained accepted-match evidence and its
+    /// evaluation revision — everything Triage creation requires, and nothing
+    /// that races.
+    /// </summary>
     private sealed record PreparedTriage(
         Guid ReceiptId,
         Guid EvaluationRevisionId,

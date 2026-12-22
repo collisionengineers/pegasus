@@ -1103,6 +1103,21 @@ public sealed class PollApprovedInboxTests
         }
     }
 
+    [Fact]
+    public void CopyTokensNameTheSameMessageInTheOtherMailboxes()
+    {
+        var own = FirstMailbox.ApprovedMailboxId;
+        var other = SecondMailbox.ApprovedMailboxId;
+        var identity = $"rfc:{new string('A', 64)}";
+
+        Assert.Equal(
+            [$"36:{other:D}{identity}"],
+            PollApprovedInbox.CopyTokens($"36:{own:D}{identity}", [own, other]));
+        // A message with no Message-ID, and a token no poll wrote.
+        Assert.Empty(PollApprovedInbox.CopyTokens($"36:{own:D}immutable-item", [own, other]));
+        Assert.Empty(PollApprovedInbox.CopyTokens("manual-upload:test:0", [own, other]));
+    }
+
     private sealed class DropLog : IOwnReplyDropLog
     {
         internal List<(Guid MailboxId, string MessageId)> Dropped { get; } = [];

@@ -68,7 +68,7 @@ public sealed record AutomaticMailCaseAssociationEvidence(
 /// </summary>
 /// <param name="HeldCaseIds">The Cases the copies hold, a Triage Case included.</param>
 /// <param name="LinkableCaseIds">Those of them that can take an association.</param>
-/// <param name="TriageOpened">A copy opened a Triage or is linked to a Triage Case.</param>
+/// <param name="TriageOpened">A copy opened a Triage. One only linked to an older Triage has not.</param>
 public sealed record SameMailCopies(
     IReadOnlyList<Guid> HeldCaseIds,
     IReadOnlyList<Guid> LinkableCaseIds,
