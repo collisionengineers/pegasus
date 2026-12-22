@@ -713,10 +713,19 @@ rejection e-mail.
   registration and claimant. Its template reads "Good {greeting}," /
   "Unfortunately we are unable to accept this instruction for
   {registration}." / "Reason: {reason}" / "Kind Regards", `{reason}` being
-  the close's. Principal cancelled sends nothing ([cases](cases.md)). An
-  accepted send (Submitted or Sent) returns to the Case with the dialogue
-  closed; any other outcome reopens the dialogue on the send's status.
+  the close's. Principal cancelled sends nothing ([cases](cases.md)).
 - **Photo link e-mail**: see [photo-capture](photo-capture.md).
+
+## After a send
+
+An accepted send (Submitted or Sent) of Send chaser, Reply, Reply all, Forward
+or the rejection e-mail leaves the dialogue closed: staff are back where it
+was opened from, on the Case, the Inbox, the message's page or the record, and
+that page says "Correspondence sent." once. Any other outcome, and any
+refusal, keeps the composer or reopens it with the send's status. A reply on
+an AI draft whose send left the job as it was reopens too, to say so
+([automation](automation.md)). A Triage Case's reply has its own lines:
+"Chaser sent.", "Reply sent." or the send's status.
 
 ## Send operations
 

@@ -245,7 +245,11 @@ public sealed class NewMessageModel(
         // other outcome reopens the dialogue there on the send's status. The
         // message joins the Case's Correspondence once its Sent item is
         // observed.
-        var accepted = Operation.State is StaffMailState.Submitted or StaffMailState.Sent;
+        var accepted = Pegasus.Web.Pages.Mail.StaffMailAccepted.Is(Operation.State);
+        if (accepted)
+        {
+            TempData["CaseStatus"] = Pegasus.Web.Pages.Mail.StaffMailAccepted.Sentence(Operation.State);
+        }
         return RedirectToPage(
             "/Cases/Details",
             new
