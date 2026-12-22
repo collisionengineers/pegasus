@@ -208,46 +208,39 @@
                                 <div class="wa-suggest-evidence">@Wa.SuggestionEvidence(sug.EvidenceKind, sug.EvidenceSummary)</div>
                             </a>
                             <div class="wa-suggest-actions">
-                                @if (!Model.CanManageContacts)
+                                @if (sug.RoleAlreadyConfirmed)
                                 {
-                                    <span class="wa-suggest-pending">@Wa.PendingAdminConfirmation</span>
+                                    <span class="wa-suggest-conflict">@Wa.UnlinkExistingRoleFirst(sug.ContactRole)</span>
                                 }
                                 else
                                 {
-                                    if (sug.RoleAlreadyConfirmed)
-                                    {
-                                        <span class="wa-suggest-conflict">@Wa.UnlinkExistingRoleFirst(sug.ContactRole)</span>
-                                    }
-                                    else
-                                    {
-                                        <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="ConfirmContact" class="inline-form">
-                                            <input type="hidden" name="chatId" value="@sug.ChatId" />
-                                            <input type="hidden" name="organizationId" value="@sug.OrganizationId" />
-                                            <input type="hidden" name="expectedVersion" value="@sug.Version" />
-                                            <input type="hidden" name="contactName" value="@sug.ContactName" />
-                                            <input type="hidden" name="contactRole" value="@sug.ContactRole" />
-                                            <input type="hidden" name="scope" value="@Model.Scope" />
-                                            <input type="hidden" name="contact" value="@Model.Contact" />
-                                            <input type="hidden" name="category" value="@Model.Category" />
-                                            <input type="hidden" name="search" value="@Model.Search" />
-                                            <input type="hidden" name="chatSkip" value="@Model.ChatSkip" />
-                                            <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
-                                            <button type="submit" class="btn btn--small btn--primary" data-wa-suggested-confirm="@sug.OrganizationId" data-busy-label="@OperatorLabels.Busy.Confirming">@Wa.Confirm</button>
-                                        </form>
-                                    }
-                                    <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="DismissContact" class="inline-form">
+                                    <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="ConfirmContact" class="inline-form">
                                         <input type="hidden" name="chatId" value="@sug.ChatId" />
                                         <input type="hidden" name="organizationId" value="@sug.OrganizationId" />
                                         <input type="hidden" name="expectedVersion" value="@sug.Version" />
+                                        <input type="hidden" name="contactName" value="@sug.ContactName" />
+                                        <input type="hidden" name="contactRole" value="@sug.ContactRole" />
                                         <input type="hidden" name="scope" value="@Model.Scope" />
                                         <input type="hidden" name="contact" value="@Model.Contact" />
                                         <input type="hidden" name="category" value="@Model.Category" />
                                         <input type="hidden" name="search" value="@Model.Search" />
                                         <input type="hidden" name="chatSkip" value="@Model.ChatSkip" />
                                         <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
-                                        <button type="submit" class="btn btn--small" data-wa-suggested-dismiss="@sug.OrganizationId" data-busy-label="@OperatorLabels.Busy.Dismissing">@Wa.Dismiss</button>
+                                        <button type="submit" class="btn btn--small btn--primary" data-wa-suggested-confirm="@sug.OrganizationId" data-busy-label="@OperatorLabels.Busy.Confirming">@Wa.Confirm</button>
                                     </form>
                                 }
+                                <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="DismissContact" class="inline-form">
+                                    <input type="hidden" name="chatId" value="@sug.ChatId" />
+                                    <input type="hidden" name="organizationId" value="@sug.OrganizationId" />
+                                    <input type="hidden" name="expectedVersion" value="@sug.Version" />
+                                    <input type="hidden" name="scope" value="@Model.Scope" />
+                                    <input type="hidden" name="contact" value="@Model.Contact" />
+                                    <input type="hidden" name="category" value="@Model.Category" />
+                                    <input type="hidden" name="search" value="@Model.Search" />
+                                    <input type="hidden" name="chatSkip" value="@Model.ChatSkip" />
+                                    <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                                    <button type="submit" class="btn btn--small" data-wa-suggested-dismiss="@sug.OrganizationId" data-busy-label="@OperatorLabels.Busy.Dismissing">@Wa.Dismiss</button>
+                                </form>
                             </div>
                         </div>
                     }
@@ -401,131 +394,131 @@
                             <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-square-check")" /></svg>
                             <span>@Wa.SelectMessages</span>
                         </button>
-                        @if (Model.CanManageContacts)
-                        {
-                            var collectVal = header.AutoIngestImagesOverride switch
-                            {
-                                true => "true",
-                                false => "false",
-                                null => ""
-                            };
-                            <details class="menu wa-settings-menu" data-menu data-wa-manage-menu>
-                                <summary class="btn btn--small">
-                                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-settings")" /></svg>
-                                    <span>@Wa.Manage</span>
-                                    @if (suggestedLinks.Count > 0)
+                        <details class="menu wa-settings-menu" data-menu data-wa-manage-menu>
+                            <summary class="btn btn--small">
+                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-settings")" /></svg>
+                                <span>@Wa.Manage</span>
+                                @if (suggestedLinks.Count > 0)
+                                {
+                                    <span class="wa-manage-alert-dot" aria-hidden="true"></span>
+                                }
+                            </summary>
+                            <div class="wa-settings-popover">
+                                <div class="wa-settings-section">
+                                    <span class="wa-settings-label">@Wa.LinkedContact</span>
+                                    @if (confirmedLinks.Count == 0)
                                     {
-                                        <span class="wa-manage-alert-dot" aria-hidden="true"></span>
+                                        <span class="muted">@Wa.NoContactLinked</span>
                                     }
-                                </summary>
-                                <div class="wa-settings-popover">
-                                    <div class="wa-settings-section">
-                                        <span class="wa-settings-label">@Wa.LinkedContact</span>
-                                        @if (confirmedLinks.Count == 0)
-                                        {
-                                            <span class="muted">@Wa.NoContactLinked</span>
-                                        }
-                                        else
-                                        {
-                                            @foreach (var link in confirmedLinks)
-                                            {
-                                                <div class="wa-settings-row">
-                                                    <div class="wa-settings-row-info">
-                                                        @if (isAdministrator)
-                                                        {
-                                                            <a asp-page="/Administration/Contacts/Edit" asp-route-id="@link.OrganizationId">@link.ContactName</a>
-                                                        }
-                                                        else
-                                                        {
-                                                            <strong>@link.ContactName</strong>
-                                                        }
-                                                        <span class="wa-settings-row-sub">@Wa.ContactRoleLabel(link.ContactRole)</span>
-                                                    </div>
-                                                    <div class="wa-settings-row-actions">
-                                                        <button type="button"
-                                                                class="btn btn--small"
-                                                                data-dialog-open="wa-contact-note-dialog"
-                                                                data-wa-note-open
-                                                                data-org-id="@link.OrganizationId"
-                                                                data-org-name="@link.ContactName"
-                                                                data-link-version="@link.Version"
-                                                                data-link-note="@(link.Note ?? string.Empty)">@Wa.EditNote</button>
-                                                        <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="UnlinkContact" class="inline-form">
-                                                            <input type="hidden" name="chatId" value="@chat.ChatId" />
-                                                            <input type="hidden" name="organizationId" value="@link.OrganizationId" />
-                                                            <input type="hidden" name="expectedVersion" value="@link.Version" />
-                                                            <input type="hidden" name="scope" value="@Model.Scope" />
-                                                            <input type="hidden" name="contact" value="@Model.Contact" />
-                                                            <input type="hidden" name="category" value="@Model.Category" />
-                                                            <input type="hidden" name="search" value="@Model.Search" />
-                                                            <input type="hidden" name="chatSkip" value="@Model.ChatSkip" />
-                                                            <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
-                                                            <button type="submit" class="btn btn--small" data-wa-unlink-contact="@link.OrganizationId" data-busy-label="@OperatorLabels.Busy.Unlinking">@Wa.Unlink</button>
-                                                        </form>
-                                                    </div>
-                                                </div>
-                                            }
-                                        }
-                                        <div>
-                                            <button type="button" class="btn btn--small" data-dialog-open="wa-link-contact-dialog" data-wa-link-contact-open>
-                                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-link")" /></svg>
-                                                <span>@Wa.AddContactLink</span>
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    @if (suggestedLinks.Count > 0)
+                                    else
                                     {
-                                        <div class="wa-settings-section">
-                                            <span class="wa-settings-label">@Wa.Suggested</span>
-                                            @foreach (var sug in suggestedLinks)
-                                            {
-                                                var roleTaken = confirmedRoles.Contains(Wa.ContactRoleLabel(sug.ContactRole));
-                                                <div class="wa-settings-row" data-suggested-contact="@sug.OrganizationId">
-                                                    <div class="wa-settings-row-info">
-                                                        <strong>@sug.ContactName</strong>
-                                                        <span class="wa-settings-row-sub">@Wa.ContactRoleLabel(sug.ContactRole) · @Wa.SuggestionEvidence(sug.EvidenceKind, sug.EvidenceSummary)</span>
-                                                        @if (roleTaken)
-                                                        {
-                                                            <span class="wa-settings-conflict">@Wa.UnlinkExistingRoleFirst(sug.ContactRole)</span>
-                                                        }
-                                                    </div>
-                                                    <div class="wa-settings-row-actions">
-                                                        @if (!roleTaken)
-                                                        {
-                                                            <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="ConfirmContact" class="inline-form">
-                                                                <input type="hidden" name="chatId" value="@chat.ChatId" />
-                                                                <input type="hidden" name="organizationId" value="@sug.OrganizationId" />
-                                                                <input type="hidden" name="expectedVersion" value="@sug.Version" />
-                                                                <input type="hidden" name="contactName" value="@sug.ContactName" />
-                                                                <input type="hidden" name="contactRole" value="@sug.ContactRole" />
-                                                                <input type="hidden" name="scope" value="@Model.Scope" />
-                                                                <input type="hidden" name="contact" value="@Model.Contact" />
-                                                                <input type="hidden" name="category" value="@Model.Category" />
-                                                                <input type="hidden" name="search" value="@Model.Search" />
-                                                                <input type="hidden" name="chatSkip" value="@Model.ChatSkip" />
-                                                                <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
-                                                                <button type="submit" class="btn btn--small btn--primary" data-wa-confirm-contact="@sug.OrganizationId" data-busy-label="@OperatorLabels.Busy.Confirming">@Wa.Confirm</button>
-                                                            </form>
-                                                        }
-                                                        <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="DismissContact" class="inline-form">
+                                        @foreach (var link in confirmedLinks)
+                                        {
+                                            <div class="wa-settings-row">
+                                                <div class="wa-settings-row-info">
+                                                    @if (isAdministrator)
+                                                    {
+                                                        <a asp-page="/Administration/Contacts/Edit" asp-route-id="@link.OrganizationId">@link.ContactName</a>
+                                                    }
+                                                    else
+                                                    {
+                                                        <strong>@link.ContactName</strong>
+                                                    }
+                                                    <span class="wa-settings-row-sub">@Wa.ContactRoleLabel(link.ContactRole)</span>
+                                                </div>
+                                                <div class="wa-settings-row-actions">
+                                                    <button type="button"
+                                                            class="btn btn--small"
+                                                            data-dialog-open="wa-contact-note-dialog"
+                                                            data-wa-note-open
+                                                            data-org-id="@link.OrganizationId"
+                                                            data-org-name="@link.ContactName"
+                                                            data-link-version="@link.Version"
+                                                            data-link-note="@(link.Note ?? string.Empty)">@Wa.EditNote</button>
+                                                    <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="UnlinkContact" class="inline-form">
+                                                        <input type="hidden" name="chatId" value="@chat.ChatId" />
+                                                        <input type="hidden" name="organizationId" value="@link.OrganizationId" />
+                                                        <input type="hidden" name="expectedVersion" value="@link.Version" />
+                                                        <input type="hidden" name="scope" value="@Model.Scope" />
+                                                        <input type="hidden" name="contact" value="@Model.Contact" />
+                                                        <input type="hidden" name="category" value="@Model.Category" />
+                                                        <input type="hidden" name="search" value="@Model.Search" />
+                                                        <input type="hidden" name="chatSkip" value="@Model.ChatSkip" />
+                                                        <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                                                        <button type="submit" class="btn btn--small" data-wa-unlink-contact="@link.OrganizationId" data-busy-label="@OperatorLabels.Busy.Unlinking">@Wa.Unlink</button>
+                                                    </form>
+                                                </div>
+                                            </div>
+                                        }
+                                    }
+                                    <div>
+                                        <button type="button" class="btn btn--small" data-dialog-open="wa-link-contact-dialog" data-wa-link-contact-open>
+                                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-link")" /></svg>
+                                            <span>@Wa.AddContactLink</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                @if (suggestedLinks.Count > 0)
+                                {
+                                    <div class="wa-settings-section">
+                                        <span class="wa-settings-label">@Wa.Suggested</span>
+                                        @foreach (var sug in suggestedLinks)
+                                        {
+                                            var roleTaken = confirmedRoles.Contains(Wa.ContactRoleLabel(sug.ContactRole));
+                                            <div class="wa-settings-row" data-suggested-contact="@sug.OrganizationId">
+                                                <div class="wa-settings-row-info">
+                                                    <strong>@sug.ContactName</strong>
+                                                    <span class="wa-settings-row-sub">@Wa.ContactRoleLabel(sug.ContactRole) · @Wa.SuggestionEvidence(sug.EvidenceKind, sug.EvidenceSummary)</span>
+                                                    @if (roleTaken)
+                                                    {
+                                                        <span class="wa-settings-conflict">@Wa.UnlinkExistingRoleFirst(sug.ContactRole)</span>
+                                                    }
+                                                </div>
+                                                <div class="wa-settings-row-actions">
+                                                    @if (!roleTaken)
+                                                    {
+                                                        <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="ConfirmContact" class="inline-form">
                                                             <input type="hidden" name="chatId" value="@chat.ChatId" />
                                                             <input type="hidden" name="organizationId" value="@sug.OrganizationId" />
                                                             <input type="hidden" name="expectedVersion" value="@sug.Version" />
+                                                            <input type="hidden" name="contactName" value="@sug.ContactName" />
+                                                            <input type="hidden" name="contactRole" value="@sug.ContactRole" />
                                                             <input type="hidden" name="scope" value="@Model.Scope" />
                                                             <input type="hidden" name="contact" value="@Model.Contact" />
                                                             <input type="hidden" name="category" value="@Model.Category" />
                                                             <input type="hidden" name="search" value="@Model.Search" />
                                                             <input type="hidden" name="chatSkip" value="@Model.ChatSkip" />
                                                             <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
-                                                            <button type="submit" class="btn btn--small" data-wa-dismiss-contact="@sug.OrganizationId" data-busy-label="@OperatorLabels.Busy.Dismissing">@Wa.Dismiss</button>
+                                                            <button type="submit" class="btn btn--small btn--primary" data-wa-confirm-contact="@sug.OrganizationId" data-busy-label="@OperatorLabels.Busy.Confirming">@Wa.Confirm</button>
                                                         </form>
-                                                    </div>
+                                                    }
+                                                    <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="DismissContact" class="inline-form">
+                                                        <input type="hidden" name="chatId" value="@chat.ChatId" />
+                                                        <input type="hidden" name="organizationId" value="@sug.OrganizationId" />
+                                                        <input type="hidden" name="expectedVersion" value="@sug.Version" />
+                                                        <input type="hidden" name="scope" value="@Model.Scope" />
+                                                        <input type="hidden" name="contact" value="@Model.Contact" />
+                                                        <input type="hidden" name="category" value="@Model.Category" />
+                                                        <input type="hidden" name="search" value="@Model.Search" />
+                                                        <input type="hidden" name="chatSkip" value="@Model.ChatSkip" />
+                                                        <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                                                        <button type="submit" class="btn btn--small" data-wa-dismiss-contact="@sug.OrganizationId" data-busy-label="@OperatorLabels.Busy.Dismissing">@Wa.Dismiss</button>
+                                                    </form>
                                                 </div>
-                                            }
-                                        </div>
-                                    }
+                                            </div>
+                                        }
+                                    </div>
+                                }
 
+                                @if (Model.CanSetFileCollection)
+                                {
+                                    var collectVal = header.AutoIngestImagesOverride switch
+                                    {
+                                        true => "true",
+                                        false => "false",
+                                        null => ""
+                                    };
                                     <div class="wa-settings-section">
                                         <label class="wa-settings-label" for="wa-file-collection-select">@Wa.FileCollection</label>
                                         <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="SetFileCollection" class="wa-settings-inline-form" data-wa-file-collection-form>
@@ -545,9 +538,9 @@
                                             <button type="submit" class="btn btn--small" data-wa-save-file-collection data-busy-label="@OperatorLabels.Busy.Saving">@Wa.Save</button>
                                         </form>
                                     </div>
-                                </div>
-                            </details>
-                        }
+                                }
+                            </div>
+                        </details>
                     </div>
                 </div>
 
@@ -583,11 +576,6 @@
                             <strong>@Wa.Suggested:</strong> @firstSug.ContactName
                             <span class="wa-context-role">@Wa.ContactRoleLabel(firstSug.ContactRole)</span>
                         </span>
-                        @if (!Model.CanManageContacts)
-                        {
-                            <span class="wa-context-sep" aria-hidden="true">·</span>
-                            <span class="muted">@Wa.PendingAdminConfirmation</span>
-                        }
                     }
                     else
                     {
@@ -1350,7 +1338,7 @@
     </section>
 </div>
 
-@if (Model.CanManageContacts && Model.SelectedThread is { Header.Chat: var activeChat })
+@if (Model.SelectedThread is { Header.Chat: var activeChat })
 {
     <!-- Edit contact note dialog -->
     <div id="wa-contact-note-dialog" class="dialog-backdrop" data-dialog="wa-contact-note-dialog" hidden>

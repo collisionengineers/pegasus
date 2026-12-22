@@ -409,7 +409,7 @@ public sealed class WhatsAppPagesWebTests
     }
 
     [Fact]
-    public async Task AdminContactLinkingRelinkFileCollectionAndEngineerForbidden()
+    public async Task ContactLinkingRelinkFileCollectionAndStaffLinkDecisions()
     {
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = baseFactory.WithWebHostBuilder(builder =>
@@ -418,6 +418,7 @@ public sealed class WhatsAppPagesWebTests
 
         Guid chatId;
         Guid orgId;
+        Guid repairerId;
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var store = scope.ServiceProvider.GetRequiredService<IWhatsAppStore>();
@@ -459,6 +460,21 @@ public sealed class WhatsAppPagesWebTests
                 EvidenceSummary = "phone=447700900401",
                 CreatedAtUtc = At,
                 OperationKey = "wa-admin-suggest-1",
+                Version = 1
+            });
+            // A suggested Repairer beside the Principal: a decision for whoever opens the chat.
+            repairerId = Guid.NewGuid();
+            context.Add(new OrganizationEntity { Id = repairerId, Name = "Oakwood Repairs", Role = "repairer", Active = true, Version = 0 });
+            context.Add(new WhatsAppChatContactLinkEntity
+            {
+                Id = Guid.NewGuid(),
+                ChatId = chatId,
+                OrganizationId = repairerId,
+                State = WhatsAppLinkStates.Suggested,
+                EvidenceKind = WhatsAppLinkEvidence.Name,
+                EvidenceSummary = "name=OAKWOOD",
+                CreatedAtUtc = At,
+                OperationKey = "wa-admin-suggest-repairer",
                 Version = 1
             });
             await context.SaveChangesAsync();
@@ -662,7 +678,9 @@ public sealed class WhatsAppPagesWebTests
         Assert.Contains("Contact link saved.", afterRelinkHtml, StringComparison.Ordinal);
         Assert.Contains($"data-confirmed-contact=\"{orgId:D}\"", afterRelinkHtml, StringComparison.Ordinal);
 
-        // Engineer sees no admin controls and receives 403 Forbidden (never 500) on admin handlers.
+        // An Engineer decides links too: the Manage menu, Confirm, Dismiss, Add contact link, Edit note and
+        // Unlink are drawn, ContactOptions answers, and the confirmed link unlinks and confirms again at the
+        // version the options return. The contact's own page stays an Administrator's.
         using var engFactory = baseFactory.WithWebHostBuilder(builder =>
         {
             builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token");
@@ -683,16 +701,47 @@ public sealed class WhatsAppPagesWebTests
         using var engPage = await engClient.GetAsync($"/WhatsApp?chatId={chatId:D}");
         engPage.EnsureSuccessStatusCode();
         var engHtml = await engPage.Content.ReadAsStringAsync();
+        Assert.Contains("data-wa-manage-menu", engHtml, StringComparison.Ordinal);
+        Assert.Contains("data-wa-link-contact-open", engHtml, StringComparison.Ordinal);
+        Assert.Contains("data-wa-note-open", engHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-confirm-contact=\"{repairerId:D}\"", engHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-dismiss-contact=\"{repairerId:D}\"", engHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-unlink-contact=\"{orgId:D}\"", engHtml, StringComparison.Ordinal);
+        Assert.Contains("id=\"wa-contact-note-dialog\"", engHtml, StringComparison.Ordinal);
+        Assert.Contains("id=\"wa-link-contact-dialog\"", engHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("data-wa-file-collection-form", engHtml, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-wa-link-contact-open", engHtml, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-wa-confirm-contact=", engHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain($"/Administration/Contacts/Edit/{orgId:D}", engHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("data-wa-back-integrations", engHtml, StringComparison.Ordinal);
 
         using var engOptions = await engClient.GetAsync($"/WhatsApp?handler=ContactOptions&chatId={chatId:D}&q=QDOS");
-        Assert.Equal(HttpStatusCode.Redirect, engOptions.StatusCode);
-        Assert.Contains("/Account/AccessDenied", engOptions.Headers.Location?.ToString() ?? string.Empty, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, engOptions.StatusCode);
+        var engOptionsJson = await engOptions.Content.ReadAsStringAsync();
+        Assert.Contains(orgId.ToString("D"), engOptionsJson, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\"version\":5", engOptionsJson, StringComparison.Ordinal);
 
         var engToken = ExtractAntiforgery(engHtml);
+        using var engUnlink = await engClient.PostAsync(
+            "/WhatsApp?handler=UnlinkContact",
+            new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("__RequestVerificationToken", engToken),
+                new KeyValuePair<string, string>("chatId", chatId.ToString("D")),
+                new KeyValuePair<string, string>("organizationId", orgId.ToString("D")),
+                new KeyValuePair<string, string>("expectedVersion", "5"),
+                new KeyValuePair<string, string>("operationKey", "wa-eng-unlink")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, engUnlink.StatusCode);
+        using var afterEngUnlink = await engClient.GetAsync(engUnlink.Headers.Location!);
+        afterEngUnlink.EnsureSuccessStatusCode();
+        var afterEngUnlinkHtml = WebUtility.HtmlDecode(await afterEngUnlink.Content.ReadAsStringAsync());
+        Assert.Contains("Contact link removed.", afterEngUnlinkHtml, StringComparison.Ordinal);
+
+        using var engRelinkOptions = await engClient.GetAsync($"/WhatsApp?handler=ContactOptions&chatId={chatId:D}&q=QDOS");
+        engRelinkOptions.EnsureSuccessStatusCode();
+        var engRelinkOptionsJson = await engRelinkOptions.Content.ReadAsStringAsync();
+        Assert.Contains("\"version\":6", engRelinkOptionsJson, StringComparison.Ordinal);
+
+        engToken = ExtractAntiforgery(afterEngUnlinkHtml);
         using var engConfirm = await engClient.PostAsync(
             "/WhatsApp?handler=ConfirmContact",
             new FormUrlEncodedContent(
@@ -700,11 +749,18 @@ public sealed class WhatsAppPagesWebTests
                 new KeyValuePair<string, string>("__RequestVerificationToken", engToken),
                 new KeyValuePair<string, string>("chatId", chatId.ToString("D")),
                 new KeyValuePair<string, string>("organizationId", orgId.ToString("D")),
-                new KeyValuePair<string, string>("operationKey", "wa-eng-confirm")
+                new KeyValuePair<string, string>("expectedVersion", "6"),
+                new KeyValuePair<string, string>("operationKey", "wa-eng-relink")
             ]));
         Assert.Equal(HttpStatusCode.Redirect, engConfirm.StatusCode);
-        Assert.Contains("/Account/AccessDenied", engConfirm.Headers.Location?.ToString() ?? string.Empty, StringComparison.Ordinal);
+        using var afterEngConfirm = await engClient.GetAsync(engConfirm.Headers.Location!);
+        afterEngConfirm.EnsureSuccessStatusCode();
+        var afterEngConfirmHtml = WebUtility.HtmlDecode(await afterEngConfirm.Content.ReadAsStringAsync());
+        Assert.Contains("Contact link saved.", afterEngConfirmHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-confirmed-contact=\"{orgId:D}\"", afterEngConfirmHtml, StringComparison.Ordinal);
 
+        // File collection is still an Administrator's: not drawn, and its post is refused (never 500).
+        engToken = ExtractAntiforgery(afterEngConfirmHtml);
         using var engCollect = await engClient.PostAsync(
             "/WhatsApp?handler=SetFileCollection",
             new FormUrlEncodedContent(
@@ -3171,7 +3227,7 @@ public sealed class WhatsAppPagesWebTests
     }
 
     [Fact]
-    public async Task SuggestedLinksTabListsOneRowPerSuggestionStrongestFirstSupportsDecisionsAndEnforcesPermissions()
+    public async Task SuggestedLinksTabListsOneRowPerSuggestionStrongestFirstAndLetsEveryStaffRoleDecide()
     {
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = baseFactory.WithWebHostBuilder(builder =>
@@ -3371,7 +3427,8 @@ public sealed class WhatsAppPagesWebTests
         Assert.DoesNotContain($"data-wa-suggested-org=\"{ppsClaimsId:D}\"", afterDismissHtml, StringComparison.Ordinal);
         Assert.Contains($"data-wa-suggested-org=\"{premierClaimsId:D}\"", afterDismissHtml, StringComparison.Ordinal);
 
-        // Engineer sees Pending Administrator confirmation, no Confirm/Dismiss buttons, and gets AccessDenied on POST.
+        // An Engineer sees Confirm and Dismiss on every row, the Unlink existing text where the role is taken,
+        // and their own dismissal succeeds and removes the row.
         using var engFactory = baseFactory.WithWebHostBuilder(builder =>
         {
             builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token");
@@ -3395,10 +3452,12 @@ public sealed class WhatsAppPagesWebTests
         var engRawHtml = await engPage.Content.ReadAsStringAsync();
         var engHtml = WebUtility.HtmlDecode(engRawHtml);
         Assert.Contains("Showing 1–4 of 4 suggested links", engHtml, StringComparison.Ordinal);
-        Assert.Contains(OperatorLabels.WhatsApp.PendingAdminConfirmation, engHtml, StringComparison.Ordinal);
-        Assert.DoesNotContain("Unlink existing Repairer first.", engHtml, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-wa-suggested-confirm=", engHtml, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-wa-suggested-dismiss=", engHtml, StringComparison.Ordinal);
+        Assert.Contains("Unlink existing Repairer first.", engHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-suggested-confirm=\"{broadmoorOrgId:D}\"", engHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-suggested-confirm=\"{premierClaimsId:D}\"", engHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-suggested-dismiss=\"{broadmoorOrgId:D}\"", engHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-suggested-dismiss=\"{alderCommercialId:D}\"", engHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain($"data-wa-suggested-confirm=\"{alderCommercialId:D}\"", engHtml, StringComparison.Ordinal);
 
         var engToken = ExtractAntiforgery(engRawHtml);
         using var engDismiss = await engClient.PostAsync(
@@ -3413,7 +3472,16 @@ public sealed class WhatsAppPagesWebTests
                 new KeyValuePair<string, string>("operationKey", "sl-eng-dismiss")
             ]));
         Assert.Equal(HttpStatusCode.Redirect, engDismiss.StatusCode);
-        Assert.Contains("/Account/AccessDenied", engDismiss.Headers.Location?.ToString() ?? string.Empty, StringComparison.Ordinal);
+        var engDismissLocation = engDismiss.Headers.Location?.ToString() ?? string.Empty;
+        Assert.Contains("scope=SuggestedLinks", engDismissLocation, StringComparison.OrdinalIgnoreCase);
+
+        using var afterEngDismissRes = await engClient.GetAsync(engDismissLocation);
+        afterEngDismissRes.EnsureSuccessStatusCode();
+        var afterEngDismissHtml = WebUtility.HtmlDecode(await afterEngDismissRes.Content.ReadAsStringAsync());
+        Assert.Contains("Suggested link dismissed.", afterEngDismissHtml, StringComparison.Ordinal);
+        Assert.Contains("Showing 1–3 of 3 suggested links", afterEngDismissHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain($"data-wa-suggested-org=\"{premierClaimsId:D}\"", afterEngDismissHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-suggested-org=\"{broadmoorOrgId:D}\"", afterEngDismissHtml, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -3978,7 +4046,7 @@ public sealed class WhatsAppPagesWebTests
         var afterChaseTriageHtml = WebUtility.HtmlDecode(await chaseTriageRes.Content.ReadAsStringAsync());
         Assert.Contains(OperatorLabels.ActionNotApplied, afterChaseTriageHtml, StringComparison.Ordinal);
 
-        // 5. Engineer (PerformCasework) can File, Record chase, Mark, and Open query while Manage stays hidden.
+        // 5. Engineer (PerformCasework) can File, Record chase, Mark, and Open query; Manage is theirs, without File collection.
         using var engFactory = baseFactory.WithWebHostBuilder(builder =>
         {
             builder.UseSetting("WhatsApp:Readers:default:Token", "test-whatsapp-pages-token");
@@ -4002,9 +4070,10 @@ public sealed class WhatsAppPagesWebTests
         var engRawHtml = await engGet.Content.ReadAsStringAsync();
         Assert.Contains("data-wa-bulk-mark=\"NoCaseNeeded\"", engRawHtml, StringComparison.Ordinal);
         Assert.Contains($"data-wa-msg-file=\"{engImageId:D}\"", engRawHtml, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-wa-manage-menu", engRawHtml, StringComparison.Ordinal);
+        Assert.Contains("data-wa-manage-menu", engRawHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-wa-file-collection-form", engRawHtml, StringComparison.Ordinal);
 
-        // A User has the same casework controls, without the Administrator menu.
+        // A User has the same casework controls and the same Manage menu, still without File collection.
         await using (var scope = engFactory.Services.CreateAsyncScope())
         {
             var users = scope.ServiceProvider.GetRequiredService<UserManager<PegasusIdentityUser>>();
@@ -4019,7 +4088,8 @@ public sealed class WhatsAppPagesWebTests
             Assert.Contains("data-wa-bulk-mark=\"NoCaseNeeded\"", html, StringComparison.Ordinal);
             Assert.Contains($"data-wa-msg-file=\"{engImageId:D}\"", html, StringComparison.Ordinal);
             Assert.Contains($"data-wa-chase-open=\"{outboundChase2Id:D}\"", html, StringComparison.Ordinal);
-            Assert.DoesNotContain("data-wa-manage-menu", html, StringComparison.Ordinal);
+            Assert.Contains("data-wa-manage-menu", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-wa-file-collection-form", html, StringComparison.Ordinal);
         }
 
         var engToken = ExtractAntiforgery(engRawHtml);
