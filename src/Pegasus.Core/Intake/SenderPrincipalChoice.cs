@@ -71,8 +71,8 @@ public static partial class SenderPrincipalChoice
 public interface IIntakeMailText
 {
     /// <summary>
-    /// The received item's message body as intake kept it, or null when none
-    /// was kept.
+    /// The received item's message body as intake kept it (a staff forward's
+    /// original, cleaned), or null when none was kept.
     /// </summary>
     Task<string?> BodyTextAsync(Guid receiptId, CancellationToken cancellationToken);
 }

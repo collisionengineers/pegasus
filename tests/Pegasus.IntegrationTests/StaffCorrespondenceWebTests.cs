@@ -31,6 +31,11 @@ public sealed class StaffCorrespondenceWebTests
 {
     private static readonly DateTimeOffset NowUtc = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
 
+    /// <summary>The seeded instructions@ mailbox, the only one whose staff forwards are answered as the original.</summary>
+    private const string InstructionsGraphId = "instructions";
+
+    private const string InstructionsAddress = "instructions@collisionengineers.co.uk";
+
     private static readonly CaseChaserRecipients ChaserRecipients = new(
         "instructions@principal.example",
         ["images@repairer.example", " Instructions@Principal.example "],
@@ -1346,6 +1351,140 @@ public sealed class StaffCorrespondenceWebTests
     }
 
     /// <summary>
+    /// A staff forward held in instructions@ is answered as though the
+    /// original had arrived in the mailbox that forwarded it: Reply all's From starts on that mailbox,
+    /// or on none when it cannot send, and it leaves the mailbox staff choose,
+    /// goes to the original sender and the
+    /// original's own Cc, drops the forward's "FW:", and still names the
+    /// message it answers. The forwarded header's To names the forwarding
+    /// mailbox, which is copied neither when it sends nor when another
+    /// mailbox does.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReplyAllToAStaffForwardHeldInInstructionsAnswersTheOriginal(bool forwarderSends)
+    {
+        const string forwarder = "sc08-forwarder@collisionengineers.co.uk";
+        var send = new RecordingStaffMailSend { NextState = StaffMailState.Sent };
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var seedClient = IntakeWebDriver.CreateClient(baseFactory);
+        var caseId = await SeedSupportedCaseAsync(
+            baseFactory, seedClient, "SC08 FORWARD", "SC08-FORWARD-REPLY-ALL");
+        // When the forwarder cannot send, staff choose another Outgoing mailbox.
+        var senderId = forwarderSends
+            ? await SeedSendableMailboxAsync(baseFactory, "sc08-forwarder", forwarder)
+            : await SeedSendableMailboxAsync(baseFactory);
+        var seeded = await SeedRetainedCorrespondenceAsync(
+            baseFactory,
+            caseId,
+            sender: forwarder,
+            subject: "FW: Claim PK12TMZ",
+            body:
+                "Please see below.\n\n" +
+                "From: Robin Anderson <randerson@qdosassist.co.uk>\n" +
+                "Sent: 21 August 2026 11:18 PM\n" +
+                $"To: Forwarder <{forwarder}>\n" +
+                "Cc: Qdos NewClaims <NewClaims@qdosassist.co.uk>\n" +
+                "Subject: Claim PK12TMZ\n\n" +
+                "Please inspect the vehicle.",
+            mailboxGraphId: InstructionsGraphId,
+            mailboxAddress: InstructionsAddress);
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        using var recordGet = await client.GetAsync($"/Inbox/{seeded.MessageId:D}");
+        var record = await recordGet.Content.ReadAsStringAsync();
+        var replyAll = Regex.Match(
+            record,
+            $"<a[^>]*href=\"(?<href>[^\"]*compose=reply-all[^\"]*)\"[^>]*>\\s*{Regex.Escape(OperatorLabels.StaffMail.ReplyAll)}\\s*</a>",
+            RegexOptions.CultureInvariant);
+        Assert.True(replyAll.Success, "The record's foot did not offer Reply all.");
+        using var composerGet = await client.GetAsync(WebUtility.HtmlDecode(replyAll.Groups["href"].Value));
+        var composer = await composerGet.Content.ReadAsStringAsync();
+        Assert.Equal("Re: Claim PK12TMZ", InputValue(composer, "CorrespondenceSubject"));
+        string[] startsOn = forwarderSends ? [senderId.ToString("D")] : [];
+        Assert.Equal(startsOn, SelectedOptions(composer, "CorrespondenceFromMailboxId"));
+
+        var form = RetainedReplyForm(
+            composer, InputValue(composer, "CorrespondenceOperationKey"), "Reviewed response.");
+        form["FixedCorrespondenceCaseReference"] = InputValue(composer, "FixedCorrespondenceCaseReference");
+        form["CorrespondenceFromMailboxId"] = senderId.ToString("D");
+        using var post = await client.PostAsync(
+            FormAction(composer, "ReplyAll"),
+            new FormUrlEncodedContent(form));
+
+        Assert.Equal(HttpStatusCode.Redirect, post.StatusCode);
+        var command = Assert.Single(send.Commands);
+        Assert.Equal(senderId, command.ApprovedMailboxId);
+        Assert.Equal(StaffMailComposeMode.ReplyAll, command.ComposeMode);
+        Assert.Equal(seeded.MessageId, command.OriginalMessage!.RetainedMessageId);
+        Assert.Equal(["randerson@qdosassist.co.uk"], command.To.Select(item => item.Address));
+        Assert.Equal(["NewClaims@qdosassist.co.uk"], command.Cc.Select(item => item.Address));
+    }
+
+    /// <summary>
+    /// Only instructions@ answers a staff forward as though the original had
+    /// arrived directly: a staff forward
+    /// held in desk@ is answered by default from desk@, in its thread, to the
+    /// message's own Reply-To, with its subject as it came, even when the
+    /// mailbox that forwarded it can send.
+    /// </summary>
+    [Fact]
+    public async Task ReplyToAStaffForwardHeldOutsideInstructionsLeavesTheMailboxHoldingIt()
+    {
+        const string forwarder = "sc08-desk-forwarder@collisionengineers.co.uk";
+        const string desk = "desk@collisionengineers.co.uk";
+        var send = new RecordingStaffMailSend { NextState = StaffMailState.Sent };
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var seedClient = IntakeWebDriver.CreateClient(baseFactory);
+        var caseId = await SeedSupportedCaseAsync(
+            baseFactory, seedClient, "SC08 DESK FORWARD", "SC08-FORWARD-DESK-REPLY");
+        await SeedSendableMailboxAsync(baseFactory, "sc08-desk-forwarder", forwarder);
+        var seeded = await SeedRetainedCorrespondenceAsync(
+            baseFactory,
+            caseId,
+            sender: forwarder,
+            subject: "FW: Claim PK12TMZ",
+            body:
+                "Please see below.\n\n" +
+                "From: Robin Anderson <randerson@qdosassist.co.uk>\n" +
+                "Sent: 21 August 2026 11:18 PM\n" +
+                $"To: Desk <{desk}>\n" +
+                "Subject: Claim PK12TMZ\n\n" +
+                "Please inspect the vehicle.",
+            mailboxGraphId: "sc08-desk",
+            mailboxAddress: desk);
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        using var get = await client.GetAsync($"/Inbox/{seeded.MessageId:D}?compose=reply");
+        var html = await get.Content.ReadAsStringAsync();
+        Assert.Equal([seeded.MailboxId.ToString("D")], SelectedOptions(html, "CorrespondenceFromMailboxId"));
+        Assert.Equal("Re: FW: Claim PK12TMZ", InputValue(html, "CorrespondenceSubject"));
+        var form = new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = InputValue(html, "__RequestVerificationToken"),
+            ["CorrespondenceOperationKey"] = InputValue(html, "CorrespondenceOperationKey"),
+            ["ExpectedCorrespondenceCaseVersion"] = InputValue(html, "ExpectedCorrespondenceCaseVersion"),
+            ["CorrespondenceTo"] = Recipients(html, "CorrespondenceTo"),
+            ["CorrespondenceCc"] = Recipients(html, "CorrespondenceCc"),
+            ["CorrespondenceSubject"] = "Re: FW: Claim PK12TMZ",
+            ["CorrespondenceBody"] = "Reviewed response."
+        };
+        using var post = await client.PostAsync(
+            $"/Inbox/{seeded.MessageId:D}?handler=Reply", new FormUrlEncodedContent(form));
+
+        Assert.Equal(HttpStatusCode.Redirect, post.StatusCode);
+        var command = Assert.Single(send.Commands);
+        Assert.Equal(seeded.MailboxId, command.ApprovedMailboxId);
+        Assert.Equal(StaffMailComposeMode.Reply, command.ComposeMode);
+        Assert.Equal(seeded.MessageId, command.OriginalMessage!.RetainedMessageId);
+        Assert.Equal([forwarder], command.To.Select(item => item.Address));
+        Assert.Empty(command.Cc);
+    }
+
+    /// <summary>
     /// From is a default, not a rule: Reply
     /// starts on the mailbox holding the message, offers every send-ready
     /// mailbox, and leaves the one staff choose, still answering the message
@@ -1381,6 +1520,70 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Equal(seeded.MessageId, command.OriginalMessage!.RetainedMessageId);
         Assert.Equal(seeded.MailboxId, command.OriginalMessage.ApprovedMailboxId);
         Assert.Equal(["reply@example.invalid"], command.To.Select(item => item.Address));
+    }
+
+    /// <summary>
+    /// Outlook's text/plain forward writes each recipient as
+    /// "Name &lt;addr&lt;mailto:addr&gt;&gt;". Reply all reads the plain
+    /// address from that form, never "mailto:addr", and still leaves the
+    /// mailbox that forwarded it.
+    /// </summary>
+    [Fact]
+    public async Task ReplyAllToAStaffForwardReadsOutlooksMailtoRecipientForm()
+    {
+        const string forwarder = "sc08-mailto-forwarder@collisionengineers.co.uk";
+        const string engineers = "engineers@collisionengineers.co.uk";
+        var send = new RecordingStaffMailSend { NextState = StaffMailState.Sent };
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var seedClient = IntakeWebDriver.CreateClient(baseFactory);
+        var caseId = await SeedSupportedCaseAsync(
+            baseFactory, seedClient, "SC08 MAILTO", "SC08-FORWARD-MAILTO-REPLY-ALL");
+        var forwarderId = await SeedSendableMailboxAsync(baseFactory, "sc08-mailto-forwarder", forwarder);
+        var seeded = await SeedRetainedCorrespondenceAsync(
+            baseFactory,
+            caseId,
+            sender: forwarder,
+            subject: "FW: Claim PK12TMZ",
+            body:
+                "Please see below.\n\n" +
+                "From: Robin Anderson <randerson@qdosassist.co.uk<mailto:randerson@qdosassist.co.uk>>\n" +
+                "Sent: 21 August 2026 11:18 PM\n" +
+                $"To: Engineers <{engineers}<mailto:{engineers}>>; Forwarder <{forwarder}<mailto:{forwarder}>>\n" +
+                "Cc: Qdos NewClaims <NewClaims@qdosassist.co.uk<mailto:NewClaims@qdosassist.co.uk>>\n" +
+                "Subject: Claim PK12TMZ\n\n" +
+                "Please inspect the vehicle.",
+            mailboxGraphId: InstructionsGraphId,
+            mailboxAddress: InstructionsAddress);
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        using var recordGet = await client.GetAsync($"/Inbox/{seeded.MessageId:D}");
+        var record = await recordGet.Content.ReadAsStringAsync();
+        var replyAll = Regex.Match(
+            record,
+            $"<a[^>]*href=\"(?<href>[^\"]*compose=reply-all[^\"]*)\"[^>]*>\\s*{Regex.Escape(OperatorLabels.StaffMail.ReplyAll)}\\s*</a>",
+            RegexOptions.CultureInvariant);
+        Assert.True(replyAll.Success, "The record's foot did not offer Reply all.");
+        using var composerGet = await client.GetAsync(WebUtility.HtmlDecode(replyAll.Groups["href"].Value));
+        var composer = await composerGet.Content.ReadAsStringAsync();
+
+        var form = RetainedReplyForm(
+            composer, InputValue(composer, "CorrespondenceOperationKey"), "Reviewed response.");
+        form["FixedCorrespondenceCaseReference"] = InputValue(composer, "FixedCorrespondenceCaseReference");
+        using var post = await client.PostAsync(
+            FormAction(composer, "ReplyAll"),
+            new FormUrlEncodedContent(form));
+
+        Assert.Equal(HttpStatusCode.Redirect, post.StatusCode);
+        var command = Assert.Single(send.Commands);
+        Assert.Equal(forwarderId, command.ApprovedMailboxId);
+        Assert.Equal(StaffMailComposeMode.ReplyAll, command.ComposeMode);
+        Assert.Equal(["randerson@qdosassist.co.uk", engineers], command.To.Select(item => item.Address));
+        Assert.Equal(["NewClaims@qdosassist.co.uk"], command.Cc.Select(item => item.Address));
+        Assert.DoesNotContain(
+            command.To.Concat(command.Cc),
+            item => string.Equals(item.Address, forwarder, StringComparison.OrdinalIgnoreCase)
+                || item.Address.Contains("mailto:", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -2971,6 +3174,7 @@ public sealed class StaffCorrespondenceWebTests
     private static async Task<SeededCorrespondence> SeedRetainedCorrespondenceAsync(
         IntakeWebApplicationFactory factory,
         Guid? caseId,
+        string sender = "sender@example.invalid",
         string subject = "Source subject",
         string body = "Source body.",
         string mailboxGraphId = "sc08-sender",
@@ -3055,7 +3259,8 @@ public sealed class StaffCorrespondenceWebTests
             await context.SaveChangesAsync();
         }
 
-        IReadOnlyList<string> replyTo = ["reply@example.invalid"];
+        // A staff forward's Reply-To is the forwarder itself.
+        IReadOnlyList<string> replyTo = sender == "sender@example.invalid" ? ["reply@example.invalid"] : [sender];
         await scope.ServiceProvider.GetRequiredService<EfRetainedMailboxMessageStore>().RetainAsync(
             new(
                 mailboxId,
@@ -3070,7 +3275,7 @@ public sealed class StaffCorrespondenceWebTests
                     conversationId,
                     internetMessageId,
                     [],
-                    "sender@example.invalid",
+                    sender,
                     "Sender Name",
                     [mailboxAddress, "other-to@example.invalid"],
                     ["copy@example.invalid", mailboxAddress, "other-to@example.invalid"],

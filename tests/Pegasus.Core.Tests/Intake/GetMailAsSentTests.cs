@@ -27,7 +27,7 @@ public sealed class GetMailAsSentTests
     [Fact]
     public async Task AMessageKnownToHaveNoHtmlHasNoFormattingAndNothingIsRead()
     {
-        var fixture = new Fixture(new(Guid.NewGuid(), ReceiptHash, MailFolderScope.Inbox, HasHtmlBody: false));
+        var fixture = new Fixture(new(Guid.NewGuid(), ReceiptHash, MailFolderScope.Inbox, false, HasHtmlBody: false));
 
         var result = await fixture.Use.ExecuteAsync(Caseworker(), Guid.NewGuid());
 
@@ -41,7 +41,7 @@ public sealed class GetMailAsSentTests
     public async Task AReceivedMessageRendersItsReceiptsSourceAddressedByItsHash()
     {
         var receiptId = Guid.NewGuid();
-        var fixture = new Fixture(new(receiptId, ReceiptHash, MailFolderScope.Inbox, HasHtmlBody: null));
+        var fixture = new Fixture(new(receiptId, ReceiptHash, MailFolderScope.Inbox, true, HasHtmlBody: null));
         fixture.Sources.Download = new IntakeSourceDownload(Mime, "message.eml", "message/rfc822", Mime.Length, ReceiptHash);
 
         var result = await fixture.Use.ExecuteAsync(Caseworker(), Guid.NewGuid());
@@ -51,14 +51,15 @@ public sealed class GetMailAsSentTests
             result);
         Assert.Equal(receiptId, Assert.Single(fixture.Sources.ReceiptIds));
         var call = Assert.Single(fixture.Renderer.Calls);
-        Assert.Equal(Mime, call);
+        Assert.Equal(Mime, call.Original);
+        Assert.True(call.IsStaffForward);
         Assert.Equal(0, fixture.Artifacts.Reads);
     }
 
     [Fact]
     public async Task AReceiptWhoseCustodyIsNotConfirmedIsUnavailable()
     {
-        var fixture = new Fixture(new(Guid.NewGuid(), ReceiptHash, MailFolderScope.Inbox, HasHtmlBody: true));
+        var fixture = new Fixture(new(Guid.NewGuid(), ReceiptHash, MailFolderScope.Inbox, false, HasHtmlBody: true));
         fixture.Sources.Failure = new IntakeCustodyUnavailableException("The source is not yet in custody.");
 
         var result = await fixture.Use.ExecuteAsync(Caseworker(), Guid.NewGuid());
@@ -71,7 +72,7 @@ public sealed class GetMailAsSentTests
     [Fact]
     public async Task AReceiptWhoseSourceFailsItsIntegrityCheckIsUnavailable()
     {
-        var fixture = new Fixture(new(Guid.NewGuid(), ReceiptHash, MailFolderScope.Inbox, HasHtmlBody: true));
+        var fixture = new Fixture(new(Guid.NewGuid(), ReceiptHash, MailFolderScope.Inbox, false, HasHtmlBody: true));
         fixture.Sources.Failure = new IntakeArtifactIntegrityException();
 
         var result = await fixture.Use.ExecuteAsync(Caseworker(), Guid.NewGuid());
@@ -82,7 +83,7 @@ public sealed class GetMailAsSentTests
     [Fact]
     public async Task AnUnknownReceiptIsUnavailable()
     {
-        var fixture = new Fixture(new(Guid.NewGuid(), ReceiptHash, MailFolderScope.Inbox, HasHtmlBody: true));
+        var fixture = new Fixture(new(Guid.NewGuid(), ReceiptHash, MailFolderScope.Inbox, false, HasHtmlBody: true));
 
         var result = await fixture.Use.ExecuteAsync(Caseworker(), Guid.NewGuid());
 
@@ -93,7 +94,7 @@ public sealed class GetMailAsSentTests
     [Fact]
     public async Task ASentMessageRendersItsKeptOriginal()
     {
-        var fixture = new Fixture(new(null, SentHash, MailFolderScope.Sent, HasHtmlBody: true));
+        var fixture = new Fixture(new(null, SentHash, MailFolderScope.Sent, false, HasHtmlBody: true));
         fixture.Artifacts.Kept[SentHash] = Mime;
 
         var result = await fixture.Use.ExecuteAsync(Caseworker(), Guid.NewGuid());
@@ -101,14 +102,14 @@ public sealed class GetMailAsSentTests
         Assert.Equal(
             new MailAsSent(MailAsSentStatus.Available, "<p>as sent</p>", "0123456789abcdef-r1"),
             result);
-        Assert.Equal(Mime, Assert.Single(fixture.Renderer.Calls));
+        Assert.Equal(Mime, Assert.Single(fixture.Renderer.Calls).Original);
         Assert.Equal(0, fixture.Sources.Reads);
     }
 
     [Fact]
     public async Task ASentMessageWhoseOriginalWasNotKeptIsUnavailable()
     {
-        var fixture = new Fixture(new(null, SentHash, MailFolderScope.Sent, HasHtmlBody: true));
+        var fixture = new Fixture(new(null, SentHash, MailFolderScope.Sent, false, HasHtmlBody: true));
 
         var result = await fixture.Use.ExecuteAsync(Caseworker(), Guid.NewGuid());
 
@@ -120,7 +121,7 @@ public sealed class GetMailAsSentTests
     [Fact]
     public async Task AnOriginalTheRendererFindsNoHtmlInHasNoFormatting()
     {
-        var fixture = new Fixture(new(null, SentHash, MailFolderScope.Sent, HasHtmlBody: true));
+        var fixture = new Fixture(new(null, SentHash, MailFolderScope.Sent, false, HasHtmlBody: true));
         fixture.Artifacts.Kept[SentHash] = Mime;
         fixture.Renderer.Rendering = null;
 
@@ -132,7 +133,7 @@ public sealed class GetMailAsSentTests
     [Fact]
     public async Task AnActorWithoutCaseworkIsRefusedBeforeAnythingIsRead()
     {
-        var fixture = new Fixture(new(Guid.NewGuid(), ReceiptHash, MailFolderScope.Inbox, HasHtmlBody: true));
+        var fixture = new Fixture(new(Guid.NewGuid(), ReceiptHash, MailFolderScope.Inbox, false, HasHtmlBody: true));
 
         await Assert.ThrowsAsync<StaffAuthorizationException>(() =>
             fixture.Use.ExecuteAsync(ActionActor.Principal(Guid.NewGuid()), Guid.NewGuid()));
@@ -281,13 +282,13 @@ public sealed class GetMailAsSentTests
     {
         public MailAsSentRendering? Rendering { get; set; } = new("<p>as sent</p>");
 
-        public List<byte[]> Calls { get; } = [];
+        public List<(byte[] Original, bool IsStaffForward)> Calls { get; } = [];
 
         public string Version => "r1";
 
-        public MailAsSentRendering? Render(ReadOnlyMemory<byte> original)
+        public MailAsSentRendering? Render(ReadOnlyMemory<byte> original, bool isStaffForward, bool isStaffCopy)
         {
-            Calls.Add(original.ToArray());
+            Calls.Add((original.ToArray(), isStaffForward));
             return Rendering;
         }
     }

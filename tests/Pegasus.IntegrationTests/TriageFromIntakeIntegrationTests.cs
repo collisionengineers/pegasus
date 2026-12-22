@@ -167,8 +167,8 @@ public sealed class TriageFromIntakeIntegrationTests
     /// holds a Triage, or a message linked to a Case, opens no second Triage;
     /// nor does a request in reply form that intake already linked to a Case
     /// outside its thread. A reply into a thread that holds a Triage links to
-    /// the Triage as a reply links to a Case. A forwarded reply arrives as
-    /// "FW: RE: ...".
+    /// the Triage as a reply links to a Case. The shape a reply actually arrives in is "FW: RE: ...": every
+    /// QDOS message reaches us as a staff forward.
     /// </summary>
     [Theory]
     [InlineData("origin")]

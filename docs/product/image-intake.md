@@ -132,9 +132,10 @@ vehicle's registration ([intake](intake.md)). Its photographs pair on the
 printed registration, never on plate reads, and the printed registration
 matches a Case's registration exactly or not at all.
 
-- Its photographs are images for an existing Case. On mail with no Case
-  holding the printed registration nothing registers, not even an Unidentified
-  item: the e-mail waits in No Case Found with its photographs.
+- Its photographs are images for an existing Case. On mail, or a staff
+  forward of it, with no Case holding the printed registration nothing
+  registers, not even an Unidentified item: the e-mail waits in No Case Found
+  with its photographs.
 - On such an e-mail **Register images** and **Link to case** stay available
   to staff, and the classifier agent may set Pre-Pegasus case.
 - A capture document staff upload by hand registers an Image intake, alone

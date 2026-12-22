@@ -73,7 +73,8 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         var bookedAt = (timeProvider ?? TimeProvider.System).GetUtcNow();
         ScheduledTidyEligibility? tidy = null;
         if (command.TidiesCaseCorrespondence)
-            tidy = new(await EfSentCaseCorrespondenceTidyStore.ListMessagesAsync(db, item.CaseId, bookedAt, cancellationToken));
+            tidy = new(await EfSentCaseCorrespondenceTidyStore.ListMessagesAsync(db, item.CaseId, bookedAt, cancellationToken),
+                await EfSentCaseCorrespondenceTidyStore.ListUnretainedForwardOriginalsAsync(db, item.CaseId, bookedAt, cancellationToken));
         db.Add(new ScheduledMailEntity
         {
             Id = item.Id, CaseId = item.CaseId, DueUtc = item.DueUtc, Version = item.Version,

@@ -1473,7 +1473,9 @@ public sealed class AutomaticImageIntakeTests
     /// A vehicle-capture document is images for an existing Case, never new
     /// work: with no Case holding its printed
     /// registration nothing registers, the e-mail stays No Case Found with its
-    /// photographs, and no plate read is attempted.
+    /// photographs, and no plate read is attempted. A staff forward of the same
+    /// document takes this same path, so a second Image Intake for the
+    /// registration cannot arise from it.
     /// </summary>
     [Fact]
     public async Task ACapturePdfWhosePrintedRegistrationMatchesNoCaseRegistersNothing()
@@ -1496,7 +1498,8 @@ public sealed class AutomaticImageIntakeTests
     /// <summary>
     /// A capture document staff upload by hand, with no Case holding its
     /// printed registration, registers an Image intake under that registration
-    /// so staff have a record to link: only mail waits in No Case Found.
+    /// so staff have a record to link: only mail, or a staff forward of it,
+    /// waits in No Case Found.
     /// </summary>
     [Fact]
     public async Task AHandUploadedCapturePdfWhosePrintedRegistrationMatchesNoCaseRegisters()
