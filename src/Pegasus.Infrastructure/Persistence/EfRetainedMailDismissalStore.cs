@@ -74,9 +74,8 @@ internal sealed class EfRetainedMailDismissalStore(
 
         var before = ResponseState.Of(message);
         // The x on another copy of the e-mail removed the tag here too, so a
-        // mark is answered as removed rather than recorded and never shown.
-        if (eventKind == MarkedEventKind
-            && before.RemovedAtUtc is null
+        // mark or a second x is answered as removed, and writes nothing.
+        if (before.RemovedAtUtc is null
             && await CopyRemovalAsync(context, message, cancellationToken) is { } removal)
         {
             before = before with { RemovedAtUtc = removal.RemovedAtUtc, RemovedBy = removal.RemovedBy };

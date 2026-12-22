@@ -2852,6 +2852,10 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
                 new(removed.First.Id, automation, "The sender is waiting for an answer.", "copy-mark-again"),
                 CancellationToken.None);
             Assert.True(marked?.IsRemoved);
+
+            var removedAgain = await scope.ServiceProvider.GetRequiredService<RemoveResponseNeeded>().ExecuteAsync(
+                new(removed.First.Id, automation, "copy-remove-again"), CancellationToken.None);
+            Assert.True(removedAgain?.IsRemoved);
         }
     }
 

@@ -410,7 +410,8 @@ these is true:
   wrote.
 
 One e-mail held in two mailboxes shows one tag on both: a mark, the x and a
-Pegasus reply on either copy count for both.
+Pegasus reply on either copy count for both. A template marks each copy as
+Pegasus reads it, so one copy can carry that mark before the other.
 
 Passing a message on to someone else does not answer it, and a reply from a
 mailbox Pegasus does not hold is not seen. The tags are read with the list,
