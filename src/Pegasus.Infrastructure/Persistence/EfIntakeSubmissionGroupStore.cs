@@ -467,8 +467,14 @@ public sealed class EfIntakeSubmissionGroupStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         // Serializable: the discard is decided on every member receipt's
         // associations, Case links, allocations and Image intakes, and no one
-        // row covers them.
+        // row covers them. The settlement lock comes first, as in a group link
+        // and a split, which write the same group.
         await using var transaction = await context.Database.BeginSerializableAsync(cancellationToken);
+        await context.Database.AcquireExclusiveAppLockAsync(
+            transaction,
+            EfImageIntakeStore.ManualSettlementLockResource,
+            "The submission discard could not be serialized.",
+            cancellationToken);
 
         var group = await context.IntakeSubmissionGroups
             .Include(item => item.Members)

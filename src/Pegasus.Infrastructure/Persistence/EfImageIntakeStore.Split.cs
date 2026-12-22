@@ -46,6 +46,13 @@ public sealed partial class EfImageIntakeStore
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        // First, as every staff association takes it: a group link reads the
+        // group and then locks its item, so the two would otherwise deadlock.
+        await context.Database.AcquireExclusiveAppLockAsync(
+            transaction,
+            ManualSettlementLockResource,
+            "The image split could not be serialized.",
+            cancellationToken);
         var groupOrigin = nameof(UnidentifiedOriginKind.SubmissionGroup);
         // The group a record or an item stands on never changes, so it is read
         // before it is locked. Registration takes the same lock first.
@@ -221,8 +228,9 @@ public sealed partial class EfImageIntakeStore
             throw NotSplittable();
         }
 
-        // Every association with a Case moves its receipt's version on, so no
-        // picture that stays or leaves can gain a Case before the split commits.
+        // An automatic or WhatsApp association takes no settlement lock, but
+        // every association moves its receipt's version on, so no picture that
+        // stays or leaves can gain a Case before the split commits.
         var roster = JsonSerializer.Serialize(ids);
         await context.Database.ExecuteSqlAsync(
             $"""

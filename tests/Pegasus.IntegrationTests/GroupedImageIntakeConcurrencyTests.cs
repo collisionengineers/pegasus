@@ -1,7 +1,10 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Net;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
@@ -1708,6 +1711,102 @@ public sealed class GroupedImageIntakeConcurrencyTests
         await linkTask2.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.False(unidAttempt2.Suppressed);
         Assert.NotNull(unidAttempt2.Result);
+    }
+
+    /// <summary>
+    /// A staff link of a whole upload has read the group and is about to lock
+    /// its Unidentified item. A split of that item takes no row lock until the
+    /// link commits, so neither is a deadlock victim, and then it refuses.
+    /// </summary>
+    [Fact]
+    public async Task ASplitWaitsForAGroupLinkWithoutADeadlock()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "SP26 LNK", "SPLIT-LINK-01");
+        var form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var upload = await IntakeWebDriver.PostUploadManyAsync(
+            client, form.AntiforgeryToken, form.ExternalReceiptToken,
+            [("split-link-1.png", "image/png", [.. TinyPngBytes, 111]), ("split-link-2.png", "image/png", [.. TinyPngBytes, 112])]);
+        var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
+        await IntakeWebDriver.ProcessQueuedAsync(factory, upload);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
+        }
+
+        var staffActor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        await using var db = await factory.Database.CreateContextAsync();
+        var item = await db.UnidentifiedItems.AsNoTracking().SingleAsync(row => row.OriginId == groupId);
+        var receipts = await (
+            from member in db.IntakeSubmissionGroupMembers
+            join work in db.IntakeWorkItems on member.StagedReceiptId equals work.StagedReceiptId
+            join receipt in db.IntakeReceipts on work.ProcessedReceiptId equals (Guid?)receipt.Id
+            where member.GroupId == groupId
+            orderby member.Ordinal
+            select new { receipt.Id, receipt.Version }).ToArrayAsync();
+        Assert.Equal(2, receipts.Length);
+        var lease = await ClaimLeaseAsync(factory, caseId, staffActor, "split-link-lease");
+
+        IDbContextFactory<PegasusDbContext> With(DbCommandInterceptor interceptor) =>
+            new PooledDbContextFactory<PegasusDbContext>(new DbContextOptionsBuilder<PegasusDbContext>()
+                .UseSqlServer(factory.Database.ConnectionString)
+                .AddInterceptors(interceptor)
+                .Options);
+        var pause = new PauseBeforeItemLock();
+        var link = Task.Run(() => new EfIntakeMutationStore(With(pause)).LinkGroupAsync(
+            new(groupId, caseId, lease.Version, lease.Token, staffActor,
+                [.. receipts.Select(row => new LinkIntakeGroupMember(row.Id, row.Version, $"split-link:{row.Id:N}"))]),
+            DateTimeOffset.UtcNow,
+            CancellationToken.None));
+        if (await Task.WhenAny(pause.Reached.Task, link, Task.Delay(TimeSpan.FromMinutes(2))) == link)
+        {
+            // A link that ended before the item lock reports its own failure.
+            await link;
+        }
+        Assert.True(pause.Reached.Task.IsCompleted, "The link never reached the item lock.");
+
+        var rowLock = new LockStatementGate(expected: 1);
+        var split = Task.Run(() => new EfImageIntakeStore(With(rowLock)).SplitAsync(
+            new(IntakeRecord.Unidentified(item.Id), [receipts[1].Id], "XY34ZZZ", staffActor, "split-during-link", "Another car."),
+            CancellationToken.None));
+        await Task.Delay(TimeSpan.FromMilliseconds(500));
+        Assert.False(split.IsCompleted, "The split must wait for the link.");
+        Assert.False(rowLock.Reached.Task.IsCompleted, "The split must not lock a row while the link runs.");
+
+        pause.Resume.TrySetResult();
+        await link.WaitAsync(TimeSpan.FromMinutes(1));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => split.WaitAsync(TimeSpan.FromMinutes(1)));
+        Assert.Equal(ImageIntakeSplitRules.NotOffered, refused.Message);
+        Assert.Equal(2, await db.IntakeSubmissionGroupMembers.CountAsync(row => row.GroupId == groupId));
+        Assert.Equal(2, await db.IntakeManualAssociations.CountAsync(row => row.CaseId == caseId && row.IsActive
+            && (row.IntakeReceiptId == receipts[0].Id || row.IntakeReceiptId == receipts[1].Id)));
+    }
+
+    private sealed class PauseBeforeItemLock : DbCommandInterceptor
+    {
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("[UnidentifiedItems] WITH (UPDLOCK", StringComparison.Ordinal))
+            {
+                Reached.TrySetResult();
+                await Resume.Task.WaitAsync(cancellationToken);
+            }
+
+            return result;
+        }
     }
 
     [Fact]
