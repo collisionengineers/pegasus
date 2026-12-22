@@ -551,6 +551,14 @@ public static class ReportDispatchPolicy
         return char.ToUpperInvariant(spaced[0]) + spaced[1..];
     }
 
+    private static string InHireWords(string value) => value switch
+    {
+        CaseInHire.Yes => "Yes",
+        CaseInHire.No => "No",
+        CaseInHire.NotTold => "Not told",
+        _ => value
+    };
+
     private static bool IsAudatex(FiledEstimateAttachment estimate) =>
         string.Equals(estimate.Provider, EstimateFormats.AudatexProvider, StringComparison.OrdinalIgnoreCase);
 
@@ -636,7 +644,9 @@ public static class ReportDispatchPolicy
                 ReportSendingFact.Sender => $"Sender{not} {string.Join(" or ", condition.Values)}",
                 ReportSendingFact.CaseType => $"Case type{not} {string.Join(" or ", condition.Values.Select(CaseTypeWords))}",
                 ReportSendingFact.RefPrefix => $"Reference prefix{not} {string.Join(" or ", condition.Values)}",
-                _ => condition.Not ? "No previous job" : "Previous job"
+                ReportSendingFact.PreviousJob => condition.Not ? "No previous job" : "Previous job",
+                ReportSendingFact.InHire => $"In hire{not} {string.Join(" or ", condition.Values.Select(InHireWords))}",
+                _ => throw new ArgumentOutOfRangeException(nameof(condition), condition.Fact, "The report sending fact is unknown.")
             };
         }
         var groups = rule.If.Select(group => string.Join(", ", group.Select(Words)));
