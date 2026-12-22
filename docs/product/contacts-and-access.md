@@ -289,7 +289,7 @@ data.
   generic message that does not say which part was wrong, and is recorded in
   the security log. Accounts are never locked out: sign-in is limited to 10
   attempts a minute per client address (an IPv6 caller counts by its /64),
-  with no limit shared across addresses, and an attempt over the limit is
+  with no limit shared across clients, and an attempt over the limit is
   answered 429 and recorded.
 - A session ends after 2 hours idle and 8 hours after sign-in, whatever its
   use. An account that must change its password is sent to do so first.
