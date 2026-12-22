@@ -31,11 +31,28 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
                 });
+
+            if (ActiveProvider == "Microsoft.EntityFrameworkCore.SqlServer")
+            {
+                migrationBuilder.Sql("""
+                    GRANT SELECT, INSERT, UPDATE ON OBJECT::[dbo].[VehicleHistoryCheckAnswers] TO [pegasus_web_runtime_role];
+                    DENY DELETE ON OBJECT::[dbo].[VehicleHistoryCheckAnswers] TO [pegasus_web_runtime_role];
+                    DENY DELETE ON OBJECT::[dbo].[VehicleHistoryCheckAnswers] TO [pegasus_worker_runtime_role];
+                    """);
+            }
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            if (ActiveProvider == "Microsoft.EntityFrameworkCore.SqlServer")
+            {
+                migrationBuilder.Sql("""
+                    REVOKE SELECT, INSERT, UPDATE, DELETE ON OBJECT::[dbo].[VehicleHistoryCheckAnswers] FROM [pegasus_web_runtime_role];
+                    REVOKE DELETE ON OBJECT::[dbo].[VehicleHistoryCheckAnswers] FROM [pegasus_worker_runtime_role];
+                    """);
+            }
+
             migrationBuilder.DropTable(
                 name: "VehicleHistoryCheckAnswers");
         }
