@@ -2114,6 +2114,31 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             artifact => Assert.Equal(CaseReportArtifactStatus.Confirmed, artifact.Status));
     }
 
+    /// <summary>
+    /// The read the Case page makes of its current generation selects none of
+    /// the figures the database reads out of the snapshot: each one parses it.
+    /// </summary>
+    [Fact]
+    public async Task TheCurrentGenerationReadSelectsNoFigureReadOutOfTheSnapshot()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        var counter = new SqlStatementCounter();
+        var store = harness.StoreUsing(new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>()
+                .UseSqlServer(harness.ConnectionString)
+                .AddInterceptors(counter)
+                .Options));
+
+        var current = await store.GetCurrentAsync(
+            harness.StaffActor, harness.CaseId, CaseWorkSelector.Current, CancellationToken.None);
+
+        Assert.NotNull(current);
+        Assert.Equal(1, counter.CountMentioning("[SnapshotJson]"));
+        Assert.Equal(0, counter.CountMentioning("[Frozen"));
+    }
+
     [Fact]
     public async Task AnUnknownCustodyOutcomeIsRetainedRatherThanRetriedAway()
     {
