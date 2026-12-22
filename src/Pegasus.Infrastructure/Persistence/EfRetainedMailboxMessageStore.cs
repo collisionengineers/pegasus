@@ -2124,6 +2124,7 @@ internal sealed class EfRetainedMailboxMessageStore(
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         var inbox = ToCode(MailFolderScope.Inbox);
+        var mailbox = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.Mailbox);
         var found = identities.Length == 0
             ? []
             : await context.RetainedMailboxMessages
@@ -2135,7 +2136,11 @@ internal sealed class EfRetainedMailboxMessageStore(
                     item.Id,
                     item.CanonicalInternetMessageIdentity!,
                     item.ResponseNeededAtUtc,
-                    item.ResponseNeededRemovedAtUtc))
+                    item.ResponseNeededRemovedAtUtc,
+                    context.IntakeReceipts.Any(receipt => receipt.SourceChannel == mailbox
+                        && receipt.ExternalReceiptToken == item.ExternalReceiptToken
+                        && receipt.MailClassificationDecision != null
+                        && receipt.MailClassificationDecision.NeedsResponse)))
                 .ToListAsync(cancellationToken);
         return found.ToLookup(item => item.MessageIdentity, StringComparer.OrdinalIgnoreCase);
     }
@@ -2187,8 +2192,8 @@ internal sealed class EfRetainedMailboxMessageStore(
         ILookup<string, InboxCopyRow> copies,
         ILookup<Guid, RetainedMailSentReply> sentReplies)
     {
-        // A mark, a removal or a Pegasus reply on any copy of the e-mail counts
-        // for all of them.
+        // A template's mark, a mark, a removal or a Pegasus reply on any copy
+        // of the e-mail counts for all of them: one e-mail, one tag.
         var sameMessage = row.MessageIdentity is { } identity ? copies[identity].ToArray() : [];
         var target = RetainedMailReplyTarget.For(
             row.MessageIdentity,
@@ -2202,7 +2207,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 sentItems,
                 sameMessage.Select(copy => copy.Id).Append(row.Id).Distinct().SelectMany(id => sentReplies[id])),
             new(
-                templateNeedsResponse,
+                templateNeedsResponse || sameMessage.Any(copy => copy.TemplateNeedsResponse),
                 Marked: row.ResponseNeededAtUtc is not null || sameMessage.Any(copy => copy.MarkedAtUtc is not null),
                 Removed: row.ResponseNeededRemovedAtUtc is not null
                     || sameMessage.Any(copy => copy.RemovedAtUtc is not null)));
@@ -2666,7 +2671,8 @@ internal sealed class EfRetainedMailboxMessageStore(
         Guid Id,
         string MessageIdentity,
         DateTimeOffset? MarkedAtUtc,
-        DateTimeOffset? RemovedAtUtc);
+        DateTimeOffset? RemovedAtUtc,
+        bool TemplateNeedsResponse);
 
     private sealed record PrincipalMessageRow(Guid ReceiptId, Guid MessageId, bool IsSent);
 

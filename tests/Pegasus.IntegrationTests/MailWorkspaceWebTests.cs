@@ -498,7 +498,9 @@ public sealed class MailWorkspaceWebTests
             messageCommands <= InboxMessageCommands,
             $"The Inbox message page sent {messageCommands} SQL commands; at most {InboxMessageCommands} are allowed."
             + Environment.NewLine + messageDescription);
-        Assert.Equal(2, classificationDecisionReads);
+        // The record's two, and the read of the e-mail's other copies, which
+        // takes their template mark.
+        Assert.Equal(3, classificationDecisionReads);
         Assert.True(
             listCommands <= InboxListCommands,
             $"The Inbox list sent {listCommands} SQL commands; at most {InboxListCommands} are allowed."

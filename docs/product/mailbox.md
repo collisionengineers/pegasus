@@ -409,9 +409,9 @@ these is true:
   counts whoever it is addressed to; any other send must go to the person who
   wrote.
 
-One e-mail held in two mailboxes shows one tag on both: a mark, the x and a
-Pegasus reply on either copy count for both. A template marks each copy as
-Pegasus reads it, so one copy can carry that mark before the other.
+One e-mail held in two mailboxes shows one tag on both: a template's mark, any
+other mark, the x and a Pegasus reply on either copy count for both, also while
+the other copy still waits to be read or could not be.
 
 Passing a message on to someone else does not answer it, and a reply from a
 mailbox Pegasus does not hold is not seen. The tags are read with the list,

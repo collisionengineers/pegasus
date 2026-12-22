@@ -2859,6 +2859,36 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         }
     }
 
+    /// <summary>
+    /// A template marks a copy as Pegasus reads it. The other copy, still
+    /// waiting to be read, shows the same tag.
+    /// </summary>
+    [Fact]
+    public async Task ATemplateTagShowsOnACopyStillWaitingToBeRead()
+    {
+        const string engineersMailboxId = "engineers-mailbox";
+        const string engineersAddress = "engineers@collisionengineers.co.uk";
+        const string identity = "<template-copy@example.invalid>";
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        await SeedPollStateAsync(database, engineersMailboxId, engineersAddress);
+        var read = Message("template-read", internetMessageIdentity: identity);
+        var waiting = Message(
+            "template-waiting",
+            internetMessageIdentity: identity,
+            mailboxId: engineersMailboxId,
+            mailboxAddress: engineersAddress);
+        await RetainAsync(database, read);
+        await RetainAsync(database, waiting);
+        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, waiting));
+
+        await StoreClassifiedReceiptAsync(
+            database, read, MailClassificationResult.Unclassified([], "Fixture.", "test", 1, needsResponse: true));
+
+        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, read));
+        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, waiting));
+    }
+
     private static RetainedMailboxMessage NamingReply(
         RetainedMailboxMessage sent, string named, string recipient) => sent with
     {
