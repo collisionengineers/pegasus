@@ -100,9 +100,12 @@ public sealed class EfCaseAssessmentStore(
             }
 
             // This save records the kept answer, so it is no longer waiting.
-            context.VehicleHistoryCheckAnswers.RemoveRange(await context.VehicleHistoryCheckAnswers
-                .Where(item => item.CaseId == request.CaseId && item.Registration == registration)
-                .ToListAsync(cancellationToken));
+            var kept = await context.VehicleHistoryCheckAnswers.SingleOrDefaultAsync(
+                item => item.CaseId == request.CaseId && item.Registration == registration, cancellationToken);
+            if (kept is not null)
+            {
+                kept.RecordedCaseVersion = workflow.Version + 1;
+            }
         }
         AssessmentPolicy.RequireOriginalReportScope(
             request.Fields.Keys,

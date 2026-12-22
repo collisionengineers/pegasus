@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Vehicle;
@@ -7,9 +6,9 @@ using Pegasus.Core.Vehicle;
 namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
-/// One paid history check answer no save has recorded yet. The key is the Case
-/// and the registration asked, so an answer for one registration is never read
-/// for another. The save that records it deletes it
+/// The last paid history check answer for a Case and registration. The key is
+/// the Case and the registration asked, so an answer for one registration is
+/// never read for another. The save that records it sets the version it made
 /// (<see cref="EfCaseAssessmentStore"/>).
 /// </summary>
 internal sealed class VehicleHistoryCheckAnswerEntity
@@ -18,6 +17,9 @@ internal sealed class VehicleHistoryCheckAnswerEntity
     public required string Registration { get; set; }
     public required string AnswerJson { get; set; }
     public DateTimeOffset AnsweredAtUtc { get; set; }
+
+    /// <summary>The Case version the save that recorded it made; none while it waits.</summary>
+    public long? RecordedCaseVersion { get; set; }
 }
 
 internal static class VehicleHistoryCheckAnswerModelConfiguration
@@ -57,11 +59,13 @@ internal sealed class EfVehicleHistoryCheckAnswers(
     public async Task<VehicleHistoryCheckResult?> FindAsync(
         Guid caseId,
         string registration,
+        long expectedVersion,
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var json = await context.VehicleHistoryCheckAnswers.AsNoTracking()
-            .Where(item => item.CaseId == caseId && item.Registration == registration)
+            .Where(item => item.CaseId == caseId && item.Registration == registration
+                && (item.RecordedCaseVersion == null || item.RecordedCaseVersion > expectedVersion))
             .Select(item => item.AnswerJson)
             .SingleOrDefaultAsync(cancellationToken);
         return json is null
@@ -93,20 +97,17 @@ internal sealed class EfVehicleHistoryCheckAnswers(
         ArgumentException.ThrowIfNullOrWhiteSpace(registration);
         ArgumentNullException.ThrowIfNull(answer);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        context.VehicleHistoryCheckAnswers.Add(new()
+        var kept = await context.VehicleHistoryCheckAnswers
+            .SingleOrDefaultAsync(item => item.CaseId == caseId && item.Registration == registration, cancellationToken);
+        if (kept is null)
         {
-            CaseId = caseId,
-            Registration = registration,
-            AnswerJson = JsonSerializer.Serialize(answer, JsonOptions),
-            AnsweredAtUtc = timeProvider.GetUtcNow(),
-        });
-        try
-        {
-            await context.SaveChangesAsync(cancellationToken);
+            kept = new() { CaseId = caseId, Registration = registration, AnswerJson = "" };
+            context.VehicleHistoryCheckAnswers.Add(kept);
         }
-        catch (DbUpdateException exception) when (exception.GetBaseException() is SqlException { Number: 2601 or 2627 })
-        {
-            // Another check of the same registration answered first; its answer is kept.
-        }
+
+        kept.AnswerJson = JsonSerializer.Serialize(answer, JsonOptions);
+        kept.AnsweredAtUtc = timeProvider.GetUtcNow();
+        kept.RecordedCaseVersion = null;
+        await context.SaveChangesAsync(cancellationToken);
     }
 }

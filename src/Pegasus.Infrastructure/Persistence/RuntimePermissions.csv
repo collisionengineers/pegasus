@@ -162,7 +162,6 @@ pegasus_web_runtime_role,G,DELETE,StandingPhotoLinkAddresses
 pegasus_web_runtime_role,G,DELETE,TriageResponseEvidenceLinks
 pegasus_web_runtime_role,G,DELETE,UnroadworthyReasons
 pegasus_web_runtime_role,G,DELETE,UserExternalCredentials
-pegasus_web_runtime_role,G,DELETE,VehicleHistoryCheckAnswers
 pegasus_web_runtime_role,G,DELETE,WhatsAppGroupParticipants
 pegasus_web_runtime_role,G,INSERT,ActionHistory
 pegasus_web_runtime_role,G,INSERT,AiJobs
@@ -525,6 +524,7 @@ pegasus_web_runtime_role,G,UPDATE,UnidentifiedItems
 pegasus_web_runtime_role,G,UPDATE,UnroadworthyReasons
 pegasus_web_runtime_role,G,UPDATE,UserExternalCredentials
 pegasus_web_runtime_role,G,UPDATE,ValuationPresets
+pegasus_web_runtime_role,G,UPDATE,VehicleHistoryCheckAnswers
 pegasus_web_runtime_role,G,UPDATE,VehicleLookupObservations
 pegasus_web_runtime_role,G,UPDATE,WhatsAppBridgeStates
 pegasus_web_runtime_role,G,UPDATE,WhatsAppChatContactLinks

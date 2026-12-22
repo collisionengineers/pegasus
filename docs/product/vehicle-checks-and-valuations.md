@@ -734,9 +734,9 @@ either work) are not asked again, as before.
 - Experian's history check keeps its paid answer for the Case and registration
   until a save records it. When that save is refused, the next check at the
   same registration records the kept answer and does not ask Experian again.
-  A check made while another is asking about the same Case and registration
-  waits for it and uses its answer, and a repeat of a recorded check under its
-  operation key asks nothing.
+  A check made while another is running for the same Case and registration
+  waits for it, one made before an answer was recorded uses that answer, and a
+  repeat of a recorded check under its operation key asks nothing.
   An answer kept for one registration is never put on the Case under another.
   Once an answer is recorded, a later check asks Experian again.
 
