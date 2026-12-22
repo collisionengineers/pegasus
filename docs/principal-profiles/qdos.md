@@ -33,7 +33,7 @@ context, no desk noise) is owned by the Mail pages and
 
 Owner:
 `src/Pegasus.Core/Intake/Classification/PrincipalMailClassificationPolicy.cs`
-(`principal_mail_classification`, Version 13).
+(`principal_mail_classification`, Version 14).
 
 Built **only on operator-guaranteed generated tells**, matched
 case-sensitively (the casing is part of the tell — a human sentence mentioning
@@ -50,11 +50,17 @@ being chased, not a new instruction.
 | `attachment.audit-report-notification` | `AUDIT REPORT NOTIFICATION` | An attached document's text |
 | `attachment.engineer-notification` | `ENGINEER NOTIFICATION` (with or without the `REPORT + AUDIT REPORT` marker) | An attached document's text |
 | `body.pav-dispute-letter` | `The client has confirmed that they do not agree with the figure for the pre-accident value of their vehicle.` | The current email body (sets `OpensQuery`; not a category) |
+| `body.report-chase-notice` | `we note that we have heard nothing further from you since then.` | The current email body (not a category) |
 
 The pre-accident-value dispute sentence (Version 4) is the fixed sentence of a letter
 Qdos's case system pastes into the email. It sets `OpensQuery` and is not a category.
 Garage allocation, repairs authorised, report chase and automatic replies are not
 classified. A notice quoted under a later reply is not current content and does not fire.
+
+The Triage request tells, the pre-accident-value dispute sentence and the report
+chase sentence also mark the e-mail as needing a response
+([the Inbox](../product/mailbox.md#the-inbox)). An automatic reply never does,
+and a reply (`RE:`) is not marked for its `Engineer Triage` subject alone.
 
 An Audit's automatic assessment (Version 2, #864) reads the second attached
 document for exactly one unnegated "repairable" or "total loss". When that

@@ -31,6 +31,8 @@ internal static class V1FoundationModelConfiguration
             // no other actor kind sends it.
             e.ToTable("StaffMailSendOperations", t => { t.HasCheckConstraint("CK_StaffMailSendOperations_State", $"[State] IN ({states})"); t.HasCheckConstraint("CK_StaffMailSendOperations_AttemptStage", $"[AttemptStage] IS NULL OR [AttemptStage] IN ({stages})"); t.HasCheckConstraint("CK_StaffMailSendOperations_ActorKind", "[ActorKind] IN ('Staff', 'Automation')"); t.HasCheckConstraint("CK_StaffMailSendOperations_SecondReport", "([SecondContextId] IS NULL AND [SecondContextVersion] IS NULL) OR ([SecondContextId] IS NOT NULL AND [SecondContextVersion] > 0 AND [Purpose] = 'CaseReport' AND [SecondContextId] <> [ContextId])"); t.HasCheckConstraint(CorrespondenceTidyConstraint, "[TidiesCaseCorrespondence] = 0 OR [Purpose] IN ('CaseReport', 'TriageOutcomeReply') OR ([Purpose] = 'GeneralCorrespondence' AND [ComposeMode] IN ('Reply', 'ReplyAll'))"); }); e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.ActorSubjectId, x.MailboxId, x.OperationKey }).IsUnique();
+            // The mail lists read the sent replies on the e-mails of one page.
+            e.HasIndex(x => x.OriginalRetainedMessageId).HasFilter("[OriginalRetainedMessageId] IS NOT NULL");
             // Report sends are read by time: the Work Centre's Reports sent and every Management Report (ReportSends).
             e.HasIndex(x => new { x.Purpose, x.State, x.ObservedSentAtUtc });
             // The Case activity read joins each generation to both possible

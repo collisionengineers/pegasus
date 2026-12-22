@@ -67,10 +67,12 @@ export interface Fixture {
   intake?: Record<string, Partial<IntakeDetail>>;
   /** what pegasus_case_get returns per Case id; absent: the Case is not found. */
   linkedCases?: Record<string, Omit<LinkedCase, "caseId">>;
+  /** Message ids whose Response Needed staff removed. */
+  removedResponseTags?: string[];
 }
 
 export interface Write {
-  kind: "classify" | "link" | "query" | "case" | "one-off" | "triage";
+  kind: "classify" | "link" | "query" | "case" | "one-off" | "triage" | "response-needed";
   messageId: string;
   detail: string;
 }
@@ -95,6 +97,19 @@ export class FixturePegasus implements ClassifierPegasus {
       throw new Error("No such message.");
     }
     return structuredClone(detail);
+  }
+
+  async markResponseNeeded(args: {
+    messageId: string;
+    reason: string;
+    operationKey: string;
+  }): Promise<{ isResponseNeededMarked: boolean; isResponseNeededRemoved: boolean }> {
+    await this.require(args.messageId);
+    if (this.fixture.removedResponseTags?.includes(args.messageId)) {
+      return { isResponseNeededMarked: false, isResponseNeededRemoved: true };
+    }
+    this.writes.push({ kind: "response-needed", messageId: args.messageId, detail: args.reason });
+    return { isResponseNeededMarked: true, isResponseNeededRemoved: false };
   }
 
   async correct(args: {

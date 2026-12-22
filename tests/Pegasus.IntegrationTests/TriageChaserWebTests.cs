@@ -886,7 +886,7 @@ public sealed partial class QdosTriageIntegrationTests
                 ContextVersion = fixture.Version + 2,
                 ComposeMode = StaffMailComposeMode.Reply,
                 OriginalRetainedMessageId = fixture.RetainedMessageId,
-                RecipientsJson = "[]",
+                RecipientsJson = """{"To":[],"Cc":[]}""",
                 Subject = "Re: Originating triage subject",
                 Body = "Finding.",
                 AttachmentsJson = "[]",

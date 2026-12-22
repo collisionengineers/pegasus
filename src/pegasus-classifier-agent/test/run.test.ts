@@ -58,10 +58,10 @@ describe("eligibility", () => {
 });
 
 describe("the turn budget (#1918)", () => {
-  it("is stated once: eight calls per e-mail beside the list and the summary", () => {
-    assert.equal(TurnsPerEmail, 8);
-    assert.equal(turnBudget(1), 13);
-    assert.equal(turnBudget(20), 165);
+  it("is stated once: nine calls per e-mail beside the list and the summary", () => {
+    assert.equal(TurnsPerEmail, 9);
+    assert.equal(turnBudget(1), 14);
+    assert.equal(turnBudget(20), 185);
   });
 });
 
