@@ -1768,6 +1768,20 @@ internal sealed class EfRetainedMailboxMessageStore(
             && !await retained.AnyAsync(cancellationToken);
     }
 
+    /// <summary>The tag one retained message shows now, read as the lists read it.</summary>
+    internal static async Task<RetainedMailResponseTag> ResponseTagAsync(
+        PegasusDbContext context,
+        Guid messageId,
+        CancellationToken cancellationToken)
+    {
+        var rows = await context.RetainedMailboxMessages
+            .AsNoTracking()
+            .Where(item => item.Id == messageId)
+            .Select(SummaryProjection)
+            .ToListAsync(cancellationToken);
+        return (await MapSummariesAsync(context, rows, cancellationToken))[0].ResponseTag;
+    }
+
     private static async Task<IReadOnlyList<RetainedMailSummary>> MapSummariesAsync(
         PegasusDbContext context,
         IReadOnlyList<SummaryRow> rows,

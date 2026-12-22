@@ -83,6 +83,18 @@ internal sealed class EfRetainedMailDismissalStore(
             return before.ToResult(messageId, isReplay: false);
         }
 
+        var offered = eventKind == MarkedEventKind
+            ? RetainedMailResponseTagPolicy.CanMark(
+                EfRetainedMailboxMessageStore.ParseFolderScope(message.FolderScope))
+            : RetainedMailResponseTagPolicy.CanRemove(
+                await EfRetainedMailboxMessageStore.ResponseTagAsync(context, messageId, cancellationToken));
+        if (!offered)
+        {
+            throw new RetainedMailResponseTagRefusedException(eventKind == MarkedEventKind
+                ? "Only a received message can be marked Response Needed."
+                : "The message does not show Response Needed, so there is no tag to remove.");
+        }
+
         var now = timeProvider.GetUtcNow();
         if (eventKind == MarkedEventKind)
         {

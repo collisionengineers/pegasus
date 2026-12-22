@@ -110,6 +110,12 @@ public static class RetainedMailResponseTagPolicy
         return isReplied ? RetainedMailResponseTag.Replied : RetainedMailResponseTag.ResponseNeeded;
     }
 
+    /// <summary>Only a received e-mail can be marked; one already answered still can.</summary>
+    public static bool CanMark(MailFolderScope folder) => folder == MailFolderScope.Inbox;
+
+    /// <summary>The x is offered on Response Needed and on nothing else.</summary>
+    public static bool CanRemove(RetainedMailResponseTag shown) => shown == RetainedMailResponseTag.ResponseNeeded;
+
     private static bool GoesToWriter(RetainedMailReplyTarget target, IReadOnlyList<string> recipients) =>
         recipients.Any(recipient => target.WriterAddresses.Contains(recipient.Trim(), StringComparer.OrdinalIgnoreCase));
 }
@@ -132,17 +138,26 @@ public sealed record RetainedMailResponseState(
     bool IsRemoved,
     bool IsReplay);
 
+/// <summary>A new act on the tag that no page offers on this e-mail.</summary>
+public sealed class RetainedMailResponseTagRefusedException(string message) : InvalidOperationException(message);
+
 public interface IRetainedMailResponseTagStore
 {
     /// <summary>
     /// Null when the message is not retained. A message already marked, or
-    /// whose tag was removed, is left as it is.
+    /// whose tag was removed, is left as it is. A new act the tag does not
+    /// offer throws <see cref="RetainedMailResponseTagRefusedException"/> and
+    /// writes nothing.
     /// </summary>
     Task<RetainedMailResponseState?> MarkAsync(
         MarkResponseNeededRequest request,
         CancellationToken cancellationToken);
 
-    /// <summary>Null when the message is not retained.</summary>
+    /// <summary>
+    /// Null when the message is not retained. A tag already removed is left as
+    /// it is. On a message not showing Response Needed it throws
+    /// <see cref="RetainedMailResponseTagRefusedException"/> and writes nothing.
+    /// </summary>
     Task<RetainedMailResponseState?> RemoveAsync(
         RemoveResponseNeededRequest request,
         CancellationToken cancellationToken);

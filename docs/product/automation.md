@@ -337,8 +337,10 @@ and other Case work.
   answers the note's `noteId` and takes `pin` to pin the note as it is added.
 - `pegasus_mail_action` `response_needed` marks a retained message as
   needing a response, with a reason, and `remove_response_needed` is the x on
-  the tag. A message already marked, or whose tag was removed, is left as it
-  is, and the answer says which. `pegasus_mail_list` and `pegasus_mail_get`
+  the tag. Only a received message can be marked, one already answered
+  included, and only a message showing Response Needed has a tag to remove; any
+  other new act is refused. A message already marked, or whose tag was removed,
+  is left as it is, and the answer says which. `pegasus_mail_list` and `pegasus_mail_get`
   give each message's `responseTag`
   ([mailbox](mailbox.md#response-needed-and-replied)).
 - Where a page offers an act only in some situations, one Core rule says

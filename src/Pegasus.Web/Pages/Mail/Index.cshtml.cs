@@ -399,6 +399,10 @@ public sealed class IndexModel(
         {
             return NotFound();
         }
+        catch (RetainedMailResponseTagRefusedException)
+        {
+            // A stale x: the reloaded page shows what stands now.
+        }
 
         return RedirectToList();
     }
