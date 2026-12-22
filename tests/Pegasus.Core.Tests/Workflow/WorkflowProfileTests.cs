@@ -26,6 +26,23 @@ public sealed class WorkflowProfileTests
         Assert.Equal(requires, store.Saved.Requires);
     }
 
+    [Fact]
+    public async Task EachPromptMustBeOneOfTheThree()
+    {
+        var store = new RecordingStore();
+        var unknown = (CreateAuditPrompt)3;
+        foreach (var request in new[]
+        {
+            Save("Court work") with { Prompt = unknown }, Save("Court work") with { StandaloneAuditPrompt = unknown }
+        })
+        {
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+                new SaveWorkflowProfile(store).ExecuteAsync(request, CancellationToken.None));
+        }
+
+        Assert.Null(store.Saved);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]

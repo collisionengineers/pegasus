@@ -567,16 +567,18 @@ third-party finding alone cannot withhold it. **Allow audit reports** or no
 Claim Source adds no restriction.
 
 **Next action** suggests Create audit beside Send report once the primary
-report is stored, until an accepted send or an active mark. Inspections
-follow their Principal's current [workflow profile](administration.md).
+report is stored, until an accepted send or an active mark. The Principal's
+current [workflow profile](administration.md#workflow-configuration) holds two
+prompts: one for Inspections and one for standalone Audits on Original
+engineer report. A Garage authorisation & invoice Audit follows neither.
 **Always** prompts for any outcome. **On Total loss** uses Collision
 Engineers' primary outcome or the first marked original report's outcome.
 A previous vehicle-history loss does not count. **Never** leaves the choice
-in Actions. The initial settings are Always for QDOS, On Total loss for
-PCH and Never for Default. A change reaches existing Inspections on their
-next read. Among standalone Audits, only PCH on Original engineer report
-takes the same Total loss step. Where the Claim Source withholds an
-otherwise suggested Audit, Send report carries the reason.
+in Actions. For Inspections the initial settings are Always for QDOS, On
+Total loss for PCH and Never for Default; for standalone Audits they are On
+Total loss for PCH and Never for the rest. A change reaches existing Cases on
+their next read. Where the Claim Source withholds an otherwise suggested
+Audit, Send report carries the reason.
 
 Create audit makes these changes together under the Case's edit lease.
 

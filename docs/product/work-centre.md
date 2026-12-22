@@ -262,8 +262,8 @@ One list. Every item is exactly one of these kinds, each from a Core query:
 | AI draft | An AI job in Draft ready, except Market research | AI draft target after the draft was written |
 
 A Case row follows the same [Create audit prompt](cases.md#create-audit)
-and Claim Source rule as the Case page, including for an Inspection
-already open when its Principal's profile changes.
+and Claim Source rule as the Case page, including for a Case already open
+when its Principal's profile changes.
 
 A Case row's title is the Case's Next action, and its **Missing** names
 everything the Case is missing

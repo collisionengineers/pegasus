@@ -18,7 +18,7 @@ namespace Pegasus.Web.Pages.Administration;
 /// them and saves under the version the page was drawn with, so a save made
 /// after another Administrator's is still refused. Send a photo link's
 /// settings are on Administration › Photo links and are kept as stored.
-/// Workflow profiles lists the requirements and prompt. Each row is a
+/// Workflow profiles lists the requirements and prompts. Each row is a
 /// record of its own, saved under its own version.
 /// </summary>
 [Authorize(Policy = StaffRoleNames.Administrator)]
@@ -55,6 +55,16 @@ public sealed class ConfigurationModel(
     private static ProfileSwitch Switch(
         string property, CaseReadinessItemKey key, Func<WorkflowProfileRequirements, bool> asks) =>
         new($"Requires.{property}", CaseReadiness.Items.Single(item => item.Key == key).Name, asks);
+
+    /// <summary>One prompt of a profile: the name it posts under, what staff read and how it stands.</summary>
+    public sealed record ProfilePrompt(string Field, string Label, Func<WorkflowProfile, CreateAuditPrompt> Stands);
+
+    /// <summary>The two prompts: an Inspection's, then a standalone Audit's.</summary>
+    public static IReadOnlyList<ProfilePrompt> ProfilePrompts { get; } =
+    [
+        new("createAuditPrompt", Labels.CreateAuditPrompt, profile => profile.Prompt),
+        new("standaloneAuditPrompt", Labels.StandaloneAuditPrompt, profile => profile.StandaloneAuditPrompt)
+    ];
 
     /// <summary>
     /// One row of the table: a profile as stored, or as typed when its save
@@ -176,7 +186,7 @@ public sealed class ConfigurationModel(
 
     /// <summary>
     /// Saves one row of the profiles, or adds one from the last row. Every
-    /// save states all nine switches, on or off.
+    /// save states all nine switches, on or off, and both prompts.
     /// </summary>
     public Task<IActionResult> OnPostSaveProfileAsync(
         Guid profileId,
@@ -184,6 +194,7 @@ public sealed class ConfigurationModel(
         int? profileVersion,
         string? profileOperationKey,
         string? createAuditPrompt,
+        string? standaloneAuditPrompt,
         [FromForm(Name = "Requires")] WorkflowProfileRequirements requires,
         CancellationToken cancellationToken)
     {
@@ -193,7 +204,8 @@ public sealed class ConfigurationModel(
             || profileVersion is not >= 0
             || !IsOperationKeyValid(profileOperationKey)
             || createAuditPrompt is not (CreateAuditPrompts.Never or CreateAuditPrompts.Always or CreateAuditPrompts.OnTotalLoss)
-            || Request.Form[nameof(createAuditPrompt)].Count != 1
+            || standaloneAuditPrompt is not (CreateAuditPrompts.Never or CreateAuditPrompts.Always or CreateAuditPrompts.OnTotalLoss)
+            || ProfilePrompts.Any(item => Request.Form[item.Field].Count != 1)
             || profileName?.Trim().Length > WorkflowProfile.MaximumNameLength
             || ProfileSwitches.Any(item => !Request.Form.ContainsKey(item.Field)
                 || ModelState.GetFieldValidationState(item.Field) == ModelValidationState.Invalid))
@@ -203,13 +215,16 @@ public sealed class ConfigurationModel(
 
         var version = profileVersion.Value;
         var prompt = CreateAuditPrompts.Parse(createAuditPrompt);
+        var auditPrompt = CreateAuditPrompts.Parse(standaloneAuditPrompt);
 
         return ChangeProfilesAsync(
             actor => saveWorkflowProfile.ExecuteAsync(
-                new(profileId, profileName ?? string.Empty, requires, version, actor, profileOperationKey!, prompt),
+                new(
+                    profileId, profileName ?? string.Empty, requires, version, actor, profileOperationKey!,
+                    prompt, auditPrompt),
                 cancellationToken),
             error => postedProfile = new(
-                new(profileId, profileName ?? string.Empty, requires, version, prompt),
+                new(profileId, profileName ?? string.Empty, requires, version, prompt, auditPrompt),
                 Principals: 0,
                 error == WorkflowProfileError.OperationConflict ? NewOperationKey() : profileOperationKey!,
                 NameRefused: error is WorkflowProfileError.NameMissing or WorkflowProfileError.DuplicateName),

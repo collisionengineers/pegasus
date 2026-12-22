@@ -384,7 +384,7 @@ public sealed record CaseSectionFrame(
     /// <summary>The primary Claim Source's rule, read live for any Case without further work.</summary>
     public CaseAuditLimit? AuditLimit { get; init; }
 
-    /// <summary>The current Principal's prompt, independent of the profile used for admission.</summary>
+    /// <summary>The prompt this Case follows, from its Principal's current profile (<see cref="AuditPolicy.PromptFor"/>).</summary>
     public CreateAuditPrompt CreateAuditPrompt { get; init; }
 
     /// <summary>Matched Sent or a standing mark for the primary garage Audit's non-initial report.</summary>

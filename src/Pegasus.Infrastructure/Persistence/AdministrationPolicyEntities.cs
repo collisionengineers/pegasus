@@ -44,6 +44,7 @@ internal sealed class WorkflowProfileEntity
     public bool RequireInspectionAddress { get; set; }
     public bool RequireImages { get; set; }
     public string CreateAuditPrompt { get; set; } = CreateAuditPrompts.Never;
+    public string StandaloneAuditPrompt { get; set; } = CreateAuditPrompts.Never;
 }
 
 internal sealed class ApprovedMailboxEntity

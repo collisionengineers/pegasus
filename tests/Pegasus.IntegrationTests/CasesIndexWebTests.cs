@@ -1316,6 +1316,7 @@ public sealed class CasesIndexWebTests
                         AuditWorkflow = AuditWorkflowKind.OriginalEngineerReport,
                         Identity = frame.Workflow.Identity with { PrincipalCode = "PCH" }
                     },
+                    CreateAuditPrompt = CreateAuditPrompt.OnTotalLoss,
                     PrimaryOriginalReportOutcome = originalOutcome,
                     PrimaryAssessmentOutcome = outcome
                 }

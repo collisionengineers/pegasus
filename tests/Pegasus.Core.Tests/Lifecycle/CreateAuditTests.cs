@@ -387,21 +387,32 @@ public sealed class CreateAuditTests
     }
 
     [Theory]
-    [InlineData(CaseType.Inspection, "OTHER", CreateAuditPrompt.Always, null, null, true)]
-    [InlineData(CaseType.Inspection, "QDOS", CreateAuditPrompt.Never, "total_loss", "total_loss", false)]
-    [InlineData(CaseType.Inspection, "OTHER", CreateAuditPrompt.OnTotalLoss, "total_loss", "repairable", true)]
-    [InlineData(CaseType.Inspection, "OTHER", CreateAuditPrompt.OnTotalLoss, null, "total_loss", true)]
-    [InlineData(CaseType.Inspection, "PCH", CreateAuditPrompt.OnTotalLoss, "total_loss", null, true)]
-    [InlineData(CaseType.Inspection, "PCH", CreateAuditPrompt.OnTotalLoss, null, "repairable", false)]
-    [InlineData(CaseType.Inspection, "QDOS", CreateAuditPrompt.Never, null, "total_loss", false)]
-    [InlineData(CaseType.Audit, "PCH", CreateAuditPrompt.Never, "total_loss", null, true)]
-    [InlineData(CaseType.Audit, "PCH", CreateAuditPrompt.Never, "repairable", "total_loss", true)]
-    [InlineData(CaseType.Audit, "PCH", CreateAuditPrompt.Always, "repairable", "repairable", false)]
-    [InlineData(CaseType.Audit, "QDOS", CreateAuditPrompt.Always, "total_loss", "total_loss", false)]
-    public void OnlyInspectionsTakeTheProfileAndPchStandaloneKeepsItsOwnStep(
-        CaseType caseType, string principalCode, CreateAuditPrompt prompt,
+    [InlineData(CaseType.Inspection, AuditWorkflowKind.OriginalEngineerReport, CreateAuditPrompt.Always)]
+    [InlineData(CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, CreateAuditPrompt.OnTotalLoss)]
+    [InlineData(CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice, CreateAuditPrompt.Never)]
+    [InlineData(CaseType.Triage, AuditWorkflowKind.OriginalEngineerReport, CreateAuditPrompt.Never)]
+    public void InspectionsAndStandaloneAuditsEachFollowTheirOwnPromptAndGarageAuditsNeither(
+        CaseType caseType, AuditWorkflowKind auditWorkflow, CreateAuditPrompt expected) =>
+        Assert.Equal(expected, AuditPolicy.PromptFor(
+            caseType, auditWorkflow,
+            inspection: CreateAuditPrompt.Always, standaloneAudit: CreateAuditPrompt.OnTotalLoss));
+
+    [Theory]
+    [InlineData(CaseType.Inspection, CreateAuditPrompt.Always, null, null, true)]
+    [InlineData(CaseType.Inspection, CreateAuditPrompt.Never, "total_loss", "total_loss", false)]
+    [InlineData(CaseType.Inspection, CreateAuditPrompt.OnTotalLoss, "total_loss", "repairable", true)]
+    [InlineData(CaseType.Inspection, CreateAuditPrompt.OnTotalLoss, null, "total_loss", true)]
+    [InlineData(CaseType.Inspection, CreateAuditPrompt.OnTotalLoss, null, "repairable", false)]
+    [InlineData(CaseType.Audit, CreateAuditPrompt.Always, "repairable", "repairable", true)]
+    [InlineData(CaseType.Audit, CreateAuditPrompt.OnTotalLoss, "total_loss", null, true)]
+    [InlineData(CaseType.Audit, CreateAuditPrompt.OnTotalLoss, "repairable", "total_loss", true)]
+    [InlineData(CaseType.Audit, CreateAuditPrompt.OnTotalLoss, "repairable", "repairable", false)]
+    [InlineData(CaseType.Audit, CreateAuditPrompt.Never, "total_loss", "total_loss", false)]
+    public void ThePromptAloneDecidesTheSuggestionOnACaseThatMayTakeAnAudit(
+        CaseType caseType, CreateAuditPrompt prompt,
         string? original, string? assessment, bool expected)
     {
+        const string principalCode = "OTHER";
         var workflow = Workflow(CaseLifecycleState.ReportPreparation, principalCode: principalCode);
         var frame = new CaseSectionFrame(
             new CaseSearchItem(
@@ -422,14 +433,6 @@ public sealed class CreateAuditTests
         var never = new CaseAuditLimit("Hastings Insurance", ClaimSourceAuditReports.Never, false);
         Assert.Equal(expected, AuditPolicy.TakesAuditStep(frame with { AuditLimit = never }));
         Assert.Equal(AuditRefusal.ClaimSourceLimit, AuditPolicy.Refusal(caseType, workflow, frame.Works, never));
-        if (caseType == CaseType.Audit)
-        {
-            Assert.False(AuditPolicy.TakesAuditStep(frame with
-            {
-                Workflow = workflow with { AuditWorkflow = AuditWorkflowKind.GarageAuthorisationAndInvoice },
-                FinalReportSent = true
-            }));
-        }
     }
 
     [Theory]

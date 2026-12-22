@@ -91,6 +91,7 @@ public sealed class EfWorkflowProfileStore(
         entity.RequireInspectionAddress = request.Requires.InspectionAddress;
         entity.RequireImages = request.Requires.Images;
         entity.CreateAuditPrompt = CreateAuditPrompts.ToCode(request.Prompt);
+        entity.StandaloneAuditPrompt = CreateAuditPrompts.ToCode(request.StandaloneAuditPrompt);
         entity.Version = checked(entity.Version + 1);
         var after = Map(entity);
         Record(context, request.Actor, request.OperationKey, before, after);
@@ -157,7 +158,8 @@ public sealed class EfWorkflowProfileStore(
             Images = entity.RequireImages
         },
         entity.Version,
-        CreateAuditPrompts.Parse(entity.CreateAuditPrompt));
+        CreateAuditPrompts.Parse(entity.CreateAuditPrompt),
+        CreateAuditPrompts.Parse(entity.StandaloneAuditPrompt));
 
     /// <summary>
     /// One change to the profiles at a time: the Default, which is always
@@ -215,7 +217,8 @@ public sealed class EfWorkflowProfileStore(
     private static WorkflowProfile Replay(SaveWorkflowProfileRequest request, ActionHistoryEntity history)
     {
         var asked = new WorkflowProfile(
-            request.ProfileId, request.Name, request.Requires, request.ExpectedVersion, request.Prompt);
+            request.ProfileId, request.Name, request.Requires, request.ExpectedVersion,
+            request.Prompt, request.StandaloneAuditPrompt);
         return IsFrom(history, request.Actor, request.ProfileId)
             && history.AfterJson is { } afterJson
             && JsonSerializer.Deserialize<WorkflowProfile>(afterJson) is { } saved

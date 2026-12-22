@@ -2,7 +2,7 @@ using Pegasus.Core.Identity;
 
 namespace Pegasus.Core.Workflow;
 
-/// <summary>When to offer Create audit beside Send on an Inspection's first report.</summary>
+/// <summary>When to offer Create audit beside Send on a Case's first report.</summary>
 public enum CreateAuditPrompt
 {
     Never,
@@ -34,7 +34,8 @@ public static class CreateAuditPrompts
 }
 
 /// <summary>
-/// The Case requirements before Review and the separate Create audit prompt.
+/// The Case requirements before Review and the two Create audit prompts: one
+/// for Inspections, one for standalone Audits of another firm's report.
 /// Every Principal uses one profile, and one profile may serve several.
 /// </summary>
 public sealed record WorkflowProfile(
@@ -42,7 +43,8 @@ public sealed record WorkflowProfile(
     string Name,
     WorkflowProfileRequirements Requires,
     int Version,
-    CreateAuditPrompt Prompt = CreateAuditPrompt.Never)
+    CreateAuditPrompt Prompt = CreateAuditPrompt.Never,
+    CreateAuditPrompt StandaloneAuditPrompt = CreateAuditPrompt.Never)
 {
     public const int MaximumNameLength = 100;
 
@@ -79,7 +81,7 @@ public sealed record WorkflowProfileRequirements
 /// Creates or updates one profile. <see cref="ExpectedVersion"/> 0 creates the
 /// profile the caller has already minted an identity for, which is what makes
 /// a repeated create idempotent; any other value updates the profile at
-/// exactly that version. Each save states the nine switches and the prompt.
+/// exactly that version. Each save states the nine switches and both prompts.
 /// </summary>
 public sealed record SaveWorkflowProfileRequest(
     Guid ProfileId,
@@ -88,7 +90,8 @@ public sealed record SaveWorkflowProfileRequest(
     int ExpectedVersion,
     ActionActor Actor,
     string OperationKey,
-    CreateAuditPrompt Prompt = CreateAuditPrompt.Never);
+    CreateAuditPrompt Prompt = CreateAuditPrompt.Never,
+    CreateAuditPrompt StandaloneAuditPrompt = CreateAuditPrompt.Never);
 
 /// <summary>Removes one profile that no Principal uses.</summary>
 public sealed record RemoveWorkflowProfileRequest(
@@ -163,7 +166,7 @@ public sealed class SaveWorkflowProfile(IWorkflowProfileStore store)
                 nameof(request));
         }
 
-        if (!Enum.IsDefined(request.Prompt))
+        if (!Enum.IsDefined(request.Prompt) || !Enum.IsDefined(request.StandaloneAuditPrompt))
         {
             throw new ArgumentOutOfRangeException(nameof(request));
         }

@@ -1132,6 +1132,18 @@ public sealed class CreateAuditPersistenceTests
         Assert.True(AuditPolicy.TakesAuditStep(sectionFrame));
         Assert.True(AuditPolicy.TakesAuditStep(pageFrame.Frame));
 
+        // Its own prompt decides it, not the one Inspections follow.
+        await SetPromptsAsync(inspection: "on_total_loss", standaloneAudit: "never");
+        var unprompted = await queries.GetSectionFrameAsync(harness.CaseId, default);
+        Assert.NotNull(unprompted);
+        Assert.Equal(CreateAuditPrompt.Never, unprompted.CreateAuditPrompt);
+        Assert.False(AuditPolicy.TakesAuditStep(unprompted));
+        await SetPromptsAsync(inspection: "never", standaloneAudit: "always");
+        var always = await queries.GetSectionFrameAsync(harness.CaseId, default);
+        Assert.NotNull(always);
+        Assert.Equal(CreateAuditPrompt.Always, always.CreateAuditPrompt);
+        Assert.True(AuditPolicy.TakesAuditStep(always));
+
         await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("pair-pch-frame"), default);
 
         var pairedFrame = await queries.GetSectionFrameAsync(harness.CaseId, default);
@@ -1139,6 +1151,9 @@ public sealed class CreateAuditPersistenceTests
         Assert.Null(pairedFrame.PrimaryOriginalReportOutcome);
         Assert.Null(pairedFrame.PrimaryAssessmentOutcome);
         Assert.False(AuditPolicy.TakesAuditStep(pairedFrame));
+
+        Task SetPromptsAsync(string inspection, string standaloneAudit) => harness.ExecuteSqlAsync(
+            $"UPDATE WorkflowProfiles SET CreateAuditPrompt = N'{inspection}', StandaloneAuditPrompt = N'{standaloneAudit}' WHERE Name = N'PCH'");
     }
 
     /// <summary>

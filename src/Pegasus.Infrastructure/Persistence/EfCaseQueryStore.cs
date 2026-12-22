@@ -593,7 +593,12 @@ public sealed class EfCaseQueryStore(
         }
 
         var primaryId = works.Primary.Id;
-        var prompt = CreateAuditPrompts.Parse(workflow.Case.Principal.WorkflowProfile.CreateAuditPrompt);
+        var profile = workflow.Case.Principal.WorkflowProfile;
+        var prompt = AuditPolicy.PromptFor(
+            frame.Summary.CaseType,
+            frame.Workflow.AuditWorkflow,
+            CreateAuditPrompts.Parse(profile.CreateAuditPrompt),
+            CreateAuditPrompts.Parse(profile.StandaloneAuditPrompt));
         frame = frame with
         {
             AuditLimit = await EfCaseAuditLimit.ForAsync(
@@ -603,9 +608,7 @@ public sealed class EfCaseQueryStore(
                 && await EfCaseReportSendHistoryQueries.SentCountAsync(context, primaryId, cancellationToken) > 0
         };
 
-        if (AuditPolicy.EffectivePrompt(
-                frame.Summary.CaseType, frame.Workflow.AuditWorkflow, frame.Workflow.Identity.PrincipalCode, prompt)
-            != CreateAuditPrompt.OnTotalLoss)
+        if (prompt != CreateAuditPrompt.OnTotalLoss)
         {
             return frame;
         }

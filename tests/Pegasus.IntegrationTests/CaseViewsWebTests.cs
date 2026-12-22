@@ -1456,23 +1456,23 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
-    /// An unpaired PCH standalone Audit in the original engineer report
-    /// workflow uses the same Total loss test as an Inspection with that
-    /// prompt. A Claim Source can withhold the Audit. Once a send is
+    /// An unpaired standalone Audit in the original engineer report workflow
+    /// uses the same Total loss test as an Inspection with that prompt, and
+    /// never takes the step on Never. A Claim Source can withhold the Audit. Once a send is
     /// accepted, Next action leaves Create audit behind.
     /// </summary>
     [Theory]
-    [InlineData("pch-audit-orig-tl", CaseType.Audit, "PCH", "total_loss", null, false, true)]
-    [InlineData("pch-audit-ce-tl", CaseType.Audit, "PCH", null, "total_loss", false, true)]
-    [InlineData("pch-audit-claim-source-never", CaseType.Audit, "PCH", "total_loss", null, true, false)]
-    [InlineData("pch-audit-repairable", CaseType.Audit, "PCH", "repairable", null, false, false)]
-    [InlineData("qdos-audit-tl", CaseType.Audit, "QDOS", "total_loss", "total_loss", false, false)]
-    [InlineData("pch-inspection-repairable", CaseType.Inspection, "PCH", null, "repairable", false, false)]
-    [InlineData("pch-inspection-tl", CaseType.Inspection, "PCH", null, "total_loss", false, true)]
-    public async Task TheNextActionOffersCreateAuditBesideSendReportWhenPchStandaloneAuditTakesTheAuditStep(
+    [InlineData("audit-orig-tl", CaseType.Audit, CreateAuditPrompt.OnTotalLoss, "total_loss", null, false, true)]
+    [InlineData("audit-ce-tl", CaseType.Audit, CreateAuditPrompt.OnTotalLoss, null, "total_loss", false, true)]
+    [InlineData("audit-claim-source-never", CaseType.Audit, CreateAuditPrompt.OnTotalLoss, "total_loss", null, true, false)]
+    [InlineData("audit-repairable", CaseType.Audit, CreateAuditPrompt.OnTotalLoss, "repairable", null, false, false)]
+    [InlineData("audit-never-tl", CaseType.Audit, CreateAuditPrompt.Never, "total_loss", "total_loss", false, false)]
+    [InlineData("inspection-repairable", CaseType.Inspection, CreateAuditPrompt.OnTotalLoss, null, "repairable", false, false)]
+    [InlineData("inspection-tl", CaseType.Inspection, CreateAuditPrompt.OnTotalLoss, null, "total_loss", false, true)]
+    public async Task TheNextActionOffersCreateAuditBesideSendReportWhereTheCasesPromptAsksForIt(
         string scenario,
         CaseType caseType,
-        string principal,
+        CreateAuditPrompt prompt,
         string? originalOutcome,
         string? outcome,
         bool claimSourceNever,
@@ -1485,10 +1485,9 @@ public sealed class CaseViewsWebTests
             {
                 State = sentEvidence ? CaseLifecycleState.ReportSent : CaseLifecycleState.ReportPreparation,
                 SummaryCaseType = caseType,
-                PrincipalCode = principal,
                 AssignedEngineerId = Guid.NewGuid(),
                 ReportSentEvidence = sentEvidence ? SentEvidence(InspectionSentAtUtc) : null,
-                CreateAuditPrompt = CreateAuditPrompt.OnTotalLoss,
+                CreateAuditPrompt = prompt,
                 AuditLimit = claimSourceNever
                     ? new CaseAuditLimit("Hastings Insurance", ClaimSourceAuditReports.Never, false)
                     : null,
@@ -1560,6 +1559,7 @@ public sealed class CaseViewsWebTests
             SummaryCaseType = CaseType.Audit,
             PrincipalCode = "PCH",
             AssignedEngineerId = Guid.NewGuid(),
+            CreateAuditPrompt = CreateAuditPrompt.OnTotalLoss,
             PrimaryOriginalReportOutcome = "total_loss"
         };
         var source = new AssessmentReportDraftWebTests.FakeProjectionSource(

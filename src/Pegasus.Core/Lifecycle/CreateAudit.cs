@@ -146,7 +146,6 @@ public sealed class AuditCreationException(Guid caseId, AuditRefusal refusal, Ca
 /// <summary>The one Create audit rule, shared by the use case and the Case page.</summary>
 public static class AuditPolicy
 {
-    private const string AuditStepPrincipalCode = "PCH";
     private const string TotalLossOutcomeCode = "total_loss";
 
     /// <summary>Anyone who may act on the Case can undo its unsent Audit outside a hold.</summary>
@@ -243,16 +242,14 @@ public static class AuditPolicy
     }
 
     /// <summary>
-    /// Inspections take the Principal's current prompt. PCH's standalone
-    /// Original engineer report Audit keeps its separate Total loss step.
+    /// The one of a profile's two prompts that a Case follows. A garage
+    /// Audit follows neither: its Create audit waits for the final report.
     /// </summary>
-    public static CreateAuditPrompt EffectivePrompt(
-        CaseType type, AuditWorkflowKind workflow, string? principalCode, CreateAuditPrompt profile) => type switch
+    public static CreateAuditPrompt PromptFor(
+        CaseType type, AuditWorkflowKind workflow, CreateAuditPrompt inspection, CreateAuditPrompt standaloneAudit) => type switch
     {
-        CaseType.Inspection => profile,
-        CaseType.Audit when workflow == AuditWorkflowKind.OriginalEngineerReport
-            && string.Equals(principalCode, AuditStepPrincipalCode, StringComparison.OrdinalIgnoreCase)
-            => CreateAuditPrompt.OnTotalLoss,
+        CaseType.Inspection => inspection,
+        CaseType.Audit when workflow == AuditWorkflowKind.OriginalEngineerReport => standaloneAudit,
         _ => CreateAuditPrompt.Never
     };
 
@@ -268,9 +265,7 @@ public static class AuditPolicy
             return false;
         }
 
-        return EffectivePrompt(
-            frame.Summary.CaseType, frame.Workflow.AuditWorkflow,
-            frame.Workflow.Identity.PrincipalCode, frame.CreateAuditPrompt) switch
+        return frame.CreateAuditPrompt switch
         {
             CreateAuditPrompt.Always => true,
             CreateAuditPrompt.OnTotalLoss => frame.PrimaryOriginalReportOutcome == TotalLossOutcomeCode

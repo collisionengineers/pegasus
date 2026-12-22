@@ -23,15 +23,17 @@ public sealed class WorkflowProfilePersistenceTests
             new WorkflowProfile(WorkflowProfile.DefaultId, WorkflowProfile.DefaultName, new(), 1), profiles[0].Profile);
         Assert.Equal(await context.Principals.CountAsync() - 2, profiles[0].Principals);
         Assert.Equal(3, profiles.Count);
-        foreach (var (name, prompt) in new[]
+        foreach (var (name, prompt, standaloneAudit) in new[]
         {
-            ("QDOS", CreateAuditPrompt.Always), ("PCH", CreateAuditPrompt.OnTotalLoss)
+            ("QDOS", CreateAuditPrompt.Always, CreateAuditPrompt.Never),
+            ("PCH", CreateAuditPrompt.OnTotalLoss, CreateAuditPrompt.OnTotalLoss)
         })
         {
             var use = profiles.Single(item => item.Profile.Name == name);
             Assert.Equal(1, use.Principals);
             Assert.Equal(new WorkflowProfileRequirements(), use.Profile.Requires);
             Assert.Equal(prompt, use.Profile.Prompt);
+            Assert.Equal(standaloneAudit, use.Profile.StandaloneAuditPrompt);
             Assert.Equal(use.Profile.Id, (await context.Principals.SingleAsync(item => item.Code == name)).WorkflowProfileId);
         }
     }
@@ -44,20 +46,25 @@ public sealed class WorkflowProfilePersistenceTests
         var create = Save(Guid.NewGuid(), "Court work", version: 0, "create") with
         {
             Requires = new() { VehicleMileage = false, Images = false },
-            Prompt = CreateAuditPrompt.Always
+            Prompt = CreateAuditPrompt.Always,
+            StandaloneAuditPrompt = CreateAuditPrompt.OnTotalLoss
         };
 
         var created = await store.SaveAsync(create, default);
-        Assert.Equal(new WorkflowProfile(create.ProfileId, "Court work", create.Requires, 1, CreateAuditPrompt.Always), created);
+        Assert.Equal(
+            new WorkflowProfile(
+                create.ProfileId, "Court work", create.Requires, 1, CreateAuditPrompt.Always, CreateAuditPrompt.OnTotalLoss),
+            created);
         Assert.Equal(created, await store.SaveAsync(create, default));
 
         var updated = await store.SaveAsync(
             create with
             {
                 Name = "Audits", Requires = new(), ExpectedVersion = 1, OperationKey = "update",
-                Prompt = CreateAuditPrompt.OnTotalLoss
+                Prompt = CreateAuditPrompt.OnTotalLoss, StandaloneAuditPrompt = CreateAuditPrompt.Always
             }, default);
         Assert.Equal(CreateAuditPrompt.OnTotalLoss, updated.Prompt);
+        Assert.Equal(CreateAuditPrompt.Always, updated.StandaloneAuditPrompt);
         Assert.Equal(2, updated.Version);
         // The first answer is still the first operation's after a later change.
         Assert.Equal(created, await store.SaveAsync(create, default));
@@ -83,6 +90,8 @@ public sealed class WorkflowProfilePersistenceTests
         await RefusedAsync(WorkflowProfileError.DuplicateName, Save(Guid.NewGuid(), "COURT work", version: 0, "twin"));
         await RefusedAsync(WorkflowProfileError.DuplicateName, Save(Guid.NewGuid(), "default", version: 0, "second"));
         await RefusedAsync(WorkflowProfileError.OperationConflict, create with { Prompt = CreateAuditPrompt.Always });
+        await RefusedAsync(
+            WorkflowProfileError.OperationConflict, create with { StandaloneAuditPrompt = CreateAuditPrompt.Always });
         await RefusedAsync(WorkflowProfileError.OperationConflict, create with { Name = "Other" });
         await RefusedAsync(WorkflowProfileError.OperationConflict, create with { ExpectedVersion = int.MaxValue });
         Assert.Equal(1, (await store.SaveAsync(create, default)).Version);

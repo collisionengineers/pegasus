@@ -72,11 +72,15 @@ internal static class AdministrationPolicyModelConfiguration
                 table.HasCheckConstraint("CK_WorkflowProfiles_Version", "[Version] > 0");
                 table.HasCheckConstraint("CK_WorkflowProfiles_CreateAuditPrompt",
                     "[CreateAuditPrompt] IN (N'never', N'always', N'on_total_loss')");
+                table.HasCheckConstraint("CK_WorkflowProfiles_StandaloneAuditPrompt",
+                    "[StandaloneAuditPrompt] IN (N'never', N'always', N'on_total_loss')");
             });
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Id).ValueGeneratedNever();
             entity.Property(item => item.Name).HasMaxLength(WorkflowProfile.MaximumNameLength).IsRequired();
             entity.Property(item => item.CreateAuditPrompt).HasMaxLength(20).IsRequired()
+                .HasDefaultValue(CreateAuditPrompts.Never);
+            entity.Property(item => item.StandaloneAuditPrompt).HasMaxLength(20).IsRequired()
                 .HasDefaultValue(CreateAuditPrompts.Never);
             entity.Property(item => item.Version).IsConcurrencyToken();
             // The database's collation makes capitals no difference to a name.

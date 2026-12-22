@@ -86,6 +86,7 @@ public static partial class OperatorLabels
     {
         public const string Profiles = "Workflow profiles";
         public const string CreateAuditPrompt = "Create audit prompt";
+        public const string StandaloneAuditPrompt = "Create audit prompt on Audits";
         public const string Always = "Always";
         public const string OnTotalLoss = "On Total loss";
         public const string Never = "Never";
