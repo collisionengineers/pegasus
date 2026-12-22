@@ -2049,7 +2049,6 @@ internal sealed class EfRetainedMailboxMessageStore(
                         ? RetainedMailResponseTag.None
                         : ResponseTagFor(
                             row,
-                            effectiveSenderAddress,
                             classification?.NeedsResponse == true,
                             sentItems,
                             sentReplies[row.Id])
@@ -2060,9 +2059,7 @@ internal sealed class EfRetainedMailboxMessageStore(
 
     /// <summary>
     /// The kept Sent items that could answer the page's received e-mails: those
-    /// in a conversation that holds a copy of one of them, or of the message a
-    /// forward among them names. A forward held in one mailbox leads to the
-    /// conversation of the mailbox that sent it through that Sent copy.
+    /// in a conversation that holds a received copy of one of them.
     /// </summary>
     private static async Task<RetainedMailSentItem[]> SentItemsNearAsync(
         PegasusDbContext context,
@@ -2070,7 +2067,7 @@ internal sealed class EfRetainedMailboxMessageStore(
         CancellationToken cancellationToken)
     {
         var identities = EfIntakeMutationStore.ReplyIdentityLookup(rows
-            .SelectMany(row => new[] { row.MessageIdentity, NamedIdentities(row.InReplyToIdentitiesJson) is [var first, ..] ? first : null })
+            .Select(row => row.MessageIdentity)
             .OfType<string>());
         if (identities.Length == 0)
         {
@@ -2081,7 +2078,7 @@ internal sealed class EfRetainedMailboxMessageStore(
         var sentScope = ToCode(MailFolderScope.Sent);
         var found = await (
             from copy in context.RetainedMailboxMessages.AsNoTracking()
-            where (copy.FolderScope == inboxScope || copy.FolderScope == sentScope)
+            where copy.FolderScope == inboxScope
                 && copy.CanonicalInternetMessageIdentity != null
                 && identities.Contains(copy.CanonicalInternetMessageIdentity)
                 && copy.ConversationIdentity != null
@@ -2145,16 +2142,13 @@ internal sealed class EfRetainedMailboxMessageStore(
 
     private static RetainedMailResponseTag ResponseTagFor(
         SummaryRow row,
-        string? effectiveSenderAddress,
         bool templateNeedsResponse,
         RetainedMailSentItem[] sentItems,
         IEnumerable<RetainedMailSentReply> sentReplies)
     {
         var target = RetainedMailReplyTarget.For(
             row.MessageIdentity,
-            NamedIdentities(row.InReplyToIdentitiesJson),
             row.SenderAddress,
-            effectiveSenderAddress,
             row.ReplyToAddressesJson is null ? [] : Deserialize(row.ReplyToAddressesJson));
         return RetainedMailResponseTagPolicy.Resolve(
             RetainedMailResponseTagPolicy.IsReplied(target, sentItems, sentReplies),

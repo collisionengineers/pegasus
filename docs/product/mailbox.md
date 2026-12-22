@@ -400,8 +400,7 @@ these is true:
 
 - A Sent item Pegasus retains from an approved mailbox names it in
   `In-Reply-To` or `References` and is addressed, To or Cc, to the person who
-  wrote it: its From or Reply-To, or the original sender of a staff forward.
-  A reply to the original of a staff forward answers the forward too.
+  wrote it: its From or Reply-To.
 - A Pegasus Reply or Reply all on it has been observed Sent. A report send
   counts whoever it is addressed to; any other send must go to the person who
   wrote.

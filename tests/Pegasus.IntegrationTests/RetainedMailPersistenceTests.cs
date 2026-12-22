@@ -2649,100 +2649,6 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
     }
 
     /// <summary>
-    /// #2946: an instruction forwarded in by staff is answered when the
-    /// forwarding mailbox answered the original, and the forward itself, which
-    /// names the original too, is no answer.
-    /// </summary>
-    [Fact]
-    public async Task AForwardInInstructionsIsRepliedWhenTheForwardingMailboxAnsweredTheOriginal()
-    {
-        const string deskMailboxId = "desk-mailbox";
-        const string deskAddress = "desk@collisionengineers.co.uk";
-        const string original = "original@qdosassist.co.uk";
-        var database = await shared.FreshAsync();
-        await SeedPollStateAsync(database);
-        await SeedPollStateAsync(database, deskMailboxId, deskAddress);
-        var forward = Message("message-forwarded", senderAddress: deskAddress, senderDisplayName: "Desk");
-        forward = forward with
-        {
-            Metadata = forward.Metadata with { InReplyToIdentities = [AsReplyHeader(original)] }
-        };
-        await RetainAsync(database, forward);
-        await StoreForwardRouteAsync(database, forward, deskAddress, "original@qdosassist.co.uk");
-        await MarkAsync(database, forward);
-
-        var sentForward = Message(
-            "forward-sent",
-            senderAddress: deskAddress,
-            internetMessageIdentity: "<message-forwarded@example.invalid>",
-            mailboxId: deskMailboxId,
-            mailboxAddress: deskAddress) with
-        {
-            Folder = MailFolderScope.Sent
-        };
-        sentForward = InConversation(sentForward, "desk-conversation");
-        await RetainAsync(database, NamingReply(sentForward, original, "intake@collisionengineers.co.uk"));
-        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, forward));
-
-        var answer = Message(
-            "original-answer",
-            senderAddress: deskAddress,
-            mailboxId: deskMailboxId,
-            mailboxAddress: deskAddress) with
-        {
-            Folder = MailFolderScope.Sent
-        };
-        await RetainAsync(database, NamingReply(
-            InConversation(answer, "desk-conversation"), original, "original@qdosassist.co.uk"));
-        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, forward));
-    }
-
-    /// <summary>
-    /// #2946: where no Sent copy of the forward is kept, the original the
-    /// forwarding mailbox received, under its bracketed Graph Message-ID, leads
-    /// to the conversation that answered it.
-    /// </summary>
-    [Fact]
-    public async Task AForwardIsRepliedThroughTheOriginalItsForwarderReceived()
-    {
-        const string deskMailboxId = "desk-mailbox";
-        const string deskAddress = "desk@collisionengineers.co.uk";
-        const string original = "held-original@qdosassist.co.uk";
-        var database = await shared.FreshAsync();
-        await SeedPollStateAsync(database);
-        await SeedPollStateAsync(database, deskMailboxId, deskAddress);
-        var forward = Message("message-forwarded", senderAddress: deskAddress, senderDisplayName: "Desk");
-        forward = forward with
-        {
-            Metadata = forward.Metadata with { InReplyToIdentities = [AsReplyHeader(original)] }
-        };
-        await RetainAsync(database, forward);
-        await StoreForwardRouteAsync(database, forward, deskAddress, "original@qdosassist.co.uk");
-        await MarkAsync(database, forward);
-        await RetainAsync(database, InConversation(
-            Message(
-                "desk-original",
-                senderAddress: "original@qdosassist.co.uk",
-                internetMessageIdentity: $"<{original}>",
-                mailboxId: deskMailboxId,
-                mailboxAddress: deskAddress),
-            "desk-conversation"));
-        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, forward));
-
-        var answer = Message(
-            "held-original-answer",
-            senderAddress: deskAddress,
-            mailboxId: deskMailboxId,
-            mailboxAddress: deskAddress) with
-        {
-            Folder = MailFolderScope.Sent
-        };
-        await RetainAsync(database, NamingReply(
-            InConversation(answer, "desk-conversation"), original, "original@qdosassist.co.uk"));
-        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, forward));
-    }
-
-    /// <summary>
     /// #2946: a Pegasus reply from another mailbox carries no reply header, so
     /// the send names the e-mail, and it counts only once observed Sent.
     /// </summary>
@@ -2800,12 +2706,6 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
     /// </summary>
     private static string AsReplyHeader(string identity) =>
         MailboxMessageIdentity.CanonicalizeInternetMessageIdentity(identity);
-
-    private static RetainedMailboxMessage InConversation(
-        RetainedMailboxMessage message, string conversation) => message with
-    {
-        Metadata = message.Metadata with { ConversationIdentity = conversation }
-    };
 
     private static async Task MarkAsync(LocalDbTestDatabase database, RetainedMailboxMessage message)
     {
@@ -2869,43 +2769,6 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         await context.SaveChangesAsync();
         return operationId;
     }
-
-    private static Task<IntakeReceipt> StoreForwardRouteAsync(
-        LocalDbTestDatabase database,
-        RetainedMailboxMessage message,
-        string forwarder,
-        string originalSender) => database.StoreAsync(new(
-        SourceFileName: "message-forwarded.eml",
-        MediaType: "message/rfc822",
-        SourceLength: 1,
-        SourceHash: new string('B', 64),
-        SourceIdentity: new(IntakeSourceChannel.Mailbox, message.ExternalReceiptToken),
-        ReceivedAtUtc: ReceivedAtUtc,
-        ProcessedAtUtc: ReceivedAtUtc,
-        Actor: "system-worker:approved-inbox-poller",
-        Decision: IntakeDecision.NeedsSorting,
-        DecisionReason: "Fixture evaluation.",
-        Evidence: [],
-        Fields: [],
-        InstructionDraft: null,
-        MissingFields: [],
-        FailureCode: null,
-        FailureReason: null,
-        SourceReaderKey: "protocol_reader",
-        SourceReaderVersion: "1",
-        ExtractionPolicyKey: "protocol_policy",
-        ExtractionPolicyVersion: 1,
-        Assets: [],
-        MailRouteDecision: new(
-            MailRouteDisposition.Accepted,
-            new("QDOS", MailRouteKind.DirectPrincipal, "QDOS"),
-            [],
-            "Fixture accepted route.",
-            "qdos_mail_route",
-            1,
-            [new(forwarder, "transport")],
-            [new(originalSender, "inline forward")],
-            new(originalSender, "inline forward"))));
 
     /// <summary>
     /// Two conversation ids in one mailbox can differ only by the case of one letter,
