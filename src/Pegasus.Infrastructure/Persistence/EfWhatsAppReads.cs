@@ -394,25 +394,16 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
             todayStartUtc,
             cancellationToken);
 
-        // The newest pictures the listed sets could hold between them, and as
-        // far back as a run on one page of a chat can reach before them: a run
-        // longer than one set is cut from its first picture on the page.
-        const int mostListed = WhatsAppOverview.MaximumPictureSets * WhatsAppPictureSets.MaximumPictures;
-        var picturesFromUtc = periodStartUtc;
-        if (picturesReceived.Period > mostListed
-            && await pictures.Select(message => (DateTimeOffset?)message.TimestampUtc)
-                .OrderByDescending(instant => instant)
-                .Skip(mostListed - 1)
-                .FirstOrDefaultAsync(cancellationToken) is { } oldestListedUtc)
-        {
-            picturesFromUtc = oldestListedUtc - ((WhatsAppPage.DefaultTake - 1) * WhatsAppBurstIntake.Gap);
-        }
-
+        // The newest pictures the listed sets could hold between them. An
+        // unbroken run longer than one set is cut from the oldest picture
+        // read, so the chat view, which reads another page, can cut it elsewhere.
         var pictureSets = picturesReceived.Period == 0
             ? []
             : SetsOf(await SetHeadsAsync(
                     context,
-                    pictures.Where(message => message.TimestampUtc >= picturesFromUtc),
+                    pictures.OrderByDescending(message => message.TimestampUtc)
+                        .ThenByDescending(message => message.Id)
+                        .Take(WhatsAppOverview.MaximumPictureSets * WhatsAppPictureSets.MaximumPictures),
                     cancellationToken))
                 .OrderBy(set => set[^1].Order)
                 .Take(WhatsAppOverview.MaximumPictureSets)
@@ -453,9 +444,11 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                                     || (later.TimestampUtc == item.TimestampUtc
                                         && later.MessageId.CompareTo(item.MessageId) > 0))))))
                 .ToListAsync(cancellationToken);
+            // Pairs that tie on time can bring in a chat and a Case no row lists.
+            newest.RemoveAll(item => !pairs.Any(pair => pair.ChatId == item.ChatId && pair.CaseId == item.CaseId));
             var newestIds = newest.Select(item => item.MessageId).Distinct().ToList();
-            // Its set is what the chat shows, whenever each picture was linked:
-            // a page of the chat back from it, and the rest of a full set after.
+            // Its set, whenever each picture was linked: the rest of a full set
+            // on either side of it.
             var near = messages.Where(message => newestIds.Contains(message.Id));
             var aroundIds = await near
                 .SelectMany(message => messages
@@ -464,7 +457,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                         && (other.TimestampUtc < message.TimestampUtc || other.Id.CompareTo(message.Id) <= 0))
                     .OrderByDescending(other => other.TimestampUtc)
                     .ThenByDescending(other => other.Id)
-                    .Take(WhatsAppPage.DefaultTake)
+                    .Take(WhatsAppPictureSets.MaximumPictures)
                     .Select(other => other.Id))
                 .ToListAsync(cancellationToken);
             aroundIds.AddRange(await near
@@ -546,11 +539,9 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
 
     /// <summary>
     /// What places a message in a set, without its row: its position among the
-    /// messages read (0 the newest), the message straight before it in its chat,
-    /// and whether it is on the page the chat opens on.
+    /// messages read (0 the newest) and the message straight before it in its chat.
     /// </summary>
-    private sealed record SetHead(
-        Guid Id, Guid ChatId, int Order, Guid? PreviousId, bool OnNewestPage, WhatsAppPictureSetPart Part);
+    private sealed record SetHead(Guid Id, Guid ChatId, int Order, Guid? PreviousId, WhatsAppPictureSetPart Part);
 
     private static async Task<List<SetHead>> SetHeadsAsync(
         PegasusDbContext context,
@@ -588,15 +579,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                         .OrderByDescending(other => other.TimestampUtc)
                         .ThenByDescending(other => other.Id)
                         .Select(other => (Guid?)other.Id)
-                        .FirstOrDefault(),
-                    OnNewestPage = every
-                        .Where(other => other.ChatId == message.ChatId
-                            && other.TimestampUtc >= message.TimestampUtc
-                            && (other.TimestampUtc > message.TimestampUtc || other.Id.CompareTo(message.Id) > 0))
-                        .OrderBy(other => other.TimestampUtc)
-                        .ThenBy(other => other.Id)
-                        .Take(WhatsAppPage.DefaultTake)
-                        .Count() < WhatsAppPage.DefaultTake
+                        .FirstOrDefault()
                 })
             .AsNoTracking()
             .ToListAsync(cancellationToken);
@@ -614,7 +597,6 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                 item.ChatId,
                 order,
                 item.PreviousId,
-                item.OnNewestPage,
                 new WhatsAppPictureSetPart(
                     item.ShowsPicture && WhatsAppContentTypes.IsPicture(item.MessageType, item.MimeType),
                     WhatsAppPictureSets.SenderKey(
@@ -632,8 +614,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
 
     /// <summary>
     /// The heads as the sets the chat shows them in, each oldest first; a
-    /// message that is no picture, or stands alone, is a set of one. The page
-    /// the chat opens on starts a set, as it does there.
+    /// message that is no picture, or stands alone, is a set of one.
     /// </summary>
     private static List<List<SetHead>> SetsOf(List<SetHead> newestFirst)
     {
@@ -645,7 +626,6 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
             {
                 if (set is not null
                     && head.PreviousId == set[^1].Id
-                    && head.OnNewestPage == set[^1].OnNewestPage
                     && WhatsAppPictureSets.Continues(set[0].Part, set[^1].Part, head.Part, set.Count))
                 {
                     set.Add(head);
