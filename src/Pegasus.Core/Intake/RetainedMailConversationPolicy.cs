@@ -151,7 +151,6 @@ public static class RetainedMailConversationPolicy
         RetainedMailDirection.Quoted,
         message.SenderName,
         message.SenderAddress,
-        null,
         message.ToAddresses,
         message.CcAddresses,
         null,

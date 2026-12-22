@@ -745,7 +745,6 @@ internal sealed class EfRetainedMailboxMessageStore(
                 entity.DismissedAtUtc,
                 entity.FolderScope,
                 entity.CanonicalInternetMessageIdentity,
-                entity.InReplyToIdentitiesJson,
                 entity.ReplyToAddressesJson,
                 entity.ResponseNeededAtUtc,
                 entity.ResponseNeededRemovedAtUtc)
@@ -1053,7 +1052,6 @@ internal sealed class EfRetainedMailboxMessageStore(
                         entity.DismissedAtUtc,
                         entity.FolderScope,
                         entity.CanonicalInternetMessageIdentity,
-                        entity.InReplyToIdentitiesJson,
                         entity.ReplyToAddressesJson,
                         entity.ResponseNeededAtUtc,
                         entity.ResponseNeededRemovedAtUtc)
@@ -2481,7 +2479,6 @@ internal sealed class EfRetainedMailboxMessageStore(
             item.DismissedAtUtc,
             item.FolderScope,
             item.CanonicalInternetMessageIdentity,
-            item.InReplyToIdentitiesJson,
             item.ReplyToAddressesJson,
             item.ResponseNeededAtUtc,
             item.ResponseNeededRemovedAtUtc);
@@ -2504,7 +2501,6 @@ internal sealed class EfRetainedMailboxMessageStore(
         DateTimeOffset? DismissedAtUtc,
         string FolderScope,
         string? MessageIdentity,
-        string? InReplyToIdentitiesJson,
         string? ReplyToAddressesJson,
         DateTimeOffset? ResponseNeededAtUtc,
         DateTimeOffset? ResponseNeededRemovedAtUtc);
