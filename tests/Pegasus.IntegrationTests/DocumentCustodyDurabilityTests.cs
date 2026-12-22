@@ -1703,7 +1703,7 @@ public sealed partial class DocumentCustodyDurabilityTests
                 .Include(item => item.DueWork)
                 .SingleAsync(item => item.CaseId == caseId);
             Assert.Equal(nameof(CaseLifecycleState.NotReady), workflow.State);
-            Assert.Equal(nameof(CaseDueWorkState.Scheduled), workflow.DueWork!.State);
+            Assert.Equal(nameof(Pegasus.Core.Tasks.CaseDueWorkState.Scheduled), workflow.DueWork!.State);
             Assert.NotNull(workflow.DueWork.NextChaseAtUtc);
         }
         finally
