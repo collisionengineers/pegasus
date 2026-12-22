@@ -310,9 +310,10 @@ public sealed class GlassRepairEstimatePersistenceTests
         async Task<Guid> SessionAsync(string key, DateTimeOffset at)
         {
             var material = harness.Material(EngineerAccountKey, GlassRepairEstimateSessionState.Completed, key);
-            var (stored, _) = await harness.Store.CreateAsync(
-                material with { Session = material.Session with { CreatedAtUtc = at } }, default);
-            return stored.Session.Id;
+            var stored = await harness.Store.CreateAsync(
+                new(material.Session with { CreatedAtUtc = at }, material.ProtectedProviderState, material.CallbackDigest),
+                default);
+            return stored.Material.Session.Id;
         }
 
         var before = await SessionAsync("before-audit", created.AddMinutes(-1));
