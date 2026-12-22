@@ -1118,11 +1118,6 @@ public sealed class AutomationMailIngressTests
     }
 
     /// <summary>
-    /// Seeds retained inbox messages exactly as the poller's retention path
-    /// writes them, plus the poll state the freshness read model consumes —
-    /// the same fixture shape as <see cref="MailWorkspaceWebTests"/>.
-    /// </summary>
-    /// <summary>
     /// The Automation Actor marks a message Response Needed with its reason and
     /// removes the tag, and the read carries it. A removed tag is not set again.
     /// </summary>
@@ -1181,6 +1176,11 @@ public sealed class AutomationMailIngressTests
         }
     }
 
+    /// <summary>
+    /// Seeds retained inbox messages exactly as the poller's retention path
+    /// writes them, plus the poll state the freshness read model consumes —
+    /// the same fixture shape as <see cref="MailWorkspaceWebTests"/>.
+    /// </summary>
     private static async Task<Guid[]> SeedRetainedAsync(
         Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory,
         int count)

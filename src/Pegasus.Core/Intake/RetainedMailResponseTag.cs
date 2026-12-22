@@ -187,7 +187,7 @@ public sealed class MarkResponseNeeded(IRetainedMailResponseTagStore store)
         var reason = request.Reason?.Trim();
         if (string.IsNullOrEmpty(reason) || reason.Length > MaximumReasonLength)
         {
-            throw new ArgumentException("A reason is required.", nameof(request));
+            throw new ArgumentException($"A reason of 1 to {MaximumReasonLength} characters is required.", nameof(request));
         }
 
         return _store.MarkAsync(request with { Reason = reason, OperationKey = key }, cancellationToken);
