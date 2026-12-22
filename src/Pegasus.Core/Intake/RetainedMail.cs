@@ -232,8 +232,6 @@ public enum RetainedMailDirection
 /// One message of the conversation the dialogue stacks: a kept message, or one
 /// quoted inside a kept message that Pegasus does not keep (<paramref name="Id"/> null).
 /// </summary>
-/// <param name="SenderAddress">For a staff forward, the original sender's address.</param>
-/// <param name="ForwardedByAddress">The forwarding member of staff's address; null otherwise.</param>
 /// <param name="ReceivedAtUtc">When a kept message was received; null for a quoted one.</param>
 /// <param name="QuotedSentLocal">A quoted message's sent time where its header can be read, in no zone.</param>
 /// <param name="QuotedSentText">A quoted message's sent date as its header wrote it.</param>
@@ -245,7 +243,6 @@ public sealed record RetainedMailConversationMessage(
     RetainedMailDirection Direction,
     string? SenderDisplayName,
     string? SenderAddress,
-    string? ForwardedByAddress,
     IReadOnlyList<string> ToAddresses,
     IReadOnlyList<string> CcAddresses,
     DateTimeOffset? ReceivedAtUtc,

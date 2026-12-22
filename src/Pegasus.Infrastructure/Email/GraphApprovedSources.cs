@@ -1058,7 +1058,6 @@ internal sealed partial class GraphApprovedInboxSource(
                         mime.Content,
                         item,
                         inboxFolderId,
-                        lease.MailboxAddress,
                         token);
                 messages[index] = new(
                     item.Id,
@@ -1107,7 +1106,6 @@ internal sealed partial class GraphApprovedInboxSource(
                 mime.Content,
                 item,
                 lease.InboxFolderIdentity,
-                lease.MailboxAddress,
                 cancellationToken);
         return new(
             item.Id,
@@ -1274,7 +1272,6 @@ internal sealed partial class GraphApprovedInboxSource(
         byte[] mime,
         GraphDeltaItem item,
         string inboxFolderId,
-        string? arrivedInMailbox,
         CancellationToken cancellationToken)
     {
         MimeMessage message;
@@ -1288,7 +1285,7 @@ internal sealed partial class GraphApprovedInboxSource(
             return GraphFactsOnly(item, inboxFolderId);
         }
 
-        return ReadRetainedMetadata(message, item, inboxFolderId, arrivedInMailbox);
+        return ReadRetainedMetadata(message, item, inboxFolderId);
     }
 
     /// <summary>
@@ -1298,14 +1295,11 @@ internal sealed partial class GraphApprovedInboxSource(
     internal static RetainedMailboxMessageMetadata ReadRetainedMetadata(
         MimeMessage message,
         GraphDeltaItem item,
-        string inboxFolderId,
-        string? arrivedInMailbox = null)
+        string inboxFolderId)
     {
         try
         {
-            var display = Pegasus.Infrastructure.Intake.LocalEmailDisplayReader.Read(
-                message,
-                arrivedInMailbox: arrivedInMailbox);
+            var display = Pegasus.Infrastructure.Intake.LocalEmailDisplayReader.Read(message);
             return new(
                 inboxFolderId,
                 item.ConversationId ?? display.ThreadIdentity,

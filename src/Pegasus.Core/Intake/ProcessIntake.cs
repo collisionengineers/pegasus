@@ -268,7 +268,7 @@ public sealed class ProcessIntake(
             assessment.MailClassificationDecision,
             assessment.CaseMatchDecision,
             safeSource.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
-                ? IntakeSearchProjection.Create(readResult, assessment.MailRouteDecision)
+                ? IntakeSearchProjection.Create(readResult)
                 : [],
             safeSource.DeclaredCaseId,
             safeSource.DeclaredDocumentType);

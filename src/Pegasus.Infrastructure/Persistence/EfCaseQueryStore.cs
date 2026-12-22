@@ -1461,8 +1461,6 @@ public sealed class EfCaseQueryStore(
             {
                 continue;
             }
-            var isStaffForward = receipt.EffectiveSenderAddress is { } effectiveSender
-                && !string.Equals(effectiveSender, message.SenderAddress, StringComparison.OrdinalIgnoreCase);
             result[receipt.Id] = new CaseCorrespondenceEmail(message.Id, message.ReceivedAtUtc, receipt.EffectiveSenderAddress,
                 message.SenderDisplayName, message.SenderAddress, message.Subject,
                 receipt.Classification is null ? null
@@ -1470,7 +1468,7 @@ public sealed class EfCaseQueryStore(
                 message.SourceSha256)
             {
                 ClassificationVersion = receipt.Classification?.Version,
-                BodyExcerpt = EfRetainedMailboxMessageStore.CleanedExcerpt(receipt.BodyHead, message.BodyExcerpt, isStaffForward)
+                BodyExcerpt = EfRetainedMailboxMessageStore.CleanedExcerpt(receipt.BodyHead, message.BodyExcerpt)
             };
         }
         return result;

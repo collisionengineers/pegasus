@@ -20,8 +20,7 @@ Owner: `src/Pegasus.Core/Intake/PrincipalMailRoutePolicy.cs`
 - Route identity is a separate fact from classification and case association;
   each has its own policy (below).
 
-Presentation of the effective sender (bold original sender, "Forwarded by"
-context, no desk noise) is owned by the Mail pages and
+Presentation of the effective sender is owned by the Mail pages and
 `src/Pegasus.Core/Intake/RetainedMail.cs` (`EffectiveSenderAddress`).
 
 ## 2. Message-type classification

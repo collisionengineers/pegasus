@@ -3,14 +3,13 @@ using Pegasus.Core.Intake;
 namespace Pegasus.Core.Tests.Intake;
 
 /// <summary>
-/// The inbox de-clutter policy for a Collision Engineers staff forward: leaked
-/// inline-image content-id tokens are removed, and for a staff forward the
-/// forwarder's preamble and signature above the quoted original are dropped so
-/// the work provider's message is the focus.
+/// The body policy: leaked inline-image content-id tokens are removed, the
+/// header block of a forwarded or quoted message is found, and the Principal's
+/// footer is trimmed.
 /// </summary>
 public sealed class StaffForwardBodyCleanerTests
 {
-    private const string StaffForward =
+    private const string ForwardedBody =
         "[cid:4931302a-3f0a-4510-af7f-a979337b17ab]\n\n" +
         "Alex Mercer\n" +
         "IT Systems & Automations Developer\n" +
@@ -25,8 +24,7 @@ public sealed class StaffForwardBodyCleanerTests
     public void StripsContentIdTokens()
     {
         var cleaned = StaffForwardBodyCleaner.Clean(
-            "See the logo [cid:image001.png@01D] and <cid:image002.png> here.",
-            isStaffForward: false);
+            "See the logo [cid:image001.png@01D] and <cid:image002.png> here.");
 
         Assert.DoesNotContain("cid:", cleaned, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("See the logo", cleaned, StringComparison.Ordinal);
@@ -37,8 +35,7 @@ public sealed class StaffForwardBodyCleanerTests
     public void StripsADescribedContentIdTokenWhole()
     {
         var cleaned = StaffForwardBodyCleaner.Clean(
-            "Regards\n[Description: cid:image001.png@01CFFE99.1B78B2A0]\nClaims team",
-            isStaffForward: false);
+            "Regards\n[Description: cid:image001.png@01CFFE99.1B78B2A0]\nClaims team");
 
         Assert.DoesNotContain("Description", cleaned, StringComparison.Ordinal);
         Assert.DoesNotContain("[", cleaned, StringComparison.Ordinal);
@@ -61,40 +58,13 @@ public sealed class StaffForwardBodyCleanerTests
     }
 
     [Fact]
-    public void StaffForwardFocusesThePrincipalOriginalAndDropsTheForwarderSignature()
+    public void AForwardedBodyKeepsWhatItsSenderTypedAndStripsContentIds()
     {
-        var cleaned = StaffForwardBodyCleaner.Clean(StaffForward, isStaffForward: true);
+        var cleaned = StaffForwardBodyCleaner.Clean(ForwardedBody);
 
-        Assert.StartsWith("From: Nicholas Duncombe", cleaned, StringComparison.Ordinal);
-        Assert.Contains("Please find attached the audit instruction", cleaned, StringComparison.Ordinal);
-        Assert.DoesNotContain("Alex Mercer", cleaned, StringComparison.Ordinal);
-        Assert.DoesNotContain("IT Systems & Automations Developer", cleaned, StringComparison.Ordinal);
-        Assert.DoesNotContain("cid:", cleaned, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public void NonStaffForwardKeepsTheBodyButStillStripsContentIds()
-    {
-        var cleaned = StaffForwardBodyCleaner.Clean(StaffForward, isStaffForward: false);
-
-        // Not a staff forward: no forwarded original is assumed, so the body is
-        // preserved (only the content-id token is removed).
+        // Only the content-id token is removed.
         Assert.Contains("Alex Mercer", cleaned, StringComparison.Ordinal);
         Assert.Contains("Please find attached the audit instruction", cleaned, StringComparison.Ordinal);
-        Assert.DoesNotContain("cid:", cleaned, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public void StaffForwardWithoutAForwardedHeaderKeepsTheBody()
-    {
-        // A staff forward whose body carries no From/Sent/To/Subject boundary
-        // (e.g. an attached-original forward whose provider body is already the
-        // focus) is left intact apart from content-id removal.
-        const string body = "Please review the attached QDOS audit instruction. [cid:x@y]";
-
-        var cleaned = StaffForwardBodyCleaner.Clean(body, isStaffForward: true);
-
-        Assert.Contains("Please review the attached QDOS audit instruction.", cleaned, StringComparison.Ordinal);
         Assert.DoesNotContain("cid:", cleaned, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -144,20 +114,7 @@ public sealed class StaffForwardBodyCleanerTests
             + "From: Desk <desk@ce.co.uk>\nSent: 1 November 2026\nTo: Sender <s@example.test>\nSubject: RE: An older job\n\n"
             + "The older vehicle was ZZ99 ZZZ.";
 
-        var fresh = StaffForwardBodyCleaner.FreshBody(body, isStaffForward: false);
-
-        Assert.Equal("Please assess AB12 CDE.\n", fresh);
-    }
-
-    [Fact]
-    public void FreshBodyOfAStaffForwardIsTheForwardedOriginalWithoutOlderHistory()
-    {
-        const string cleaned = "From: Principal <p@principal.test>\nSent: 2 November 2026\nTo: Desk <desk@ce.co.uk>\nSubject: New job\n\n"
-            + "Please assess AB12 CDE.\n\n"
-            + "From: Desk <desk@ce.co.uk>\nSent: 1 November 2026\nTo: Principal <p@principal.test>\nSubject: An older job\n\n"
-            + "The older vehicle was ZZ99 ZZZ.";
-
-        var fresh = StaffForwardBodyCleaner.FreshBody(cleaned, isStaffForward: true);
+        var fresh = StaffForwardBodyCleaner.FreshBody(body);
 
         Assert.Equal("Please assess AB12 CDE.\n", fresh);
     }
@@ -169,9 +126,8 @@ public sealed class StaffForwardBodyCleanerTests
         const string forwardOnly = "From: Principal <p@principal.test>\nSent: 2 November 2026\nTo: Desk <desk@ce.co.uk>\nSubject: New job\n\n"
             + "Please assess AB12 CDE.";
 
-        Assert.Equal(plain, StaffForwardBodyCleaner.FreshBody(plain, isStaffForward: false));
-        Assert.Equal(forwardOnly, StaffForwardBodyCleaner.FreshBody(forwardOnly, isStaffForward: false));
-        Assert.Equal("Please assess AB12 CDE.", StaffForwardBodyCleaner.FreshBody(forwardOnly, isStaffForward: true));
+        Assert.Equal(plain, StaffForwardBodyCleaner.FreshBody(plain));
+        Assert.Equal(forwardOnly, StaffForwardBodyCleaner.FreshBody(forwardOnly));
     }
 
     [Fact]
@@ -253,14 +209,6 @@ public sealed class StaffForwardBodyCleanerTests
         "Subject: Engineer Triage - Our Claim Reference 47939/1\n\n" +
         "Can you kindly advise if the vehicle would be considered repairable.";
 
-    [Fact]
-    public void ReadsTheSenderThroughACopiedRecipientLine()
-    {
-        Assert.Equal(
-            "randerson@qdosassist.co.uk",
-            StaffForwardBodyCleaner.ForwardedSenderAddress(CopiedForward));
-    }
-
     /// <summary>
     /// Outlook's text/plain form writes an address as
     /// "Name &lt;addr&lt;mailto:addr&gt;&gt;"; each address is read once, as
@@ -286,39 +234,16 @@ public sealed class StaffForwardBodyCleanerTests
     }
 
     [Fact]
-    public void ReadsTheSenderFromOutlooksMailtoForm()
-    {
-        var body =
-            "From: Robin Anderson <randerson@qdosassist.co.uk<mailto:randerson@qdosassist.co.uk>>\n" +
-            "Sent: 21 August 2026 11:18 PM\n" +
-            "To: desk@collisionengineers.co.uk\n" +
-            "Subject: Claim\n\nBody";
-
-        Assert.Equal(
-            "randerson@qdosassist.co.uk",
-            StaffForwardBodyCleaner.ForwardedSenderAddress(body));
-    }
-
-    [Fact]
-    public void ReadsTheSenderThroughBothCopiedRecipientLines()
-    {
-        var body = CopiedForward.Replace(
-            "Subject: Engineer",
-            "Bcc: Audit <audit@qdosassist.co.uk>\nSubject: Engineer",
-            StringComparison.Ordinal);
-
-        Assert.Equal(
-            "randerson@qdosassist.co.uk",
-            StaffForwardBodyCleaner.ForwardedSenderAddress(body));
-    }
-
-    [Fact]
     public void ACopiedRecipientBelongsToTheHeaderNotTheMessage()
     {
+        var forwarded = CopiedForward[CopiedForward.IndexOf("From:", StringComparison.Ordinal)..]
+            .Replace("Subject: Engineer", "Bcc: Audit <audit@qdosassist.co.uk>\nSubject: Engineer", StringComparison.Ordinal);
+
         var (headerLines, body) = StaffForwardBodyCleaner.SplitForwardedHeader(
-            StaffForwardBodyCleaner.Clean(CopiedForward, isStaffForward: true));
+            StaffForwardBodyCleaner.Clean(forwarded));
 
         Assert.Contains(headerLines, line => line.StartsWith("Cc:", StringComparison.Ordinal));
+        Assert.Contains(headerLines, line => line.StartsWith("Bcc:", StringComparison.Ordinal));
         Assert.StartsWith("Can you kindly advise", body, StringComparison.Ordinal);
     }
 
@@ -332,14 +257,13 @@ public sealed class StaffForwardBodyCleanerTests
         var truncated = CopiedForward[..CopiedForward.IndexOf(
             "Subject:", StringComparison.Ordinal)];
 
-        Assert.Null(StaffForwardBodyCleaner.ForwardedSenderAddress(truncated));
         Assert.Empty(StaffForwardBodyCleaner.SplitForwardedHeader(truncated).HeaderLines);
     }
 
     [Fact]
     public void EmptyBodyIsReturnedEmpty()
     {
-        Assert.Equal(string.Empty, StaffForwardBodyCleaner.Clean(string.Empty, isStaffForward: true));
-        Assert.Equal(string.Empty, StaffForwardBodyCleaner.Clean("   \r\n  ", isStaffForward: false));
+        Assert.Equal(string.Empty, StaffForwardBodyCleaner.Clean(string.Empty));
+        Assert.Equal(string.Empty, StaffForwardBodyCleaner.Clean("   \r\n  "));
     }
 }

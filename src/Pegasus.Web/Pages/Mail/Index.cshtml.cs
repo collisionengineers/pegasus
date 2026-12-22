@@ -583,27 +583,6 @@ public sealed class IndexModel(
         ?? item.SenderAddress
         ?? "Sender not recorded";
 
-    /// <summary>
-    /// The Graph envelope remains the provenance for an inline forward even
-    /// where intake has proved an original sender from its forwarded header.
-    /// </summary>
-    public static string? ForwarderLine(RetainedMailSummary item)
-    {
-        if (string.IsNullOrWhiteSpace(item.EffectiveSenderAddress)
-            || string.IsNullOrWhiteSpace(item.SenderAddress)
-            || string.Equals(
-                item.EffectiveSenderAddress,
-                item.SenderAddress,
-                StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        return item.SenderDisplayName is { Length: > 0 } displayName
-            ? $"{displayName} <{item.SenderAddress}>"
-            : item.SenderAddress;
-    }
-
     public static string SubjectLine(RetainedMailSummary item) => SubjectLine(item.Subject);
 
     public static string SubjectLine(string? subject) =>

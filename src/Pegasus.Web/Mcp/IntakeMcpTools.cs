@@ -751,7 +751,7 @@ internal sealed class IntakeMcpTools(
             principal,
             body is null
                 ? null
-                : StaffForwardBodyCleaner.FreshBody(body, IntakeSearchProjection.IsStaffForward(receipt.MailRouteDecision)));
+                : StaffForwardBodyCleaner.FreshBody(body));
         switch (outcome)
         {
             case SenderPrincipalChoiceOutcome.NotOneOfTheSendersPrincipals:

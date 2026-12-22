@@ -3,11 +3,9 @@ using System.Text.RegularExpressions;
 namespace Pegasus.Core.Intake;
 
 /// <summary>
-/// Presentation policy for a Collision Engineers staff forward: the retained
-/// inbox body should focus on the Principal's original message, not the
-/// forwarder's wrapper. It strips leaked inline-image content-id tokens and, for
-/// a staff forward, drops the forwarder preamble and signature that sit above the
-/// quoted original, keeping the Principal's original from the forwarded header on.
+/// Presentation policy for a retained message body: it strips leaked
+/// inline-image content-id tokens, finds the header block of a forwarded or
+/// quoted message and the text above it, and cuts the Principal's footer.
 /// </summary>
 /// <remarks>
 /// A pure text policy: it takes already-decoded text and never touches MIME.
@@ -29,23 +27,10 @@ public static partial class StaffForwardBodyCleaner
     /// </summary>
     public static Regex ForwardedHeaderPattern => ForwardedHeaderRegex();
 
-    public static string Clean(string body, bool isStaffForward)
+    public static string Clean(string body)
     {
         ArgumentNullException.ThrowIfNull(body);
-        var text = CidTokenRegex().Replace(body, string.Empty);
-        if (isStaffForward)
-        {
-            var boundary = ForwardedHeaderRegex().Match(text);
-            if (boundary.Success && boundary.Index > 0)
-            {
-                // Everything above the first forwarded header is the CE
-                // forwarder's own preamble and signature; keep the Principal's
-                // original from the header line onward.
-                text = text[boundary.Index..].TrimStart('\r', '\n', ' ', '\t');
-            }
-        }
-
-        text = text
+        var text = CidTokenRegex().Replace(body, string.Empty)
             .Replace("\r\n", "\n", StringComparison.Ordinal)
             .Replace("\r", "\n", StringComparison.Ordinal);
         return BlankRunRegex().Replace(text, "\n\n").Trim();
@@ -76,45 +61,13 @@ public static partial class StaffForwardBodyCleaner
     /// The fresh text of a message body: what its sender wrote, without the
     /// history quoted beneath it. The text above the first forwarded header
     /// block is fresh, and a body with no block, or one that begins with it,
-    /// is fresh as a whole. For a staff forward the Principal's forwarded
-    /// original is the message, so the fresh text is that original, after its
-    /// header block and up to any older message quoted beneath it; give that
-    /// body already cleaned.
+    /// is fresh as a whole.
     /// </summary>
-    public static string FreshBody(string body, bool isStaffForward)
+    public static string FreshBody(string body)
     {
         ArgumentNullException.ThrowIfNull(body);
-        if (isStaffForward)
-        {
-            var original = SplitForwardedHeader(body).Body;
-            var older = ForwardedHeaderRegex().Match(original);
-            return older.Success ? original[..older.Index] : original;
-        }
-
         var quoted = ForwardedHeaderRegex().Match(body);
         return quoted.Success && quoted.Index > 0 ? body[..quoted.Index] : body;
-    }
-
-    /// <summary>
-    /// The original sender named by a forwarded body's own header block —
-    /// the address on its "From:" line. Read straight from the retained
-    /// body so the operator surface can name the real sender from the first
-    /// paint, instead of showing the forwarding desk until intake
-    /// processing writes the authoritative route decision.
-    /// Fails closed: a body with no forwarded header, or a From: line
-    /// carrying no address or more than one, yields null rather than a guess.
-    /// </summary>
-    public static string? ForwardedSenderAddress(string body)
-    {
-        ArgumentNullException.ThrowIfNull(body);
-        var boundary = ForwardedHeaderRegex().Match(body);
-        if (!boundary.Success)
-        {
-            return null;
-        }
-
-        var addresses = HeaderAddresses(boundary.Groups["from"].Value);
-        return addresses.Count == 1 ? addresses[0] : null;
     }
 
     /// <summary>

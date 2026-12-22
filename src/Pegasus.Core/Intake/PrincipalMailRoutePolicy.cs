@@ -12,7 +12,6 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
 {
     public const string Key = "principal_mail_route";
     public const int Version = 1;
-    private const string StaffTransportDomain = "collisionengineers.co.uk";
 
     /// <summary>
     /// Exact direct sender identities from the supplied reference and original
@@ -70,71 +69,6 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
         readResult.Content.Where(fragment =>
             !fragment.SourceLabel.Contains(", attached email ", StringComparison.Ordinal)
             && fragment.Locator?.MessagePart != IntakeMessagePart.QuotedHistory);
-
-    /// <summary>Whether the transport sender is on the Collision Engineers domain.</summary>
-    public static bool IsStaffTransportSender(string? transportSenderAddress) =>
-        !string.IsNullOrWhiteSpace(transportSenderAddress)
-        && TryGetMailboxDomain(transportSenderAddress, out var domain)
-        && string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// The effective sender for a retained message whose route decision
-    /// intake processing has not written yet, from the two facts retention
-    /// already holds — the transport sender and the forwarded header inside
-    /// the retained body. The route decision stays authoritative and
-    /// supersedes this the moment it exists.
-    ///
-    /// Fails closed. Anything that is not unambiguously a staff forward
-    /// carrying a single external original sender yields null, so the
-    /// surface shows a pending state rather than a wrong name.
-    /// </summary>
-    public static string? ProvisionalEffectiveSender(
-        string? transportSenderAddress,
-        string? retainedBodyPlainText,
-        string? arrivedInMailbox,
-        IReadOnlyList<string>? toAddresses)
-    {
-        if (IsStaffCopy(transportSenderAddress, arrivedInMailbox, toAddresses)
-            || string.IsNullOrWhiteSpace(transportSenderAddress)
-            || string.IsNullOrWhiteSpace(retainedBodyPlainText)
-            || !TryGetMailboxDomain(transportSenderAddress, out var transportDomain)
-            || !string.Equals(
-                transportDomain,
-                StaffTransportDomain,
-                StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        if (StaffForwardBodyCleaner.ForwardedSenderAddress(retainedBodyPlainText)
-                is not { } originalSender
-            || !TryGetMailboxDomain(originalSender, out var originalDomain)
-            || string.Equals(
-                originalDomain,
-                StaffTransportDomain,
-                StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        return originalSender;
-    }
-
-    /// <summary>
-    /// Whether a staff message is our own copy rather than a forward: a staff
-    /// message is a forward only when the mailbox it arrived in is in its own
-    /// To (operator, 21 December 2026). In Cc or Bcc only, with To holding
-    /// someone else, it is a reply or message of ours that the mailbox was
-    /// copied into. A source with no arriving mailbox is never judged a copy.
-    /// </summary>
-    public static bool IsStaffCopy(
-        string? transportSenderAddress,
-        string? arrivedInMailbox,
-        IReadOnlyList<string>? toAddresses) =>
-        !string.IsNullOrWhiteSpace(arrivedInMailbox)
-        && IsStaffTransportSender(transportSenderAddress)
-        && !(toAddresses ?? []).Any(address =>
-            string.Equals(address?.Trim(), arrivedInMailbox.Trim(), StringComparison.OrdinalIgnoreCase));
 
     public MailRouteEvaluationResult Evaluate(
         IntakeSourceReadResult readResult,

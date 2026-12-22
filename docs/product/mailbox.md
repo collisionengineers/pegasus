@@ -224,9 +224,6 @@ recipients, attachments and times are evidence, not identity.
 - A thread is evidence only: the conversation id, `In-Reply-To` and
   `References` help classify and correlate, but a thread never reaches into
   another mailbox or fetches an unretained item.
-- Until a message has yielded its original effective sender, the Inbox shows
-  it as Processing. It never shows the forwarding desk as the sender and then
-  swaps it.
 
 ## Mail categories
 
@@ -418,8 +415,6 @@ classification, association, read state, Case state or custody.
   Sent. The opened message is unfolded with its files under it; every other
   message is one line that unfolds in place without a request. A reply sent
   from another mailbox is not joined.
-- A staff forward names its original sender; the member of staff who
-  forwarded it sits with the recipients.
 - **Quoted messages.** A message quoted inside an e-mail is taken out of its
   text. One Pegasus also retains is not repeated; one it does not retain is a
   folded row of its own, marked Quoted, which opens as text and keeps its
@@ -431,8 +426,7 @@ classification, association, read state, Case state or custody.
   wherever it has formatting. A small icon button switches it to plain text
   (exactly what intake read) and back. The formatted view is made on each
   view and not stored. It shows the sender's own words, cut at the first
-  quoted message (for a staff forward, the forwarded message), or the whole
-  e-mail where no cut is found. It runs in a frame that runs no script,
+  quoted message, or the whole e-mail where no cut is found. It runs in a frame that runs no script,
   submits no form and loads nothing but pictures; scripts, forms, frames,
   embedded objects and refreshes are removed first. Links open a new tab,
   and pictures on the sender's servers load.
