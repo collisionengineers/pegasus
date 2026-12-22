@@ -452,7 +452,6 @@ public sealed record GetCaseSectionQuery(
 public sealed record CasePageFrame(
     CaseSectionFrame Frame,
     IReadOnlyList<CaseDocument> Documents,
-    IReadOnlyList<RetainedApprovedMailboxReportSentEvidence> AvailableReportSentEvidence,
     CaseRecordNotes RecordNotes,
     CaseDataProjection Data,
     Guid? CancellationMessageId = null,
@@ -497,7 +496,6 @@ public sealed record CasePageFrame(
 public sealed record CasePageFrameData(
     CaseSectionFrame Frame,
     IReadOnlyList<CaseDocument> Documents,
-    IReadOnlyList<RetainedApprovedMailboxReportSentEvidence> AvailableReportSentEvidence,
     CaseRecordNotes RecordNotes,
     Guid? LinkedCancellationMessageId = null,
     IReadOnlyList<CaseLinkedTriage>? LinkedTriage = null,
@@ -710,14 +708,9 @@ public interface ICaseQueryStore
         Guid caseId,
         CancellationToken cancellationToken);
 
-    /// <summary>
-    /// Reads the non-deferred body of the initial Case page. The unlinked
-    /// sent evidence is read only where the page can draw it: the Primary work
-    /// or a Case in Report preparation; otherwise the list is empty.
-    /// </summary>
+    /// <summary>Reads the non-deferred body of the initial Case page.</summary>
     Task<CasePageFrameData?> GetPageFrameAsync(
         Guid caseId,
-        CaseWorkSelector work,
         CancellationToken cancellationToken);
 
     /// <summary>
@@ -992,7 +985,7 @@ public sealed class GetCasePageFrame(
         // the Case id and work, and each opens its own context, so they run
         // together. A missing Case is a quiet null from the frame whatever the
         // data read returned.
-        var frameRead = store.GetPageFrameAsync(query.CaseId, query.Work, cancellationToken);
+        var frameRead = store.GetPageFrameAsync(query.CaseId, cancellationToken);
         var dataRead = query.Data is null
             ? caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken)
             : Task.FromResult<CaseDataProjection?>(query.Data);
@@ -1038,7 +1031,6 @@ public sealed class GetCasePageFrame(
         return new(
             frame.Frame,
             frame.Documents,
-            frame.AvailableReportSentEvidence,
             frame.RecordNotes,
             data,
             CaseCancellationNotice.Applies(frame.Frame.Workflow) ? frame.LinkedCancellationMessageId : null,
@@ -1405,10 +1397,14 @@ public interface INotReadyCaseQueries
         CancellationToken cancellationToken);
 }
 
-/// <summary>The retained report-Sent evidence no Case has linked yet.</summary>
+/// <summary>The retained report-Sent evidence staff can link to a work: the e-mails that carried its reports.</summary>
 public interface IAvailableReportSentEvidenceQueries
 {
-    Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ListAsync(CancellationToken cancellationToken);
+    /// <summary>The e-mails no Case has linked yet that carried any report of the work, newest first.</summary>
+    Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ListForWorkAsync(
+        Guid caseId,
+        CaseWorkSelector work,
+        CancellationToken cancellationToken);
 
     Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ListMatchingReportAsync(
         Guid caseId,

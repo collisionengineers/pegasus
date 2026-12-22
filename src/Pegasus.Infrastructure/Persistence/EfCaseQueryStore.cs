@@ -698,7 +698,6 @@ public sealed class EfCaseQueryStore(
     /// </summary>
     public async Task<CasePageFrameData?> GetPageFrameAsync(
         Guid caseId,
-        CaseWorkSelector work,
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -717,19 +716,18 @@ public sealed class EfCaseQueryStore(
 
         // The workflow decides whether the Case exists; once it does, the other
         // reads are independent. Three chains run side by side, each on its own
-        // context: the frame (on this one), the documents with the unlinked
-        // sent evidence, and the notes with the linked Triage.
+        // context: the frame (on this one), the documents, and the notes with
+        // the linked Triage.
         var framing = ReadFrameAsync(context, workflow, caseId, cancellationToken);
-        var evidence = ReadDocumentsAndSentEvidenceAsync(workflow, caseId, work, cancellationToken);
+        var documents = ((ICaseDocumentQueries)this).ListAsync(caseId, cancellationToken);
         var related = ReadNotesAndTriageAsync(workflow, caseId, cancellationToken);
-        await Task.WhenAll(framing, evidence, related);
+        await Task.WhenAll(framing, documents, related);
         var (frame, linkedCancellationMessageId) = framing.Result;
         // The three chains have ended, so this context is free again.
         var (alerts, pinnedNotes) = await EfCaseAlertStore.ReadForPageAsync(context, workflow, cancellationToken);
         return new(
             frame,
-            evidence.Result.Documents,
-            evidence.Result.AvailableReportSentEvidence,
+            documents.Result,
             related.Result.RecordNotes,
             linkedCancellationMessageId,
             related.Result.LinkedTriage,
@@ -781,24 +779,6 @@ public sealed class EfCaseQueryStore(
                 : null);
     }
 
-    private async Task<(IReadOnlyList<CaseDocument> Documents, IReadOnlyList<RetainedApprovedMailboxReportSentEvidence> AvailableReportSentEvidence)>
-        ReadDocumentsAndSentEvidenceAsync(
-            CaseWorkflowEntity workflow,
-            Guid caseId,
-            CaseWorkSelector work,
-            CancellationToken cancellationToken)
-    {
-        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var documents = await ReadDocumentsAsync(context, caseId, cancellationToken);
-        // Only the ribbon's and dialog's Confirm-sent control draws these; its
-        // gate (Inspection view or Report preparation) is a subset of this one.
-        var availableReportSentEvidence = work == CaseWorkSelector.Primary
-            || workflow.State == nameof(CaseLifecycleState.ReportPreparation)
-                ? await ReadAvailableReportSentEvidenceAsync(context, cancellationToken)
-                : [];
-        return (documents, availableReportSentEvidence);
-    }
-
     private async Task<(CaseRecordNotes RecordNotes, IReadOnlyList<CaseLinkedTriage> LinkedTriage)>
         ReadNotesAndTriageAsync(CaseWorkflowEntity workflow, Guid caseId, CancellationToken cancellationToken)
     {
@@ -807,11 +787,34 @@ public sealed class EfCaseQueryStore(
         return (recordNotes, await ReadLinkedTriageAsync(context, caseId, cancellationToken));
     }
 
-    async Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> IAvailableReportSentEvidenceQueries.ListAsync(
+    async Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> IAvailableReportSentEvidenceQueries.ListForWorkAsync(
+        Guid caseId,
+        CaseWorkSelector work,
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        return await ReadAvailableReportSentEvidenceAsync(context, cancellationToken);
+        var workId = await CaseWorkScope.ResolveIdAsync(context, caseId, work, cancellationToken);
+        var rows = await (
+                from evidence in context.CaseReportSentEvidence.AsNoTracking()
+                join operation in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+                    on evidence.ImmutableItemIdentity equals operation.ObservedSentImmutableMessageId
+                join mailbox in context.Set<ApprovedMailboxEntity>().AsNoTracking()
+                    on operation.MailboxId equals mailbox.Id
+                from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                where generation.CaseId == caseId
+                    && generation.WorkId == workId
+                    && (operation.ContextId == generation.Id || operation.SecondContextId == generation.Id)
+                    && operation.Purpose == StaffMailPurpose.CaseReport
+                    && operation.State == StaffMailState.Sent
+                    && evidence.CaseId == null
+                    && evidence.DiscoveredByKind == nameof(ActorKind.SystemWorker)
+                    && evidence.MailboxIdentity == mailbox.Address
+                select evidence)
+            .Distinct()
+            .OrderByDescending(evidence => evidence.SentAtUtc)
+            .ThenBy(evidence => evidence.Id)
+            .ToArrayAsync(cancellationToken);
+        return rows.Select(MapRetainedEvidence).ToArray();
     }
 
     async Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> IAvailableReportSentEvidenceQueries.ListMatchingReportAsync(
@@ -844,20 +847,6 @@ public sealed class EfCaseQueryStore(
             .Distinct()
             .OrderBy(evidence => evidence.SentAtUtc)
             .ThenBy(evidence => evidence.Id)
-            .ToArrayAsync(cancellationToken);
-        return rows.Select(MapRetainedEvidence).ToArray();
-    }
-
-    private static async Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ReadAvailableReportSentEvidenceAsync(
-        PegasusDbContext context,
-        CancellationToken cancellationToken)
-    {
-        var rows = await context.CaseReportSentEvidence
-            .AsNoTracking()
-            .Where(item => item.CaseId == null && item.DiscoveredByKind == nameof(ActorKind.SystemWorker))
-            .OrderByDescending(item => item.SentAtUtc)
-            .ThenBy(item => item.Id)
-            .Take(100)
             .ToArrayAsync(cancellationToken);
         return rows.Select(MapRetainedEvidence).ToArray();
     }
