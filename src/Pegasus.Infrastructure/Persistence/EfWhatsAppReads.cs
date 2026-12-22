@@ -394,11 +394,9 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
             todayStartUtc,
             cancellationToken);
 
-        // An unbroken run longer than one set is cut from its first picture on
-        // the page of the chat, so each read goes back as far as a run on one
-        // page can reach before the pictures it lists.
-        var reach = (WhatsAppPage.DefaultTake - 1) * WhatsAppBurstIntake.Gap.TotalSeconds;
-        // The newest pictures the listed sets could hold between them.
+        // The newest pictures the listed sets could hold between them, and as
+        // far back as a run on one page of a chat can reach before them: a run
+        // longer than one set is cut from its first picture on the page.
         const int mostListed = WhatsAppOverview.MaximumPictureSets * WhatsAppPictureSets.MaximumPictures;
         var picturesFromUtc = periodStartUtc;
         if (picturesReceived.Period > mostListed
@@ -407,7 +405,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                 .Skip(mostListed - 1)
                 .FirstOrDefaultAsync(cancellationToken) is { } oldestListedUtc)
         {
-            picturesFromUtc = oldestListedUtc.AddSeconds(-reach);
+            picturesFromUtc = oldestListedUtc - ((WhatsAppPage.DefaultTake - 1) * WhatsAppBurstIntake.Gap);
         }
 
         var pictureSets = picturesReceived.Period == 0
@@ -456,15 +454,32 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                                         && later.MessageId.CompareTo(item.MessageId) > 0))))))
                 .ToListAsync(cancellationToken);
             var newestIds = newest.Select(item => item.MessageId).Distinct().ToList();
-            // Its set is what the chat shows, whenever each picture was linked.
+            // Its set is what the chat shows, whenever each picture was linked:
+            // a page of the chat back from it, and the rest of a full set after.
+            var near = messages.Where(message => newestIds.Contains(message.Id));
+            var aroundIds = await near
+                .SelectMany(message => messages
+                    .Where(other => other.ChatId == message.ChatId
+                        && other.TimestampUtc <= message.TimestampUtc
+                        && (other.TimestampUtc < message.TimestampUtc || other.Id.CompareTo(message.Id) <= 0))
+                    .OrderByDescending(other => other.TimestampUtc)
+                    .ThenByDescending(other => other.Id)
+                    .Take(WhatsAppPage.DefaultTake)
+                    .Select(other => other.Id))
+                .ToListAsync(cancellationToken);
+            aroundIds.AddRange(await near
+                .SelectMany(message => messages
+                    .Where(other => other.ChatId == message.ChatId
+                        && other.TimestampUtc >= message.TimestampUtc
+                        && (other.TimestampUtc > message.TimestampUtc || other.Id.CompareTo(message.Id) > 0))
+                    .OrderBy(other => other.TimestampUtc)
+                    .ThenBy(other => other.Id)
+                    .Take(WhatsAppPictureSets.MaximumPictures - 1)
+                    .Select(other => other.Id))
+                .ToListAsync(cancellationToken));
+            var headIds = aroundIds.Distinct().ToList();
             var linkedSets = SetsOf(await SetHeadsAsync(
-                context,
-                messages.Where(message => chatIds.Contains(message.ChatId)
-                    && messages.Any(near => newestIds.Contains(near.Id)
-                        && near.ChatId == message.ChatId
-                        && message.TimestampUtc >= near.TimestampUtc.AddSeconds(-reach)
-                        && message.TimestampUtc <= near.TimestampUtc.AddSeconds(reach))),
-                cancellationToken));
+                context, messages.Where(message => headIds.Contains(message.Id)), cancellationToken));
             foreach (var pair in pairs)
             {
                 var message = newest.SingleOrDefault(item => item.ChatId == pair.ChatId && item.CaseId == pair.CaseId);
