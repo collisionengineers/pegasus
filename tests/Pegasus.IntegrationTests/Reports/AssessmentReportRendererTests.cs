@@ -58,9 +58,10 @@ public sealed partial class AssessmentReportRendererTests
     }
 
     [Theory]
+    [InlineData(CaseReportArtifactKind.AssessmentReport)]
     [InlineData(CaseReportArtifactKind.FeeNote)]
     [InlineData(CaseReportArtifactKind.ImagePack)]
-    public async Task ABlankTypedCourtAddresseeIsOmittedFromEachCompanion(CaseReportArtifactKind kind)
+    public async Task ABlankTypedCourtAddresseeIsOmittedFromEachDocument(CaseReportArtifactKind kind)
     {
         await using var provider = RendererProvider();
         var renderer = provider.GetRequiredService<IAssessmentReportRenderer>();
@@ -76,6 +77,23 @@ public sealed partial class AssessmentReportRendererTests
         var originalText = string.Join(" ", PageTexts(original.Pdf));
         Assert.Contains("FAO The Court", originalText, StringComparison.Ordinal);
         Assert.DoesNotContain("FAO The Court", text, StringComparison.Ordinal);
+        // With no addressee line the band prints no label either; with one it
+        // does. The report carries its fee note, so it has both bands.
+        string[] labels = kind switch
+        {
+            CaseReportArtifactKind.FeeNote => [AssessmentReportWording.BillToLabel],
+            CaseReportArtifactKind.ImagePack => [AssessmentReportWording.ReportForLabel],
+            _ => [AssessmentReportWording.ReportForLabel, AssessmentReportWording.BillToLabel],
+        };
+        foreach (var label in labels)
+        {
+            Assert.Contains(label, originalText, StringComparison.Ordinal);
+            Assert.DoesNotContain(label, text, StringComparison.Ordinal);
+        }
+
+        // The references beside the blank side still print, under a label
+        // the page footer does not carry.
+        Assert.Contains("Our Ref:", text, StringComparison.Ordinal);
         if (kind == CaseReportArtifactKind.FeeNote)
         {
             Assert.Contains("Civil Procedure Rule 35.6", originalText, StringComparison.Ordinal);

@@ -142,7 +142,9 @@ names and sending rules.
   and address, or typed lines. In name-and-address mode the report's FAO tick
   starts on and adds `FAO The Court`; the fee note's separate tick starts off.
   The image pack never adds the FAO line. Typed lines print on all three
-  documents without an additional FAO line. A one-off Case
+  documents without an additional FAO line. An addressee left with no line
+  prints no `Report For:` or `Bill To:` label either: that side of the band
+  is blank. A one-off Case
   under the Private customer record is addressed, on the report and the fee
   note's Bill To, to the Claimant's name and address (name alone without
   one), with no Your Ref when there is no claim number. It uses the Private
