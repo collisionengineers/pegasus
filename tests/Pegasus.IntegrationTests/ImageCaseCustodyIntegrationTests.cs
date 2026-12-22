@@ -166,7 +166,7 @@ public sealed class ImageCaseCustodyIntegrationTests
         await using var db = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
         var folders = await db.IntakeAssets.Where(asset => ids.Contains(asset.Id))
             .ToDictionaryAsync(asset => asset.Id, asset => asset.BoxParentFolderId);
-        Assert.Equal([$"cases/{record.Id:N}", $"cases/{record.Id:N}", root], ids.Select(id => folders[id]).ToArray());
+        Assert.Equal([$"cases/{record.Id:N}", $"cases/{record.Id:N}", root], ids.Select(id => folders[id]!).ToArray());
         Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, (await store.GetAsync(record.Id, default))!.State);
     }
 
