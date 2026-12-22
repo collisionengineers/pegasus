@@ -5622,6 +5622,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsReplyContext")
                         .HasColumnType("bit");
 
+                    b.Property<bool>("NeedsResponse")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("OpensQuery")
                         .HasColumnType("bit");
 
@@ -8054,6 +8059,20 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<string>("ReplyToAddressesJson")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<DateTimeOffset?>("ResponseNeededAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("ResponseNeededBySubjectId")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTimeOffset?>("ResponseNeededRemovedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("ResponseNeededRemovedBySubjectId")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<DateTimeOffset>("RetainedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -8752,6 +8771,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(false);
 
                     b.HasKey("Id");
+
+                    b.HasIndex("OriginalRetainedMessageId")
+                        .HasFilter("[OriginalRetainedMessageId] IS NOT NULL");
 
                     b.HasIndex("Purpose", "State")
                         .HasFilter("[InstructionMoveState] IS NULL");
