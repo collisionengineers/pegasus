@@ -709,7 +709,7 @@ public sealed class EfCaseTaskStore(
         CaseLifecycleState? scheduledStage = null,
         bool takesOverNextAction = false)
     {
-        // The hash includes the request fields; scheduled tasks also include the schedule and next-action choice.
+        // The hash includes the request fields, plus the schedule and next-action choice when either is set.
         var parts = new Dictionary<string, object?>
         {
             ["eventKind"] = eventKind,
