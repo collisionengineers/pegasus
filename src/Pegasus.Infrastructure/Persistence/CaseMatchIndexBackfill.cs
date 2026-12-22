@@ -3,7 +3,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Pegasus.Core.Intake;
-using Pegasus.Core.Support;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -148,7 +147,7 @@ internal sealed partial class CaseMatchIndexBackfill(
             }
             catch (DbUpdateException exception)
             {
-                LogCaseSkipped(logger, caseId, ExceptionLogText.Describe(exception));
+                LogCaseSkipped(logger, caseId, exception);
             }
         }
 
@@ -194,8 +193,8 @@ internal sealed partial class CaseMatchIndexBackfill(
 
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "The case-match index backfill could not write the row for Case {CaseId} ({Failure}); it is tried again at the next start.")]
-    private static partial void LogCaseSkipped(ILogger logger, Guid caseId, string failure);
+        Message = "The case-match index backfill could not write the row for Case {CaseId}; it is tried again at the next start.")]
+    private static partial void LogCaseSkipped(ILogger logger, Guid caseId, Exception exception);
 
     [LoggerMessage(
         Level = LogLevel.Error,
