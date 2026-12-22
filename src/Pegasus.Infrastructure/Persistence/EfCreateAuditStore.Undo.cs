@@ -83,10 +83,10 @@ public sealed partial class EfCreateAuditStore
             || await context.CaseDeclaredReportSends.AnyAsync(
                 mark => mark.WorkId == primary.Id && mark.UndoneAtUtc == null, cancellationToken);
         var restored = AuditPolicy.RestoredState(Enum.Parse<CaseLifecycleState>(standing.State), primarySent);
-        // Without the Audit the primary report is the Case's only one again,
-        // so the parts it left out are the ones that change it.
+        // Without the Audit the primary report is the Case's only one again
+        // and leaves nothing out.
         var primaryReport = await ChangePrimaryReportAsync(
-            context, workflow, primary.Id, request, report => report.OmittedCourtParts, now, cancellationToken);
+            context, workflow, primary.Id, request, _ => ReportCourtParts.None, now, cancellationToken);
         var beforeVersion = workflow.Version;
         var beforeJson = JsonSerializer.Serialize(new
         {

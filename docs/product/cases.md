@@ -599,8 +599,8 @@ have left, Create audit leaves it alone. An approval stays with the primary;
 the replacement bytes are not approved by that earlier approval.
 If a send that was Sending at Create audit later definitively fails and no
 other send evidence counts, the first report Create audit left alone goes
-stale when the Principal's grid at Create audit would have omitted a part it
-printed. The next Generate follows the settings then in force.
+stale when the Principal's grid at Create audit would have changed the parts
+it left out. The next Generate follows the settings then in force.
 
 Create audit makes these changes together under the Case's edit lease.
 

@@ -24,9 +24,9 @@ public sealed partial class EfCreateAuditStore
     }
 
     /// <summary>
-    /// Stales the primary work's current report where <paramref name="changedParts"/>
-    /// alters what it prints, unless any version of it has been sent or may
-    /// have left. Runs before the act changes the works, so the sends are read
+    /// Stales the primary work's current report where the parts
+    /// <paramref name="omissionsFor"/> its outcome leaves out are not the ones
+    /// it was made without, unless any version of it has been sent or may have left. Runs before the act changes the works, so the sends are read
     /// as they stood.
     /// </summary>
     private static async Task<PrimaryReportChange> ChangePrimaryReportAsync(
@@ -34,7 +34,7 @@ public sealed partial class EfCreateAuditStore
         CaseWorkflowEntity workflow,
         Guid primaryWorkId,
         IAuditWorkRequest request,
-        Func<AssessmentReportSnapshot, ReportCourtParts> changedParts,
+        Func<AssessmentReportOutcome, ReportCourtParts> omissionsFor,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -48,7 +48,7 @@ public sealed partial class EfCreateAuditStore
             var generation = await EfCaseReportGenerationStore.LoadRecordAsync(
                 context, request.CaseId, generationId, cancellationToken);
             if (generation is not null && CourtPartsPolicy.ChangesReport(
-                changedParts(generation.Snapshot.Report), generation.Snapshot.Report))
+                generation.Snapshot.Report, omissionsFor(generation.Snapshot.Report.Outcome)))
             {
                 affected.Add(generation);
             }

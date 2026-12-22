@@ -672,12 +672,17 @@ public sealed class CreateAuditPersistenceTests
 
     /// <summary>
     /// A send in flight at Undo keeps the report until it fails. A second
-    /// Audit made meanwhile wants the same parts left out, so nothing changes.
+    /// Audit made meanwhile leaves it alone only where the Principal's grid
+    /// then leaves out the same parts; a grid changed after it counts for nothing.
     /// </summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AFailedSendAfterUndoStalesTheReportUnlessAnAuditFollowsItAgain(bool createsAgain)
+    [InlineData(null, null, true)]
+    [InlineData(AllCourtParts, null, false)]
+    [InlineData(ReportCourtParts.None, null, true)]
+    [InlineData(ReportCourtParts.StatementPage, null, true)]
+    [InlineData(AllCourtParts, ReportCourtParts.None, false)]
+    public async Task AFailedSendAfterUndoStalesTheReportUnlessTheNextAuditLeavesOutTheSameParts(
+        ReportCourtParts? gridAtCreate, ReportCourtParts? gridAfterCreate, bool stales)
     {
         await using var harness = await Harness.CreateAsync();
         var (auditId, reportId) = await SeedAuditedCourtReportAsync(harness, AllCourtParts);
@@ -685,16 +690,28 @@ public sealed class CreateAuditPersistenceTests
         var undone = await harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(
             (await harness.UndoRequestAsync(auditId, "court-undo-sending")) with { RendersReplacement = true }, default);
         Assert.Equal(AuditPrimaryReportIntent.None, undone.Intent);
-        if (createsAgain)
+        async Task SetGridAsync(ReportCourtParts totalLoss)
         {
+            await using var setup = await harness.ContextAsync();
+            (await setup.Cases.Include(item => item.Principal).SingleAsync(item => item.Id == harness.CaseId))
+                .Principal.CourtPartsOmissions = (int)totalLoss;
+            await setup.SaveChangesAsync();
+        }
+        if (gridAtCreate is { } grid)
+        {
+            await SetGridAsync(grid);
             var again = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-create-again"), default);
             Assert.Equal(AuditPrimaryReportIntent.None, again.Intent);
+        }
+        if (gridAfterCreate is { } later)
+        {
+            await SetGridAsync(later);
         }
 
         await journal.TransitionAsync(harness.Actor.SubjectId, send.Id, send.Version,
             StaffMailState.Failed, StaffMailAttemptStage.Send, "draft", null, null, "graph_rejected_403", default);
 
-        Assert.Equal(createsAgain ? nameof(CaseReportGenerationState.Confirmed) : nameof(CaseReportGenerationState.Stale),
+        Assert.Equal(stales ? nameof(CaseReportGenerationState.Stale) : nameof(CaseReportGenerationState.Confirmed),
             await GenerationStateAsync(harness, reportId));
     }
 

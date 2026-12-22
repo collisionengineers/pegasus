@@ -176,7 +176,7 @@ public sealed partial class DetailsModel
         && CurrentReportGeneration is { } report
         && CaseReportDeliveryPolicy.IsDeliverable(report)
         && Case?.Frame.PrimaryCourtPartsOmissions is { } grid
-        && CourtPartsPolicy.ChangesReport(grid.For(report.Snapshot.Report.Outcome), report.Snapshot.Report)
+        && CourtPartsPolicy.ChangesReport(report.Snapshot.Report, grid.For(report.Snapshot.Report.Outcome))
             ? report.Id : null;
 
     /// <summary>The unsent first report Undo audit makes again, with the court parts it left out.</summary>
@@ -184,7 +184,7 @@ public sealed partial class DetailsModel
         CanUndoAudit && !(IsPrimaryView ? ReportSendHistory : OtherReportSendHistory).AnySend
         && PrimaryReportGeneration is { } report
         && CaseReportDeliveryPolicy.IsDeliverable(report)
-        && CourtPartsPolicy.ChangesReport(report.Snapshot.Report.OmittedCourtParts, report.Snapshot.Report)
+        && CourtPartsPolicy.ChangesReport(report.Snapshot.Report, ReportCourtParts.None)
             ? report.Id : null;
 
     /// <summary>

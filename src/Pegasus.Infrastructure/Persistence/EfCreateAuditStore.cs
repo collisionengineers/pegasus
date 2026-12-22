@@ -103,8 +103,7 @@ public sealed partial class EfCreateAuditStore(
             ?? throw new InvalidDataException($"Case '{request.CaseId}' has no primary work.");
         var omissions = CourtPartsOmissions.FromStorage(caseEntity.Principal.CourtPartsOmissions);
         var primaryReport = await ChangePrimaryReportAsync(
-            context, workflow, primary.Id, request,
-            report => omissions.For(report.Outcome) & ~report.OmittedCourtParts, now, cancellationToken);
+            context, workflow, primary.Id, request, omissions.For, now, cancellationToken);
         var beforeVersion = workflow.Version;
         var beforeJson = JsonSerializer.Serialize(new
         {

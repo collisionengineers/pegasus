@@ -74,8 +74,7 @@ first report's: the Inspection, or a standalone Audit Case's first Audit.
   [Create audit](../../../../docs/product/cases.md#create-audit) for the prompt, insurer,
   Claim Source, garage and report settings rules. Use the Actions menu's own
   control (`data-dialog-open` or the `.menu-gated` span with its reason) in both places.
-  Any other standalone Audit's step stays Send report. Send report ends at the accepted send
-  (Submitted), not at the observed Sent item.
+  Send report ends at the accepted send (Submitted), not at the observed Sent item.
 - Report in the Audit view shows the Audit report alone; the Views
   card is the route to the primary report, and the aside's Original report box after
   Figures shows the primary report's own figures as generated first. Only the Send
