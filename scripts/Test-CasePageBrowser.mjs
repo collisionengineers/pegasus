@@ -2,7 +2,8 @@
 // 1497), report wording the Case refused (issues 1814 and 2043), wording blocks left as drawn (issue
 // 2042), what the redraw after a save keeps (issue 2110), the Case alert check before Generate report
 // and Send report (v61), and pinned notes' pin, Undo and double-press guard with Record chase in Actions
-// (v60), and a Mileage source pick made while a save is in flight (PR 2461). Runs the production case-workspace.js against
+// (v60), a Mileage source pick made while a save is in flight (PR 2461), and Look up DVLA & MOT pressed
+// straight from a changed registration (issue 2951). Runs the production case-workspace.js against
 // a fixture Case page and scripted local answers in an isolated headless Chrome, Chromium or Edge
 // profile. On demand, not in CI; it makes no request beyond its own local server.
 // Usage: node scripts/Test-CasePageBrowser.mjs [absolute-path-to-browser]
@@ -153,10 +154,27 @@ function fixture() {
             + '<select id="edit-mileage-unit" class="fi" name="vehicleMileageUnit" form="case-edit-form" data-typed-with="edit-mileage">'
             + '<option value="miles" selected>Miles</option><option value="kilometres">Kilometres</option></select>';
     }
+    // ?registration=1 draws the registration box, the lookup's form above it, the Make a change of
+    // registration clears and the registration question, as _CaseVehicle and _CaseVehicleLookup draw them.
+    var registering = params.get('registration') === '1';
+    state.registration = 'AB12CDE'; state.make = 'FORD';
+    function registration() {
+        return '<form method="post" action="/case?handler=RequestVehicleLookup" data-reads-registration data-vehicle-lookup>'
+            + '<input type="hidden" name="registration" value="' + state.registration + '">'
+            + '<button type="submit" id="lookup" class="btn btn--small">Look up DVLA &amp; MOT</button></form>'
+            + '<input id="edit-registration" class="fi mono" name="vehicleRegistration" form="case-edit-form" maxlength="20" value="' + state.registration + '">'
+            + '<input id="edit-make" class="fi" name="vehicleMake" form="case-edit-form" value="' + state.make + '">';
+    }
+    function registrationQuestion() {
+        return '<div id="case-registration-change-dialog" class="dialog-backdrop" data-dialog="case-registration-change-dialog" hidden>'
+            + '<section class="dialog" role="alertdialog" aria-modal="true"><p><span data-registration-old></span> <span data-registration-new></span></p>'
+            + '<button type="button" id="keep-registration" data-dialog-close>Cancel</button>'
+            + '<button type="submit" form="case-edit-form" name="confirmRegistrationChange" value="true" id="change-registration" data-registration-confirm>Change registration</button></section></div>';
+    }
     function body(key) {
         var inside = '';
         if (key === 'overview' && editing) { inside = saveForm(); }
-        if (key === 'vehicle' && editing) { inside = mileage(); }
+        if (key === 'vehicle' && editing) { inside = (registering ? registration() : '') + mileage(); }
         if (key === 'claim') {
             inside = '<div class="cell cell--top" data-field="claim-number">Claim number</div>'
                 + '<div class="cell cell--deep" data-field="incident-date">Incident date</div>';
@@ -243,6 +261,7 @@ function fixture() {
     }
     // The check's empty shell (_CaseDialogs) and a composer with one field and Cancel.
     function caseDialogs() {
+        if (registering) { return registrationQuestion(); }
         if (!reportCheck) { return chaseDialog(); }
         return chaseDialog() + '<div class="dialog-backdrop" data-dialog="case-alert-check-dialog" hidden></div>'
             + '<div class="dialog-backdrop" data-dialog="case-send-report-dialog" hidden><section class="dialog" role="dialog" aria-modal="true">'
@@ -459,6 +478,8 @@ function fixture() {
             answered = location.origin + '/case?handler=PinCaseNote';
         } else if (url.indexOf('handler=RecordManualChase') >= 0) {
             key = 'chase'; entry.chase = options.body.get('recipient'); text = page();
+        } else if (url.indexOf('handler=RequestVehicleLookup') >= 0) {
+            key = 'lookup'; entry.lookup = options.body.get('registration'); text = page();
         } else if (url.indexOf('handler=HeartbeatLease') >= 0) {
             key = 'heartbeat'; entry.beatLease = options.body.get('editLeaseToken');
             status = editing && entry.beatLease === state.lease ? 200 : 409;
@@ -479,6 +500,12 @@ function fixture() {
             key = 'save'; entry.save = true; entry.operationKey = options.body.get('operationKey'); entry.estimatePosted = options.body.has('estimateName'); entry.queuedDamage = options.body.get('queuedDamage');
             entry.expected = options.body.get('expectedVersion');
             entry.saveLease = options.body.get('editLeaseToken');
+            if (registering) {
+                entry.registration = options.body.get('vehicleRegistration');
+                entry.confirmed = options.body.get('confirmRegistrationChange') === 'true';
+                // An accepted change is answered with the receipt alone, so the page reads the Case again.
+                if (entry.confirmed) { state.registration = entry.registration; state.make = ''; window.separateAck = true; }
+            }
             if (window.saveNeverArrived) {
                 window.saveNeverArrived = false; entry.notSent = true;
                 return Promise.reject(new Error('offline'));
@@ -2446,6 +2473,117 @@ try {
         await waitFor("trace.filter(function (entry) { return entry.save; }).length === 2");
         assert.equal(await evaluate("trace.filter(function (entry) { return entry.save; })[1].estimatePosted"), true);
         assert.equal(await evaluate("!!document.querySelector('[data-estimate-unconfirmed]')"), false);
+    });
+
+    // Look up DVLA & MOT pressed with a real mouse straight from the registration's box (issue 2951). The
+    // question opens as the button goes down, so the browser gives the button no click.
+    const spotOf = selector => evaluate(`(function () { var box = document.querySelector('${selector}').getBoundingClientRect();`
+        + ' return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; })()');
+    const mouseAt = (type, spot) => send('Input.dispatchMouseEvent', { type, x: spot.x, y: spot.y, button: 'left', clickCount: 1 });
+    const clickOn = async selector => {
+        const spot = await spotOf(selector);
+        await mouseAt('mousePressed', spot); await delay(60); await mouseAt('mouseReleased', spot);
+    };
+    const typeRegistration = async value => {
+        await open('editing=1&section=vehicle&styles=1&registration=1');
+        await settled();
+        await evaluate("(function () { var box = document.getElementById('edit-registration'); box.focus(); box.select(); })()");
+        await send('Input.insertText', { text: value });
+    };
+    const asked = () => waitFor("shown('case-registration-change-dialog')");
+    // The saves and lookups in the order they were sent.
+    const vehicleTrace = () => evaluate("trace.filter(function (entry) { return entry.save || entry.lookup !== undefined; }).map(function (entry) {"
+        + " return entry.save ? 'save ' + entry.registration + (entry.confirmed ? ' confirmed' : '') : 'lookup ' + entry.lookup; })");
+    const lookupsAre = count => waitFor(`trace.filter(function (entry) { return entry.lookup !== undefined; }).length === ${count}`);
+
+    await scenario('A new registration, then a mouse press on the lookup: Change registration saves, then looks it up once (2951)', async seen => {
+        await typeRegistration('CD34EFG');
+        await evaluate('holding.lookup = true');
+        await clickOn('#lookup');
+        await asked();
+        await delay(300);
+        seen.asking = await vehicleTrace();
+        await clickOn('#change-registration');
+        await lookupsAre(1);
+        // A second press while the first is in flight.
+        await clickOn('#lookup');
+        await delay(300);
+        await evaluate("release('lookup')");
+        await delay(900);
+        seen.changed = await vehicleTrace();
+        seen.make = await evaluate("document.getElementById('edit-make').value");
+
+        assert.deepEqual(seen.asking, [], 'Nothing is sent before the answer');
+        assert.deepEqual(seen.changed, ['save CD34EFG confirmed', 'lookup CD34EFG']);
+        assert.equal(seen.make, '', "The previous vehicle's make is gone from the page");
+        return seen;
+    });
+
+    await scenario('The same press, then Cancel: nothing is sent, the box holds the saved registration and the lookup is idle (2951)', async seen => {
+        await typeRegistration('CD34EFG');
+        await clickOn('#lookup');
+        await asked();
+        await clickOn('#keep-registration');
+        await delay(900);
+        seen.cancelled = await vehicleTrace();
+        seen.box = await evaluate("document.getElementById('edit-registration').value");
+        await clickOn('#lookup');
+        await lookupsAre(1);
+        await delay(300);
+        seen.later = await vehicleTrace();
+
+        assert.deepEqual(seen.cancelled, []);
+        assert.equal(seen.box, 'AB12CDE');
+        assert.deepEqual(seen.later, ['lookup AB12CDE'], 'A later press looks up the saved registration');
+        return seen;
+    });
+
+    await scenario('The same press let go away from the lookup is no press (2951)', async seen => {
+        await typeRegistration('CD34EFG');
+        const spot = await spotOf('#lookup');
+        await mouseAt('mousePressed', spot);
+        await asked();
+        const away = { x: spot.x, y: spot.y + 200 };
+        await mouseAt('mouseMoved', away); await mouseAt('mouseReleased', away);
+        await clickOn('#change-registration');
+        await waitFor('saved().length === 1');
+        await delay(900);
+        seen.away = await vehicleTrace();
+
+        assert.deepEqual(seen.away, ['save CD34EFG confirmed']);
+        return seen;
+    });
+
+    await scenario('The lookup by keyboard, and by mouse with the registration unchanged, runs once (2951)', async seen => {
+        await typeRegistration('CD34EFG');
+        await tab(true);
+        await asked();
+        await clickOn('#change-registration');
+        await waitFor("saved().length === 1 && document.getElementById('edit-registration').defaultValue === 'CD34EFG'");
+        await delay(900);
+        seen.left = await vehicleTrace();
+        await evaluate("document.getElementById('edit-registration').focus()");
+        await tab(true);
+        seen.focus = await evaluate('focused()');
+        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        await send('Input.dispatchKeyEvent', { type: 'char', key: 'Enter', text: '\r' });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        await lookupsAre(1);
+        await delay(600);
+        seen.keyboard = await vehicleTrace();
+        await open('editing=1&section=vehicle&styles=1&registration=1');
+        await settled();
+        await evaluate("document.getElementById('edit-registration').focus()");
+        await clickOn('#lookup');
+        await lookupsAre(1);
+        await delay(600);
+        seen.unchanged = await vehicleTrace();
+
+        assert.deepEqual(seen.left, ['save CD34EFG confirmed'], 'Leaving the box by Tab asks and saves; it is no press');
+        assert.equal(seen.focus, 'lookup');
+        assert.deepEqual(seen.keyboard, ['save CD34EFG confirmed', 'lookup CD34EFG']);
+        assert.deepEqual(seen.unchanged, ['lookup AB12CDE']);
+        return seen;
     });
 
     await scenario('No browser runtime exception', async () => { assert.deepEqual(errors, []); });

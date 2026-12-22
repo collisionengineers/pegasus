@@ -538,6 +538,24 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     /// <summary>
+    /// The registration question opens as the mouse goes down on Look up DVLA
+    /// &amp; MOT, so the browser gives the button no click: let go over the
+    /// button, the lookup is submitted and waits for the answer. The browser
+    /// check in scripts/Test-CasePageBrowser.mjs shows the behaviour.
+    /// </summary>
+    [Fact]
+    public void ALookupPressedFromAChangedRegistrationWaitsForTheQuestion()
+    {
+        var script = WorkspaceScript().ReplaceLineEndings("\n");
+
+        Assert.Contains(
+            "event.target.closest('[data-vehicle-lookup] button[type=\"submit\"]')", script, StringComparison.Ordinal);
+        Assert.Contains(
+            "if (!button || !registrationAsked || event.button !== 0) { return; }", script, StringComparison.Ordinal);
+        Assert.Contains("button.form.requestSubmit(button);", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A section showing another's value follows a save (operator, 7 October 2026):
     /// a landed commit asks for a catch up, which runs once nothing waits on the
     /// queue, so Done or a link away reads nothing extra first. Files and Notes stay

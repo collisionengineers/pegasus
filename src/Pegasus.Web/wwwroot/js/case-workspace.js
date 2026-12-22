@@ -793,6 +793,24 @@
         registrationDialog().pegasusClose();
         commitNow(true);
     });
+    // A mouse press on the lookup leaves the registration's box, so the question
+    // opens before the button is let go and the browser gives the button no
+    // click. Let go over the button, the press still counts: it waits for the
+    // answer as any action waits for the change before it.
+    var lookupPressed = null;
+    document.addEventListener('mousedown', function (event) {
+        lookupPressed = event.button === 0 && event.target.closest
+            ? event.target.closest('[data-vehicle-lookup] button[type="submit"]') : null;
+    }, true);
+    document.addEventListener('mouseup', function (event) {
+        var button = lookupPressed;
+        lookupPressed = null;
+        if (!button || !registrationAsked || event.button !== 0) { return; }
+        var at = button.getBoundingClientRect();
+        if (event.clientX >= at.left && event.clientX < at.right && event.clientY >= at.top && event.clientY < at.bottom) {
+            button.form.requestSubmit(button);
+        }
+    }, true);
     // Cancel, Escape and the close cross: the box holds the saved registration
     // again, nothing of the change is sent and what waited for it does not run.
     document.addEventListener('pegasus:dialog-close', function (event) {

@@ -1223,7 +1223,16 @@ if (initializeDevelopment)
 
 
 
-if (productionProfile)
+// ASP.NET Core adds this same middleware itself, ahead of the whole pipeline,
+// when the host sets ASPNETCORE_FORWARDEDHEADERS_ENABLED to true, as the App
+// Service image does. Each pass takes one X-Forwarded-For entry from the right:
+// the first is the caller the front end appended, a second would be whatever
+// the caller sent. So exactly one runs, and this is the framework's own test.
+var hostForwardsHeaders = string.Equals(
+    "true",
+    app.Configuration["ForwardedHeaders_Enabled"],
+    StringComparison.OrdinalIgnoreCase);
+if (productionProfile && !hostForwardsHeaders)
 {
     // The App Service front end terminates TLS and forwards the original scheme
     // in X-Forwarded-Proto (and the caller in X-Forwarded-For). Without this,
