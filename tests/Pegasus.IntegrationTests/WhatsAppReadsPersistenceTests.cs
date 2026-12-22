@@ -494,6 +494,12 @@ public sealed class WhatsAppReadsPersistenceTests
             && sql.Contains("[FreshRegistrationsJson]", StringComparison.Ordinal)));
         Assert.Contains("DISTINCT", searchRead, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("[WhatsAppChats]", searchRead, StringComparison.Ordinal);
+        // A single JSON parameter keeps the SQL shape fixed for both rare and
+        // common words, including lists longer than SQL Server's parameter limit.
+        var chatReads = counter.Statements.Where(sql =>
+            sql.Contains("[WhatsAppChats]", StringComparison.Ordinal)
+            && sql.Contains("OPENJSON", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, chatReads.Length);
 
         var page = await reads.ListChatsAsync(new(WhatsAppChatScope.All, "needle", 1, 1), CancellationToken.None);
         Assert.Equal(3, page.Total);

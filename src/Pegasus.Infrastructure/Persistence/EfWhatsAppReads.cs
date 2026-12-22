@@ -428,7 +428,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                 .Distinct()
                 .ToArrayAsync(cancellationToken);
             chats = chats.Where(chat => chat.DisplayName.Contains(text)
-                || messageChats.Contains(chat.Id)
+                || EF.Parameter(messageChats).Contains(chat.Id)
                 || contactLinks.Any(link => link.ChatId == chat.Id
                     && link.State != WhatsAppLinkStates.Dismissed
                     && organizations.Any(organization => organization.Id == link.OrganizationId
