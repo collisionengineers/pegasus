@@ -192,7 +192,7 @@ API."
 | ALL | ac-solicitors.co.uk | PHOUSE | parkhouseassist.com, parkhousebodyshop.com |
 | ALS | autologistic.co.uk | PW | porterwoodlaw.co.uk |
 | AMS | amssolicitors.co.uk | QCL | qc-law.co.uk |
-| AX | ax-uk.com | QDOS | qdosassist.co.uk, qdoslaw.co.uk, qdosassists.co.uk |
+| AX | ax-uk.com, accidentexchange.com | QDOS | qdosassist.co.uk, qdoslaw.co.uk, qdosassists.co.uk |
 | BC | bakercoleman.co.uk | RC | reesclayton.co.uk |
 | BLACK | blackstone-legal.co.uk | RJS | robertjameslaw.co.uk |
 | CW | countrywidevehicles.com | RL | regentlaw.co.uk |
