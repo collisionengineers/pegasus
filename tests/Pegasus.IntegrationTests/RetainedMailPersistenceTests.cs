@@ -2844,6 +2844,15 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
 
         Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, removed.First.Message));
         Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, removed.Second.Message));
+
+        // A mark after the x, on the copy it was not pressed on, says so.
+        await using (var scope = database.CreateAsyncScope())
+        {
+            var marked = await scope.ServiceProvider.GetRequiredService<MarkResponseNeeded>().ExecuteAsync(
+                new(removed.First.Id, automation, "The sender is waiting for an answer.", "copy-mark-again"),
+                CancellationToken.None);
+            Assert.True(marked?.IsRemoved);
+        }
     }
 
     private static RetainedMailboxMessage NamingReply(

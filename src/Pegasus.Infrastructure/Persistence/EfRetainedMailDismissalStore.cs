@@ -73,6 +73,15 @@ internal sealed class EfRetainedMailDismissalStore(
         }
 
         var before = ResponseState.Of(message);
+        // The x on another copy of the e-mail removed the tag here too, so a
+        // mark is answered as removed rather than recorded and never shown.
+        if (eventKind == MarkedEventKind
+            && before.RemovedAtUtc is null
+            && await CopyRemovalAsync(context, message, cancellationToken) is { } removal)
+        {
+            before = before with { RemovedAtUtc = removal.RemovedAtUtc, RemovedBy = removal.RemovedBy };
+        }
+
         // A removed tag never returns, and a tag already there is not set again,
         // so neither writes a second history entry.
         var unchanged = eventKind == MarkedEventKind
@@ -113,6 +122,30 @@ internal sealed class EfRetainedMailDismissalStore(
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return after.ToResult(messageId, isReplay: false);
+    }
+
+    private static async Task<(DateTimeOffset? RemovedAtUtc, string? RemovedBy)?> CopyRemovalAsync(
+        PegasusDbContext context,
+        RetainedMailboxMessageEntity message,
+        CancellationToken cancellationToken)
+    {
+        var inbox = EfRetainedMailboxMessageStore.ToCode(MailFolderScope.Inbox);
+        if (message.FolderScope != inbox || message.CanonicalInternetMessageIdentity is not { } identity)
+        {
+            return null;
+        }
+
+        var removed = await context.RetainedMailboxMessages
+            .AsNoTracking()
+            .Where(item => item.Id != message.Id
+                && item.FolderScope == inbox
+                && item.CanonicalInternetMessageIdentity == identity
+                && item.ResponseNeededRemovedAtUtc != null)
+            .Select(item => new { item.ResponseNeededRemovedAtUtc, item.ResponseNeededRemovedBySubjectId })
+            .FirstOrDefaultAsync(cancellationToken);
+        return removed is null
+            ? null
+            : (removed.ResponseNeededRemovedAtUtc, removed.ResponseNeededRemovedBySubjectId);
     }
 
     private async Task<RetainedMailDismissal?> ApplyAsync(

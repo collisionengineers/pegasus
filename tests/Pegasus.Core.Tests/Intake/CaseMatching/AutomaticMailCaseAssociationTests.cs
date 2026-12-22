@@ -441,13 +441,13 @@ public sealed class AutomaticMailCaseAssociationTests
     }
 
     /// <summary>
-    /// Copies holding two Cases, or one that can take no link, link nothing by
-    /// this rule: the four signals decide as they would have.
+    /// Copies holding two Cases, or one that can take no link, leave the
+    /// e-mail for staff: the four signals are not read.
     /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task CopiesWithoutOneLinkableCaseLeaveTheSignalsToDecide(bool twoHeldCases)
+    public async Task CopiesWithoutOneLinkableCaseLinkNothing(bool twoHeldCases)
     {
         var queries = new EvidenceQueries(Evidence(null, [], null, [], null, [], [], []))
         {
@@ -460,7 +460,7 @@ public sealed class AutomaticMailCaseAssociationTests
             MailReceipt(IntakeDecision.NeedsSorting, null), null, CancellationToken.None);
 
         Assert.Null(outcome);
-        Assert.Equal(1, queries.Calls);
+        Assert.Equal(0, queries.Calls);
         Assert.Null(store.Request);
     }
 
