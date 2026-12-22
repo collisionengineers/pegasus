@@ -734,6 +734,7 @@ public static class DependencyInjection
         // Run Experian check: offered only where a host has called
         // AddExperianVehicleHistoryCheck; with no provider it says Experian is
         // not connected.
+        services.AddScoped<IVehicleHistoryCheckAnswers, EfVehicleHistoryCheckAnswers>();
         services.AddScoped<RunVehicleHistoryCheck>();
         services.AddScoped<ISendToAiControl, EfSendToAiControlStore>();
         services.AddScoped<IAutomaticRequestControl, EfSendToAiControlStore>();
