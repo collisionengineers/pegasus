@@ -2056,7 +2056,7 @@ internal sealed class EfRetainedMailboxMessageStore(
         CancellationToken cancellationToken)
     {
         var identities = rows
-            .SelectMany(row => new[] { row.MessageIdentity, NamedIdentities(row.InReplyToIdentitiesJson).FirstOrDefault() })
+            .SelectMany(row => new[] { row.MessageIdentity, NamedIdentities(row.InReplyToIdentitiesJson) is [var first, ..] ? first : null })
             .OfType<string>()
             .Distinct(StringComparer.Ordinal)
             .ToArray();
