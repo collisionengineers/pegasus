@@ -2,7 +2,6 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Pegasus.Core.Assessment;
-using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Operations;
@@ -325,11 +324,9 @@ internal sealed class EfStaffMailSendStore(
         }
         StaffMailStatePolicy.RequireTransition(entity.State, state);
         Guid? failedReportCaseId = null;
-        DateTimeOffset? sendStartedAt = null;
         if (state == StaffMailState.Failed && entity.State == StaffMailState.Sending
             && entity.Purpose == StaffMailPurpose.CaseReport)
         {
-            sendStartedAt = entity.LastAttemptAtUtc;
             failedReportCaseId = await db.Set<CaseReportGenerationEntity>().AsNoTracking()
                 .Where(item => item.Id == entity.ContextId).Select(item => (Guid?)item.CaseId)
                 .SingleOrDefaultAsync(cancellationToken);
@@ -378,9 +375,9 @@ internal sealed class EfStaffMailSendStore(
         try
         {
             await db.SaveChangesAsync(cancellationToken);
-            if (failedReportCaseId is { } failedCase && sendStartedAt is { } startedAt)
+            if (failedReportCaseId is { } failedCase)
             {
-                await StaleUnsentPrimaryAfterFailedSendAsync(db, failedCase, entity, startedAt, occurredAtUtc, cancellationToken);
+                await StaleUnsentPrimaryAfterFailedSendAsync(db, failedCase, entity, occurredAtUtc, cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
             }
             if (transaction is not null) await transaction.CommitAsync(cancellationToken);
@@ -395,29 +392,31 @@ internal sealed class EfStaffMailSendStore(
 
     private static async Task StaleUnsentPrimaryAfterFailedSendAsync(
         PegasusDbContext db, Guid caseId, StaffMailSendOperationEntity send,
-        DateTimeOffset sendStartedAt, DateTimeOffset now, CancellationToken cancellationToken)
+        DateTimeOffset now, CancellationToken cancellationToken)
     {
-        if (!await db.CaseWorks.AsNoTracking().AnyAsync(work => work.CaseId == caseId
-                && work.Kind == CaseWorkKinds.Audit && work.CreatedAtUtc >= sendStartedAt, cancellationToken)) return;
+        var auditId = await db.CaseWorks.AsNoTracking().Where(work => work.CaseId == caseId
+                && work.Kind == CaseWorkKinds.Audit).Select(work => (Guid?)work.Id).SingleOrDefaultAsync(cancellationToken);
+        if (auditId is null) return;
+        var resultJson = await db.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.EventType == EfCreateAuditStore.EventKind)
+            .OrderByDescending(item => item.AfterVersion).Select(item => item.ResultJson)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (resultJson is null) return;
+        var held = JsonSerializer.Deserialize<AuditSendHold>(resultJson);
+        if (held?.AuditWorkId != auditId || held.SendingOperationIds?.Contains(send.Id) != true
+            || held.AffectedPrimaryGenerationIds is not { Length: > 0 } affected) return;
         var generations = await db.Set<CaseReportGenerationEntity>().Where(item =>
             item.CaseId == caseId && item.WorkId == caseId && item.SupersededById == null
             && item.State != nameof(CaseReportGenerationState.Stale)
-            && (item.Id == send.ContextId || item.Id == send.SecondContextId)).ToArrayAsync(cancellationToken);
+            && affected.Contains(item.Id)).ToArrayAsync(cancellationToken);
         if (generations.Length == 0) return;
-        var grid = await db.Cases.AsNoTracking().Where(item => item.Id == caseId)
-            .Select(item => item.Principal.CourtPartsOmissions).SingleAsync(cancellationToken);
-        if (grid == 0) return;
         if (await EfCaseReportSendHistoryQueries.AnySendAsync(db, caseId, caseId, cancellationToken)) return;
-        var omissions = CourtPartsOmissions.FromStorage(grid);
         foreach (var generation in generations)
-        {
-            var snapshot = EfCaseReportGenerationStore.DeserializeSnapshot(generation).Report;
-            var missing = omissions.For(snapshot.Outcome) & ~snapshot.OmittedCourtParts;
-            if (CourtPartsPolicy.ChangesReport(missing, snapshot))
-                EfCaseReportGenerationStore.MarkGenerationStale(db, caseId, generation,
-                    CaseReportStaleReasons.ReportContentChanged, now);
-        }
+            EfCaseReportGenerationStore.MarkGenerationStale(db, caseId, generation,
+                CaseReportStaleReasons.ReportContentChanged, now);
     }
+
+    private sealed record AuditSendHold(Guid AuditWorkId, Guid[]? SendingOperationIds, Guid[]? AffectedPrimaryGenerationIds);
 
     private static async Task RequireCurrentReportAsync(
         PegasusDbContext db, Guid caseId, Guid generationId, CancellationToken cancellationToken)

@@ -1706,7 +1706,7 @@ public sealed class EfCaseReportGenerationStore(
             IsInitial = generation.IsInitial,
         };
 
-    internal static CaseReportGenerationSnapshot DeserializeSnapshot(CaseReportGenerationEntity generation) =>
+    private static CaseReportGenerationSnapshot DeserializeSnapshot(CaseReportGenerationEntity generation) =>
         JsonSerializer.Deserialize<CaseReportGenerationSnapshot>(
             generation.SnapshotJson, SnapshotJsonOptions)
         ?? throw new InvalidDataException(

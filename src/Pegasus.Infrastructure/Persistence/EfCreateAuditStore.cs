@@ -6,6 +6,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 
@@ -25,7 +26,7 @@ public sealed class EfCreateAuditStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
     TimeProvider timeProvider) : ICreateAuditStore
 {
-    private const string EventKind = "audit_created";
+    internal const string EventKind = "audit_created";
 
     public async Task<CreateAuditOutcome> CreateAsync(
         CreateAuditRequest request,
@@ -149,11 +150,19 @@ public sealed class EfCreateAuditStore(
             var generation = await EfCaseReportGenerationStore.LoadRecordAsync(
                 context, request.CaseId, generationId, cancellationToken);
             if (generation is not null && CourtPartsPolicy.ChangesReport(
-                omissions.For(generation.Snapshot.Report.Outcome), generation.Snapshot.Report))
+                omissions.For(generation.Snapshot.Report.Outcome) & ~generation.Snapshot.Report.OmittedCourtParts,
+                generation.Snapshot.Report))
                 affected.Add(generation);
         }
         var sent = affected.Count != 0 && await EfCaseReportSendHistoryQueries.AnySendAsync(
             context, request.CaseId, primary.Id, cancellationToken);
+        Guid[] sendingOperations = sent
+            ? await context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+                .Where(send => send.Purpose == StaffMailPurpose.CaseReport && send.State == StaffMailState.Sending
+                    && context.Set<CaseReportGenerationEntity>().Any(generation => generation.WorkId == primary.Id
+                        && (generation.Id == send.ContextId || generation.Id == send.SecondContextId)))
+                .Select(send => send.Id).ToArrayAsync(cancellationToken)
+            : [];
         var deliverable = sent ? null : affected.FirstOrDefault(CaseReportDeliveryPolicy.IsDeliverable);
         if (request.ConfirmsReplacement && request.ConfirmedReplacement != deliverable?.Id)
             throw new CaseVersionConflictException(request.CaseId, request.ExpectedVersion, workflow.Version);
@@ -268,7 +277,12 @@ public sealed class EfCreateAuditStore(
             }),
             "create-audit-v1",
             now,
-            resultJson: JsonSerializer.Serialize(new { PrimaryReportIntent = intent.ToString() }));
+            resultJson: JsonSerializer.Serialize(new
+            {
+                PrimaryReportIntent = intent.ToString(), AuditWorkId = auditWork.Id,
+                SendingOperationIds = sendingOperations,
+                AffectedPrimaryGenerationIds = sendingOperations.Length == 0 ? Array.Empty<Guid>() : affected.Select(item => item.Id).ToArray()
+            }));
 
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

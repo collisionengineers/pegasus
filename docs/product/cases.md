@@ -561,9 +561,10 @@ report for the primary work; a failed press leaves the Audit created and the
 old report stale. Once any version of the primary report has been sent or may
 have left, Create audit leaves it alone. An approval stays with the primary;
 the replacement bytes are not approved by that earlier approval.
-If a send that was Sending at Create audit later definitively fails, no other
-send evidence counts, and the Principal's grid would omit a part that report
-printed, the first report goes stale. The next Generate follows the settings.
+If a send that was Sending at Create audit later definitively fails and no
+other send evidence counts, the first report Create audit left alone goes
+stale when the Principal's grid at Create audit would have omitted a part it
+printed. The next Generate follows the settings then in force.
 
 In one operation, under the lease and current version, it:
 
