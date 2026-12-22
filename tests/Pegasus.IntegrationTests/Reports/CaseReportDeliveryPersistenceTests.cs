@@ -525,19 +525,33 @@ public sealed class CaseReportDeliveryPersistenceTests
     }
 
     /// <summary>
-    /// A report and its separate fee note recorded on their way to Box are
-    /// sent through the real staff-mail journal and engine: the send is linked
-    /// to its Case by the hashes their versions carry, and each file is asked
-    /// for from Pegasus's own copy.
+    /// A report recorded on its way to Box is sent through the real staff-mail
+    /// journal and engine: the send is linked to its Case by the hash its
+    /// version carries, and the file is asked for from Pegasus's own copy.
     /// </summary>
     [Fact]
-    public async Task AReportAndFeeNoteStillStoringAreSentThroughTheMailJournal()
+    public async Task AReportStillStoringIsSentThroughTheMailJournal()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.SeedSendingStaffAsync();
+        await harness.RecordOnItsWayToBoxAsync();
+        var reader = new EchoingVersionReader();
+        var transport = new AcceptingTransport();
+
+        var operation = await harness.SendThroughJournalAsync(harness.Request(), reader, transport);
+
+        Assert.Null(operation.LastError);
+        Assert.Equal(StaffMailState.Submitted, operation.State);
+        Assert.Equal(harness.ArtifactVersionId, Assert.Single(transport.Attached).VersionId);
+        Assert.True(Assert.Single(reader.Requests).PendingCopy);
+    }
+
+    [Fact]
+    public async Task AStoringFeeNoteBesideAStoredReportIsSentThroughTheMailJournal()
     {
         await using var harness = await Harness.CreateAsync();
         await harness.SeedSendingStaffAsync();
         var feeNote = await harness.SeedFeeNoteAsync();
-        await harness.RecordOnItsWayToBoxAsync();
-        var reader = new EchoingVersionReader();
         var transport = new AcceptingTransport();
 
         var operation = await harness.SendThroughJournalAsync(
@@ -545,7 +559,7 @@ public sealed class CaseReportDeliveryPersistenceTests
             {
                 Attach = [CaseReportArtifactKind.AssessmentReport, CaseReportArtifactKind.FeeNote]
             },
-            reader,
+            new EchoingVersionReader(),
             transport);
 
         Assert.Null(operation.LastError);
@@ -554,7 +568,25 @@ public sealed class CaseReportDeliveryPersistenceTests
             transport.Attached,
             report => Assert.Equal(harness.ArtifactVersionId, report.VersionId),
             note => Assert.Equal(feeNote.VersionId, note.VersionId));
-        Assert.All(reader.Requests, request => Assert.True(request.PendingCopy));
+    }
+
+    [Fact]
+    public async Task AStoringReportNamedWithAnotherHashIsNotLinkedToItsCase()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.RecordOnItsWayToBoxAsync();
+        var command = await harness.SendAsync(harness.Request());
+        var attachment = Assert.Single(command.Mail.Attachments);
+        var row = await harness.PrepareAsync(command with
+        {
+            Mail = command.Mail with { Attachments = [attachment with { Sha256 = new string('f', 64) }] }
+        });
+
+        var execution = await new EfStaffMailSendStore(harness.Factory).GetExecutionAsync(
+            harness.Staff.SubjectId, row.Id, CancellationToken.None);
+
+        Assert.NotNull(execution);
+        Assert.Null(execution.CaseId);
     }
 
     [Fact]

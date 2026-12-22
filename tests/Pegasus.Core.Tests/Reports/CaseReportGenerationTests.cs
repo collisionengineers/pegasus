@@ -1239,16 +1239,17 @@ public sealed class CaseReportGenerationTests
     /// both (#1952).
     /// </summary>
     [Theory]
-    [InlineData(CaseArtifactCustodyDisposition.Pending, System.Diagnostics.ActivityStatusCode.Ok)]
-    [InlineData(CaseArtifactCustodyDisposition.Unknown, System.Diagnostics.ActivityStatusCode.Error)]
-    [InlineData(CaseArtifactCustodyDisposition.Failed, System.Diagnostics.ActivityStatusCode.Error)]
+    [InlineData(CaseArtifactCustodyDisposition.Pending, true, System.Diagnostics.ActivityStatusCode.Ok)]
+    [InlineData(CaseArtifactCustodyDisposition.Pending, false, System.Diagnostics.ActivityStatusCode.Error)]
+    [InlineData(CaseArtifactCustodyDisposition.Unknown, true, System.Diagnostics.ActivityStatusCode.Error)]
+    [InlineData(CaseArtifactCustodyDisposition.Failed, true, System.Diagnostics.ActivityStatusCode.Error)]
     public async Task AReportArtifactSpanSucceedsWhenItsDocumentIsRecordedForFiling(
-        CaseArtifactCustodyDisposition disposition, System.Diagnostics.ActivityStatusCode expected)
+        CaseArtifactCustodyDisposition disposition, bool hasVersion, System.Diagnostics.ActivityStatusCode expected)
     {
         var custody = new RecordingCustody
         {
             Result = new CaseArtifactCustodyResult(
-                disposition, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+                disposition, Guid.NewGuid(), hasVersion ? Guid.NewGuid() : null, Guid.NewGuid(),
                 null, null, null, 3, "application/pdf", null, "pending-key"),
         };
         var spans = new List<System.Diagnostics.Activity>();

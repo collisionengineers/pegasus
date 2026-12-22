@@ -608,16 +608,6 @@ public sealed class EfCaseReportGenerationStore(
             throw new CaseOperationConflictException(request.CaseId, replay.OperationKey);
         }
 
-        // A fee note recorded with its report is not yet made. A generation
-        // that has gone stale since is not given one, as FreezeCompanionAsync
-        // refuses it.
-        if (request.Kind == CaseReportArtifactKind.FeeNote
-            && replay.VersionId is null
-            && generation.State == nameof(CaseReportGenerationState.Stale))
-        {
-            throw new InvalidOperationException("The case report generation is unavailable.");
-        }
-
         return await LoadRecordAsync(context, generation, cancellationToken, snapshot).ConfigureAwait(false);
     }
 

@@ -1415,7 +1415,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             channel.Sent.OfType<Microsoft.ApplicationInsights.DataContracts.DependencyTelemetry>()
                 .Where(item => item.Context.Operation.Id == requestActivity.TraceId.ToHexString()),
             item => item.Name == "report.artifact");
-        Assert.False(artifactTiming.Success);
+        // The document is recorded on its way to Box, which is the press's success.
+        Assert.True(artifactTiming.Success);
         var freeze = Assert.Single(channel.Sent.OfType<Microsoft.ApplicationInsights.DataContracts.DependencyTelemetry>(),
             item => item.Name == "report.freeze" && item.Context.Operation.ParentId == artifactTiming.Id);
         foreach (var name in new[] { "report.freeze.lookup", "report.freeze.inputs", "report.freeze.lock",
@@ -2906,39 +2907,6 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         Assert.Contains("unavailable", refusal.Message, StringComparison.Ordinal);
         Assert.Single((await harness.GenerationRowsAsync()).Single().Artifacts);
-    }
-
-    /// <summary>
-    /// A press records the fee note with its report and makes it once the
-    /// report is drawn. A generation that goes stale in between is refused it,
-    /// as a separate fee note is.
-    /// </summary>
-    [Fact]
-    public async Task AFeeNoteRecordedWithItsReportIsNotMadeOnceTheGenerationIsStale()
-    {
-        await using var harness = await Harness.CreateAsync(database);
-        var feeKey = harness.Key("case-report-fee-recorded-stale");
-        var frozen = await harness.Store.FreezeAsync(
-            new(harness.StaffActor, harness.CaseId, 1, harness.Lease.Token, harness.OperationKey,
-                CaseReportArtifactKind.AssessmentReport, "Generate the report",
-                AssessmentReportContract.TemplateVersion, "fake",
-                FeeNoteOperationKey: feeKey, FeeNoteReason: CaseReportActs.ReasonFor(CaseReportArtifactKind.FeeNote)),
-            default);
-        await harness.Store.MarkStaleAsync(
-            harness.CaseId, CaseReportStaleReasons.AssessmentFactsChanged, CancellationToken.None);
-
-        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
-                .ExecuteAsync(
-                    harness.Request(
-                        CaseReportArtifactKind.FeeNote, feeKey, targetGenerationId: frozen.Generation!.Id),
-                    CancellationToken.None));
-
-        Assert.Contains("unavailable", refusal.Message, StringComparison.Ordinal);
-        var feeNote = Assert.Single(
-            (await harness.GenerationRowsAsync()).Single().Artifacts,
-            artifact => artifact.Kind == CaseReportArtifactKind.FeeNote);
-        Assert.Null(feeNote.VersionId);
     }
 
     /// <summary>
