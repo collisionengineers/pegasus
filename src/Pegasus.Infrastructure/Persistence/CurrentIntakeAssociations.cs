@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Intake;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -46,6 +47,108 @@ internal static class CurrentIntakeAssociations
             && context.RetainedMailboxMessages.Any(message => message.MailboxId == mailboxId
                 && message.ConversationIdentity == conversationIdentity
                 && message.ExternalReceiptToken == receipt.ExternalReceiptToken));
+
+    /// <summary>
+    /// The mailbox receipts of the other copies of the receipt's e-mail: every
+    /// other Inbox message, in any mailbox, with a Message-ID the receipt's
+    /// message is named by (<see cref="RetainedMailReplyTarget"/>: its own,
+    /// and the forwarded message's for a staff forward with a proven original
+    /// sender). Never the receipt itself; empty when it is not mailbox mail.
+    /// </summary>
+    internal static async Task<Guid[]> CopyReceiptIdsAsync(
+        PegasusDbContext context,
+        Guid receiptId,
+        CancellationToken cancellationToken)
+    {
+        var mailbox = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.Mailbox);
+        var message = await (
+                from receipt in context.IntakeReceipts.AsNoTracking()
+                where receipt.Id == receiptId && receipt.SourceChannel == mailbox
+                from retained in context.RetainedMailboxMessages
+                    .Where(item => item.ExternalReceiptToken == receipt.ExternalReceiptToken)
+                select new
+                {
+                    retained.ExternalReceiptToken,
+                    retained.CanonicalInternetMessageIdentity,
+                    retained.InReplyToIdentitiesJson,
+                    retained.SenderAddress,
+                    EffectiveSenderAddress = receipt.MailRouteDecision == null
+                        ? null
+                        : receipt.MailRouteDecision.EffectiveSenderAddress
+                })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (message is null)
+        {
+            return [];
+        }
+
+        var identities = RetainedMailReplyTarget.For(
+            message.CanonicalInternetMessageIdentity,
+            EfIntakeMutationStore.DeserializeReplyIdentities(message.InReplyToIdentitiesJson),
+            message.SenderAddress,
+            message.EffectiveSenderAddress,
+            []).MessageIdentities;
+        if (identities.Count == 0)
+        {
+            return [];
+        }
+
+        var lookup = EfIntakeMutationStore.ReplyIdentityLookup(identities);
+        var inbox = EfRetainedMailboxMessageStore.ToCode(MailFolderScope.Inbox);
+        var tokens = await context.RetainedMailboxMessages
+            .AsNoTracking()
+            .Where(item => item.FolderScope == inbox
+                && item.CanonicalInternetMessageIdentity != null
+                && lookup.Contains(item.CanonicalInternetMessageIdentity)
+                && item.ExternalReceiptToken != message.ExternalReceiptToken)
+            .Select(item => item.ExternalReceiptToken)
+            .ToListAsync(cancellationToken);
+        return tokens.Count == 0
+            ? []
+            : await context.IntakeReceipts
+                .AsNoTracking()
+                .Where(item => item.SourceChannel == mailbox
+                    && item.Id != receiptId
+                    && tokens.Contains(item.ExternalReceiptToken))
+                .Select(item => item.Id)
+                .ToArrayAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// The Cases the other copies of the receipt's e-mail hold, as
+    /// <see cref="HeldCaseIdsAsync"/> reads them. None for a receipt that has
+    /// itself opened a Triage, so processing the first copy again is unchanged.
+    /// </summary>
+    internal static async Task<Guid[]> CasesHeldByCopiesAsync(
+        PegasusDbContext context,
+        Guid receiptId,
+        CancellationToken cancellationToken)
+    {
+        var copies = await CopyReceiptIdsAsync(context, receiptId, cancellationToken);
+        if (copies.Length == 0
+            || await context.Triage.AsNoTracking()
+                .AnyAsync(item => item.OriginReceiptId == receiptId, cancellationToken))
+        {
+            return [];
+        }
+
+        return await HeldCaseIdsAsync(
+            context,
+            context.IntakeReceipts.Where(item => copies.Contains(item.Id)),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether a copy of the receipt's e-mail opened a Triage or is linked to a
+    /// Triage Case, among the Cases <see cref="CasesHeldByCopiesAsync"/> read.
+    /// </summary>
+    internal static async Task<bool> AnyIsTriageCaseAsync(
+        PegasusDbContext context,
+        Guid[] caseIds,
+        CancellationToken cancellationToken) =>
+        caseIds.Length > 0
+        && await context.Triage.AsNoTracking()
+            .AnyAsync(item => caseIds.Contains(item.CaseId), cancellationToken);
 
     /// <summary>
     /// The receipts that stand linked to no Case, read in the order the

@@ -532,6 +532,39 @@ public sealed class TriageReferenceAllocationTests
     /// evaluation revision — everything Triage creation requires, and nothing
     /// that races.
     /// </summary>
+    /// <summary>
+    /// The store refuses the second copy of an e-mail once the first has
+    /// opened its Triage; a member of staff is not refused.
+    /// </summary>
+    [Fact]
+    public async Task ACopyIsRefusedATriageOnceTheOtherHasOne()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var first = await PrepareAsync(services, "AB12CDE", "TRIAGE-COPY-A", IntakeSourceChannel.Mailbox);
+        var second = await PrepareAsync(services, "AB12CDE", "TRIAGE-COPY-B", IntakeSourceChannel.Mailbox);
+        await AllocationTestData.RetainCopyAsync(
+            services, first.SourceIdentity.ExternalReceiptToken, "first", "<COPIED@EXAMPLE.TEST>");
+        await AllocationTestData.RetainCopyAsync(
+            services, second.SourceIdentity.ExternalReceiptToken, "second", "<COPIED@EXAMPLE.TEST>");
+
+        await CreateAsync(services, first, "triage-copy:first");
+        await Assert.ThrowsAsync<IntakeAssociationConflictException>(
+            () => CreateAsync(services, second, "triage-copy:worker"));
+        await Assert.ThrowsAsync<IntakeAssociationConflictException>(
+            () => CreateAsync(
+                services, second, "triage-copy:automation", ActionActor.Automation("automation-copy-test")));
+        Assert.Single(await ListTriageAsync(services));
+
+        await CreateAsync(
+            services,
+            second,
+            "triage-copy:staff",
+            ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]));
+        Assert.Equal(2, (await ListTriageAsync(services)).Count);
+    }
+
     private sealed record PreparedTriage(
         Guid ReceiptId,
         Guid EvaluationRevisionId,
@@ -543,11 +576,10 @@ public sealed class TriageReferenceAllocationTests
     private static async Task<PreparedTriage> PrepareAsync(
         IServiceProvider services,
         string registration,
-        string claimNumber)
+        string claimNumber,
+        IntakeSourceChannel channel = IntakeSourceChannel.ManualUpload)
     {
-        var sourceIdentity = new IntakeSourceIdentity(
-            IntakeSourceChannel.ManualUpload,
-            Guid.NewGuid().ToString("N"));
+        var sourceIdentity = new IntakeSourceIdentity(channel, Guid.NewGuid().ToString("N"));
         var sourceHash = new string('a', 64);
         var acceptedMatch = new IntakeEvidence(
             IntakeEvidenceSource.SystemDefault,
@@ -589,7 +621,8 @@ public sealed class TriageReferenceAllocationTests
     private static async Task<TriageRecord> CreateAsync(
         IServiceProvider services,
         PreparedTriage prepared,
-        string operationKey)
+        string operationKey,
+        ActionActor? actor = null)
     {
         await using var scope = services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<ICreateTriageFromIntake>().ExecuteAsync(
@@ -603,7 +636,7 @@ public sealed class TriageReferenceAllocationTests
                 prepared.AcceptedMatch,
                 // Creation is the intake worker's route, the one that admits
                 // the system worker.
-                ActionActor.SystemWorker("test-worker"),
+                actor ?? ActionActor.SystemWorker("test-worker"),
                 operationKey),
             CancellationToken.None);
     }

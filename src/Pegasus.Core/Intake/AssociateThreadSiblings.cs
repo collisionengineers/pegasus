@@ -17,8 +17,9 @@ public interface IThreadSiblingAssociationCandidates
     /// accepted link, no Case their allocation made and no Triage they
     /// opened, not decided a Pre-Pegasus case, not registered as image intake
     /// or Unidentified, and not a discarded group's member. Each has another
-    /// message in its exact mailbox conversation that now stands linked to a
-    /// Case or opened a Triage.
+    /// message in its exact mailbox conversation, or another copy by
+    /// Message-ID in any mailbox, that now stands linked to a Case or opened a
+    /// Triage.
     /// </summary>
     Task<IReadOnlyList<Guid>> ListAsync(
         DateTimeOffset completedAfterUtc,

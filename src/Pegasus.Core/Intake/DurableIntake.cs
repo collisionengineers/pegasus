@@ -1103,15 +1103,19 @@ public sealed class ProcessQueuedIntake(
                 completedReceipt, cancellationToken);
 
             // Completed redelivery replays destination operation identities.
-            var replayAllocation = await allocateIntake.AttemptAutomaticAsync(
-                completedReceipt,
-                completedEvaluation.Id,
-                cancellationToken);
+            var replayCopies = await SameMailCopiesAsync(completedReceipt, cancellationToken);
+            var replayAllocation = replayCopies.HeldCaseIds.Count > 0
+                ? null
+                : await allocateIntake.AttemptAutomaticAsync(
+                    completedReceipt,
+                    completedEvaluation.Id,
+                    cancellationToken);
             var replayAllocated =
                 replayAllocation?.State.Status == IntakeAllocationProjectionStatus.Succeeded;
             var replayTriage = await CreateTriageIfQualifyingAsync(
                 completedReceipt,
                 completedEvaluation,
+                replayCopies,
                 cancellationToken);
             if (replayAllocated)
             {
@@ -1261,12 +1265,17 @@ public sealed class ProcessQueuedIntake(
             }
             promotion = await PromoteAssociatedCaseEvidenceAsync(processed, cancellationToken);
 
-            var allocation = await allocateIntake.AttemptAutomaticAsync(
-                processed,
-                evaluation.Id,
-                cancellationToken);
+            // A second copy of an e-mail opens nothing of its own: the Case the
+            // other copy holds is the only one, linked above where it can be.
+            var copies = await SameMailCopiesAsync(processed, cancellationToken);
+            var allocation = copies.HeldCaseIds.Count > 0
+                ? null
+                : await allocateIntake.AttemptAutomaticAsync(
+                    processed,
+                    evaluation.Id,
+                    cancellationToken);
             var allocated = allocation?.State.Status == IntakeAllocationProjectionStatus.Succeeded;
-            triage = await CreateTriageIfQualifyingAsync(processed, evaluation, cancellationToken);
+            triage = await CreateTriageIfQualifyingAsync(processed, evaluation, copies, cancellationToken);
             if (allocated)
             {
                 // Allocation wrote CurrentCaseId durably; image automation must
@@ -1329,7 +1338,11 @@ public sealed class ProcessQueuedIntake(
 
             return new(QueuedIntakeProcessingOutcome.RetryScheduled);
         }
-        catch (Exception exception) when (IntakeExceptionPolicy.IsTransientFailure(exception))
+        // Another copy of the e-mail committed its Case or Triage first, or the
+        // matching evidence moved under the link: the next attempt reads it
+        // again and links, so it is retried and not failed.
+        catch (Exception exception) when (IntakeExceptionPolicy.IsTransientFailure(exception)
+            || exception is IntakeAssociationConflictException)
         {
             var terminal = workItem.AttemptCount >= RetryDelays.Length;
             var transientCode = TransientFailureCode(exception);
@@ -1731,6 +1744,13 @@ public sealed class ProcessQueuedIntake(
         return outcome is AutomaticCaseAssociationOutcome.Associated or AutomaticCaseAssociationOutcome.AlreadyAssociated;
     }
 
+    private Task<SameMailCopies> SameMailCopiesAsync(
+        IntakeReceipt receipt,
+        CancellationToken cancellationToken) =>
+        automaticMailCaseAssociation is null
+            ? Task.FromResult(SameMailCopies.None)
+            : automaticMailCaseAssociation.CopiesAsync(receipt, cancellationToken);
+
     private Task<AutomaticCaseEvidencePromotionOutcome> PromoteAssociatedCaseEvidenceAsync(
         IntakeReceipt receipt,
         CancellationToken cancellationToken) =>
@@ -1817,8 +1837,17 @@ public sealed class ProcessQueuedIntake(
     private async Task<TriageCreationOutcome> CreateTriageIfQualifyingAsync(
         IntakeReceipt receipt,
         IntakeEvaluationRevision evaluation,
+        SameMailCopies copies,
         CancellationToken cancellationToken)
     {
+        // Another copy of this e-mail has the Triage. A copy that only holds a
+        // Case does not count: two copies of a request about a vehicle already
+        // on a Case both link to it, and one Triage must still open.
+        if (copies.TriageOpened)
+        {
+            return TriageCreationOutcome.NotQualifying;
+        }
+
         // A source that broke a reader bound allocates nothing, a Triage Case
         // included (intake.md): staff sort it.
         if (ProcessIntake.CarriesIncompleteRead(receipt))

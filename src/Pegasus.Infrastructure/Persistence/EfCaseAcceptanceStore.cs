@@ -197,6 +197,16 @@ public sealed class EfCaseAcceptanceStore(
         {
             throw new IntakeVersionConflictException();
         }
+        // Another copy of this e-mail may have committed its Case since the
+        // caller looked. The sequence lock taken above makes that commit
+        // visible here, so only one of two copies allocates. A member of staff
+        // may still make a Case from either.
+        if (request.Actor.Kind != ActorKind.Staff
+            && (await CurrentIntakeAssociations.CasesHeldByCopiesAsync(
+                context, request.IntakeReceiptId, cancellationToken)).Length > 0)
+        {
+            throw new IntakeAssociationConflictException(IntakeAssociationMessages.AlreadyHasCase);
+        }
 
         // Two decisions can produce a case, and they are the two the business
         // recognises: a definitive instruction, which processing allocates

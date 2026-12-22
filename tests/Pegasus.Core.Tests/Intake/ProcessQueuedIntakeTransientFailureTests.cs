@@ -47,6 +47,30 @@ public sealed class ProcessQueuedIntakeTransientFailureTests
         Assert.Same(thrown, logged.Exception);
     }
 
+    /// <summary>
+    /// Another copy of the e-mail committed first, or the matching evidence
+    /// moved under the link: the next attempt links it, so the work is retried
+    /// and not failed.
+    /// </summary>
+    [Fact]
+    public async Task AnAssociationConflictIsRetriedNotFailed()
+    {
+        var stagedReceiptId = Guid.NewGuid();
+        var (processor, workStore, _) = CreateSut(
+            stagedReceiptId,
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            attemptCount: 1,
+            new IntakeAssociationConflictException(IntakeAssociationMessages.AlreadyHasCase));
+
+        var result = await processor.ProcessAsync(stagedReceiptId, CancellationToken.None);
+
+        Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled, result.Outcome);
+        var retry = Assert.Single(workStore.Retries);
+        Assert.Equal(FixedUtcNow.Add(ProcessQueuedIntake.RetryDelays[0]), retry.DueAtUtc);
+        Assert.False(retry.Terminal);
+    }
+
     [Fact]
     public async Task AConfirmedMissingHoldingFolderParksWithoutSpendingAnAttempt()
     {

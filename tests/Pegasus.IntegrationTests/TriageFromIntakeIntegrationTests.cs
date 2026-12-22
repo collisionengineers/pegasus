@@ -549,6 +549,136 @@ public sealed class TriageFromIntakeIntegrationTests
         Assert.DoesNotContain("handler=OpenTriage", settled, StringComparison.Ordinal);
     }
 
+    private const string CopyIdentity = "<TWO-MAILBOXES@EXAMPLE.TEST>";
+
+    private const string CopiedRequestSubject =
+        "Engineer Triage - Our Claim Reference : 46246/1 - Vehicle Registration : VO75DFJ";
+
+    /// <summary>
+    /// One request sent to two of our mailboxes is two messages with one
+    /// Message-ID. The second takes the first one's Triage and opens nothing
+    /// of its own.
+    /// </summary>
+    [Fact]
+    public async Task ATriageRequestInTwoMailboxesOpensOneTriage()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var email = IntakeTestEvidence.CreateEngineerTriageRequest("engineer-triage.eml");
+
+        var firstReceiptId = await SubmitCopyAsync(factory, email, "first", CopyIdentity);
+        var secondReceiptId = await SubmitCopyAsync(factory, email, "second", CopyIdentity);
+
+        await AssertOneTriageHoldsAsync(factory, firstReceiptId, secondReceiptId);
+    }
+
+    /// <summary>
+    /// A member of staff forwarding a request that already arrived sends the
+    /// same request again: the forward names the original, so it takes the
+    /// original's Triage.
+    /// </summary>
+    [Fact]
+    public async Task AStaffForwardOfAReceivedTriageRequestOpensNoSecondTriage()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var original = IntakeTestEvidence.CreateEngineerTriageRequest("engineer-triage.eml");
+        var forward = IntakeTestEvidence.CreateEmail(
+            "engineer-triage-forward.eml",
+            "Please see below.\r\n\r\n"
+            + "From: Synthetic sender <instructions@qdosassist.co.uk>\r\n"
+            + "Sent: 06 May 2031 09:00\r\n"
+            + "To: Desk <desk@collisionengineers.co.uk>\r\n"
+            + $"Subject: {CopiedRequestSubject}\r\n\r\n"
+            + "Please see the attached images to determine if the vehicle is repairable or a total loss.",
+            senderAddress: "engineer@collisionengineers.co.uk",
+            subject: $"FW: {CopiedRequestSubject}");
+
+        var firstReceiptId = await SubmitCopyAsync(factory, original, "first", CopyIdentity);
+        // As the poll retains what a reply header names: no angle brackets.
+        var secondReceiptId = await SubmitCopyAsync(
+            factory,
+            forward,
+            "second",
+            "<STAFF-FORWARD@EXAMPLE.TEST>",
+            senderAddress: "engineer@collisionengineers.co.uk",
+            named: CopyIdentity.Trim('<', '>'));
+
+        await AssertOneTriageHoldsAsync(factory, firstReceiptId, secondReceiptId);
+    }
+
+    /// <summary>
+    /// Two copies of a request about a vehicle already on a Case both link to
+    /// that Case. That must not stop either from being the one that opens the
+    /// Triage.
+    /// </summary>
+    [Fact]
+    public async Task TwoCopiesOnACaseFoundByRegistrationStillOpenOneTriage()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(factory, client, "VO75DFJ", "46246/1");
+        var email = IntakeTestEvidence.CreateEngineerTriageRequest("engineer-triage.eml");
+
+        var firstReceiptId = await SubmitCopyAsync(factory, email, "first", CopyIdentity);
+        var secondReceiptId = await SubmitCopyAsync(factory, email, "second", CopyIdentity);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var receipts = scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>();
+        Assert.Equal(caseId, (await receipts.GetAsync(firstReceiptId, CancellationToken.None))!.CurrentCaseId);
+        Assert.Equal(caseId, (await receipts.GetAsync(secondReceiptId, CancellationToken.None))!.CurrentCaseId);
+        Assert.Single(
+            await scope.ServiceProvider.GetRequiredService<ITriageQueries>()
+                .ListAsync(null, CancellationToken.None));
+    }
+
+    private static async Task<Guid> SubmitCopyAsync(
+        IntakeWebApplicationFactory factory,
+        TestEmail email,
+        string mailbox,
+        string messageIdentity,
+        string senderAddress = "instructions@qdosassist.co.uk",
+        string? named = null)
+    {
+        var token = Guid.NewGuid().ToString("N");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            var id = await AddRetainedMessageAsync(
+                context, mailbox, token, $"{mailbox}-{token}", CopiedRequestSubject, null,
+                $"{mailbox}@example.test");
+            var message = await context.RetainedMailboxMessages.SingleAsync(item => item.Id == id);
+            message.CanonicalInternetMessageIdentity = messageIdentity;
+            message.SenderAddress = senderAddress;
+            message.InReplyToIdentitiesJson = named is null ? null : $"[\"{named}\"]";
+            await context.SaveChangesAsync();
+        }
+
+        return await MailboxIntakeTestData.SubmitAndProcessAsync(factory.Services, email, token);
+    }
+
+    private static async Task AssertOneTriageHoldsAsync(
+        IntakeWebApplicationFactory factory,
+        Guid firstReceiptId,
+        Guid secondReceiptId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var triage = Assert.Single(
+            await scope.ServiceProvider.GetRequiredService<ITriageQueries>()
+                .ListAsync(null, CancellationToken.None));
+        var detail = Assert.IsType<TriageDetail>(
+            await scope.ServiceProvider.GetRequiredService<ITriageQueries>()
+                .GetAsync(triage.CaseId, CancellationToken.None));
+        Assert.Equal(firstReceiptId, detail.Record.Origin?.ReceiptId);
+        var second = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(secondReceiptId, CancellationToken.None);
+        Assert.Equal(triage.CaseId, second!.CurrentCaseId);
+        Assert.Null(
+            await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>()
+                .GetByOriginAsync(UnidentifiedOrigin.Receipt(secondReceiptId), CancellationToken.None));
+    }
+
     /// <summary>
     /// Processing here does not run the mailbox poll, which is what retains
     /// the message record staff open; retain it as the poll would.
@@ -615,17 +745,18 @@ public sealed class TriageFromIntakeIntegrationTests
         string token,
         string immutableMessageId,
         string subject,
-        string? conversationIdentity)
+        string? conversationIdentity,
+        string mailboxAddress = "intake@example.test")
     {
         var now = DateTimeOffset.UtcNow;
         var approvedMailboxId = await TestMailboxId.EnsureApprovedAsync(
-            context, $"{key}-mailbox", "intake@example.test", now.AddDays(-1));
+            context, $"{key}-mailbox", mailboxAddress, now.AddDays(-1));
         if (!await context.ApprovedInboxPollStates.AnyAsync(item => item.ApprovedMailboxId == approvedMailboxId))
         {
             context.ApprovedInboxPollStates.Add(new()
             {
                 ApprovedMailboxId = approvedMailboxId,
-                MailboxAddress = "intake@example.test",
+                MailboxAddress = mailboxAddress,
                 ScopeFingerprint = new string('A', 64),
                 ActivatedAtUtc = now.AddDays(-1),
                 DueAtUtc = now,
@@ -636,7 +767,7 @@ public sealed class TriageFromIntakeIntegrationTests
         {
             Id = Guid.NewGuid(),
             MailboxId = approvedMailboxId,
-            MailboxAddress = "intake@example.test",
+            MailboxAddress = mailboxAddress,
             FolderScope = "inbox",
             FolderIdentity = "inbox",
             ImmutableMessageId = immutableMessageId,

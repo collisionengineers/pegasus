@@ -65,6 +65,28 @@ internal static class CaseQueryLedger
     }
 
     /// <summary>
+    /// Whether the e-mail already holds a non-withdrawn query on the Case:
+    /// raised by this receipt, or by another copy of the same e-mail
+    /// (<see cref="CurrentIntakeAssociations.CopyReceiptIdsAsync"/>).
+    /// </summary>
+    internal static async Task<bool> MessageHasQueryAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        Guid receiptId,
+        CancellationToken cancellationToken)
+    {
+        var copies = await CurrentIntakeAssociations.CopyReceiptIdsAsync(context, receiptId, cancellationToken);
+        Guid[] receiptIds = [receiptId, .. copies];
+        var withdrawn = nameof(CaseQueryClosure.Withdrawn);
+        return await context.CaseQueries.AnyAsync(
+            item => item.CaseId == caseId
+                && item.IntakeReceiptId != null
+                && receiptIds.Contains(item.IntakeReceiptId.Value)
+                && item.ClosedAs != withdrawn,
+            cancellationToken);
+    }
+
+    /// <summary>
     /// Opens a query on a linked received message. Refuses when that message
     /// already holds a non-withdrawn query. Returns the new query's id. The
     /// caller notifies the Case's Engineer.
@@ -88,12 +110,7 @@ internal static class CaseQueryLedger
             throw new InvalidOperationException("The message is not linked to this case.");
         }
 
-        var withdrawn = nameof(CaseQueryClosure.Withdrawn);
-        if (await context.CaseQueries.AnyAsync(
-                item => item.CaseId == workflow.CaseId
-                    && item.IntakeReceiptId == receiptId
-                    && item.ClosedAs != withdrawn,
-                cancellationToken))
+        if (await MessageHasQueryAsync(context, workflow.CaseId, receiptId, cancellationToken))
         {
             throw new InvalidOperationException("This message already has a query.");
         }

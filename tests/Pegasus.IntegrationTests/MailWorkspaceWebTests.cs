@@ -516,16 +516,17 @@ public sealed class MailWorkspaceWebTests
     /// statements are not already on the Case header read the page makes for
     /// Place on Hold and Close case.
     /// </summary>
-    private const int InboxMessageCommands = 22;
+    private const int InboxMessageCommands = 23;
 
     /// <summary>
     /// The v42 ledger adds two batched reads over the page's rows — the linked
     /// Cases' type, Principal and vehicle for the Case cell, and the rows' open
     /// queries for the Query chip — and the Principal filter's one list. The
     /// response tag adds two more batched reads here and on the message: the
-    /// Sent items and the Pegasus replies that answer the page's e-mails.
+    /// Sent items and the Pegasus replies that answer the page's e-mails. One
+    /// more batched read on each finds the other Inbox copies of those e-mails.
     /// </summary>
-    private const int InboxListCommands = 14;
+    private const int InboxListCommands = 15;
 
     /// <summary>
     /// The Inbox list reads nothing once per row: the same request over six

@@ -58,8 +58,29 @@ public sealed record AutomaticMailCaseAssociationEvidence(
         }))));
 }
 
+/// <summary>
+/// What the other copies of one e-mail already hold: the same message
+/// delivered to another approved mailbox and, for a staff forward with a
+/// proven original sender, the message it forwarded
+/// (<see cref="RetainedMailReplyTarget"/>). A second copy takes the first
+/// copy's Case or Triage and opens nothing of its own. Empty for a receipt
+/// that is not mailbox mail or has itself opened a Triage.
+/// </summary>
+/// <param name="HeldCaseIds">The Cases the copies hold, a Triage Case included.</param>
+/// <param name="LinkableCaseIds">Those of them that can take an association.</param>
+/// <param name="TriageOpened">A copy opened a Triage or is linked to a Triage Case.</param>
+public sealed record SameMailCopies(
+    IReadOnlyList<Guid> HeldCaseIds,
+    IReadOnlyList<Guid> LinkableCaseIds,
+    bool TriageOpened)
+{
+    public static SameMailCopies None { get; } = new([], [], false);
+}
+
 public interface IAutomaticMailCaseAssociationEvidenceQueries
 {
+    Task<SameMailCopies> GetCopiesAsync(Guid intakeReceiptId, CancellationToken cancellationToken);
+
     /// <param name="photographRegistration">
     /// The registration the message's photographs read, inside its PDF or
     /// attached beside it: the message's registration when it names none of
@@ -88,7 +109,9 @@ public interface IAutomaticMailCaseAssociationEvidenceQueries
 /// The
 /// target may be a Triage Case: a reply links to the Triage as a reply links
 /// to a Case. The plate the message's photographs read, inside its PDF or
-/// attached beside it, is its registration when it names none.
+/// attached beside it, is its registration when it names none. Ahead of all
+/// of that, a second copy of an e-mail takes the one Case the other copy
+/// holds (<see cref="SameMailCopies"/>).
 /// </summary>
 public sealed class AssociateRetainedMailWithCase(
     IAutomaticMailCaseAssociationEvidenceQueries evidenceQueries,
@@ -98,6 +121,8 @@ public sealed class AssociateRetainedMailWithCase(
 {
     public const string PolicyKey = "mail_case_association";
     public const int PolicyVersion = 4;
+    public const string SameMessagePolicyKey = "same_message";
+    public const int SameMessagePolicyVersion = 1;
     private const string SystemActor = "system-worker:intake-processing";
 
     /// <summary>The linking signals, in the order the reason names them.</summary>
@@ -112,6 +137,15 @@ public sealed class AssociateRetainedMailWithCase(
     internal sealed record MailAssociationTarget(
         Guid CaseId,
         IReadOnlyList<MailAssociationSignal> Signals);
+
+    /// <summary>What the receipt's other copies already hold.</summary>
+    public Task<SameMailCopies> CopiesAsync(IntakeReceipt receipt, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        return receipt.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
+            ? evidenceQueries.GetCopiesAsync(receipt.Id, cancellationToken)
+            : Task.FromResult(SameMailCopies.None);
+    }
 
     /// <summary>
     /// Associates a mailbox receipt that holds no Case, reading its
@@ -139,6 +173,25 @@ public sealed class AssociateRetainedMailWithCase(
             || receipt.SourceIdentity.Channel != IntakeSourceChannel.Mailbox)
         {
             return null;
+        }
+
+        // The other copy's Case outranks the four signals, the new-instruction
+        // rule and an Ambiguous match. No arrival is notified: the Case's
+        // engineer has already been told about this e-mail.
+        var copies = await CopiesAsync(receipt, cancellationToken);
+        if (copies.HeldCaseIds is [var copyCaseId] && copies.LinkableCaseIds.Contains(copyCaseId))
+        {
+            return await associationStore.AssociateFromMatchAsync(
+                new(
+                    receipt.Id,
+                    copyCaseId,
+                    SameMessagePolicyKey,
+                    SameMessagePolicyVersion,
+                    SystemActor,
+                    $"same-message-association:{receipt.Id:N}",
+                    "Automatic association from the same e-mail."),
+                timeProvider.GetUtcNow(),
+                cancellationToken);
         }
 
         var photographRegistration = photographs is null

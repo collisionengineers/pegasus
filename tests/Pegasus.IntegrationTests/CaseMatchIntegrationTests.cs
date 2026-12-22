@@ -379,6 +379,33 @@ public sealed class CaseMatchIntegrationTests
         Assert.Equal(1, history.AfterCaseVersion);
     }
 
+    /// <summary>
+    /// A query sent to two of our mailboxes links both copies to the Case and
+    /// opens one query.
+    /// </summary>
+    [Fact]
+    public async Task TwoCopiesOfAQueryOpenOneQuery()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var caseId = (await harness.AcceptAsync("copied-query-accept")).Identity.CaseId;
+        var first = await harness.SeedRetainedMailReceiptAsync(
+            "copied-query-first", null, null, messageIdentity: "<copied-query@example.test>");
+        var second = await harness.SeedRetainedMailReceiptAsync(
+            "copied-query-second", null, null,
+            mailboxId: "mailbox-2", messageIdentity: "<copied-query@example.test>");
+        await harness.SetOpensQueryAsync(first);
+        await harness.SetOpensQueryAsync(second);
+        await harness.SetWorkflowStateAsync(caseId, CaseLifecycleState.ReportSent);
+        var store = new EfIntakeMutationStore(harness.Factory);
+
+        await AssociateAsync(store, first, caseId);
+        await AssociateAsync(store, second, caseId);
+
+        await using var verify = await harness.Factory.CreateDbContextAsync();
+        var query = Assert.Single(await verify.CaseQueries.Where(item => item.CaseId == caseId).ToListAsync());
+        Assert.Equal(first, query.IntakeReceiptId);
+    }
+
     /// <summary>The same link before the report is sent opens no query.</summary>
     [Fact]
     public async Task AutomaticLinkOpensNothingBeforeTheReportIsSent()
@@ -686,6 +713,42 @@ public sealed class CaseMatchIntegrationTests
         Assert.Equal(caseId, linked.CaseId);
         Assert.Equal(AssociateRetainedMailWithCase.PolicyKey, linked.MatchPolicyKey);
         Assert.Equal($"mail-case-association:{sibling:N}", linked.LastOperationKey);
+    }
+
+    /// <summary>
+    /// A copy in another mailbox shares no conversation with the first, so the
+    /// sweep finds it by Message-ID: it links once the other copy holds a Case.
+    /// </summary>
+    [Fact]
+    public async Task ACopyIsLinkedByTheSweepOnceTheOtherGetsACase()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var caseId = (await harness.AcceptAsync("copy-sweep-accept")).Identity.CaseId;
+        var creating = await harness.SeedRetainedMailReceiptAsync(
+            "copy-sweep-creating", null, null, messageIdentity: "<copy-sweep@example.test>");
+        var copy = await harness.SeedRetainedMailReceiptAsync(
+            "copy-sweep-early", null, null,
+            mailboxId: "mailbox-2", messageIdentity: "<copy-sweep@example.test>");
+        await harness.CompleteWorkAsync(copy, "copy-sweep-early", StartUtc);
+        var store = new EfIntakeMutationStore(harness.Factory);
+        var association = new AssociateRetainedMailWithCase(store, store, new FixedClock(StartUtc.AddMinutes(10)));
+        var sweep = new AssociateThreadSiblings(
+            new EfThreadSiblingAssociationCandidates(harness.Factory),
+            new EfIntakeReceiptStore(harness.Factory),
+            association,
+            new FixedStoreClock(StartUtc.AddMinutes(10)));
+        Assert.Equal(new AssociateThreadSiblingsResult(0, 0, 0), await sweep.ExecuteAsync(50));
+
+        await AssociateAsync(store, creating, caseId);
+
+        Assert.Equal(new AssociateThreadSiblingsResult(1, 1, 0), await sweep.ExecuteAsync(50));
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var linked = await context.IntakeManualAssociations
+            .AsNoTracking()
+            .SingleAsync(item => item.IntakeReceiptId == copy);
+        Assert.Equal(caseId, linked.CaseId);
+        Assert.Equal(AssociateRetainedMailWithCase.SameMessagePolicyKey, linked.MatchPolicyKey);
+        Assert.Equal($"same-message-association:{copy:N}", linked.LastOperationKey);
     }
 
     /// <summary>

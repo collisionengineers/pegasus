@@ -220,7 +220,10 @@ recipients, attachments and times are evidence, not identity.
   kept as received; the comparison key trims it, applies Unicode
   compatibility normalisation and upper-cases it. Both must fit 500
   characters, or the message fails closed before anything is stored.
-- The same Message-ID may occur in two approved mailboxes. Within one
+- The same Message-ID may occur in two approved mailboxes. Each is its own
+  message, receipt and Inbox row, with its own read state and Dismiss, and the
+  two have one outcome: the second takes the first's Case or Triage
+  ([intake](intake.md#automatic-association-of-e-mail)). Within one
   mailbox, each arrival is kept as an occurrence with its own folder, item,
   received and discovery times, but is the same message. A change of item id
   never makes a second occurrence of the same message.
@@ -277,8 +280,8 @@ category. Unidentified is not a category, and a query is not one either.
 - Any classified message is kept out of automatic image registration
   ([image-intake](image-intake.md)).
 - A decision may also set **Opens query**: when such a message joins a Case
-  whose report is sent and holds no query yet, the link opens one
-  ([cases](cases.md)). Linking does not classify, and a correction neither
+  whose report is sent and neither it nor another copy of it holds a query yet,
+  the link opens one ([cases](cases.md)). Linking does not classify, and a correction neither
   opens nor withdraws a query.
 - Automatic Case association of retained mail is [intake](intake.md)'s.
 
@@ -404,6 +407,9 @@ is answered when either of these is true:
 - A Pegasus Reply or Reply all on it has been observed Sent. A report send
   counts whoever it is addressed to; any other send must go to the person who
   wrote.
+
+One e-mail held in two mailboxes shows one tag on both: a mark, the x and a
+Pegasus reply on either copy count for both.
 
 Passing a message on to someone else does not answer it, and a reply from a
 mailbox Pegasus does not hold is not seen. The tags are read with the list,

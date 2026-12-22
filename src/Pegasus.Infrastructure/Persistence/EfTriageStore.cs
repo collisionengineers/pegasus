@@ -582,6 +582,19 @@ public sealed class EfTriageStore(
             return new(Map(existing), null);
         }
 
+        // Another copy of this e-mail may have opened its Triage since the
+        // caller looked; the sequence lock makes that commit visible here. A
+        // member of staff is not refused.
+        if (actor.Kind != ActorKind.Staff
+            && await CurrentIntakeAssociations.AnyIsTriageCaseAsync(
+                context,
+                await CurrentIntakeAssociations.CasesHeldByCopiesAsync(
+                    context, request.Origin.ReceiptId, cancellationToken),
+                cancellationToken))
+        {
+            throw new IntakeAssociationConflictException(IntakeAssociationMessages.AlreadyHasCase);
+        }
+
         var receipt = await context.IntakeReceipts.AsNoTracking().SingleOrDefaultAsync(
             item => item.Id == request.Origin.ReceiptId,
             cancellationToken) ?? throw new InvalidOperationException("The originating intake receipt does not exist.");

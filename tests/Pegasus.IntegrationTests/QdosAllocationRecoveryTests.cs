@@ -2659,6 +2659,9 @@ public sealed class QdosAllocationRecoveryTests
         IAutomaticMailCaseAssociationEvidenceQueries inner,
         List<string> events) : IAutomaticMailCaseAssociationEvidenceQueries
     {
+        public Task<SameMailCopies> GetCopiesAsync(Guid intakeReceiptId, CancellationToken cancellationToken) =>
+            inner.GetCopiesAsync(intakeReceiptId, cancellationToken);
+
         public Task<AutomaticMailCaseAssociationEvidence?> GetAsync(
             Guid intakeReceiptId,
             string? photographRegistration,
@@ -2978,6 +2981,100 @@ public sealed class QdosAllocationRecoveryTests
         }
 
         Assert.Equal(rounds * 2, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+    }
+
+    /// <summary>
+    /// The store refuses the second copy of an e-mail once the first has
+    /// committed its Case, whatever its caller read before: the automatic
+    /// route and the Automation Actor are refused, and a member of staff is
+    /// not.
+    /// </summary>
+    [Fact]
+    public async Task ACopyIsRefusedACaseOnceTheOtherHoldsOne()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await AllocationTestData.SeedPrincipalAsync(factory.Services, "COPIED");
+        var first = await AllocationTestData.StoreDefinitiveReceiptAsync(
+            factory.Services, CaseType.Inspection, "COPIED");
+        var second = await AllocationTestData.StoreDefinitiveReceiptAsync(
+            factory.Services, CaseType.Inspection, "COPIED");
+        await AllocationTestData.RetainCopyAsync(
+            factory.Services, first.SourceIdentity.ExternalReceiptToken, "first", "<COPIED@EXAMPLE.TEST>");
+        await AllocationTestData.RetainCopyAsync(
+            factory.Services, second.SourceIdentity.ExternalReceiptToken, "second", "<COPIED@EXAMPLE.TEST>");
+        await using var scope = factory.Services.CreateAsyncScope();
+        var accept = scope.ServiceProvider.GetRequiredService<IAcceptIntake>();
+        var worker = ActionActor.SystemWorker("system-worker:intake-processing");
+
+        Task<CaseAcceptanceOutcome> AcceptAsync(IntakeReceipt receipt, ActionActor actor) => accept.ExecuteAsync(
+            new(
+                receipt.Id,
+                receipt.Version,
+                actor,
+                $"copy-accept:{receipt.Id:N}:{actor.Kind}",
+                CaseType.Inspection,
+                "COPIED",
+                new CaseCompleteness(InstructionComplete: true, ImagesComplete: false)),
+            CancellationToken.None);
+
+        await AcceptAsync(first, worker);
+        var refused = await Assert.ThrowsAsync<IntakeAssociationConflictException>(
+            () => AcceptAsync(second, worker));
+        Assert.Equal(IntakeAssociationMessages.AlreadyHasCase, refused.Message);
+        await Assert.ThrowsAsync<IntakeAssociationConflictException>(
+            () => AcceptAsync(second, ActionActor.Automation("automation-copy-test")));
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+
+        await AcceptAsync(
+            second,
+            ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]));
+        Assert.Equal(2, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+    }
+
+    /// <summary>
+    /// Two copies of one instruction allocated at the same time make one Case:
+    /// both find no match, and the check under the sequence lock sees the
+    /// other's commit.
+    /// </summary>
+    [Fact]
+    public async Task TwoCopiesOfOneInstructionAllocatedTogetherMakeOneCase()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await AllocationTestData.SeedPrincipalAsync(factory.Services, "TOGETHER");
+        const int rounds = 6;
+
+        async Task<bool> AllocatesAsync(Guid receiptId)
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            try
+            {
+                var result = await scope.ServiceProvider.GetRequiredService<IAllocateIntake>()
+                    .AttemptAutomaticAsync(scope.ServiceProvider, receiptId, Guid.NewGuid());
+                return result?.State.Status == IntakeAllocationProjectionStatus.Succeeded;
+            }
+            catch (IntakeAssociationConflictException)
+            {
+                return false;
+            }
+        }
+
+        for (var round = 0; round < rounds; round++)
+        {
+            var identity = $"<TOGETHER-{round}@EXAMPLE.TEST>";
+            var first = await AllocationTestData.StoreDefinitiveReceiptAsync(
+                factory.Services, CaseType.Inspection, "TOGETHER");
+            var second = await AllocationTestData.StoreDefinitiveReceiptAsync(
+                factory.Services, CaseType.Inspection, "TOGETHER");
+            await AllocationTestData.RetainCopyAsync(
+                factory.Services, first.SourceIdentity.ExternalReceiptToken, "first", identity);
+            await AllocationTestData.RetainCopyAsync(
+                factory.Services, second.SourceIdentity.ExternalReceiptToken, "second", identity);
+
+            var allocated = await Task.WhenAll(AllocatesAsync(first.Id), AllocatesAsync(second.Id));
+
+            Assert.Single(allocated, made => made);
+            Assert.Equal(round + 1, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+        }
     }
 
     [Fact]
@@ -3499,6 +3596,43 @@ internal static class AllocationTestData
                     caseType),
                 CaseMatchDecision: caseMatchDecision),
             CancellationToken.None);
+    }
+
+    /// <summary>
+    /// The kept message of one copy of an e-mail, retained under its receipt's
+    /// token in a mailbox of its own, as the poll retains it.
+    /// </summary>
+    public static async Task RetainCopyAsync(
+        IServiceProvider services,
+        string token,
+        string mailbox,
+        string messageIdentity)
+    {
+        await using var scope = services.CreateAsyncScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var now = DateTimeOffset.UtcNow;
+        var address = $"{mailbox}@example.test";
+        var mailboxId = await TestMailboxId.EnsureApprovedAsync(
+            context, $"{mailbox}-mailbox", address, now.AddDays(-1));
+        context.RetainedMailboxMessages.Add(new RetainedMailboxMessageEntity
+        {
+            Id = Guid.NewGuid(),
+            MailboxId = mailboxId,
+            MailboxAddress = address,
+            FolderScope = "inbox",
+            FolderIdentity = "inbox",
+            ImmutableMessageId = $"{mailbox}-{token}",
+            CanonicalInternetMessageIdentity = messageIdentity,
+            ExternalReceiptToken = token,
+            ToAddressesJson = "[]",
+            CcAddressesJson = "[]",
+            SourceLength = 1,
+            SourceSha256 = new string('A', 64),
+            ReceivedAtUtc = now,
+            RetainedAtUtc = now
+        });
+        await context.SaveChangesAsync();
     }
 
     public static async Task<Guid> SeedPrincipalAsync(

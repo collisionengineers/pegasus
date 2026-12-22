@@ -1599,12 +1599,10 @@ internal sealed class EfIntakeMutationStore(
         var decision = receipt.MailClassificationDecision;
         var opensQuery = decision?.OpensQuery == true;
         var reportIsSent = EfCaseWorkflowStore.ReportIsSent(workflow);
-        var withdrawn = nameof(CaseQueryClosure.Withdrawn);
-        var messageHasQuery = await context.CaseQueries.AnyAsync(
-            item => item.CaseId == workflow.CaseId
-                && item.IntakeReceiptId == receipt.Id
-                && item.ClosedAs != withdrawn,
-            cancellationToken);
+        // Read only where a query could open: it also reads the e-mail's copies.
+        var messageHasQuery = reportIsSent && opensQuery
+            && await CaseQueryLedger.MessageHasQueryAsync(
+                context, workflow.CaseId, receipt.Id, cancellationToken);
         if (!CaseQueryRules.OpensOnMailJoined(reportIsSent, opensQuery, messageHasQuery))
         {
             return false;
@@ -2039,11 +2037,8 @@ internal sealed class EfIntakeMutationStore(
 
         // Every signal's candidate set is cut to the Cases that can take an
         // association, once, because the Core policy cannot see the difference:
-        // an archived Case must never reach it (D16). A Triage Case can take
-        // one: a reply links to the Triage as a reply links to a Case.
-        // The cut is the store's loader,
-        // CaseMutationGuard: a Case with its workflow, or a Triage Case
-        // with its Triage. The registration read already filters its own rows.
+        // an archived Case must never reach it (D16). The registration read
+        // already filters its own rows.
         var candidates = threadCaseIds
             .Concat(replyCaseIds)
             .Concat(claimReferenceCaseIds)
@@ -2051,15 +2046,7 @@ internal sealed class EfIntakeMutationStore(
             .ToArray();
         if (candidates.Length > 0)
         {
-            var eligible = await context.Cases
-                .AsNoTracking()
-                .Where(item => candidates.Contains(item.Id)
-                    && (context.CaseWorkflows.Any(workflow => workflow.CaseId == item.Id
-                            && workflow.ArchivedAtUtc == null)
-                        || context.Triage.Any(triage => triage.CaseId == item.Id)))
-                .Select(item => item.Id)
-                .ToArrayAsync(cancellationToken);
-            var eligibleIds = eligible.ToHashSet();
+            var eligibleIds = (await LinkableCaseIdsAsync(context, candidates, cancellationToken)).ToHashSet();
             threadCaseIds = threadCaseIds.Where(eligibleIds.Contains).ToArray();
             replyCaseIds = replyCaseIds.Where(eligibleIds.Contains).ToArray();
             claimReferenceCaseIds = claimReferenceCaseIds.Where(eligibleIds.Contains).ToArray();
@@ -2076,6 +2063,40 @@ internal sealed class EfIntakeMutationStore(
             replyCaseIds,
             claimReferenceCaseIds,
             registrationCandidates);
+    }
+
+    /// <summary>
+    /// Those of the Cases that can take an association, as the store's loader
+    /// <see cref="CaseMutationGuard"/> reads them: a Case with its workflow
+    /// that is not archived, or a Triage Case with its Triage, which a reply
+    /// links to as it links to a Case.
+    /// </summary>
+    private static async Task<Guid[]> LinkableCaseIdsAsync(
+        PegasusDbContext context,
+        Guid[] caseIds,
+        CancellationToken cancellationToken) =>
+        await context.Cases
+            .AsNoTracking()
+            .Where(item => caseIds.Contains(item.Id)
+                && (context.CaseWorkflows.Any(workflow => workflow.CaseId == item.Id
+                        && workflow.ArchivedAtUtc == null)
+                    || context.Triage.Any(triage => triage.CaseId == item.Id)))
+            .Select(item => item.Id)
+            .ToArrayAsync(cancellationToken);
+
+    public async Task<SameMailCopies> GetCopiesAsync(
+        Guid intakeReceiptId,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var held = await CurrentIntakeAssociations.CasesHeldByCopiesAsync(
+            context, intakeReceiptId, cancellationToken);
+        return held.Length == 0
+            ? SameMailCopies.None
+            : new(
+                held,
+                await LinkableCaseIdsAsync(context, held, cancellationToken),
+                await CurrentIntakeAssociations.AnyIsTriageCaseAsync(context, held, cancellationToken));
     }
 
     /// <summary>

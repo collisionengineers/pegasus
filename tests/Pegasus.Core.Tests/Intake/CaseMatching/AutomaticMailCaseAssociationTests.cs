@@ -1,4 +1,7 @@
+using Pegasus.Core.AiWork;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Notifications;
 
 namespace Pegasus.Core.Tests.Intake.CaseMatching;
 
@@ -403,6 +406,64 @@ public sealed class AutomaticMailCaseAssociationTests
         Assert.Null(store.Request);
     }
 
+    /// <summary>
+    /// A second copy of an e-mail takes the one Case the other copy holds,
+    /// ahead of every signal, of the new-instruction rule and of an Ambiguous
+    /// match. No evidence is read and nobody is told of an arrival: the Case's
+    /// engineer has already been told about this e-mail.
+    /// </summary>
+    [Fact]
+    public async Task ACopyLinksToTheOtherCopysCaseAheadOfEverySignalAndNotifiesNobody()
+    {
+        var queries = new EvidenceQueries(Evidence(null, [], null, [], null, [], [CaseB], []))
+        {
+            Copies = new([CaseA], [CaseA], false)
+        };
+        var store = new RecordingStore();
+        var notifier = new RecordingNotifier();
+        var sut = new AssociateRetainedMailWithCase(queries, store, new FixedTimeProvider(), notifier);
+
+        var outcome = await sut.ExecuteForReceiptAsync(
+            MailReceipt(IntakeDecision.CaseCreated, Recorded(CaseMatchOutcome.Ambiguous, Survived(CaseB))),
+            null,
+            CancellationToken.None);
+
+        Assert.Equal(AutomaticCaseAssociationOutcome.Associated, outcome);
+        var request = Assert.IsType<AutomaticCaseAssociationRequest>(store.Request);
+        Assert.Equal(CaseA, request.CaseId);
+        Assert.Equal("same_message", request.MatchPolicyKey);
+        Assert.Equal(1, request.MatchPolicyVersion);
+        Assert.Equal($"same-message-association:{ReceiptId:N}", request.OperationKey);
+        Assert.Equal("Automatic association from the same e-mail.", request.Reason);
+        Assert.Null(request.ExpectedEvidenceFingerprint);
+        Assert.Equal(0, queries.Calls);
+        Assert.Equal(0, notifier.Arrivals);
+    }
+
+    /// <summary>
+    /// Copies holding two Cases, or one that can take no link, link nothing by
+    /// this rule: the four signals decide as they would have.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CopiesWithoutOneLinkableCaseLeaveTheSignalsToDecide(bool twoHeldCases)
+    {
+        var queries = new EvidenceQueries(Evidence(null, [], null, [], null, [], [], []))
+        {
+            Copies = twoHeldCases ? new([CaseA, CaseB], [CaseA, CaseB], false) : new([CaseA], [], false)
+        };
+        var store = new RecordingStore();
+        var sut = new AssociateRetainedMailWithCase(queries, store, new FixedTimeProvider());
+
+        var outcome = await sut.ExecuteForReceiptAsync(
+            MailReceipt(IntakeDecision.NeedsSorting, null), null, CancellationToken.None);
+
+        Assert.Null(outcome);
+        Assert.Equal(1, queries.Calls);
+        Assert.Null(store.Request);
+    }
+
     private static AutomaticMailCaseAssociationEvidence Evidence(
         string? registration,
         Guid[] registrationCases,
@@ -506,6 +567,11 @@ public sealed class AutomaticMailCaseAssociationTests
 
         public string? PhotographRegistration { get; private set; }
 
+        public SameMailCopies Copies { get; init; } = SameMailCopies.None;
+
+        public Task<SameMailCopies> GetCopiesAsync(Guid intakeReceiptId, CancellationToken cancellationToken) =>
+            Task.FromResult(Copies);
+
         public Task<AutomaticMailCaseAssociationEvidence?> GetAsync(
             Guid intakeReceiptId,
             string? photographRegistration,
@@ -529,6 +595,50 @@ public sealed class AutomaticMailCaseAssociationTests
             Request = request;
             return Task.FromResult(AutomaticCaseAssociationOutcome.Associated);
         }
+    }
+
+    private sealed class RecordingNotifier : ICaseStaffNotifier
+    {
+        public int Arrivals { get; private set; }
+
+        public Task<StaffNotification?> NotifyMailArrivalAsync(
+            Guid caseId,
+            Guid intakeReceiptId,
+            ActionActor? actor,
+            CancellationToken cancellationToken)
+        {
+            Arrivals++;
+            return Task.FromResult<StaffNotification?>(null);
+        }
+
+        public Task<StaffNotification?> NotifyAsync(
+            StaffNotificationCause cause,
+            Guid caseId,
+            ActionActor? actor,
+            string? section,
+            string? registration,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<StaffNotification?> NotifyAsync(
+            StaffNotificationCause cause,
+            Guid caseId,
+            string reference,
+            Guid? assignedEngineerId,
+            ActionActor? actor,
+            string? section,
+            string? registration,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<StaffNotification?> NotifyCancellationReceivedAsync(
+            Guid caseId,
+            ActionActor? actor,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<StaffNotification?> NotifyAiDraftReadyAsync(AiJobRecord job, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 
     private sealed class FixedTimeProvider : TimeProvider

@@ -2712,6 +2712,58 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         Assert.Equal(expected, await ResponseTagAsync(database, received));
     }
 
+    /// <summary>
+    /// One e-mail sent to two of our mailboxes is one row in each. A mark, the
+    /// x and a Pegasus reply on either row count for both.
+    /// </summary>
+    [Fact]
+    public async Task RemovingTheTagOnOneCopyRemovesItOnBothAndAReplyMarksBoth()
+    {
+        const string engineersMailboxId = "engineers-mailbox";
+        const string engineersAddress = "engineers@collisionengineers.co.uk";
+        const string identity = "<two-mailboxes@example.invalid>";
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        await SeedPollStateAsync(database, engineersMailboxId, engineersAddress);
+        var first = Message("copy-first", internetMessageIdentity: identity);
+        var second = Message(
+            "copy-second",
+            internetMessageIdentity: identity,
+            mailboxId: engineersMailboxId,
+            mailboxAddress: engineersAddress);
+        await RetainAsync(database, first);
+        await RetainAsync(database, second);
+        var firstId = await RetainedIdAsync(database, first);
+        var secondId = await RetainedIdAsync(database, second);
+        var automation = ActionActor.Automation("automation-copy-test");
+
+        await using (var scope = database.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<MarkResponseNeeded>().ExecuteAsync(
+                new(firstId, automation, "The sender is waiting for an answer.", "copy-mark"),
+                CancellationToken.None);
+        }
+
+        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, first));
+        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, second));
+
+        await using (var scope = database.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<RemoveResponseNeeded>().ExecuteAsync(
+                new(secondId, automation, "copy-remove"), CancellationToken.None);
+        }
+
+        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, first));
+        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, second));
+
+        await SeedReplyOperationAsync(
+            database, firstId, StaffMailPurpose.GeneralCorrespondence, "sender@example.invalid",
+            StaffMailState.Sent);
+
+        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, first));
+        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, second));
+    }
+
     private static RetainedMailboxMessage NamingReply(
         RetainedMailboxMessage sent, string named, string recipient) => sent with
     {

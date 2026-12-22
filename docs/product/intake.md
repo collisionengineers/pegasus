@@ -229,7 +229,8 @@ side excludes nothing.
 ### Automatic association of e-mail
 
 A received e-mail is first linked by its recorded unique case match. One that
-still has no Case is decided on four signals:
+still has no Case, and is a second copy of an e-mail already on one, takes that
+Case. Any other is decided on four signals:
 
 - **thread**: what other messages of its exact mailbox conversation id stand
   linked to (a message is never evidence for itself);
@@ -256,6 +257,24 @@ case decision and no claim-reference or registration candidates after date
 narrowing, thread and reply headers alone do not associate it. Allocation
 follows the existing gates; an e-mail left without a Case waits in No Case Found.
 
+**A second copy of an e-mail** takes the first copy's Case or Triage and opens
+nothing of its own. A copy is another Inbox message, in any approved mailbox,
+with the same Message-ID and, for a staff forward with a proven original
+sender, the message it forwarded. Each copy keeps its own receipt and Inbox
+row.
+
+- When the copies hold exactly one current, unarchived Case or Triage, the
+  message is linked to it ahead of the four signals, the new-instruction rule
+  and an Ambiguous case match. The link raises no arrival notice.
+- While a copy holds a Case, the message allocates none; when copies hold
+  several, or an archived one, it waits for staff. It opens no Triage once a
+  copy has opened one or is linked to one.
+- The allocation and Triage writes check this again under the sequence lock, so
+  two copies processed together still make one; the one refused is tried again
+  and takes the other's. A member of staff may still make a Case or a Triage
+  from either copy.
+- A forward processed before the message it forwards is not found by this rule.
+
 - The subject's registration is read for every sender, so a follow-up with
   no instruction (an insurer's report forwarded under "Your Reg: …") files on
   the one Case that carries it. It is a current, prefix or suffix plate,
@@ -278,14 +297,17 @@ follows the existing gates; an e-mail left without a Case waits in No Case Found
 - The write is append-only and idempotent; any earlier association row, a
   staff unlink included, stops it. It writes only the receipt's records, so
   it never waits for a staff editor; it yields to an archived Case.
-- A No Case Found e-mail is decided again on the same signals when another
-  message of its conversation comes to stand linked to a Case or open a
-  Triage within two hours of its processing. After that, or once it has any
-  association row, it stays for staff.
+- A No Case Found e-mail is decided again the same way when another message of
+  its conversation, or another copy of it, comes to stand linked to a Case or
+  open a Triage within two hours of its processing. After that, or once it has
+  any association row, it stays for staff.
+- A link refused because the evidence changed under it is retried like a
+  technical failure; it does not fail the e-mail.
 
 ### Associations
 
-- Definitive intake creates exactly one Case, and a replay none. A
+- Definitive intake creates exactly one Case, and a replay or a second copy
+  of the e-mail none. A
   re-sent or forwarded instruction for a job that lives only in the old
   system may create a duplicate, which staff close as created in error; no
   old-system list is checked.
@@ -441,8 +463,10 @@ ways:
    the only Triage with no source material.
 
 - A request in reply form (RE:, FW: RE:) opens no Triage when its thread
-  already holds a Case or Triage; it links there. Other requests open as
-  usual.
+  already holds a Case or Triage; it links there. A second copy of a request
+  ([above](#automatic-association-of-e-mail)) opens none once another copy has
+  opened a Triage or is linked to one; a copy that only holds a Case does not
+  stop it. Other requests open as usual.
 - A request whose registration intake cannot read waits in No Case Found.
   Staff open it from there, or the classifier does with a registration
   written in the e-mail or agreed by the plate reader

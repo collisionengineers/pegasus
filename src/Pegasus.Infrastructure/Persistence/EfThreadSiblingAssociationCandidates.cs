@@ -10,7 +10,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// (<see cref="CurrentIntakeAssociations.ReceiptsHoldingNoCase"/>), with no
 /// association row at all. Its exact mailbox conversation has another message
 /// that stands linked to a Case or opened a Triage, as the mail association
-/// evidence reads a thread (<see cref="CurrentIntakeAssociations.ThreadReceipts"/>).
+/// evidence reads a thread (<see cref="CurrentIntakeAssociations.ThreadReceipts"/>),
+/// or another Inbox message with its Message-ID, in any mailbox, does.
 /// The window's start is the one Core passes in, so this adapter reads no
 /// clock of its own.
 /// </summary>
@@ -29,6 +30,7 @@ internal sealed class EfThreadSiblingAssociationCandidates(
         var prePegasusCase = MailCategories.Code(MailCategory.PrePegasusCase);
         var receiptOrigin = nameof(UnidentifiedOriginKind.Receipt);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var inbox = EfRetainedMailboxMessageStore.ToCode(MailFolderScope.Inbox);
         var holdingNoCase = CurrentIntakeAssociations.ReceiptsHoldingNoCase(context);
         var linked = CurrentIntakeAssociations.LinkedReceiptIds(context);
         var listed =
@@ -40,7 +42,6 @@ internal sealed class EfThreadSiblingAssociationCandidates(
             where work.State == "completed"
                 && work.CompletedAtUtc > completedAfterUtc
                 && receipt.SourceChannel == Mailbox
-                && message.ConversationIdentity != null
                 && holdingNoCase.Any(item => item.Id == receipt.Id)
                 && !context.IntakeManualAssociations.Any(item => item.IntakeReceiptId == receipt.Id)
                 && receipt.Decision != "image_intake_registered"
@@ -52,8 +53,13 @@ internal sealed class EfThreadSiblingAssociationCandidates(
                 && !context.IntakeSubmissionGroups.Any(submissionGroup => submissionGroup.DiscardedAtUtc != null
                     && context.IntakeSubmissionGroupMembers.Any(member => member.GroupId == submissionGroup.Id
                         && member.StagedReceiptId == work.StagedReceiptId))
-                && context.RetainedMailboxMessages.Any(sibling => sibling.MailboxId == message.MailboxId
-                    && sibling.ConversationIdentity == message.ConversationIdentity
+                && context.RetainedMailboxMessages.Any(sibling =>
+                    ((message.ConversationIdentity != null
+                            && sibling.MailboxId == message.MailboxId
+                            && sibling.ConversationIdentity == message.ConversationIdentity)
+                        || (message.CanonicalInternetMessageIdentity != null
+                            && sibling.FolderScope == inbox
+                            && sibling.CanonicalInternetMessageIdentity == message.CanonicalInternetMessageIdentity))
                     && sibling.ExternalReceiptToken != message.ExternalReceiptToken
                     && context.IntakeReceipts.Any(other => other.SourceChannel == Mailbox
                         && other.ExternalReceiptToken == sibling.ExternalReceiptToken
