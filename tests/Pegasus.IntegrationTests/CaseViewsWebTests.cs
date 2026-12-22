@@ -1769,6 +1769,7 @@ public sealed class CaseViewsWebTests
                 Assert.Contains(Frame.CreateAuditReplacesReport, html, StringComparison.Ordinal);
                 Assert.Contains(confirmed, html, StringComparison.Ordinal);
             }
+            Assert.DoesNotContain("data-lands-on-first-report", html, StringComparison.Ordinal);
         }
         AssertDialog(await workspace.GetWorkspaceAsync());
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{store.CaseId:D}?handler=Save")
@@ -1781,6 +1782,178 @@ public sealed class CaseViewsWebTests
         using var response = await workspace.Client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         AssertDialog(await response.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData(CaseType.InspectionAndAudit, true, true, "none", "inspection")]
+    [InlineData(CaseType.Audit, true, true, "none", "primary")]
+    [InlineData(CaseType.InspectionAndAudit, false, true, "none", null)]
+    [InlineData(CaseType.InspectionAndAudit, true, false, "none", null)]
+    [InlineData(CaseType.InspectionAndAudit, true, true, "sent-then-stale", "inspection")]
+    [InlineData(CaseType.InspectionAndAudit, true, true, "sent", null)]
+    public async Task TheCreateAuditDialogReturnsToTheFirstReportOnlyWhileTheOfferShows(
+        CaseType caseType, bool gridChanges, bool ready, string report, string? view)
+    {
+        var store = FirstReportCase(caseType, gridChanges);
+        var reports = new ReportsPerWork(store.CaseId) { Inspection = null };
+        reports.Audit = report switch
+        {
+            "none" => null,
+            "sent-then-stale" => reports.Audit! with { State = CaseReportGenerationState.Stale },
+            _ => reports.Audit
+        };
+        var source = new AssessmentReportDraftWebTests.FakeProjectionSource(
+            AssessmentReportDraftWebTests.ReadyInput(store.CaseId));
+        if (!ready) source.Readiness = source.Readiness with { EligibleSignOffEngineers = [] };
+        var sent = report != "none";
+        using var host = new ReadingHost(store, services =>
+        {
+            Substitute<ICaseReportGenerationStore>(services, reports);
+            Substitute<ICaseReportSendHistoryQueries>(services, new SendsPerWork { Audit = sent ? 1 : 0, AnySent = sent });
+            Substitute<ICaseReportSnapshotSource>(services, source);
+        });
+
+        var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
+
+        Assert.Equal(view is not null, html.Contains("data-next-create-audit", StringComparison.Ordinal));
+        var dialog = Section(html, "case-create-audit-dialog-title");
+        if (view is null)
+        {
+            Assert.DoesNotContain("name=\"view\"", dialog, StringComparison.Ordinal);
+            Assert.DoesNotContain("name=\"section\"", dialog, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-lands-on-first-report", dialog, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains($"name=\"view\" value=\"{view}\" data-lands-on-first-report", dialog, StringComparison.Ordinal);
+            Assert.Contains("name=\"section\" value=\"report\"", dialog, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// A save's answer that could not read the report readiness draws the
+    /// dialog without it, so it cannot say the offer is showing.
+    /// </summary>
+    [Fact]
+    public async Task ACreateAuditDialogDrawnWithoutReadinessNamesNoView()
+    {
+        var store = FirstReportCase(CaseType.InspectionAndAudit, gridChanges: true);
+        var source = new MovingSnapshotSource(new AssessmentReportDraftWebTests.FakeProjectionSource(
+            AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            Substitute<ISaveCaseWorkspace>(services, store);
+            Substitute<ICaseReportGenerationStore>(services,
+                new ReportsPerWork(store.CaseId) { Audit = null, Inspection = null });
+            Substitute<ICaseReportSendHistoryQueries>(services, new SendsPerWork());
+            Substitute<ICaseReportSnapshotSource>(services, source);
+        }, keepDatabase: true);
+        Assert.Contains("data-lands-on-first-report", await workspace.GetWorkspaceAsync(), StringComparison.Ordinal);
+
+        source.Moved = true;
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{store.CaseId:D}?handler=Save")
+        {
+            Content = workspace.MutationForm(Guid.NewGuid().ToString("N"), "Claim corrected",
+                ("claimantName", "Updated claimant"), ("section", "claim"))
+        };
+        request.Headers.Add("X-Requested-With", "fetch");
+        request.Headers.Accept.ParseAdd("text/html");
+        using var response = await workspace.Client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var answer = await response.Content.ReadAsStringAsync();
+
+        Assert.DoesNotContain("data-case-aside", answer, StringComparison.Ordinal);
+        Assert.Contains("handler=CreateAudit", answer, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-lands-on-first-report", answer, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Create audit pressed with the offer showing comes back on the first
+    /// report's own Report section, in or out of an edit session, and Generate
+    /// report there asks for the first report. A refused press names no view.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnEarlyCreateAuditReturnsToTheFirstReportsOwnReportSection(bool inSession)
+    {
+        var store = FirstReportCase(CaseType.InspectionAndAudit, gridChanges: true);
+        var audit = new RecordingCreateAudit { Refusal = AuditRefusal.Held };
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            Substitute<ICreateAudit>(services, audit);
+            Substitute<ICaseReportGenerationStore>(services,
+                new ReportsPerWork(store.CaseId) { Audit = null, Inspection = null });
+            Substitute<ICaseReportSendHistoryQueries>(services, new SendsPerWork());
+            Substitute<ICaseReportSnapshotSource>(services,
+                new AssessmentReportDraftWebTests.FakeProjectionSource(
+                    AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
+        }, keepDatabase: true);
+
+        async Task<string> PressAsync(bool created)
+        {
+            var fields = new List<(string, string)>
+            {
+                ("id", store.CaseId.ToString("D")),
+                ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
+                ("operationKey", Guid.NewGuid().ToString("N")),
+                ("view", "inspection"),
+                ("section", "report")
+            };
+            if (inSession) fields.Add(("editLeaseToken", store.LeaseToken));
+            using var response = await workspace.Client.PostAsync(
+                $"/Cases/{store.CaseId:D}?handler=CreateAudit", Form(workspace.AntiforgeryToken, [.. fields]));
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            var location = response.Headers.Location?.OriginalString ?? string.Empty;
+            Assert.StartsWith($"/Cases/{store.CaseId:D}?", location, StringComparison.Ordinal);
+            Assert.Equal(created, location.Contains("view=inspection", StringComparison.Ordinal));
+            Assert.Equal(created, location.Contains("view=", StringComparison.Ordinal));
+            Assert.Contains("section=report", location, StringComparison.Ordinal);
+            if (!inSession) store.LeaseHolder = null;
+            return WebUtility.HtmlDecode(await GetHtmlAsync(workspace.Client, location));
+        }
+
+        var refused = await PressAsync(created: false);
+        Assert.Contains("A held case cannot have an audit created from it.", refused, StringComparison.Ordinal);
+        Assert.Empty(audit.Requests);
+
+        audit.Refusal = null;
+        store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
+        var landed = await PressAsync(created: true);
+
+        Assert.Single(audit.Requests);
+        Assert.Contains(
+            CaseWorkspaceLabels.ReportDelivery.Generate(false), NextAction(landed), StringComparison.Ordinal);
+        var generate = Regex.Match(
+            landed, "<form[^>]*handler=GenerateReport[^>]*>.*?</form>", RegexOptions.Singleline).Value;
+        Assert.Contains("name=\"view\" value=\"inspection\"", generate, StringComparison.Ordinal);
+    }
+
+    private static RecordingCaseDetailsStore FirstReportCase(CaseType caseType, bool gridChanges)
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation,
+            SummaryCaseType = caseType,
+            AssignedEngineerId = Guid.NewGuid(),
+            AuditWorkflow = AuditWorkflowKind.OriginalEngineerReport,
+            PrimaryCourtPartsChange = gridChanges,
+            AcceptWorkspaceSaves = true
+        };
+        store.Works = new(new CaseWork(store.CaseId, store.CaseId, CaseWorkKind.Primary, InspectionSentAtUtc), null);
+        return store;
+    }
+
+    private sealed class MovingSnapshotSource(ICaseReportSnapshotSource inner) : ICaseReportSnapshotSource
+    {
+        public bool Moved { get; set; }
+
+        public Task<CaseReportFreezeInputs?> GetAsync(
+            Guid caseId, ActionActor actor, CaseWorkSelector work, ReportProjectionReuse? reuse,
+            CancellationToken cancellationToken) =>
+            Moved
+                ? throw new CaseVersionConflictException(caseId, 0, 1)
+                : inner.GetAsync(caseId, actor, work, reuse, cancellationToken);
     }
 
     [Fact]

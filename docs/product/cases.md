@@ -554,7 +554,10 @@ already takes that step whatever its outcome.
 
 Before the first report is made or when it is stale, an eligible Case offers
 Create audit beside Generate report when the Principal's grid would change
-the primary report. The Case's recorded outcome decides the grid row.
+the primary report. The Case's recorded outcome decides the grid row. While
+that offer shows, Create audit, from there or from the Actions menu, makes no
+report and opens the first report's own Report section, so the next Generate
+report makes that report.
 
 If Create audit would change an unsent primary report, it stales that work's
 current generation. If the report was deliverable it also presses Generate
