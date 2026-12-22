@@ -439,7 +439,9 @@ public sealed class CaseMatchIntegrationTests
     {
         await using var harness = await Harness.CreateAsync();
         var held = (await harness.AcceptAsync("moved-copy-accept")).Identity.CaseId;
-        var other = (await harness.AcceptAsync("moved-copy-other")).Identity.CaseId;
+        var otherReceiptId = await harness.SeedManualUploadReceiptAsync("moved-copy-other-upload");
+        var other = (await harness.AcceptAsync("moved-copy-other", otherReceiptId)).Identity.CaseId;
+        Assert.NotEqual(held, other);
         var first = await harness.SeedRetainedMailReceiptAsync(
             "moved-copy-first", null, null, messageIdentity: "<moved-copy@example.test>");
         var second = await harness.SeedRetainedMailReceiptAsync(
