@@ -1848,7 +1848,8 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation, SummaryCaseType = CaseType.Inspection,
-            AssignedEngineerId = Guid.NewGuid(), PrimaryCourtPartsOmissions = grid, AcceptWorkspaceSaves = true
+            AssignedEngineerId = Guid.NewGuid(), PrimaryCourtPartsOmissions = grid, PrimaryCourtPartsChange = true,
+            AcceptWorkspaceSaves = true
         };
         store.Works = new(new CaseWork(store.CaseId, store.CaseId, CaseWorkKind.Primary, InspectionSentAtUtc), null);
         var reports = new ReportsPerWork(store.CaseId)
@@ -1876,6 +1877,8 @@ public sealed class CaseViewsWebTests
                 Assert.Contains(Frame.ReplacesUnsentReport, html, StringComparison.Ordinal);
                 Assert.Contains(confirmed, html, StringComparison.Ordinal);
             }
+            // The report stands, so Create audit is beside Send, not Generate, and opens the Audit.
+            Assert.DoesNotContain("data-lands-on-first-report", html, StringComparison.Ordinal);
         }
         AssertDialog(await workspace.GetWorkspaceAsync());
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{store.CaseId:D}?handler=Save")
@@ -1943,7 +1946,6 @@ public sealed class CaseViewsWebTests
                 Assert.Contains(Frame.ReplacesUnsentReport, html, StringComparison.Ordinal);
                 Assert.Contains(confirmed, html, StringComparison.Ordinal);
             }
-            Assert.DoesNotContain("data-lands-on-first-report", html, StringComparison.Ordinal);
         }
         AssertDialog(await workspace.GetWorkspaceAsync());
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{store.CaseId:D}?handler=Save")
