@@ -7,7 +7,7 @@ namespace Pegasus.Core.Tests.Intake;
 /// header block of a forwarded or quoted message is found, and the Principal's
 /// footer is trimmed.
 /// </summary>
-public sealed class StaffForwardBodyCleanerTests
+public sealed class MailBodyTextTests
 {
     private const string ForwardedBody =
         "[cid:4931302a-3f0a-4510-af7f-a979337b17ab]\n\n" +
@@ -23,7 +23,7 @@ public sealed class StaffForwardBodyCleanerTests
     [Fact]
     public void StripsContentIdTokens()
     {
-        var cleaned = StaffForwardBodyCleaner.Clean(
+        var cleaned = MailBodyText.Clean(
             "See the logo [cid:image001.png@01D] and <cid:image002.png> here.");
 
         Assert.DoesNotContain("cid:", cleaned, StringComparison.OrdinalIgnoreCase);
@@ -34,7 +34,7 @@ public sealed class StaffForwardBodyCleanerTests
     [Fact]
     public void StripsADescribedContentIdTokenWhole()
     {
-        var cleaned = StaffForwardBodyCleaner.Clean(
+        var cleaned = MailBodyText.Clean(
             "Regards\n[Description: cid:image001.png@01CFFE99.1B78B2A0]\nClaims team");
 
         Assert.DoesNotContain("Description", cleaned, StringComparison.Ordinal);
@@ -52,7 +52,7 @@ public sealed class StaffForwardBodyCleanerTests
             + "[TEN Legal email banner FINAL]\n"
             + "Kind regards";
 
-        var shown = StaffForwardBodyCleaner.WithoutImagePlaceholderLines(body);
+        var shown = MailBodyText.WithoutImagePlaceholderLines(body);
 
         Assert.Equal("Please inspect the vehicle [urgent] today.\nKind regards", shown);
     }
@@ -60,7 +60,7 @@ public sealed class StaffForwardBodyCleanerTests
     [Fact]
     public void AForwardedBodyKeepsWhatItsSenderTypedAndStripsContentIds()
     {
-        var cleaned = StaffForwardBodyCleaner.Clean(ForwardedBody);
+        var cleaned = MailBodyText.Clean(ForwardedBody);
 
         // Only the content-id token is removed.
         Assert.Contains("Alex Mercer", cleaned, StringComparison.Ordinal);
@@ -81,7 +81,7 @@ public sealed class StaffForwardBodyCleanerTests
             Senior Claims Handler
             """;
 
-        var (header, rest) = StaffForwardBodyCleaner.SplitForwardedHeader(body);
+        var (header, rest) = MailBodyText.SplitForwardedHeader(body);
 
         Assert.Equal(4, header.Count);
         Assert.StartsWith("From: Neil Duncombe", header[0], StringComparison.Ordinal);
@@ -101,7 +101,7 @@ public sealed class StaffForwardBodyCleanerTests
             Subject: z
             """;
 
-        var (header, rest) = StaffForwardBodyCleaner.SplitForwardedHeader(body);
+        var (header, rest) = MailBodyText.SplitForwardedHeader(body);
 
         Assert.Empty(header);
         Assert.Equal(body, rest);
@@ -114,7 +114,7 @@ public sealed class StaffForwardBodyCleanerTests
             + "From: Desk <desk@ce.co.uk>\nSent: 1 November 2026\nTo: Sender <s@example.test>\nSubject: RE: An older job\n\n"
             + "The older vehicle was ZZ99 ZZZ.";
 
-        var fresh = StaffForwardBodyCleaner.FreshBody(body);
+        var fresh = MailBodyText.FreshBody(body);
 
         Assert.Equal("Please assess AB12 CDE.\n", fresh);
     }
@@ -126,8 +126,8 @@ public sealed class StaffForwardBodyCleanerTests
         const string forwardOnly = "From: Principal <p@principal.test>\nSent: 2 November 2026\nTo: Desk <desk@ce.co.uk>\nSubject: New job\n\n"
             + "Please assess AB12 CDE.";
 
-        Assert.Equal(plain, StaffForwardBodyCleaner.FreshBody(plain));
-        Assert.Equal(forwardOnly, StaffForwardBodyCleaner.FreshBody(forwardOnly));
+        Assert.Equal(plain, MailBodyText.FreshBody(plain));
+        Assert.Equal(forwardOnly, MailBodyText.FreshBody(forwardOnly));
     }
 
     [Fact]
@@ -154,7 +154,7 @@ public sealed class StaffForwardBodyCleanerTests
             This email and any attachments are for the exclusive use of the intended recipient.
             """;
 
-        var trimmed = StaffForwardBodyCleaner.TrimPrincipalFooter(body);
+        var trimmed = MailBodyText.TrimPrincipalFooter(body);
 
         Assert.Contains("Our Client: Mr Cheddae Singh", trimmed, StringComparison.Ordinal);
         Assert.Contains("Please let us have your report as soon as possible.", trimmed, StringComparison.Ordinal);
@@ -176,7 +176,7 @@ public sealed class StaffForwardBodyCleanerTests
             You are dealing with QDOS Accident Assistance Limited.
             """;
 
-        Assert.Equal(body, StaffForwardBodyCleaner.TrimPrincipalFooter(body));
+        Assert.Equal(body, MailBodyText.TrimPrincipalFooter(body));
     }
 
     [Fact]
@@ -189,7 +189,7 @@ public sealed class StaffForwardBodyCleanerTests
             Dawn
             """;
 
-        Assert.Equal(body, StaffForwardBodyCleaner.TrimPrincipalFooter(body));
+        Assert.Equal(body, MailBodyText.TrimPrincipalFooter(body));
     }
 
     /// <summary>
@@ -230,7 +230,7 @@ public sealed class StaffForwardBodyCleanerTests
     public void ReadsEachAddressOnALineOnceWhateverItsForm(string row, string line, string expected)
     {
         Assert.NotEmpty(row);
-        Assert.Equal(expected.Split('|'), StaffForwardBodyCleaner.HeaderAddresses(line));
+        Assert.Equal(expected.Split('|'), MailBodyText.HeaderAddresses(line));
     }
 
     [Fact]
@@ -239,8 +239,8 @@ public sealed class StaffForwardBodyCleanerTests
         var forwarded = CopiedForward[CopiedForward.IndexOf("From:", StringComparison.Ordinal)..]
             .Replace("Subject: Engineer", "Bcc: Audit <audit@qdosassist.co.uk>\nSubject: Engineer", StringComparison.Ordinal);
 
-        var (headerLines, body) = StaffForwardBodyCleaner.SplitForwardedHeader(
-            StaffForwardBodyCleaner.Clean(forwarded));
+        var (headerLines, body) = MailBodyText.SplitForwardedHeader(
+            MailBodyText.Clean(forwarded));
 
         Assert.Contains(headerLines, line => line.StartsWith("Cc:", StringComparison.Ordinal));
         Assert.Contains(headerLines, line => line.StartsWith("Bcc:", StringComparison.Ordinal));
@@ -257,13 +257,13 @@ public sealed class StaffForwardBodyCleanerTests
         var truncated = CopiedForward[..CopiedForward.IndexOf(
             "Subject:", StringComparison.Ordinal)];
 
-        Assert.Empty(StaffForwardBodyCleaner.SplitForwardedHeader(truncated).HeaderLines);
+        Assert.Empty(MailBodyText.SplitForwardedHeader(truncated).HeaderLines);
     }
 
     [Fact]
     public void EmptyBodyIsReturnedEmpty()
     {
-        Assert.Equal(string.Empty, StaffForwardBodyCleaner.Clean(string.Empty));
-        Assert.Equal(string.Empty, StaffForwardBodyCleaner.Clean("   \r\n  "));
+        Assert.Equal(string.Empty, MailBodyText.Clean(string.Empty));
+        Assert.Equal(string.Empty, MailBodyText.Clean("   \r\n  "));
     }
 }

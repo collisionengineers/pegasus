@@ -65,7 +65,7 @@ public static partial class LocalEmailDisplayReader
             }
         }
 
-        body = StaffForwardBodyCleaner.Clean(body ?? string.Empty);
+        body = MailBodyText.Clean(body ?? string.Empty);
 
         var sender = message.From.Mailboxes.FirstOrDefault();
         var hasReplyToHeader = message.Headers.Contains(HeaderId.ReplyTo);

@@ -258,7 +258,7 @@ public sealed record RetainedMailConversationMessage(
 /// One retained message in full. <paramref name="BodyPlainText"/> is the cleaned
 /// whole body; <paramref name="FreshBodyPlainText"/> is what its sender wrote,
 /// without the history quoted beneath it
-/// (<see cref="StaffForwardBodyCleaner.FreshBody"/>). <paramref name="Conversation"/>
+/// (<see cref="MailBodyText.FreshBody"/>). <paramref name="Conversation"/>
 /// is the whole conversation, oldest first, when it was asked for; null when not.
 /// </summary>
 public sealed record RetainedMailDetail(

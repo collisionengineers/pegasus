@@ -779,7 +779,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                     receipt.ImageIntake)]))[0];
 
         var body = receipt?.BodySearchText
-            ?? StaffForwardBodyCleaner.Clean(entity.BodyPlainText ?? string.Empty);
+            ?? MailBodyText.Clean(entity.BodyPlainText ?? string.Empty);
 
         // One read of attachment search documents and one of attachment
         // assets serve the opened message and, when the conversation is asked
@@ -857,7 +857,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 context,
                 receipt?.Decision,
                 cancellationToken),
-            StaffForwardBodyCleaner.FreshBody(body),
+            MailBodyText.FreshBody(body),
             withConversation
                 ? Conversation(conversationMembers, conversationReceipts, documentsByReceipt, assetsByReceipt)
                 : null);
@@ -942,7 +942,7 @@ internal sealed class EfRetainedMailboxMessageStore(
         {
             var memberReceipt = receiptsByToken.GetValueOrDefault((ChannelOf(member), member.ExternalReceiptToken));
             var body = memberReceipt?.BodySearchText
-                ?? StaffForwardBodyCleaner.Clean(member.BodyPlainText ?? string.Empty);
+                ?? MailBodyText.Clean(member.BodyPlainText ?? string.Empty);
             kept.Add(new KeptConversationMessage(
                 member.Id,
                 ParseFolderScope(member.FolderScope) == MailFolderScope.Sent
@@ -2287,12 +2287,12 @@ internal sealed class EfRetainedMailboxMessageStore(
     internal static string? CleanedExcerpt(string? receiptBodyHead, string? storedExcerpt)
     {
         var cleaned = receiptBodyHead is { } bodyHead
-            ? Excerpt(StaffForwardBodyCleaner.TrimPrincipalFooter(
-                StaffForwardBodyCleaner.SplitForwardedHeader(bodyHead).Body))
+            ? Excerpt(MailBodyText.TrimPrincipalFooter(
+                MailBodyText.SplitForwardedHeader(bodyHead).Body))
             : storedExcerpt is { } excerpt
-                ? Excerpt(StaffForwardBodyCleaner.TrimPrincipalFooter(
-                    StaffForwardBodyCleaner.SplitForwardedHeader(
-                        StaffForwardBodyCleaner.Clean(excerpt)).Body))
+                ? Excerpt(MailBodyText.TrimPrincipalFooter(
+                    MailBodyText.SplitForwardedHeader(
+                        MailBodyText.Clean(excerpt)).Body))
                 : null;
         return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
     }

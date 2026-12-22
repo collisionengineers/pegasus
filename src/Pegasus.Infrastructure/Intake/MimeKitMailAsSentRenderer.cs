@@ -668,7 +668,7 @@ public sealed partial class MimeKitMailAsSentRenderer : IRenderMailAsSent
         /// Whether the block starts one of the quoted-header shapes the
         /// plain-text splitter reads: a separator line, an "On …
         /// wrote:" line, or Outlook's From, Sent and To lines, any Cc or Bcc,
-        /// then Subject (<see cref="StaffForwardBodyCleaner.ForwardedHeaderPattern"/>),
+        /// then Subject (<see cref="MailBodyText.ForwardedHeaderPattern"/>),
         /// one field to a block. A letter heading such as "From:" over
         /// "Date:" is not one, and stays in the text.
         /// </summary>
@@ -691,7 +691,7 @@ public sealed partial class MimeKitMailAsSentRenderer : IRenderMailAsSent
                 fields.Append(blocks[next].Text).Append('\n');
                 if (blocks[next].Text.StartsWith("Subject:", StringComparison.OrdinalIgnoreCase))
                 {
-                    var header = StaffForwardBodyCleaner.ForwardedHeaderPattern.Match(fields.ToString());
+                    var header = MailBodyText.ForwardedHeaderPattern.Match(fields.ToString());
                     return header.Success && header.Index == 0;
                 }
             }

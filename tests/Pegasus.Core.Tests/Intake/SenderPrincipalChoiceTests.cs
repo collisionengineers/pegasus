@@ -51,6 +51,6 @@ public sealed class SenderPrincipalChoiceTests
 
         Assert.Equal(
             SenderPrincipalChoiceOutcome.MarkerMissing,
-            SenderPrincipalChoice.Check(Firm, "ACSP", StaffForwardBodyCleaner.FreshBody(body)));
+            SenderPrincipalChoice.Check(Firm, "ACSP", MailBodyText.FreshBody(body)));
     }
 }

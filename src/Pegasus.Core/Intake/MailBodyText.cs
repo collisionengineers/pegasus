@@ -15,7 +15,7 @@ namespace Pegasus.Core.Intake;
 /// the same compiled pattern; each keeps its own rule about what a match
 /// proves.
 /// </remarks>
-public static partial class StaffForwardBodyCleaner
+public static partial class MailBodyText
 {
     /// <summary>
     /// The shape of a forwarded or quoted message's own header block. The

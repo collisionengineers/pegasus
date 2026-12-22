@@ -340,7 +340,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         var subject = readResult.TransportEvidence
             .FirstOrDefault(item => item.Source == IntakeEvidenceSource.Subject)?.Value ?? string.Empty;
         var texts = instructionContent
-            .Select(fragment => StaffForwardBodyCleaner.SplitForwardedHeader(fragment.Text).Body)
+            .Select(fragment => MailBodyText.SplitForwardedHeader(fragment.Text).Body)
             .ToArray();
         // Every ULA instruction is a standalone Audit: the selected content is
         // the letter the ULA signature matched, and it carries no wording tell.
@@ -355,7 +355,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         var requests = instructionContent
             .GroupBy(fragment => InstructionExtractionPolicySelector.DocumentIdentity(fragment.SourceLabel), StringComparer.Ordinal)
             .Select(document => document
-                .Select(fragment => StaffForwardBodyCleaner.SplitForwardedHeader(fragment.Text).Body)
+                .Select(fragment => MailBodyText.SplitForwardedHeader(fragment.Text).Body)
                 .ToArray())
             .Select(document => (Texts: document, IsAudit: standaloneUlaAudit
                 || (isPch && document.Any(text =>

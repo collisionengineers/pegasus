@@ -36,7 +36,7 @@ public static class IntakeSearchProjection
             documents.Add(new(
                 "message body",
                 null,
-                body is null ? null : StaffForwardBodyCleaner.Clean(body)));
+                body is null ? null : MailBodyText.Clean(body)));
         }
         foreach (var descriptor in readResult.AttachmentRecords.OrderBy(item => item.Ordinal))
         {

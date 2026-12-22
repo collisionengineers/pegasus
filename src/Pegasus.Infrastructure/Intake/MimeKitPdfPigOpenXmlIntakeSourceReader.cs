@@ -1336,7 +1336,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         string sourceLabel,
         ReadAccumulator result)
     {
-        var current = StaffForwardBodyCleaner.FreshBody(body);
+        var current = MailBodyText.FreshBody(body);
         var hasQuotedHistory = current.Length < body.Length;
         var quotedStart = current.Length;
         while (hasQuotedHistory
