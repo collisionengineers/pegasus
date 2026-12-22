@@ -1663,8 +1663,8 @@ public sealed class CasesIndexWebTests
         var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{id:D}");
         Assert.Contains(AsideStep("Vehicle make missing"), html, StringComparison.Ordinal);
         Assert.DoesNotContain(AsideStep("Vehicle model missing"), html, StringComparison.Ordinal);
-        Assert.Contains("data-section-jump=\"vehicle\" data-section-field=\"vehicle_make\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-section-jump=\"vehicle\" data-section-field=\"vehicle_model\"", html, StringComparison.Ordinal);
+        Assert.Matches("<a [^>]*data-section-jump=\"vehicle\"[^>]*data-section-field=\"vehicle_make\"[^>]*>Vehicle make missing</a>", html);
+        Assert.Matches("<a [^>]*data-section-jump=\"vehicle\"[^>]*data-section-field=\"vehicle_model\"[^>]*>Vehicle model missing</a>", html);
     }
 
     /// <summary>
