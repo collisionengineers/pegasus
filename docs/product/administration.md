@@ -136,7 +136,10 @@ the Contacts list.
   number", hinted "Empty: the standard number." and showing 262 0937 10
   greyed when empty; "Show bank details on fee note", a tick box on by
   default that takes the fee note's whole Payment Details grid off when
-  clear; Audit workflow (Original engineer report or Garage
+  clear; **Court parts omitted**, a grid selecting the parts omitted from a
+  primary report when the Case has an Audit, by outcome, with columns **FAO
+  The Court**, **Statement of truth page** and **Addendum fee paragraph**;
+  Audit workflow (Original engineer report or Garage
   authorisation & invoice); "Principal's own invoice" (None or ULA Invoice)
   with Invoice VAT number and Invoice payment terms; six independent report-name
   groups ("Inspection only: Inspection report name", "Audit only: Audit report

@@ -242,7 +242,7 @@ internal sealed class EfPrincipalCaseReadStore(
         // the former projection so its existing failure behaviour is retained.
         var figureRows = chosenGenerationIds.Count == 0
             ? []
-            : await db.Set<CaseReportGenerationEntity>().AsNoTracking()
+            : await db.Set<CaseReportGenerationFiguresEntity>().AsNoTracking()
                 .Where(generation => EF.Parameter(chosenGenerationIds).Contains(generation.Id))
                 .Select(generation => new SnapshotFigureRow
                 {

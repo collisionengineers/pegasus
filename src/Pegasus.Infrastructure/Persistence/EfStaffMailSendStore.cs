@@ -322,9 +322,10 @@ internal sealed class EfStaffMailSendStore(
         string? failureCode, CancellationToken cancellationToken, ScheduledMailFence? schedule = null)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-        await using var transaction = schedule is null ? null : await db.Database.BeginReadCommittedAsync(cancellationToken);
-        if (transaction is not null)
-            await AcquireTransactionLockAsync(db, transaction, "staff-mail-prepare", cancellationToken);
+        await using var transaction = schedule is null && state is not (StaffMailState.Sending or StaffMailState.Failed)
+            ? null : await db.Database.BeginReadCommittedAsync(cancellationToken);
+        if (schedule is not null)
+            await AcquireTransactionLockAsync(db, transaction!, "staff-mail-prepare", cancellationToken);
         var entity = await db.Set<StaffMailSendOperationEntity>().SingleOrDefaultAsync(
             value => value.Id == operationId && value.ActorSubjectId == actorSubjectId,
             cancellationToken) ?? throw new KeyNotFoundException("The staff mail operation was not found.");
@@ -339,6 +340,27 @@ internal sealed class EfStaffMailSendStore(
             throw new InvalidOperationException("The staff mail operation changed concurrently.");
         }
         StaffMailStatePolicy.RequireTransition(entity.State, state);
+        Guid? failedReportCaseId = null;
+        if (state == StaffMailState.Failed && entity.State == StaffMailState.Sending
+            && entity.Purpose == StaffMailPurpose.CaseReport)
+        {
+            failedReportCaseId = await db.Set<CaseReportGenerationEntity>().AsNoTracking()
+                .Where(item => item.Id == entity.ContextId).Select(item => (Guid?)item.CaseId)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (failedReportCaseId is { } failedCase)
+                await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, failedCase, cancellationToken);
+        }
+        if (state == StaffMailState.Sending && entity.Purpose == StaffMailPurpose.CaseReport)
+        {
+            var caseId = await db.Set<CaseReportGenerationEntity>().AsNoTracking()
+                .Where(item => item.Id == entity.ContextId).Select(item => (Guid?)item.CaseId)
+                .SingleOrDefaultAsync(cancellationToken)
+                ?? throw new ReportSendNotReadyException($"Case report generation '{entity.ContextId}' is unavailable.");
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, caseId, cancellationToken);
+            await RequireCurrentReportAsync(db, caseId, entity.ContextId, cancellationToken);
+            if (entity.SecondContextId is { } second)
+                await RequireCurrentReportAsync(db, caseId, second, cancellationToken);
+        }
         var before = Map(entity);
         entity.State = state;
         entity.AttemptStage = stage;
@@ -370,6 +392,11 @@ internal sealed class EfStaffMailSendStore(
         try
         {
             await db.SaveChangesAsync(cancellationToken);
+            if (failedReportCaseId is { } failedCase)
+            {
+                await StaleUnsentPrimaryAfterFailedSendAsync(db, failedCase, entity, occurredAtUtc, cancellationToken);
+                await db.SaveChangesAsync(cancellationToken);
+            }
             if (transaction is not null) await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException exception)
@@ -378,6 +405,62 @@ internal sealed class EfStaffMailSendStore(
                 "The staff mail operation changed concurrently.", exception);
         }
         return Map(entity);
+    }
+
+    private static async Task StaleUnsentPrimaryAfterFailedSendAsync(
+        PegasusDbContext db, Guid caseId, StaffMailSendOperationEntity send,
+        DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var auditId = await db.ActiveCaseWorks.AsNoTracking().Where(work => work.CaseId == caseId
+                && work.Kind == CaseWorkKinds.Audit).Select(work => (Guid?)work.Id).SingleOrDefaultAsync(cancellationToken);
+        if (auditId is null) return;
+        var resultJson = await db.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.EventType == EfCreateAuditStore.EventKind)
+            .OrderByDescending(item => item.AfterVersion).Select(item => item.ResultJson)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (resultJson is null) return;
+        var held = JsonSerializer.Deserialize<AuditSendHold>(resultJson);
+        if (held?.AuditWorkId != auditId || held.SendingOperationIds is not { Length: > 0 } recordedSends
+            || held.AffectedPrimaryGenerationIds is not { Length: > 0 } affected) return;
+        var carriedPrimary = await db.Set<CaseReportGenerationEntity>().AsNoTracking().AnyAsync(item =>
+            item.CaseId == caseId && item.WorkId == caseId
+            && (item.Id == send.ContextId || item.Id == send.SecondContextId), cancellationToken);
+        if (!carriedPrimary || !await db.Set<StaffMailSendOperationEntity>().AsNoTracking().AnyAsync(item =>
+                recordedSends.Contains(item.Id) && item.State == StaffMailState.Failed, cancellationToken)) return;
+        var generations = await db.Set<CaseReportGenerationEntity>().Where(item =>
+            item.CaseId == caseId && item.WorkId == caseId && item.SupersededById == null
+            && item.State != nameof(CaseReportGenerationState.Stale)
+            && affected.Contains(item.Id)).ToArrayAsync(cancellationToken);
+        if (generations.Length == 0) return;
+        if (await EfCaseReportSendHistoryQueries.AnySendAsync(db, caseId, caseId, cancellationToken)) return;
+        foreach (var generation in generations)
+            EfCaseReportGenerationStore.MarkGenerationStale(db, caseId, generation,
+                CaseReportStaleReasons.ReportContentChanged, now);
+    }
+
+    private sealed record AuditSendHold(Guid AuditWorkId, Guid[]? SendingOperationIds, Guid[]? AffectedPrimaryGenerationIds);
+
+    private static async Task RequireCurrentReportAsync(
+        PegasusDbContext db, Guid caseId, Guid generationId, CancellationToken cancellationToken)
+    {
+        var generation = await db.Set<CaseReportGenerationEntity>().AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.Id == generationId)
+            .Select(item => new { item.State, item.SupersededById }).SingleOrDefaultAsync(cancellationToken);
+        var reports = await (from artifact in db.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
+            where artifact.GenerationId == generationId && artifact.Kind == nameof(CaseReportArtifactKind.AssessmentReport)
+            join version in db.Set<DocumentVersionEntity>().AsNoTracking() on artifact.VersionId equals version.Id into versions
+            from version in versions.DefaultIfEmpty()
+            select new { artifact.Id, artifact.State, artifact.VersionId, Sha256 = artifact.Sha256 ?? version.Sha256 })
+            .ToArrayAsync(cancellationToken);
+        if (generation is null || generation.SupersededById is not null
+            || generation.State == nameof(CaseReportGenerationState.Stale) || reports.Length != 1)
+            throw new ReportSendNotReadyException($"Case report generation '{generationId}' is unavailable.");
+        var row = reports[0];
+        var artifactRecord = new CaseReportArtifactRecord(row.Id, generationId, CaseReportArtifactKind.AssessmentReport,
+            Enum.Parse<CaseReportArtifactStatus>(row.State), string.Empty, null, row.VersionId, row.Sha256,
+            null, null, null, null, null, null, null);
+        if (!CaseReportDeliveryPolicy.IsDeliverable(artifactRecord))
+            throw new ReportSendNotReadyException($"Case report generation '{generationId}' is unavailable.");
     }
 
     public async Task<StaffMailOperation> SetReconciliationContinuationAsync(
@@ -806,10 +889,14 @@ internal sealed class EfStaffMailSendStore(
             caseId = cases is [{ } onlyCase] ? onlyCase : null;
             if (caseId is not null)
             {
-                var generated = await db.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
-                    .Where(value => carriedIds.Contains(value.GenerationId)
-                        && value.VersionId != null && value.Sha256 != null)
-                    .Select(value => new { VersionId = value.VersionId!.Value, Sha256 = value.Sha256! })
+                // A document still on its way to Box carries its hash on its
+                // version until the filing confirms the artifact's own.
+                var generated = await (
+                        from artifact in db.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
+                        join version in db.Set<DocumentVersionEntity>().AsNoTracking()
+                            on artifact.VersionId equals (Guid?)version.Id
+                        where carriedIds.Contains(artifact.GenerationId)
+                        select new { VersionId = version.Id, Sha256 = artifact.Sha256 ?? version.Sha256 })
                     .ToArrayAsync(cancellationToken);
                 var frozen = attachments
                     .Select(value => (value.VersionId, value.Sha256))

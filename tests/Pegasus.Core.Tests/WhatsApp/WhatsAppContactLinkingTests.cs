@@ -284,16 +284,23 @@ public sealed class WhatsAppContactLinkingTests
     }
 
     [Fact]
-    public async Task OnlyAnAdministratorMayDecideAndTheKeyAndNoteAreChecked()
+    public async Task EveryStaffRoleMayDecideALinkAndTheAutomationActorMayNot()
     {
         var store = new RecordingLinks();
         var decide = new DecideWhatsAppChatContactLink(store, new FixedTimeProvider(Now));
         var administrator = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
         var engineer = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var user = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var automation = ActionActor.Automation("connector");
 
+        // The Automation Actor decides nothing and reads no link version.
         await Assert.ThrowsAsync<StaffAuthorizationException>(
-            () => decide.ExecuteAsync(Decision(engineer, "key-1"), CancellationToken.None));
+            () => decide.ExecuteAsync(Decision(automation, "key-0"), CancellationToken.None));
+        await Assert.ThrowsAsync<StaffAuthorizationException>(
+            () => decide.ReadLinkVersionsAsync(automation, ChatId, CancellationToken.None));
         Assert.Null(store.Decided);
+        Assert.Null(store.VersionsChatId);
+
         await Assert.ThrowsAsync<ArgumentException>(
             () => decide.ExecuteAsync(Decision(administrator, " "), CancellationToken.None));
         await Assert.ThrowsAsync<ArgumentException>(
@@ -309,6 +316,21 @@ public sealed class WhatsAppContactLinkingTests
 
         await decide.ExecuteAsync(Decision(administrator, "key-4", WhatsAppLinkAction.SetNote, note: "   "), CancellationToken.None);
         Assert.Equal(string.Empty, store.Decided.Note);
+
+        // A User, an Engineer and an Administrator each decide and read the link versions.
+        var index = 5;
+        foreach (var staff in new[] { user, engineer, administrator })
+        {
+            var key = $"key-{index}";
+            await decide.ExecuteAsync(Decision(staff, key), CancellationToken.None);
+            Assert.Equal(staff, store.Decided!.Actor);
+            Assert.Equal(key, store.Decided.OperationKey);
+
+            var versions = await decide.ReadLinkVersionsAsync(staff, ChatId, CancellationToken.None);
+            Assert.Same(store.Versions, versions);
+            Assert.Equal(ChatId, store.VersionsChatId);
+            index++;
+        }
     }
 
     [Fact]
@@ -372,12 +394,17 @@ public sealed class WhatsAppContactLinkingTests
         public WhatsAppLinkDecision? Decided { get; private set; }
         public DateTimeOffset? DecidedAt { get; private set; }
         public IReadOnlyList<WhatsAppSuggestion>? AddedSuggestions { get; private set; }
+        public Guid? VersionsChatId { get; private set; }
+        public Dictionary<Guid, long> Versions { get; } = [];
 
         public Task<WhatsAppLinkingInput> ReadLinkingInputAsync(CancellationToken cancellationToken) =>
             Task.FromResult(Input);
 
-        public Task<IReadOnlyDictionary<Guid, long>> ReadLinkVersionsAsync(Guid chatId, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyDictionary<Guid, long>>(new Dictionary<Guid, long>());
+        public Task<IReadOnlyDictionary<Guid, long>> ReadLinkVersionsAsync(Guid chatId, CancellationToken cancellationToken)
+        {
+            VersionsChatId = chatId;
+            return Task.FromResult<IReadOnlyDictionary<Guid, long>>(Versions);
+        }
 
         public Task<int> AddSuggestionsAsync(
             IReadOnlyList<WhatsAppSuggestion> suggestions, DateTimeOffset nowUtc, CancellationToken cancellationToken)

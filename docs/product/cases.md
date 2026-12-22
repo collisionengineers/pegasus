@@ -15,8 +15,8 @@ Automation Actor takes the same acts through Core
 - A Case moves Not ready → Review → With Engineer → Report sent. Held is a
   pause and Closed is one of four dispositions. Query is not a state.
 - Not ready becomes Review by itself from stored facts. Assign Engineer is
-  the only way on from Review; Report sent requires a confirmed report and a
-  recorded send mark or exact retained Sent evidence.
+  the only way on from Review; Report sent requires a report stored or
+  storing and a recorded send mark or exact retained Sent evidence.
 - A Case under the wrong Principal is closed as Created in error and linked
   to a replacement Case.
 
@@ -436,10 +436,11 @@ filter.
   evidence, moves a With Engineer Case to Report sent. Staff can record the
   act when Pegasus has not detected the e-mail: choose **E-mail** and an
   approved sending mailbox, or **WhatsApp**. The current work must have an
-  assigned Engineer and a latest custody-confirmed, non-initial assessment
-  report generation. For E-mail, a matching retained Sent item is linked
-  automatically; when several match, staff choose one by sent time. With no
-  match, Pegasus records a report-sent mark without inventing mail evidence.
+  assigned Engineer and a latest non-initial assessment report generation
+  whose report is stored or storing. For E-mail, a matching retained Sent item
+  is linked automatically; when several match, staff choose one by sent time.
+  With no match, Pegasus records a report-sent mark without inventing mail
+  evidence.
   Exact linked evidence is refused when already linked to a Case, dated in
   the future, or sent before the current report approval or the Case's entry
   into With Engineer; for the Audit report, also when sent before the Audit
@@ -582,6 +583,21 @@ Total loss for PCH and Never for Default; for standalone Audits they are On
 Total loss for PCH and Never for the rest. A change reaches existing Cases on
 their next read. Where the Claim Source withholds an otherwise suggested
 Audit, Send report carries the reason.
+
+Before the first report is made or when it is stale, an eligible Case offers
+Create audit beside Generate report when the Principal's grid would change
+the primary report. The Case's recorded outcome decides the grid row.
+
+If Create audit would change an unsent primary report, it stales that work's
+current generation. If the report was deliverable it also presses Generate
+report for the primary work; a failed press leaves the Audit created and the
+old report stale. Once any version of the primary report has been sent or may
+have left, Create audit leaves it alone. An approval stays with the primary;
+the replacement bytes are not approved by that earlier approval.
+If a send that was Sending at Create audit later definitively fails and no
+other send evidence counts, the first report Create audit left alone goes
+stale when the Principal's grid at Create audit would have omitted a part it
+printed. The next Generate follows the settings then in force.
 
 Create audit makes these changes together under the Case's edit lease.
 

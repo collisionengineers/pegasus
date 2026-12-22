@@ -403,6 +403,24 @@ public sealed class StaffMailSendTests
         Assert.Equal(0, transport.SendCount);
         Assert.Equal(StaffMailState.Failed, operation.State);
         Assert.Equal(StaffMailAttemptStage.Send, operation.AttemptStage);
+        Assert.Equal("report_not_ready", operation.FailureCode);
+    }
+
+    [Fact]
+    public async Task ATransportRefusalAfterSendingIsRecordedAsAFailure()
+    {
+        var command = Command(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]));
+        var store = new Store();
+        var transport = new Transport { RejectSend = new StaffMailTransportRejectedException("graph_rejected_403") };
+        var send = new StaffMailSend(store,
+            new Mailboxes(command.ApprovedMailboxId, command.ExpectedMailboxGeneration),
+            new Reader([], new(Guid.NewGuid(), Guid.NewGuid(), new string('A', 64), 1,
+                "unused", "application/octet-stream")), transport, TimeProvider.System,
+            new ExecutionLock(), NoJobs, NoConfirm);
+        var operation = await send.SendAsync(command, CancellationToken.None);
+        Assert.Equal(StaffMailState.Failed, operation.State);
+        Assert.Equal(StaffMailAttemptStage.Send, operation.AttemptStage);
+        Assert.Equal("graph_rejected_403", operation.FailureCode);
     }
 
     /// <summary>

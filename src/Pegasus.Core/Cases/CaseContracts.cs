@@ -49,8 +49,10 @@ public sealed record Principal(
     // Whether its fee notes print Collision Engineers' bank details in their
     // Payment Details grid; false leaves the whole grid off (operator,
     // 15 December 2026). Its own setting since 15 December 2026.
-    bool FeeNoteBankDetails = true)
+    bool FeeNoteBankDetails = true,
+    CourtPartsOmissions? CourtPartsOmissions = null)
 {
+    public CourtPartsOmissions CourtPartsOmissions { get; init; } = CourtPartsOmissions ?? global::Pegasus.Core.Cases.CourtPartsOmissions.Starting;
     /// <summary>
     /// The Principal's report sending rules (Report Sending SOP v8). Every
     /// Principal has them; one built without naming them has the defaults.
@@ -335,7 +337,8 @@ public sealed record UpdatePrincipalReportSettingsRequest(
     PrincipalInvoiceKind PrincipalInvoice = PrincipalInvoiceKind.None,
     string? InvoiceVatNumber = null,
     string? InvoicePaymentTerms = null,
-    bool FeeNoteBankDetails = true);
+    bool FeeNoteBankDetails = true,
+    CourtPartsOmissions? CourtPartsOmissions = null);
 
 public sealed record ReplacePrincipalRequest(
     Guid PrincipalId,

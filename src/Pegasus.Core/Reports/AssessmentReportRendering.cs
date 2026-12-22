@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Globalization;
 using System.Text.Json.Serialization;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 
 namespace Pegasus.Core.Reports;
@@ -603,7 +604,9 @@ public sealed record AssessmentReportSnapshot(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     decimal? StoragePerDay = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    bool OmitFeeNoteBankDetails = false)
+    bool OmitFeeNoteBankDetails = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ReportCourtParts OmittedCourtParts = ReportCourtParts.None)
 {
     /// <summary>
     /// The narrative the report prints, in the Engineer's order (v28 P30):

@@ -309,6 +309,23 @@ public static class ValuationPolicy
             && incoming.TradeValue == replaced.TradeValue;
     }
 
+    /// <summary>Whether a card holds a guide figure: a card holding none is not use of its guide.</summary>
+    public static bool CarriesFigure(decimal? retail, decimal? trade) => retail is not null || trade is not null;
+
+    /// <summary>
+    /// Whether every box of a typed card is empty: such a card records nothing,
+    /// from the Case page and the Automation Actor alike. A source valued only
+    /// as it stands today has no month for staff to enter, so its month alone
+    /// is no card; on any other source a month alone is, which is how a
+    /// recorded figure is cleared.
+    /// </summary>
+    public static bool IsEmptyCard(ValuationDetails details)
+    {
+        ArgumentNullException.ThrowIfNull(details);
+        return !CarriesFigure(details.RetailValue, details.TradeValue)
+            && (details.GuideMonth is null || ValuationSources.IsValuedTodayOnly(details.Source));
+    }
+
     /// <summary>
     /// A research card, from the AI job list or from a submission by Pegasus
     /// Desktop: AI market research carrying its retail value, and so retail

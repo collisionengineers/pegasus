@@ -492,6 +492,7 @@ public sealed class OrganizationAdministrationPersistenceTests
                 .SetProperty(item => item.AuditWithSecondAuditReportNameResend, "{REG}_PAIRED.")
                 .SetProperty(item => item.FeeNoteVatNumber, "GB 123 4567 89")
                 .SetProperty(item => item.FeeNoteBankDetails, false)
+                .SetProperty(item => item.CourtPartsOmissions, 19)
                 .SetProperty(item => item.AuditWorkflow, PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode)
                 .SetProperty(item => item.PrincipalInvoice, PrincipalInvoicePolicy.UlaInvoiceCode)
                 .SetProperty(item => item.InvoicePaymentTerms, "30 days")
@@ -592,6 +593,7 @@ public sealed class OrganizationAdministrationPersistenceTests
         Assert.Equal("GB 123 4567 89", persistedSuccessor.FeeNoteVatNumber);
         // And leaves its fee notes' bank details off as its predecessor did.
         Assert.False(persistedSuccessor.FeeNoteBankDetails);
+        Assert.Equal(19, persistedSuccessor.CourtPartsOmissions.ToStorage());
         // And keeps its Audit workflow and its own invoice.
         Assert.Equal(AuditWorkflowKind.GarageAuthorisationAndInvoice, persistedSuccessor.AuditWorkflow);
         Assert.Equal(PrincipalInvoiceKind.UlaInvoice, persistedSuccessor.PrincipalInvoice);

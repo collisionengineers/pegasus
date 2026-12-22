@@ -1,4 +1,5 @@
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Reports;
 
@@ -616,6 +617,40 @@ public sealed class AssessmentReportWordingTests
     }
 
     [Fact]
+    public void CourtOmissionsRemoveTheTypedLineFromAllAddresseesAndTheFeeParagraph()
+    {
+        var snapshot = Sample(AssessmentReportOutcome.TotalLoss) with
+        {
+            ReportFor = ["  FAO The Court  "], TypedAddressee = true,
+            ReportFaoTheCourt = false, FeeNoteFaoTheCourt = false,
+            OmittedCourtParts = ReportCourtParts.FaoTheCourt | ReportCourtParts.AddendumFeeTerms
+        };
+        Assert.Empty(AssessmentReportWording.ReportForBlock(snapshot));
+        Assert.Empty(AssessmentReportWording.FeeNoteBillTo(snapshot));
+        Assert.Empty(AssessmentReportWording.ImagePackAddressee(snapshot));
+        Assert.Equal(AssessmentReportContract.FeeTerms, Assert.Single(AssessmentReportWording.Terms(snapshot)));
+        Assert.True(CourtPartsPolicy.ChangesReport(ReportCourtParts.FaoTheCourt, snapshot));
+        Assert.Single(snapshot.ReportFor);
+    }
+
+    [Fact]
+    public void CourtOmissionRemovesBothFaoTicksButKeepsOtherTypedLines()
+    {
+        var snapshot = Sample(AssessmentReportOutcome.TotalLoss) with
+        {
+            ReportFor = ["Principal", "Town"], ReportFaoTheCourt = true, FeeNoteFaoTheCourt = true,
+            OmittedCourtParts = ReportCourtParts.FaoTheCourt
+        };
+        Assert.Equal("Principal", AssessmentReportWording.ReportForBlock(snapshot)[0]);
+        Assert.Equal("Principal", AssessmentReportWording.FeeNoteBillTo(snapshot)[0]);
+        Assert.True(CourtPartsPolicy.ChangesReport(ReportCourtParts.FaoTheCourt, snapshot));
+        var typed = snapshot with { TypedAddressee = true, ReportFaoTheCourt = false, FeeNoteFaoTheCourt = false,
+            ReportFor = ["fao the court", "FAO The Court extra"] };
+        Assert.Equal(2, AssessmentReportWording.ReportForBlock(typed).Count);
+        Assert.False(CourtPartsPolicy.ChangesReport(ReportCourtParts.FaoTheCourt, typed));
+    }
+
+    [Fact]
     public void TypedLinesKeepTheirOrderOnTheReportFeeNoteAndImagePack()
     {
         var setting = PrincipalReportAddressee.Normalize(new(
@@ -712,7 +747,7 @@ public sealed class AssessmentReportWordingTests
         Assert.Equal("Terms", AssessmentReportWording.TermsHeading);
         Assert.Equal(
             [AssessmentReportContract.FeeTerms, AssessmentReportContract.AdditionalFeeTerms],
-            AssessmentReportWording.Terms);
+            AssessmentReportWording.Terms(snapshot));
         Assert.Equal("Thank you for your business.", AssessmentReportWording.ThankYou);
     }
 

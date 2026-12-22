@@ -593,22 +593,30 @@ public sealed class EfCaseQueryStore(
         }
 
         var primaryId = works.Primary.Id;
-        var profile = workflow.Case.Principal.WorkflowProfile;
+        var principal = workflow.Case.Principal;
         var prompt = AuditPolicy.PromptFor(
             frame.Summary.CaseType,
             frame.Workflow.AuditWorkflow,
-            CreateAuditPrompts.Parse(profile.CreateAuditPrompt),
-            CreateAuditPrompts.Parse(profile.StandaloneAuditPrompt));
+            CreateAuditPrompts.Parse(principal.WorkflowProfile.CreateAuditPrompt),
+            CreateAuditPrompts.Parse(principal.WorkflowProfile.StandaloneAuditPrompt));
         frame = frame with
         {
             AuditLimit = await EfCaseAuditLimit.ForAsync(
                 context, primaryId, frame.Summary.CaseType, row.ThirdPartyInsurer, row.ClaimSourceId, cancellationToken),
             CreateAuditPrompt = prompt,
             FinalReportSent = frame.Workflow.AuditWorkflow == AuditWorkflowKind.GarageAuthorisationAndInvoice
-                && await EfCaseReportSendHistoryQueries.SentCountAsync(context, primaryId, cancellationToken) > 0
+                && await EfCaseReportSendHistoryQueries.SentCountAsync(context, primaryId, cancellationToken) > 0,
+            PrimaryCourtPartsOmissions = CourtPartsOmissions.FromStorage(principal.CourtPartsOmissions)
         };
 
-        if (prompt != CreateAuditPrompt.OnTotalLoss)
+        // A limit that withholds a prompted Audit is stated beside Send
+        // report, so the prompt reads the outcomes whatever the limit says.
+        var promptReads = prompt == CreateAuditPrompt.OnTotalLoss
+            && AuditPolicy.Refusal(frame.Summary.CaseType, frame.Workflow, works) is null;
+        var reportReads = principal.CourtPartsOmissions != 0
+            && AuditPolicy.Refusal(
+                frame.Summary.CaseType, frame.Workflow, works, frame.AuditLimit, frame.FinalReportSent) is null;
+        if (!promptReads && !reportReads)
         {
             return frame;
         }
@@ -636,9 +644,31 @@ public sealed class EfCaseQueryStore(
             .SingleAsync(cancellationToken);
         return frame with
         {
-            PrimaryOriginalReportOutcome = outcomes.Original,
-            PrimaryAssessmentOutcome = outcomes.Ce
+            PrimaryOriginalReportOutcome = promptReads ? outcomes.Original : null,
+            PrimaryAssessmentOutcome = promptReads ? outcomes.Ce : null,
+            PrimaryCourtPartsChange = reportReads && ChangesFirstReport(principal, outcomes.Ce)
         };
+    }
+
+    /// <summary>
+    /// Whether the Principal's report settings, as they stand, would leave
+    /// something out of a first report with this outcome once it has an Audit.
+    /// </summary>
+    private static bool ChangesFirstReport(PrincipalEntity principal, string? outcome)
+    {
+        if (outcome is not ("total_loss" or "repairable" or "cash_in_lieu" or "contract_repair"))
+        {
+            return false;
+        }
+
+        var addressee = EfOrganizationAdministration.ReadReportAddressee(principal)
+            .ForCase(principal.ReferenceScheme == PrincipalReferenceSchemes.Registration);
+        var courtLine = addressee.Mode == PrincipalReportAddresseeMode.TypedLines
+            ? (addressee.TypedLines ?? string.Empty).Split('\n').Any(CourtPartsPolicy.IsCourtLine)
+            : addressee.ReportFaoTheCourt || addressee.FeeNoteFaoTheCourt;
+        return CourtPartsPolicy.ChangesReport(
+            CourtPartsOmissions.FromStorage(principal.CourtPartsOmissions).For(AssessmentReportOutcomes.Parse(outcome)),
+            courtLine);
     }
 
     /// <summary>

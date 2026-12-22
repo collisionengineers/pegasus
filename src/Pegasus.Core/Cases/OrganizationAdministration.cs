@@ -52,8 +52,10 @@ public sealed record PrincipalAdministrationSummary(
     string? SendFromMailbox = null,
     bool ReportImages = true,
     PrincipalReportAddressee? ReportAddressee = null,
-    bool FeeNoteBankDetails = true)
+    bool FeeNoteBankDetails = true,
+    CourtPartsOmissions? CourtPartsOmissions = null)
 {
+    public CourtPartsOmissions CourtPartsOmissions { get; init; } = CourtPartsOmissions ?? global::Pegasus.Core.Cases.CourtPartsOmissions.Starting;
     /// <summary>The Principal's report sending rules; the defaults when none were named.</summary>
     public PrincipalReportAddressee ReportAddressee { get; init; } = ReportAddressee ?? PrincipalReportAddressee.Default;
 
@@ -251,7 +253,8 @@ public static class OrganizationAdministrationPolicy
                 InvoiceVatNumber: predecessor.InvoiceVatNumber,
                 InvoicePaymentTerms: predecessor.InvoicePaymentTerms,
                 ReportAddressee: predecessor.ReportAddressee,
-                FeeNoteBankDetails: predecessor.FeeNoteBankDetails));
+                FeeNoteBankDetails: predecessor.FeeNoteBankDetails,
+                CourtPartsOmissions: predecessor.CourtPartsOmissions));
     }
 
     public static void RequireUniquePrincipalCode(bool alreadyExists)
@@ -345,7 +348,8 @@ public static class OrganizationAdministrationPolicy
         PrincipalInvoiceKind principalInvoice = PrincipalInvoiceKind.None,
         string? invoiceVatNumber = null,
         string? invoicePaymentTerms = null,
-        bool feeNoteBankDetails = true)
+        bool feeNoteBankDetails = true,
+        CourtPartsOmissions? courtPartsOmissions = null)
     {
         ArgumentNullException.ThrowIfNull(current);
         RequireExpectedVersion(expectedVersion, nameof(expectedVersion));
@@ -370,6 +374,8 @@ public static class OrganizationAdministrationPolicy
         RequireDefined(principalInvoice, nameof(principalInvoice));
         var invoiceVat = PrincipalInvoicePolicy.NormalizeVatNumber(invoiceVatNumber);
         var invoiceTerms = PrincipalInvoicePolicy.NormalizePaymentTerms(invoicePaymentTerms);
+        var omissions = courtPartsOmissions ?? current.CourtPartsOmissions;
+        _ = omissions.ToStorage();
         var changed = current.ReportImages != reportImages
             || current.ReportNames != names
             || !string.Equals(current.FeeNoteVatNumber, vatNumber, StringComparison.Ordinal)
@@ -377,7 +383,8 @@ public static class OrganizationAdministrationPolicy
             || current.PrincipalInvoice != principalInvoice
             || !string.Equals(current.InvoiceVatNumber, invoiceVat, StringComparison.Ordinal)
             || !string.Equals(current.InvoicePaymentTerms, invoiceTerms, StringComparison.Ordinal)
-            || current.FeeNoteBankDetails != feeNoteBankDetails;
+            || current.FeeNoteBankDetails != feeNoteBankDetails
+            || current.CourtPartsOmissions != omissions;
         return current with
         {
             ReportImages = reportImages,
@@ -388,6 +395,7 @@ public static class OrganizationAdministrationPolicy
             InvoiceVatNumber = invoiceVat,
             InvoicePaymentTerms = invoiceTerms,
             FeeNoteBankDetails = feeNoteBankDetails,
+            CourtPartsOmissions = omissions,
             Version = changed ? checked(current.Version + 1) : current.Version
         };
     }

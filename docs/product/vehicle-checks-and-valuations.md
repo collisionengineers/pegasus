@@ -654,10 +654,12 @@ does not.
 The Valuation section has one card per guide source: Glass's, Brego, Super
 CAP, CAP and Cazana. Each card holds a guide month, a retail figure and a
 trade figure, any of which may be typed by hand or left blank; the Case's
-single workspace Save records each changed card. A guide card carries no
-mileage: a valuation uses the Case's own accepted mileage. AI market
-research is not a guide source and is never typed; market research typed on
-the Manual side of its card is a source of its own, never fetched
+single workspace Save records each changed card. A card with every box empty
+records nothing, from the page or the Automation Actor alike; CAP's month is
+not staff's to enter, so a CAP card holding no figure is empty. A guide card
+carries no mileage: a valuation uses the Case's own accepted mileage. AI
+market research is not a guide source and is never typed; market research
+typed on the Manual side of its card is a source of its own, never fetched
 ([findings-and-settlement](findings-and-settlement.md#market-research)).
 
 Glass's, Brego, Cazana and CAP are connected. Super CAP is not. **Get
@@ -731,6 +733,14 @@ either work) are not asked again, as before.
   its host stops.
 - Get valuation stays on the card; a press for an ask already answered asks
   nothing and the card says "{Source} has already been asked for this Case."
+- Experian's history check keeps its paid answer for the Case and registration
+  until a save records it. When that save is refused, the next check at the
+  same registration records the kept answer and does not ask Experian again.
+  A check made while another is running for the same Case and registration
+  waits for it, one made before an answer was recorded uses that answer, and a
+  repeat of a recorded check under its operation key asks nothing.
+  An answer kept for one registration is never put on the Case under another.
+  Once an answer is recorded, a later check asks Experian again.
 
 ### What a card was priced at
 

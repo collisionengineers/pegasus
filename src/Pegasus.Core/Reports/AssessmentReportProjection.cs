@@ -92,7 +92,9 @@ public sealed record AssessmentReportProjectionInput(
     bool ReportFaoTheCourt = true,
     bool FeeNoteFaoTheCourt = false,
     bool TypedAddressee = false,
-    bool FeeNoteBankDetails = true);
+    bool FeeNoteBankDetails = true,
+    CourtPartsOmissions? CourtPartsOmissions = null,
+    bool IsPrimaryOfAuditedCase = false);
 
 /// <summary>
 /// Either a snapshot ready to render, or the enumerated reasons it is not —
@@ -264,7 +266,10 @@ public static class AssessmentReportProjection
             TypedAddressee: input.TypedAddressee,
             RecoveryCharge: ParseMoney(Field(fields, AssessmentVocabulary.CostRecoveryCharge)),
             StoragePerDay: ParseMoney(Field(fields, AssessmentVocabulary.SettlementStoragePerDay)),
-            OmitFeeNoteBankDetails: !input.FeeNoteBankDetails);
+            OmitFeeNoteBankDetails: !input.FeeNoteBankDetails,
+            OmittedCourtParts: input.IsPrimaryOfAuditedCase
+                ? input.CourtPartsOmissions?.For(reportOutcome) ?? ReportCourtParts.None
+                : ReportCourtParts.None);
 
         return new(snapshot, []);
     }

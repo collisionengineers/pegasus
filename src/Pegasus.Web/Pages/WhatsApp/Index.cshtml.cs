@@ -132,7 +132,7 @@ public sealed class IndexModel(
     public bool HasEarlierMessages { get; private set; }
     public DateTimeOffset? OldestMessageUtc { get; private set; }
     public Guid? OldestMessageId { get; private set; }
-    public bool CanManageContacts { get; private set; }
+    public bool CanSetFileCollection { get; private set; }
     public ActionDialogFailure? DialogFailure { get; private set; }
 
     public sealed record ActionDialogFailure(
@@ -182,7 +182,7 @@ public sealed class IndexModel(
         NowUtc = clock.GetUtcNow();
         ChatSkip = Math.Max(ChatSkip, 0);
         Category = string.IsNullOrWhiteSpace(Category) ? null : Category.Trim();
-        CanManageContacts = StaffAuthorization.IsAuthorized(actor, StaffAccessRight.ManageOrganizationsAndPrincipals);
+        CanSetFileCollection = StaffAuthorization.IsAuthorized(actor, StaffAccessRight.ManageOrganizationsAndPrincipals);
 
         try
         {
@@ -1020,8 +1020,7 @@ public sealed class IndexModel(
             return NotFound();
         }
 
-        if (!TryGetActor(out var actor)
-            || !StaffAuthorization.IsAuthorized(actor, StaffAccessRight.ManageOrganizationsAndPrincipals))
+        if (!TryGetActor(out var actor))
         {
             return Forbid();
         }

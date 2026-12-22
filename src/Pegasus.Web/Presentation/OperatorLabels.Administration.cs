@@ -322,6 +322,11 @@ public static partial class OperatorLabels
         public const string FeeNoteVatNumberHint = "Empty: the standard number.";
         /// <summary>Whether the Principal's fee notes print Collision Engineers' bank details (operator, 15 December 2026).</summary>
         public const string FeeNoteBankDetails = "Show bank details on fee note";
+        // Draft labels awaiting the operator's approval.
+        public const string CourtPartsOmissions = "Court parts omitted";
+        public const string CourtPartFao = "FAO The Court";
+        public const string CourtPartStatement = "Statement of truth page";
+        public const string CourtPartAddendum = "Addendum fee paragraph";
         // What the Principal's standalone Audits work from.
         public const string AuditWorkflow = "Audit workflow";
         public static string AuditWorkflowChoice(AuditWorkflowKind workflow) => workflow switch

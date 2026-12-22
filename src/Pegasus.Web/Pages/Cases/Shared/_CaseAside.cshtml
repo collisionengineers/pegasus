@@ -486,6 +486,16 @@
                             }
                         </div>
                     }
+                    else if (nextRow.OffersCreateAudit)
+                    {
+                        <div class="next-step" data-next-step>
+                            <strong data-next-label>@nextRow.Label</strong>
+                            <div class="next-row">
+                                <a class="@StepButton" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-section="report" asp-route-view="@Model.ViewRoute" asp-fragment="section-report" data-section-jump="report">@SectionLabel("report")</a>
+                                @{ CreateAuditControl(); }
+                            </div>
+                        </div>
+                    }
                     else
                     {
                         <div class="next-step" data-next-step>

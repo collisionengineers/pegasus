@@ -1193,7 +1193,9 @@ internal static partial class CaseWebTestSupport
                 CreateAuditPrompt = CreateAuditPrompt,
                 FinalReportSent = FinalReportSent,
                 PrimaryOriginalReportOutcome = PrimaryOriginalReportOutcome,
-                PrimaryAssessmentOutcome = PrimaryAssessmentOutcome
+                PrimaryAssessmentOutcome = PrimaryAssessmentOutcome,
+                PrimaryCourtPartsChange = PrimaryCourtPartsChange,
+                PrimaryCourtPartsOmissions = PrimaryCourtPartsOmissions
             };
         }
 

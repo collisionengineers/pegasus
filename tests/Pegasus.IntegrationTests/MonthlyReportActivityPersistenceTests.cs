@@ -435,6 +435,9 @@ public sealed class MonthlyReportActivityPersistenceTests
         Assert.Equal(75.25m, fees[quoted]);
         var read = Assert.Single(commands.Statements);
         Assert.DoesNotContain("[SnapshotJson]", read, StringComparison.Ordinal);
+        // The index that carries the figure carries no other, so the read
+        // must not filter on one.
+        Assert.DoesNotContain("[FrozenIsJson]", read, StringComparison.Ordinal);
 
         commands.Reset();
         var refused = await Assert.ThrowsAsync<InvalidDataException>(() =>
@@ -482,6 +485,9 @@ public sealed class MonthlyReportActivityPersistenceTests
         Assert.Equal("2", outcomes[totalLoss]);
         var read = Assert.Single(commands.Statements);
         Assert.DoesNotContain("[SnapshotJson]", read, StringComparison.Ordinal);
+        // The index that carries the figure carries no other, so the read
+        // must not filter on one.
+        Assert.DoesNotContain("[FrozenIsJson]", read, StringComparison.Ordinal);
 
         commands.Reset();
         var withMissing = await FrozenReportSnapshot.ReadOutcomesAsync(db, [repairable, missing], CancellationToken.None);

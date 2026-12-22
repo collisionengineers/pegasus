@@ -158,6 +158,14 @@ public sealed partial class DetailsModel
             details.Frame.AuditSentOrSending || details.Workflow.ReportSentEvidence is not null
                 || Works?.Audit?.DeclaredReportSent is not null);
 
+    public Guid? CreateAuditReplacementGenerationId =>
+        CanCreateAudit && !ReportSendHistory.AnySend
+        && CurrentReportGeneration is { } report
+        && CaseReportDeliveryPolicy.IsDeliverable(report)
+        && Case?.Frame.PrimaryCourtPartsOmissions is { } grid
+        && CourtPartsPolicy.ChangesReport(grid.For(report.Snapshot.Report.Outcome), report.Snapshot.Report)
+            ? report.Id : null;
+
     /// <summary>
     /// Assign Engineer is live: a Review or With Engineer Case (#1213) whose
     /// data the viewer may act on, with an eligible Engineer to choose. Its
@@ -417,8 +425,7 @@ public sealed partial class DetailsModel
                 CaseWorkspaceLabels.Report.BlockerSection,
                 CurrentReportGeneration,
                 Works?.Primary.ReportSentEvidence,
-                // A partial answer reads no send history; the work's active
-                // mark is a send all the same.
+                // The work's active mark is a send all the same.
                 ReportSendHistory.Accepted || Works?.Primary.DeclaredReportSent is not null);
         }
         var details = Case!;
@@ -435,7 +442,9 @@ public sealed partial class DetailsModel
             details.AuditLimit,
             nextReportIsInitial: NextReportIsInitial,
             takeoverTask: details.TakeoverTask,
-            takesAuditStep: AuditPolicy.TakesAuditStep(details.Frame));
+            takesAuditStep: AuditPolicy.TakesAuditStep(details.Frame),
+            primaryCourtPartsChange: details.Frame.PrimaryCourtPartsChange,
+            finalReportSent: details.Frame.FinalReportSent);
         return next is { Blocker: not null } && AssessmentIsReadOnly
             ? new(CaseWorkspaceLabels.Report.NotReady, "report")
             : next;
@@ -458,6 +467,7 @@ public sealed partial class DetailsModel
         long expectedVersion,
         string operationKey,
         string? editLeaseToken,
+        Guid? confirmedReplacement,
         CancellationToken cancellationToken) =>
         ExecuteCaseCommandUnderLeaseAsync(
             id,
@@ -466,9 +476,25 @@ public sealed partial class DetailsModel
             "create_audit",
             async (actor, lease) =>
             {
-                await createAudit.ExecuteAsync(
-                    new(id, expectedVersion, actor, RequireOperationKey(operationKey), lease),
+                var result = await createAudit.ExecuteAsync(
+                    new(id, expectedVersion, actor, RequireOperationKey(operationKey), lease,
+                        ContinuesSession: !string.IsNullOrWhiteSpace(editLeaseToken), RendersReplacement: true,
+                        ConfirmsReplacement: true, ConfirmedReplacement: confirmedReplacement),
                     cancellationToken);
+                if (result.IssuedSessionToken is { } issued) ContinueSession(issued);
+                else if (result.IsReplay)
+                {
+                    SkipLeaseReclaim();
+                    if (result.RetainedSessionToken is { } retained) ContinueSession(retained);
+                }
+                if (result.PressFailure is { } failure)
+                {
+                    LogCaseCommandFailed(logger, id, "create_audit", failure);
+                    if (result.Observed != AuditPrimaryReportObservation.Made)
+                        TempData["CaseError"] = ReportGenerationFailureMessage(CaseReportArtifactKind.AssessmentReport, failure);
+                }
+                foreach (var document in result.ReplacementDocuments.Reverse())
+                    PresentAuditReplacement(id, document);
                 return null;
             },
             exception => exception is AuditCreationException refusal
@@ -496,6 +522,22 @@ public sealed partial class DetailsModel
                 return null;
             },
             exception => exception is UndoAuditConflictException ? exception.Message : CaseCommandRefused);
+
+    private void PresentAuditReplacement(Guid caseId, AuditReplacementDocument document)
+    {
+        if (document.Failure is { } exception)
+        {
+            LogCaseCommandFailed(logger, caseId, "create_audit", exception);
+            TempData["CaseError"] = ReportGenerationFailureMessage(document.Kind, exception);
+            return;
+        }
+        if (document.IsRecorded) return;
+        if (PresentReportGenerationFailure(document.Kind, document.Outcome, document.Reasons, document.IsRecorded)) return;
+        if (document.Filing is CaseReportArtifactFiling.BeingStored or CaseReportArtifactFiling.Unconfirmed)
+            TempData["CaseWarning"] = CaseWorkspaceLabels.ReportDelivery.GenerationPending;
+        else
+            TempData["CaseError"] = NotGenerated(document.Kind);
+    }
 
     /// <summary>
     /// Every lease-carrying store mutation consumes the lease. An immediate

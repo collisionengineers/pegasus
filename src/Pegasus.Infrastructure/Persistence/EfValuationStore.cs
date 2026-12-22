@@ -34,6 +34,9 @@ public sealed class EfValuationStore(
     /// basis is the card as this save leaves it: when the save recorded the
     /// basis source's card for a new guide month, that new card is the one on
     /// screen, and a card typed in this same edit is chosen by its source.
+    /// A card the save posts for the basis source is the basis, whether it was
+    /// written or matched unchanged, so Retail, Trade and the calculation come
+    /// from one card.
     /// The claimant's VAT position is the one this save records. The Case
     /// save owns the version, the workflow event and the history line.
     /// No stamp is checked: the calculation is worked out here from the card
@@ -52,7 +55,7 @@ public sealed class EfValuationStore(
         ActionActor actor,
         string operationKey,
         ValuationCalculationSelection selection,
-        IReadOnlyList<CaseValuationEntity> writtenBySave,
+        IReadOnlyList<CaseValuationEntity> postedCards,
         CaseValuationEntity? postedGuide,
         bool claimantVatRegistered,
         string? engineerValueBox,
@@ -71,23 +74,27 @@ public sealed class EfValuationStore(
                     workId,
                     selection.GuideValuationId,
                     cancellationToken);
-            guideEntity = writtenBySave.LastOrDefault(item => item.Source == posted.Source) ?? posted;
+            guideEntity = postedCards.LastOrDefault(item => item.Source == posted.Source) ?? posted;
         }
         else
         {
             // A card typed in this edit is chosen by its source: the card this
-            // save recorded, else that source's latest recorded card.
+            // save posts, else that source's latest recorded card.
             var source = (selection.GuideSource
                 ?? throw new InvalidOperationException("A guide valuation must be selected as the basis."))
                 .ToString();
-            guideEntity = writtenBySave.LastOrDefault(item => item.Source == source)
+            guideEntity = postedCards.LastOrDefault(item => item.Source == source)
                 ?? (await VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations)
                     .Where(item => item.WorkId == workId && item.Source == source)
                     .ToArrayAsync(cancellationToken))
                     .OrderByDescending(OrderKey)
                     .FirstOrDefault()
                 ?? throw new InvalidOperationException(
-                    "Enter the retail value on the card you chose to use.");
+                    ValuationCalculationPolicy.ChosenCardNeedsRetail);
+        }
+        if (guideEntity.RetailValue is null)
+        {
+            throw new InvalidOperationException(ValuationCalculationPolicy.ChosenCardNeedsRetail);
         }
         var basis = await ReadBasisAsync(
             context,
@@ -421,7 +428,7 @@ public sealed class EfValuationStore(
             return (ValuationPolicy.ReportValues(source, entry.RetailValue, entry.TradeValue), postedGuide);
         }
         return recorded is null
-            ? throw new InvalidOperationException("Enter the retail value on the card you chose to use.")
+            ? throw new InvalidOperationException(ValuationCalculationPolicy.ChosenCardNeedsRetail)
             : (ValuationPolicy.ReportValues(source, recorded.RetailValue, recorded.TradeValue), postedGuide);
     }
 
@@ -676,15 +683,44 @@ public sealed class EfValuationStore(
     private static (DateOnly Date, TimeOnly Time, DateTimeOffset RecordedAtUtc, Guid Id) OrderKey(
         CaseValuationEntity item) => (item.Date, item.Time, item.RecordedAtUtc, item.Id);
 
+    /// <summary>
+    /// The card the work's latest applied calculation was made from; nothing
+    /// when none is applied. The values it gave stay on the Case even when the
+    /// card is cleared afterwards, so its guide is still in use.
+    /// </summary>
+    internal static IQueryable<Guid> LatestBasisCardIds(PegasusDbContext context, Guid workId) =>
+        VehicleRegistrationChanges
+            .CurrentSnapshots(context, context.Set<AppliedValuationSnapshotEntity>())
+            .Where(item => item.WorkId == workId)
+            .OrderByDescending(item => item.AcceptedAtUtc)
+            .ThenByDescending(item => item.Id)
+            .Take(1)
+            .Join(
+                context.Set<AppliedValuationCalculationEntity>(),
+                snapshot => snapshot.Id,
+                calculation => calculation.SnapshotId,
+                (snapshot, calculation) => calculation.GuideValuationId);
+
+    /// <summary>
+    /// The work's current Glass's cards in use: holding a figure
+    /// (<see cref="ValuationPolicy.CarriesFigure"/>), or the latest applied
+    /// calculation's basis.
+    /// </summary>
+    private static IQueryable<CaseValuationEntity> CardsUsingGlasses(PegasusDbContext context, Guid workId)
+    {
+        var basisCards = LatestBasisCardIds(context, workId);
+        return VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations).Where(
+            item => item.WorkId == workId
+                && item.Source == nameof(ValuationSource.Glasses)
+                && (item.RetailValue != null || item.TradeValue != null || basisCards.Contains(item.Id)));
+    }
+
     internal static async Task<CaseReportValuationDependencies> ReadReportDependenciesAsync(
         PegasusDbContext context,
         Guid workId,
         CancellationToken cancellationToken)
     {
-        var usesGlasses = await VehicleRegistrationChanges.CurrentValuations(context, context.CaseValuations).AnyAsync(
-            item => item.WorkId == workId
-                && item.Source == nameof(ValuationSource.Glasses),
-            cancellationToken);
+        var usesGlasses = await CardsUsingGlasses(context, workId).AnyAsync(cancellationToken);
         var engineersValue = await context.CaseAssessmentFields.AsNoTracking()
             .Where(item => item.WorkId == workId
                 && item.FieldPath == AssessmentVocabulary.ValueEngineer)
@@ -837,6 +873,7 @@ public sealed class EfValuationStore(
         var beforeDependencies = await ReadReportDependenciesAsync(context, workId, cancellationToken);
         var recorded = new List<ValuationDetails>(entries.Count);
         var written = new List<CaseValuationEntity>(entries.Count);
+        var posted = new List<CaseValuationEntity>(entries.Count);
         foreach (var details in entries)
         {
             var replaced = await FindReplacedAsync(context, workId, details, cancellationToken);
@@ -856,6 +893,7 @@ public sealed class EfValuationStore(
                     replaced.PricedAtFetchId = pricedBy;
                 }
 
+                posted.Add(replaced!);
                 continue;
             }
 
@@ -889,17 +927,32 @@ public sealed class EfValuationStore(
                 now);
             recorded.Add(details);
             written.Add(entity);
+            posted.Add(entity);
+        }
+
+        // A save that wrote no Glass's card leaves the use as it was. The
+        // written rows are not saved yet, so their figures answer for them.
+        var glassesWritten = written.Where(entity => entity.Source == nameof(ValuationSource.Glasses)).ToArray();
+        var usesGlasses = beforeDependencies.UsesGlassesValuationGuide;
+        if (glassesWritten.Any(entity => ValuationPolicy.CarriesFigure(entity.RetailValue, entity.TradeValue)))
+        {
+            usesGlasses = true;
+        }
+        else if (glassesWritten.Length > 0)
+        {
+            var writtenIds = glassesWritten.Select(entity => entity.Id).ToArray();
+            usesGlasses = await LatestBasisCardIds(context, workId)
+                    .AnyAsync(id => writtenIds.Contains(id), cancellationToken)
+                || await CardsUsingGlasses(context, workId)
+                    .AnyAsync(item => !writtenIds.Contains(item.Id), cancellationToken);
         }
 
         return new(
             recorded,
             written,
+            posted,
             beforeDependencies,
-            beforeDependencies with
-            {
-                UsesGlassesValuationGuide = beforeDependencies.UsesGlassesValuationGuide
-                    || recorded.Any(details => details.Source == ValuationSource.Glasses),
-            });
+            beforeDependencies with { UsesGlassesValuationGuide = usesGlasses });
     }
 
     /// <summary>
@@ -947,10 +1000,15 @@ public sealed class EfValuationStore(
             .SingleOrDefaultAsync(cancellationToken);
     }
 
-    /// <summary>The guide cards a Case save wrote, their rows, and the report's valuation dependencies either side of them.</summary>
+    /// <summary>
+    /// The guide cards a Case save wrote, their rows, the row each posted card
+    /// stands for (written, or matched unchanged), and the report's valuation
+    /// dependencies either side of the save.
+    /// </summary>
     internal sealed record GuideEntriesRecorded(
         IReadOnlyList<ValuationDetails> Recorded,
         IReadOnlyList<CaseValuationEntity> Written,
+        IReadOnlyList<CaseValuationEntity> Posted,
         CaseReportValuationDependencies Before,
         CaseReportValuationDependencies After);
 

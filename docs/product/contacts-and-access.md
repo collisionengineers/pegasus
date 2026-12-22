@@ -262,7 +262,7 @@ data.
 | Role | May do |
 | --- | --- |
 | Administrator | Everything an Engineer may, plus application management: staff accounts and their sign-off settings; contacts and Principals, successor codes and Principal API credentials; workflow configuration; templates; approved mailboxes; Automation clients and the integrations' logins; management reports and logs; release notes |
-| Engineer | All casework: Intake, Triage, Case, document, evidence, task and transition actions, including assignment, valuation, findings, estimates and reports |
+| Engineer | All casework: Intake, Triage, Case, document, evidence, task and transition actions, including assignment, valuation, findings, estimates and reports, and a WhatsApp chat's contact-link decisions |
 | User | The same casework as an Engineer |
 
 - An Administrator satisfies every check that admits an Engineer; there is no
@@ -384,7 +384,7 @@ page and its confirmation are [administration](administration.md)'s.
   `<Person> (<Pegasus contact name>)`.
 - The WhatsApp number goes on the contact. A chat's phone number that is the
   contact's telephone number may suggest that the chat belongs to the
-  contact, for an Administrator to confirm or dismiss; it never creates or
+  contact, for a member of staff to confirm or dismiss; it never creates or
   changes a contact ([WhatsApp](whatsapp.md#chat-links)).
 - A contact's own page lists its confirmed and suggested chats, where an
   Administrator confirms, dismisses, unlinks or links one

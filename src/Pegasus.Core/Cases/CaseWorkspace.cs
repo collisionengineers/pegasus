@@ -1025,9 +1025,19 @@ public static class CaseWorkspacePolicy
 
         if (validated.Valuation is { GuideEntries: { } guideEntries } valuation)
         {
+            var cards = ValidateGuideEntries(guideEntries, validated.Actor);
+            // An empty card named as the basis holds no retail: the Save is
+            // refused, never calculated from an earlier card of its source.
+            if (valuation.Adoption is { GuideSource: { } basis } chosen
+                && chosen.GuideValuationId == Guid.Empty
+                && guideEntries.Any(entry => entry.Source == basis)
+                && !cards.Any(entry => entry.Source == basis))
+            {
+                throw new InvalidOperationException(ValuationCalculationPolicy.ChosenCardNeedsRetail);
+            }
             validated = validated with
             {
-                Valuation = valuation with { GuideEntries = ValidateGuideEntries(guideEntries, validated.Actor) }
+                Valuation = valuation with { GuideEntries = cards }
             };
         }
 
@@ -1077,9 +1087,10 @@ public static class CaseWorkspacePolicy
 
     /// <summary>
     /// The guide source cards this save records, each checked by the
-    /// valuation policy that owns a card. One source's card for one guide
-    /// month is one answer, so the same source and month submitted twice
-    /// fails closed instead of letting the submission order decide.
+    /// valuation policy that owns a card. A card with every box empty records
+    /// nothing. One source's card for one guide month is one answer, so the
+    /// same source and month submitted twice fails closed instead of letting
+    /// the submission order decide.
     /// </summary>
     private static List<ValuationDetails> ValidateGuideEntries(
         IReadOnlyList<ValuationDetails> entries,
@@ -1090,6 +1101,10 @@ public static class CaseWorkspacePolicy
         foreach (var entry in entries)
         {
             var normalized = ValuationPolicy.ValidateGuideEntry(actor, entry);
+            if (ValuationPolicy.IsEmptyCard(normalized))
+            {
+                continue;
+            }
             if (!seen.Add((normalized.Source, normalized.GuideMonth)))
             {
                 throw new InvalidOperationException(

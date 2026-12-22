@@ -1211,7 +1211,27 @@ public sealed class CaseVehicleWebTests
         ScriptedHistoryCheck provider)
     {
         services.AddSingleton<IVehicleHistoryCheckProvider>(provider);
-        services.AddScoped(_ => new RunVehicleHistoryCheck([provider], store, new SaveAssessment(assessments)));
+        services.AddScoped(_ => new RunVehicleHistoryCheck(
+            [provider], store, new SaveAssessment(assessments), new NoKeptHistoryAnswers()));
+    }
+
+    /// <summary>No answer is waiting: the database-less host keeps none.</summary>
+    private sealed class NoKeptHistoryAnswers : IVehicleHistoryCheckAnswers
+    {
+        public Task<IAsyncDisposable> HoldAsync(
+            Guid caseId, string registration, CancellationToken cancellationToken) =>
+            Task.FromResult<IAsyncDisposable>(new MemoryStream());
+
+        public Task<bool> IsRecordedAsync(SaveAssessmentRequest check, CancellationToken cancellationToken) =>
+            Task.FromResult(false);
+
+        public Task<VehicleHistoryCheckResult?> FindAsync(
+            Guid caseId, string registration, long observedVersion, CancellationToken cancellationToken) =>
+            Task.FromResult<VehicleHistoryCheckResult?>(null);
+
+        public Task KeepAsync(
+            Guid caseId, string registration, VehicleHistoryCheckResult answer, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
     }
 
     /// <summary>A scripted Experian answer; none is a check that could not answer.</summary>

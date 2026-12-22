@@ -398,6 +398,10 @@ public sealed record CaseSectionFrame(
 
     /// <summary>CE's primary assessment outcome for an On Total loss prompt.</summary>
     public string? PrimaryAssessmentOutcome { get; init; }
+
+    /// <summary>Whether the live Principal settings would change the primary report after Create audit.</summary>
+    public bool PrimaryCourtPartsChange { get; init; }
+    public CourtPartsOmissions? PrimaryCourtPartsOmissions { get; init; }
 }
 
 /// <summary>

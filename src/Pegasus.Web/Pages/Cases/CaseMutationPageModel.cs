@@ -550,6 +550,10 @@ public abstract partial class CaseMutationPageModel(ILogger logger) : StaffPageM
     /// kept (a Case save): stored after the command in place of a claim.
     /// </summary>
     private string? continuedLeaseToken;
+    private bool skipLeaseReclaim;
+
+    /// <summary>A replay must not create or extend an editing lease.</summary>
+    protected void SkipLeaseReclaim() => skipLeaseReclaim = true;
 
     /// <summary>
     /// Records that the command kept the session's lease and issued
@@ -643,7 +647,7 @@ public abstract partial class CaseMutationPageModel(ILogger logger) : StaffPageM
                 // inside its own transaction: nothing to claim.
                 StoreLeaseAuthority(id, continued);
             }
-            else if (keepEditing)
+            else if (keepEditing && !skipLeaseReclaim)
             {
                 await ReclaimLeaseAsync(id, CancellationToken.None);
             }

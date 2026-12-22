@@ -798,39 +798,18 @@ public sealed partial class DetailsModel
         if (document.Failure is { } exception)
         {
             LogCaseCommandFailed(logger, id, "generate_report", exception);
-            TempData["CaseError"] = exception switch
-            {
-                // A render refusal says what stopped it, as the preview does.
-                ReportRenderRejectedException => exception.Message,
-                OperationCanceledException or TimeoutException =>
-                    Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.TookTooLong(kind),
-                HttpRequestException or IOException =>
-                    Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.NotStoredInBox(kind),
-                _ => MutationRefusalMessage(exception, NotGenerated(kind)),
-            };
+            TempData["CaseError"] = ReportGenerationFailureMessage(kind, exception);
             return RedirectToReport(id);
         }
 
         var result = document.Result
             ?? throw new InvalidOperationException("A generated document answers its result.");
+        if (PresentReportGenerationFailure(kind, result.Outcome, result.Reasons, IsRecorded(kind, result.Generation)))
+            return RedirectToReport(id);
         switch (result.Outcome)
         {
             case CaseReportGenerationOutcome.NotFound:
                 return NotFound();
-            case CaseReportGenerationOutcome.NotReady:
-                TempData["CaseError"] = string.Join(
-                    " ",
-                    Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerationNotReady + ":",
-                    string.Join("; ", result.Reasons.Select(reason =>
-                        $"{reason.Requirement}: {reason.WhyOutstanding}")));
-                return RedirectToReport(id);
-            case CaseReportGenerationOutcome.Pending when !IsRecorded(kind, result.Generation):
-                // Not recorded is not success: the page says so in amber.
-                TempData["CaseWarning"] = Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerationPending;
-                return RedirectToReport(id);
-            case CaseReportGenerationOutcome.Failed:
-                TempData["CaseError"] = NotGenerated(kind);
-                return RedirectToReport(id);
             default:
                 // Generated, or recorded on its way to Box: a recorded document
                 // is presented as a stored one is (operator, 19 December 2026:
@@ -871,6 +850,28 @@ public sealed partial class DetailsModel
             or ReportRenderRejectedException => true,
         _ => false,
     };
+
+    private static string ReportGenerationFailureMessage(CaseReportArtifactKind kind, Exception exception) => exception switch
+    {
+        ReportRenderRejectedException => exception.Message,
+        OperationCanceledException or TimeoutException => CaseWorkspaceLabels.ReportDelivery.TookTooLong(kind),
+        HttpRequestException or IOException => CaseWorkspaceLabels.ReportDelivery.NotStoredInBox(kind),
+        _ => MutationRefusalMessage(exception, NotGenerated(kind)),
+    };
+
+    private bool PresentReportGenerationFailure(CaseReportArtifactKind kind, CaseReportGenerationOutcome? outcome,
+        IReadOnlyList<AssessmentReadinessItem> reasons, bool recorded)
+    {
+        if (outcome == CaseReportGenerationOutcome.NotReady)
+            TempData["CaseError"] = string.Join(" ", CaseWorkspaceLabels.ReportDelivery.GenerationNotReady + ":",
+                string.Join("; ", reasons.Select(reason => $"{reason.Requirement}: {reason.WhyOutstanding}")));
+        else if (outcome == CaseReportGenerationOutcome.Pending && !recorded)
+            TempData["CaseWarning"] = CaseWorkspaceLabels.ReportDelivery.GenerationPending;
+        else if (outcome == CaseReportGenerationOutcome.Failed)
+            TempData["CaseError"] = NotGenerated(kind);
+        else return false;
+        return true;
+    }
 
     /// <summary>The document that was not generated, named as staff know it.</summary>
     private static string NotGenerated(CaseReportArtifactKind kind) => kind switch

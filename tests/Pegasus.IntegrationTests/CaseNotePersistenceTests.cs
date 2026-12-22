@@ -480,7 +480,7 @@ public sealed class CaseNotePersistenceTests
         var pinner = Guid.Parse("abcdefab-cdef-4abc-8def-abcdefabcd04");
         var cancelledAlertId = Guid.NewGuid();
         var openAlertId = Guid.NewGuid();
-        var caseId = await SeedCaseAsync(database);
+        var caseId = await SeedCaseAsync(database, historicalSchema: true);
         Guid noteId;
         await using (var scope = database.CreateAsyncScope())
         {
@@ -700,7 +700,7 @@ public sealed class CaseNotePersistenceTests
         return await EfCaseAlertStore.ReadForPageAsync(context, workflow, CancellationToken.None);
     }
 
-    private static async Task<Guid> SeedCaseAsync(LocalDbTestDatabase database)
+    private static async Task<Guid> SeedCaseAsync(LocalDbTestDatabase database, bool historicalSchema = false)
     {
         await using var context = await database.CreateContextAsync();
         var organizationId = Guid.NewGuid();
@@ -708,18 +708,33 @@ public sealed class CaseNotePersistenceTests
         var principalId = Guid.NewGuid();
         var receiptId = Guid.NewGuid();
         var caseId = Guid.NewGuid();
+        if (historicalSchema)
+        {
+            // This test runs the current model against the schema before the
+            // court-parts column existed. Select only old columns of the
+            // seeded Principal instead of inserting a current-model entity.
+            var principal = await context.Principals.AsNoTracking()
+                .Where(item => item.Code == QdosPrincipal.Code)
+                .Select(item => new { item.Id, item.SequenceLineageId }).SingleAsync();
+            principalId = principal.Id;
+            lineageId = principal.SequenceLineageId;
+        }
+        else
+        {
+            context.AddRange(
+                new OrganizationEntity { Role = "principal", Id = organizationId, Name = "Notes test", Version = 0 },
+                new PrincipalSequenceLineageEntity { Id = lineageId, CreatedAtUtc = FixedUtcNow },
+                new PrincipalEntity
+                {
+                    Id = principalId,
+                    OrganizationId = organizationId,
+                    SequenceLineageId = lineageId,
+                    Code = "NOTE",
+                    IsActive = true,
+                    Version = 0
+                });
+        }
         context.AddRange(
-            new OrganizationEntity { Role = "principal", Id = organizationId, Name = "Notes test", Version = 0 },
-            new PrincipalSequenceLineageEntity { Id = lineageId, CreatedAtUtc = FixedUtcNow },
-            new PrincipalEntity
-            {
-                Id = principalId,
-                OrganizationId = organizationId,
-                SequenceLineageId = lineageId,
-                Code = "NOTE",
-                IsActive = true,
-                Version = 0
-            },
             new IntakeReceiptEntity
             {
                 Id = receiptId,
