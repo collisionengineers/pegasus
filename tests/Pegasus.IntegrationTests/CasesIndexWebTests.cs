@@ -1414,7 +1414,7 @@ public sealed class CasesIndexWebTests
             text => Regex.IsMatch(text, @"SELECT TOP\(2\) \[\w+\]\.\[Version\]\s+FROM \[CaseWorkflows\]"));
         await using var scope = factory.Services.CreateAsyncScope();
         var frame = await scope.ServiceProvider.GetRequiredService<ICaseQueryStore>()
-            .GetPageFrameAsync(caseId, CaseWorkSelector.Current, CancellationToken.None);
+            .GetPageFrameAsync(caseId, CancellationToken.None);
         Assert.Contains(frame?.OpenTasks ?? [], item => item.Id == taskId);
     }
 

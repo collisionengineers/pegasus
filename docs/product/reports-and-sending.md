@@ -805,9 +805,10 @@ draft or staff note never does.
   Case after sending by E-mail or WhatsApp; without a matching retained
   e-mail this is a report-sent mark, not Sent evidence. A Pegasus report send
   whose Sent item cannot auto-link waits unlinked for staff.
-- Staff link, unlink and relink with a reason; history keeps every link, and
-  a confirmed link survives Outlook moving the item. The Sent Items poll is
-  [mailbox](mailbox.md)'s.
+- Staff link, unlink and relink with a reason. A link by hand is refused
+  unless the e-mail carried a report of that Case and the selected work.
+  History keeps every link, and a confirmed link survives Outlook moving the
+  item. The Sent Items poll is [mailbox](mailbox.md)'s.
 - Each report send observed Sent writes one `management_event` on the Case
   (sender, report kinds, distinct recipients), read only in Action logs.
   A staff report-sent mark has no observed message identity, reply identity,
