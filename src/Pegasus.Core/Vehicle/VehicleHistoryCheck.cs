@@ -66,7 +66,19 @@ public interface IVehicleHistoryCheckProvider
 /// </summary>
 public interface IVehicleHistoryCheckAnswers
 {
+    /// <summary>
+    /// Waits until no other check is asking about this Case and registration,
+    /// and holds that until disposed.
+    /// </summary>
+    Task<IAsyncDisposable> HoldAsync(Guid caseId, string registration, CancellationToken cancellationToken);
+
     Task<VehicleHistoryCheckResult?> FindAsync(Guid caseId, string registration, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether this operation key has already recorded a history check on the
+    /// Case; a key that recorded anything else is a conflict.
+    /// </summary>
+    Task<bool> IsRecordedAsync(Guid caseId, string operationKey, CancellationToken cancellationToken);
 
     /// <summary>Keeps the answer; one already kept for the Case and registration stands.</summary>
     Task KeepAsync(
@@ -303,18 +315,32 @@ public sealed class RunVehicleHistoryCheck(
             throw new AcceptedVehicleRegistrationConflictException(request.CaseId);
         }
 
-        var result = await _answers.FindAsync(request.CaseId, registration, cancellationToken);
-        if (result is null)
+        VehicleHistoryCheckResult? result;
+        // One paid ask at a time for a Case and registration: a second check
+        // waits, then finds the answer the first one kept.
+        await using (await _answers.HoldAsync(request.CaseId, registration, cancellationToken))
         {
-            result = await provider.CheckAsync(registration, cancellationToken);
-            ArgumentNullException.ThrowIfNull(result);
-            if (!result.VehicleFound)
+            result = await _answers.FindAsync(request.CaseId, registration, cancellationToken);
+            if (result is null)
             {
-                return VehicleHistoryCheckOutcome.NotFound;
-            }
+                // A repeat of a check already recorded asks and writes nothing.
+                // Read after the kept answer: a save removes that and records
+                // the operation in one transaction.
+                if (await _answers.IsRecordedAsync(request.CaseId, request.OperationKey, cancellationToken))
+                {
+                    return VehicleHistoryCheckOutcome.Recorded;
+                }
 
-            // The answer is paid for: it is kept even if the request is abandoned here.
-            await _answers.KeepAsync(request.CaseId, registration, result, CancellationToken.None);
+                result = await provider.CheckAsync(registration, cancellationToken);
+                ArgumentNullException.ThrowIfNull(result);
+                if (!result.VehicleFound)
+                {
+                    return VehicleHistoryCheckOutcome.NotFound;
+                }
+
+                // The answer is paid for: it is kept even if the request is abandoned here.
+                await _answers.KeepAsync(request.CaseId, registration, result, CancellationToken.None);
+            }
         }
 
         await _saveAssessment.ExecuteAsync(

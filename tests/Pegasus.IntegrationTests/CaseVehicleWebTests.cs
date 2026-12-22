@@ -1218,6 +1218,13 @@ public sealed class CaseVehicleWebTests
     /// <summary>No answer is waiting: the database-less host keeps none.</summary>
     private sealed class NoKeptHistoryAnswers : IVehicleHistoryCheckAnswers
     {
+        public Task<IAsyncDisposable> HoldAsync(
+            Guid caseId, string registration, CancellationToken cancellationToken) =>
+            Task.FromResult<IAsyncDisposable>(new MemoryStream());
+
+        public Task<bool> IsRecordedAsync(Guid caseId, string operationKey, CancellationToken cancellationToken) =>
+            Task.FromResult(false);
+
         public Task<VehicleHistoryCheckResult?> FindAsync(
             Guid caseId, string registration, CancellationToken cancellationToken) =>
             Task.FromResult<VehicleHistoryCheckResult?>(null);

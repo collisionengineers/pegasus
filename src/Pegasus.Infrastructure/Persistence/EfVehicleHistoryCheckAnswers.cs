@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Vehicle;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -43,6 +44,16 @@ internal sealed class EfVehicleHistoryCheckAnswers(
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    public async Task<IAsyncDisposable> HoldAsync(
+        Guid caseId,
+        string registration,
+        CancellationToken cancellationToken) =>
+        await SqlSessionAppLock.AcquireAsync(
+            contextFactory,
+            $"pegasus:vehicle-history:{caseId:D}:{registration}",
+            "vehicle history check lock",
+            cancellationToken);
+
     public async Task<VehicleHistoryCheckResult?> FindAsync(
         Guid caseId,
         string registration,
@@ -57,6 +68,26 @@ internal sealed class EfVehicleHistoryCheckAnswers(
             ? null
             : JsonSerializer.Deserialize<VehicleHistoryCheckResult>(json, JsonOptions)
                 ?? throw new InvalidDataException("The kept vehicle history answer is invalid.");
+    }
+
+    public async Task<bool> IsRecordedAsync(
+        Guid caseId,
+        string operationKey,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var recorded = await context.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.OperationKey == operationKey)
+            .Select(item => new { item.Reason })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (recorded is null)
+        {
+            return false;
+        }
+
+        return recorded.Reason == RunVehicleHistoryCheck.Reason
+            ? true
+            : throw new CaseOperationConflictException(caseId, operationKey);
     }
 
     public async Task KeepAsync(

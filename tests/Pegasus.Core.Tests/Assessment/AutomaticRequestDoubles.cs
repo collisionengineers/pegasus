@@ -376,6 +376,13 @@ internal sealed class KeptHistoryAnswers : IVehicleHistoryCheckAnswers
 {
     private readonly Dictionary<(Guid, string), VehicleHistoryCheckResult> kept = [];
 
+    public Task<IAsyncDisposable> HoldAsync(
+        Guid caseId, string registration, CancellationToken cancellationToken) =>
+        Task.FromResult<IAsyncDisposable>(new MemoryStream());
+
+    public Task<bool> IsRecordedAsync(Guid caseId, string operationKey, CancellationToken cancellationToken) =>
+        Task.FromResult(false);
+
     public Task<VehicleHistoryCheckResult?> FindAsync(
         Guid caseId, string registration, CancellationToken cancellationToken) =>
         Task.FromResult(kept.GetValueOrDefault((caseId, registration)));

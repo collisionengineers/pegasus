@@ -194,6 +194,101 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         Assert.Equal(VehicleHistoryCheckNarrative.Compose(answer), recorded.Value);
     }
 
+    [Fact]
+    public async Task ARepeatOfARecordedExperianCheckAsksNothingAndAFreshOneAsksAgain()
+    {
+        await using var harness = await Harness.CreateAsync(shared);
+        var accepted = await harness.AcceptAsync("repeated-history");
+        var caseId = accepted.Identity.CaseId;
+        var actor = harness.AutomationActor;
+        var lease = await harness.AcquireLeaseAsync(caseId, 0, actor, "repeated-history-lease");
+        var provider = new CountingHistory(VehicleHistoryCheckResult.Found([]));
+        var answers = new EfVehicleHistoryCheckAnswers(harness.Factory, harness.Clock);
+        var check = new RunVehicleHistoryCheck(
+            [provider], new EfCaseDataStore(harness.Factory), harness.SaveAssessment, answers);
+        var request = new RunVehicleHistoryCheckRequest(
+            caseId, lease.Version, actor, "repeated-history-check", lease.Token, "AB12CDE");
+
+        await check.ExecuteAsync(request, CancellationToken.None);
+        var repeat = await check.ExecuteAsync(request, CancellationToken.None);
+
+        Assert.Equal(VehicleHistoryCheckOutcome.Recorded, repeat);
+        Assert.Equal(1, provider.Calls);
+        Assert.Null(await answers.FindAsync(caseId, "AB12CDE", CancellationToken.None));
+
+        await check.ExecuteAsync(
+            request with { ExpectedVersion = lease.Version + 1, OperationKey = "repeated-history-fresh" },
+            CancellationToken.None);
+        Assert.Equal(2, provider.Calls);
+    }
+
+    /// <summary>
+    /// Two checks of one Case and registration at once: the second waits for the
+    /// first and uses its answer, so Experian is asked once.
+    /// </summary>
+    [Fact]
+    public async Task OverlappingExperianChecksAskOnce()
+    {
+        await using var harness = await Harness.CreateAsync(shared);
+        var accepted = await harness.AcceptAsync("overlapping-history");
+        var caseId = accepted.Identity.CaseId;
+        var actor = harness.AutomationActor;
+        var lease = await harness.AcquireLeaseAsync(caseId, 0, actor, "overlapping-history-lease");
+        var provider = new PausedHistory();
+        var answers = new EfVehicleHistoryCheckAnswers(harness.Factory, harness.Clock);
+        var check = new RunVehicleHistoryCheck(
+            [provider], new EfCaseDataStore(harness.Factory), harness.SaveAssessment, answers);
+        var request = new RunVehicleHistoryCheckRequest(
+            caseId, lease.Version, actor, "overlapping-history-first", lease.Token, "AB12CDE");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var observer = await harness.Factory.CreateDbContextAsync();
+        async Task WaitForLockWaitersAsync(int count)
+        {
+            while (await observer.Database.SqlQuery<int>($"""
+                SELECT DISTINCT request_session_id AS [Value] FROM sys.dm_tran_locks
+                WHERE request_status <> 'GRANT' AND resource_database_id = DB_ID()
+                """).CountAsync(timeout.Token) != count)
+            {
+                await Task.Delay(25, timeout.Token);
+            }
+        }
+
+        var first = check.ExecuteAsync(request, CancellationToken.None);
+        await provider.Started.Task.WaitAsync(timeout.Token);
+        var second = check.ExecuteAsync(
+            request with { OperationKey = "overlapping-history-second" }, CancellationToken.None);
+        await WaitForLockWaitersAsync(1);
+
+        // Neither save can commit until both have read the kept answer and are
+        // waiting for the Case.
+        await using (var held = await harness.Factory.CreateDbContextAsync())
+        {
+            await using var transaction = await held.Database.BeginReadCommittedAsync(CancellationToken.None);
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(held, caseId, CancellationToken.None);
+            provider.Release.SetResult(true);
+            await WaitForLockWaitersAsync(2);
+        }
+
+        var outcomes = await Task.WhenAll(Settle(first), Settle(second));
+
+        Assert.Contains(VehicleHistoryCheckOutcome.Recorded, outcomes);
+        Assert.Equal(1, provider.Calls);
+        Assert.Null(await answers.FindAsync(caseId, "AB12CDE", CancellationToken.None));
+
+        // Whichever saves second may be refused as stale; that is not what this pins.
+        static async Task<VehicleHistoryCheckOutcome?> Settle(Task<VehicleHistoryCheckOutcome> pending)
+        {
+            try
+            {
+                return await pending;
+            }
+            catch (CaseVersionConflictException)
+            {
+                return null;
+            }
+        }
+    }
+
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, true)]
@@ -282,11 +377,13 @@ public sealed partial class AssessmentPersistenceIntegrationTests
 
     private sealed class PausedHistory : IVehicleHistoryCheckProvider
     {
+        public int Calls { get; private set; }
         public TaskCompletionSource<bool> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public async Task<VehicleHistoryCheckResult> CheckAsync(string registration, CancellationToken cancellationToken)
         {
+            Calls++;
             Started.TrySetResult(true);
             await Release.Task.WaitAsync(cancellationToken);
             return VehicleHistoryCheckResult.Found([]);
