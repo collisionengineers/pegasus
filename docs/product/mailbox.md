@@ -348,6 +348,10 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
   stored value and the Automation code stay `correspondence`. Once the Vehicle
   images record merges into (or stands linked to) a Case, the row follows that
   Case.
+- On a phone (under 600px wide) a row is a card: sender and Principal with the
+  date and time, the subject on up to two lines, the Response Needed or Replied
+  tag, the first words, Type, then the Case beside Reply and Dismiss. The list
+  scrolls with the page.
 - Rows show the retained read or unread state; the workspace never changes
   it.
 - Lists are paged, never infinite. Filters, page and open message survive
@@ -422,7 +426,8 @@ classification, association, read state, Case state or custody.
 
 - **Head.** The subject, a context bar with Case, Type and Query, and the
   message's outcome said once beside its Case. Previous and Next move
-  through the list and are disabled at its ends.
+  through the list and are disabled at its ends. On a phone the buttons are
+  one line above the subject, which is shown whole.
 - **No Case Found.** In the dialog and on the full page, the opened message
   shows one stored reason beside Case and Type. The first that applies wins,
   in order of failed Case creation, sender refusal, unsuccessful search for

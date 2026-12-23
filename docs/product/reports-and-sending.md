@@ -696,7 +696,9 @@ reply, and the Triage's Send chaser and Reply with finding. It holds the rows
 the [e-mail dialogue](mailbox.md#the-message-dialog) lists, with their files.
 Only the e-mail being answered starts open; the others unfold in place, and
 nothing typed is lost by opening a message or a file. In a window of 1100px or
-less it is under the form. The full page at `/Inbox/{id}` keeps it under the
+less it is under the form. On a phone (under 600px) each address shares a line
+with its label, and the fields, then the conversation, scroll as one page above
+Cancel and Send; every send's dialogue has that form there. The full page at `/Inbox/{id}` keeps it under the
 composer, and a send that answers no e-mail shows none.
 
 - **Reply** starts on the Reply-To addresses, else From (an unusable

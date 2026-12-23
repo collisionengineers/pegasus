@@ -140,16 +140,58 @@
   .inbox-cell-sender { display: none; }
   .inbox-row.inbox-ledger-row .inbox-row-actions { grid-area: act; opacity: 1; }
 }
-/* A phone: Type takes its own line, clear of the date. */
+/* A phone: a row is a card, who wrote first, and the list scrolls with the
+   page. The whole subject and excerpt open the message; the tag's cross and
+   the add button lie over that at 44px, clear of every other button. */
 @media (max-width: 599px) {
+  .page-header:has(+ .inbox-layout) { flex-flow: row wrap; align-items: center; justify-content: space-between; }
+  .page-header:has(+ .inbox-layout) .page-actions { width: auto; }
+  .inbox-layout .pane-scroll { max-height: none; overflow: visible; }
+  .inbox-layout .tabs { padding-inline: 4px; }
+  .inbox-layout .tab { padding-inline: 7px; }
+  .inbox-ledger-head { display: flex; justify-content: space-between; height: 44px; padding: 0 12px 0 0; }
+  .inbox-ledger-head > .inbox-row-tick:first-child { display: inline-flex; }
+  .inbox-ledger-head > span:nth-child(6) > a { min-height: 44px; }
+  .inbox-row-tick { min-width: 44px; justify-content: center; }
   .inbox-row.inbox-ledger-row {
-    grid-template-columns: 34px minmax(0, 1fr) auto;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
     grid-template-areas:
-      "tick case time"
+      "tick who time"
+      "tick msg msg"
       "tick type type"
-      "tick msg act";
+      "case case act";
+    gap: 2px 6px;
+    padding: 8px 8px 4px 0;
   }
+  .inbox-row.inbox-ledger-row .inbox-row-tick { position: relative; align-self: start; }
+  .inbox-row.inbox-ledger-row .unread-indicator { position: absolute; left: 3px; }
+  .inbox-cell-sender { grid-area: who; display: flex; flex-direction: row; align-items: baseline; gap: 6px; }
+  .inbox-sender-addr { font-size: 13.5px; }
+  .unread .inbox-sender-addr { font-weight: 700; }
+  .inbox-principal-text, .inbox-cell-time, .inbox-cell-time small { font-size: 12px; }
+  .inbox-cell-message { position: relative; min-height: 44px; }
+  .inbox-subject-line { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 7px; }
+  .inbox-row.inbox-ledger-row a.row-title {
+    font-size: 15px; line-height: 1.35; white-space: normal;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  }
+  .inbox-row.inbox-ledger-row a.row-title::after { content: ""; position: absolute; inset: 0; }
+  .inbox-subject-line .mail-att-pill { grid-area: 1 / 2; }
+  .inbox-subject-line .response-tag:has(.response-tag-add) { grid-area: 1 / 3; }
+  .inbox-subject-line > :is(.response-tag:has([data-response-tag]), [data-response-tag]) { grid-area: 2 / 1 / 3 / -1; justify-self: start; }
+  .inbox-row.inbox-ledger-row .row-excerpt { font-size: 13.5px; }
+  .response-tag { position: relative; z-index: 1; }
+  .response-tag [data-response-tag] { min-height: 34px; padding-right: 0; font-size: 12px; }
+  .response-tag-remove { width: 44px; margin: -5px 0; align-items: center; justify-content: center; }
+  .inbox-subject-line .response-tag-add { opacity: 1; }
+  .inbox-subject-line .response-tag-add::after { content: none; }
+  .inbox-subject-line .response-tag-add .icon { width: 18px; height: 18px; }
   .inbox-cell-type { flex-wrap: wrap; }
+  .inbox-cell-type .status, .inbox-cell-type .inbox-type-work { min-height: 22px; font-size: 11.5px; }
+  .inbox-cell-case { flex-direction: row; align-items: center; gap: 8px; min-height: 44px; padding-left: 14px; }
+  .inbox-cell-case .mail-row-case { display: inline-flex; align-items: center; min-height: 44px; font-size: 13.5px; white-space: nowrap; }
+  .inbox-cell-sub { font-size: 12.5px; }
+  .inbox-row-actions .icon { width: 20px; height: 20px; }
 }
 .inbox-bulk {
   display: flex;
@@ -283,6 +325,35 @@
   .mail-reading > .notice, .mail-reading > .validation-summary, .mail-reading > .panel { margin: 10px 13px; }
   .mail-file { grid-template-columns: 18px minmax(0, 1fr); }
   .mail-file-actions { grid-column: 2; justify-content: flex-start; }
+}
+/* A phone: the list's filters share a line. The message's buttons are one line and its subject has the width
+   under them; a conversation row takes two lines, who and when. */
+@media (max-width: 599px) {
+  .inbox-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px; }
+  .inbox-toolbar :is(.inbox-search-box, .inbox-toolbar-meta) { grid-column: 1 / -1; }
+  .inbox-toolbar :is(input, select) { width: 100%; min-width: 0; }
+  .dialog.dialog--mail .dialog-head { flex-wrap: wrap; gap: 0; padding: 4px 4px 8px 14px; }
+  .dialog--mail .mail-dialog-tools { order: -1; flex: 1 0 100%; gap: 0; margin-left: -10px; }
+  .dialog--mail .mail-dialog-nav { margin: 0; padding: 0; border: 0; }
+  .dialog--mail .mail-dialog-tools .dialog-close { margin-left: auto; }
+  .dialog--mail .mail-dialog-title { flex: 1 0 100%; padding-right: 10px; }
+  .mail-settings-menu .mail-settings-popover { max-width: calc(100vw - 24px); }
+  .dialog--mail .mail-settings-popover { right: auto; left: 0; }
+  .mail-context-bar { font-size: 13px; }
+  .mail-context-bar a { display: inline-flex; align-items: center; min-height: 44px; margin: -4px 0; }
+  .mail-msg-row { grid-template-columns: 18px minmax(0, 1fr) auto; gap: 2px 6px; min-height: 52px; padding: 8px 12px; }
+  .mail-msg-row > .mail-msg-chevron { grid-area: 1 / 1; }
+  .mail-msg-row > strong { grid-area: 1 / 2; overflow: hidden; font-size: 14.5px; text-overflow: ellipsis; }
+  .mail-msg-row > .mail-dir { grid-area: 1 / 3; }
+  .mail-msg-row > :is(.mail-msg-address, .mail-msg-excerpt) { grid-area: 2 / 2; font-size: 13px; }
+  .mail-msg-row > .mail-msg-time { grid-area: 2 / 3; }
+  .mail-msg-main .mail-to { font-size: 13px; }
+  /* A disabled button's reason wraps inside the foot, not off the screen. */
+  .dialog-foot:has(> .gated) { position: relative; }
+  .dialog-foot > .gated { position: static; }
+  .dialog-foot > .gated::after { right: 8px; left: 8px; white-space: normal; }
+  .mail-file:not(:has([data-mail-unavailable])) { grid-template-columns: 22px minmax(0, 1fr) auto; }
+  .mail-file:not(:has([data-mail-unavailable])) .mail-file-actions { grid-area: 1 / 3; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mail-msg-row .mail-msg-chevron { transition: none; }

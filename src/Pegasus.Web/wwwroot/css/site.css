@@ -1349,11 +1349,10 @@ html[data-send-timing-enhanced] .dialog--send .mail-compose-timing:not(:has(inpu
   .toast-region{bottom:calc(var(--tab-bar-h) + 10px)}
 }
 /* What a thumb presses is 44px. A link in a sentence or a table cell keeps its
-   line, and so do an Inbox row's Response needed button and that tag's cross.
-   A text area and a Work Centre tab are already taller. */
+   line. A text area and a Work Centre tab are already taller. */
 @media(max-width:599px){
-  button:not(.response-tag-remove,.response-tag-add,.nav-link),summary:not(.nav-link),.btn,.icon-button:not(.response-tag-add),.tab:not(.wc-tabs .tab),.chip,.section-link,.link-button,.estimate-tab,.pc-pill,.wa-scope-tab,.admin-nav a,.command-result,select,input:not([type="checkbox"],[type="radio"],[type="file"]),label:has(>input:is([type="checkbox"],[type="radio"])){min-height:44px!important}
-  .btn--icon,.icon-button:not(.response-tag-add),.dialog-close,.dismiss,.pin-toggle,.mail-format,.pc-icon-btn,.wa-chip-unlink,.grid .del{min-width:44px!important}
+  button:not(.nav-link),summary:not(.nav-link),.btn,.icon-button,.tab:not(.wc-tabs .tab),.chip,.section-link,.link-button,.estimate-tab,.pc-pill,.wa-scope-tab,.admin-nav a,.command-result,select,input:not([type="checkbox"],[type="radio"],[type="file"]),label:has(>input:is([type="checkbox"],[type="radio"])){min-height:44px!important}
+  .btn--icon,.icon-button,.dialog-close,.dismiss,.pin-toggle,.mail-format,.pc-icon-btn,.wa-chip-unlink,.grid .del{min-width:44px!important}
   ::file-selector-button{min-height:44px}
   summary,label:has(>input:is([type="checkbox"],[type="radio"])){align-content:center}
   .link-button{display:inline-flex;align-items:center}
@@ -1383,6 +1382,46 @@ body :is(.case-viewer,.panel.is-expanded){padding-bottom:env(safe-area-inset-bot
   .dialog-backdrop>.dialog>.command-results,.dialog-backdrop>.dialog .dialog-body--list .row-list{max-height:none}
   /* Two bodies: the dialog itself scrolls. */
   .dialog-backdrop>.account-settings-dialog>form:has(>.dialog-body),.dialog-backdrop>:is(.account-settings-dialog,.dialog--compare) .dialog-body{flex:none}
+  /* The foot's buttons share its width, under the thumb. */
+  :is(.dialog-backdrop>.dialog,.record) .dialog-foot{padding:8px}
+  :is(.dialog-backdrop>.dialog,.record) .dialog-foot :is(.left,.btn),:is(.dialog-backdrop>.dialog,.record) .dialog-foot>:is(form,.gated){flex:1 1 0}
+  :is(.dialog-backdrop>.dialog,.record) .dialog-foot>form{display:flex}
+  :is(.dialog-backdrop>.dialog,.record) .dialog-foot>.left{margin:0}
+  :is(.dialog-backdrop>.dialog,.record) .dialog-foot .btn{min-height:48px!important;padding-inline:6px}
+}
+/* The one send-e-mail dialogue on a phone: an address and its label share a
+   line, and the fields, then the conversation, scroll as one page above
+   Cancel and Send. site.js places only a conversation that scrolls by itself. */
+@media(max-width:599px){
+  .dialog.mail-compose-dialog .dialog-head{padding:6px 4px 6px 14px}
+  .dialog.mail-compose-dialog .dialog-head :is(h1,h2){font-size:16px;line-height:1.3}
+  .mail-compose-dialog .dialog-body.mail-compose-body{display:block;padding:0;overflow:auto;scroll-padding-bottom:76px}
+  .mail-compose-body>:not(.mail-compose-form,.validation-summary-valid){margin:10px 12px}
+  .dialog.mail-compose-dialog .mail-compose-form{display:block}
+  .dialog.mail-compose-dialog .mail-compose-form-fields{gap:0;margin:0;padding:0 12px 8px;overflow:visible}
+  .mail-compose-form-fields>:not(.mail-compose-addresses,.mail-compose-subject){margin-top:9px}
+  .mail-compose-addresses{display:block}
+  .mail-compose-addresses>.field,.mail-compose-form-fields>.mail-compose-subject{display:grid;grid-template-columns:minmax(74px,auto) minmax(0,1fr);align-items:center;gap:0 6px;padding:3px 0;border-bottom:1px solid var(--line)}
+  .mail-compose-addresses>:is(.mail-compose-to,.mail-compose-cc):has(>.btn){grid-template-columns:minmax(74px,auto) minmax(0,1fr) 44px}
+  .mail-compose-addresses>.field>:is(label,.lbl),.mail-compose-subject>label{margin:0;font-size:13px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted)}
+  .dialog--send :is(.mail-compose-addresses>.field,.mail-compose-subject) :is(input,select):not([type=checkbox],[type=radio],:focus){border-color:transparent;background-color:transparent}
+  .dialog--send :is(.mail-compose-addresses>.field,.mail-compose-subject) :is(input,select){padding-inline:4px}
+  .mail-compose-addresses>.field>:is(.field-hint,.field-validation-error),.mail-compose-subject>.field-validation-error{grid-column:1/-1;padding:2px 0 6px}
+  .mail-compose-addresses>.field:not(:focus-within)>.field-hint{display:none}
+  /* Add To and Add Cc: a plus, their words still read aloud. */
+  .dialog--send .mail-compose-addresses>.field>.btn[data-add-mail-recipient]{grid-area:1/3;align-self:end;width:44px;min-width:0;margin:0;padding:0;border-color:transparent;background:linear-gradient(currentColor,currentColor) center/14px 2px no-repeat,linear-gradient(currentColor,currentColor) center/2px 14px no-repeat;box-shadow:none;font-size:0}
+  .dialog--send .recip-box .btn--icon{height:44px;border-color:transparent;background:none;box-shadow:none}
+  .mail-compose-message>label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .mail-compose-message textarea{min-height:210px}
+  .dialog--send .mail-compose-attachments{padding:0;border:0}
+  .dialog--send .send-file{min-height:48px;padding-block:0}
+  .dialog--send .send-file .choice{min-width:44px}
+  .mail-compose-dialog--conversation .mail-compose-conversation{margin:0;border-width:6px 0 0;border-color:var(--surface-3);overflow:visible}
+  .dialog.mail-compose-dialog .mail-compose-footer{position:sticky;bottom:0;z-index:2;margin:0;padding:8px}
+  .mail-compose-footer>.btn{flex:1 1 0;min-height:48px!important}
+  /* The composer as a page of its own scrolls with the page. */
+  .mail-compose-standalone>.dialog.mail-compose-dialog,.mail-compose-standalone .mail-compose-body{height:auto;max-height:none;overflow:visible}
+  .mail-compose-standalone .mail-compose-footer{bottom:var(--tab-bar-h)}
 }
 @media(prefers-reduced-motion:reduce){
   *{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
