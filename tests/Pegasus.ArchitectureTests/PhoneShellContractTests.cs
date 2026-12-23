@@ -79,6 +79,85 @@ public sealed class PhoneShellContractTests
         Assert.Contains(".inbox-subject-line .response-tag-add::after { content: none; }", inbox, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The Case page's section row stays under the utility bar while its ribbon
+    /// scrolls away. The whole measured block sticks, at a top that leaves only
+    /// the row, so the script's reading line and every jump keep one measure.
+    /// </summary>
+    [Fact]
+    public void TheCasePagesSectionRowStaysInViewOnAPhone()
+    {
+        var phone = CasePhoneRules();
+
+        Assert.Contains(
+            "position:sticky;top:calc(var(--env-banner-h) + var(--utility-h) + var(--section-row-h) - var(--sticky-h,9999px))",
+            phone,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            ".case-record .section-row:has(>.section-menu:not([hidden])){height:var(--section-row-h)}",
+            phone,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            ".case-record .sticky-block:has(.ribbon :is(:focus-visible,details[open])){position:static}",
+            phone,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Next action is drawn first in the aside by order alone, so the keyboard
+    /// and a screen reader have to be told to follow the cards as drawn.
+    /// </summary>
+    [Fact]
+    public void NextActionLeadsTheCasePageOnAPhoneInReadingOrderToo()
+    {
+        var phone = CasePhoneRules();
+
+        Assert.Contains(".case-record .workspace-aside>[data-next-action]{order:-1}", phone, StringComparison.Ordinal);
+        Assert.Matches(@"\.case-record \.workspace\{[^}]*reading-flow:grid-order", phone);
+        Assert.Matches(@"\.case-record \.workspace-aside\{[^}]*reading-flow:grid-order", phone);
+    }
+
+    /// <summary>
+    /// The section button opens the links, and a link, Escape, a press
+    /// elsewhere or focus leaving the row closes them.
+    /// </summary>
+    [Fact]
+    public void TheSectionButtonOpensAndClosesTheSectionLinks()
+    {
+        var script = Read("src/Pegasus.Web/wwwroot/js/case-workspace.js");
+
+        Assert.Contains("sectionMenu.hidden = false;", script, StringComparison.Ordinal);
+        Assert.Contains("nav.parentNode.addEventListener('focusout'", script, StringComparison.Ordinal);
+        Assert.Contains("if (within) { sectionMenu.focus(); }", script, StringComparison.Ordinal);
+        Assert.Matches(@"event\.preventDefault\(\);\s*openSectionMenu\(false\);", script);
+    }
+
+    /// <summary>
+    /// A full-screen Repair Spec keeps its heading, which holds the button that
+    /// closes it, in view: a phone has no Escape key.
+    /// </summary>
+    [Fact]
+    public void AFullScreenPanelsHeadingStaysInViewOnAPhone()
+    {
+        Assert.Contains(
+            ".panel.is-expanded>.panel-head{position:sticky;top:0",
+            Read("src/Pegasus.Web/wwwroot/css/site.css"),
+            StringComparison.Ordinal);
+        var phone = CasePhoneRules();
+        Assert.Contains(".case-record .record-section:not(.is-expanded)>.panel-head{position:relative}", phone, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\.record-section>\.panel-head\{[^}]*position:", phone);
+    }
+
+    /// <summary>The phone rules stand last in the Case page's stylesheet, so they win over the rules they answer.</summary>
+    private static string CasePhoneRules()
+    {
+        var css = Read("src/Pegasus.Web/wwwroot/css/case-workspace.css");
+        var phone = css[css.IndexOf("/* ==== phone ==== */", StringComparison.Ordinal)..];
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(phone, "@media"));
+        Assert.Contains("@media(max-width:599px){", phone, StringComparison.Ordinal);
+        return phone;
+    }
+
     private static string Read(string relativePath) =>
         File.ReadAllText(Path.Combine(RepositoryRoot.Find(), relativePath));
 }

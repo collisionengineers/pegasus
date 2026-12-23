@@ -95,7 +95,15 @@
         @* The ribbon: the Case's facts and its actions. *@
         <partial name="Cases/Shared/_CaseRibbon" model="Model" />
         <div class="section-row">
-            <nav class="section-nav" aria-label="@OperatorLabels.CaseWorkspace.SectionNav" data-section-nav>
+            @* A phone's section button (v73 I): the name of the section in view,
+               opening the links that follow it. The script shows it, so without
+               script the links stand in the page. *@
+            <button type="button" class="btn section-menu" aria-expanded="false" aria-controls="case-section-nav" data-section-menu hidden>
+                <span class="sr-only">@OperatorLabels.CaseWorkspace.SectionNav</span>
+                <span data-section-menu-name>@OperatorLabels.CaseWorkspace.Sections.FirstOrDefault(entry => entry.Key == Model.SectionLinkKey)?.Label</span>
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-down")" /></svg>
+            </button>
+            <nav class="section-nav" id="case-section-nav" aria-label="@OperatorLabels.CaseWorkspace.SectionNav" data-section-nav>
                 @foreach (var entry in OperatorLabels.CaseWorkspace.Sections.Where(entry => Model.SectionIsShown(entry.Key)))
                 {
                     <a class="section-link" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId"

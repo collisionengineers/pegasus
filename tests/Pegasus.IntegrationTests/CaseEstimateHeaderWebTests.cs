@@ -170,6 +170,20 @@ public sealed class CaseEstimateHeaderWebTests
             $"<span class=\"gv\">{OperatorLabels.CaseWorkspace.EngineerSections.Repair}</span>",
             body,
             StringComparison.Ordinal);
+        // A phone draws a line being read as a card, each caption being its column's heading.
+        foreach (var heading in new[]
+        {
+            CaseWorkspaceLabels.Estimate.PartNumberShort,
+            OperatorLabels.CaseWorkspace.EngineerSections.QuantityShort,
+            CaseWorkspaceLabels.Estimate.UnitPounds,
+            CaseWorkspaceLabels.Estimate.Hours,
+            OperatorLabels.CaseWorkspace.EngineerSections.PaintHoursShort,
+            OperatorLabels.CaseWorkspace.EngineerSections.MaterialPounds,
+            OperatorLabels.CaseWorkspace.EngineerSections.Source
+        })
+        {
+            Assert.Contains($"<td data-label=\"{heading}\"", body, StringComparison.Ordinal);
+        }
     }
 
     /// <summary>

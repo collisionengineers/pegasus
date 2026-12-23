@@ -494,8 +494,16 @@ public sealed class CaseDetailsWebTests
         Assert.Equal(1, Occurrences(actions, "data-case-actions"));
         Assert.DoesNotContain("You are editing this case", html, StringComparison.Ordinal);
 
-        // The second row is the section nav.
+        // The second row is the section nav, and a phone's button for it: hidden
+        // until the script shows it, naming the section in view.
         Assert.Equal(1, Occurrences(html, "data-section-nav"));
+        var sectionButton = Regex.Match(html, "<button[^>]*data-section-menu hidden>.*?</button>", RegexOptions.Singleline);
+        Assert.True(sectionButton.Success, "The section button is not rendered hidden.");
+        Assert.Contains("aria-expanded=\"false\" aria-controls=\"case-section-nav\"", sectionButton.Value, StringComparison.Ordinal);
+        Assert.Contains($"<span class=\"sr-only\">{OperatorLabels.CaseWorkspace.SectionNav}</span>", sectionButton.Value, StringComparison.Ordinal);
+        var currentLabel = OperatorLabels.CaseWorkspace.Sections.Single(section => section.Key == CurrentSectionKey(html)).Label;
+        Assert.Contains($"<span data-section-menu-name>{currentLabel}</span>", sectionButton.Value, StringComparison.Ordinal);
+        Assert.Contains("id=\"case-section-nav\"", JumpNav(html), StringComparison.Ordinal);
     }
 
     /// <summary>
