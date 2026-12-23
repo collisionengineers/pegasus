@@ -125,9 +125,9 @@ verification policy.
   independent Engineers, solicitors, insurers, repairers or vehicle owners,
   and no persistent customer portal. A photo link shows one vehicle's
   registration only, expires, and is not a portal.
-- No multi-factor authentication for staff and no mobile-specific staff
-  product. The staff pages reflow at narrower widths, but they are a
-  desktop application.
+- No multi-factor authentication for staff.
+- No separate mobile product: there is one Pegasus, whose pages also fit a
+  phone.
 - No automatic chasers or other automatic outbound messages: staff, or the
   Automation Actor, send every chaser and reminder.
 - No SMS other than the photo link text, and no reply to it is read. No

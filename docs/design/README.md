@@ -19,7 +19,7 @@ Pegasus is an operational, desktop-first case-management tool for an
 office of about eight staff, not a marketing site, document system, mobile
 product or command centre. Pages are compact working surfaces for scanning,
 comparing, deciding and reviewing evidence. The pages keep their responsive
-breakpoints, but there is no mobile-specific staff product.
+breakpoints, and there is one Pegasus, whose pages also fit a phone.
 
 ## Design principles
 
@@ -122,13 +122,26 @@ Manage labels, Collapse, the health line and the user block hide, the
 current-route border moves to the bottom edge, and the account button
 appears in the utility bar.
 
+Under 600px, a phone held upright, the same `nav` is a 56px bar fixed to the
+foot of the screen: the links marked `data-nav-bar` (Work Centre, Inbox,
+Upload, Cases) and **More**, sharing the width equally however many there are,
+with the current place under a `--red` top border. More (`.nav-more`) is a
+`details[data-menu]` that opens above the bar with every other rail link and
+the account line; `_Layout` writes each of those links once, with its
+condition, for both the rail and More. `--tab-bar-h` is the bar and the
+phone's safe area below it, and `0px` from 600px up: the page foot, scroll
+padding, toasts, an open menu and any pane sized from the screen height add
+it. Dialogs, the Case viewer and full-screen panels cover the bar.
+
 ### Utility bar
 
 The utility bar is dark, sticky and 48px high (`--utility-h`) with a 3px
 `--red` top border. It holds the global search input with its "Ctrl K"
 hint, the primary **New case** link to the creation form, and the bell, whose
 `.bell-count` shows the person's unread count and is absent at zero. At
-760px it wraps and search takes its own row. What the bell, search and
+760px it wraps and search takes its own row. Under 600px it is one 56px row:
+the Pegasus mark, search without the "Ctrl K" hint, New case as its plus icon
+(its words are read aloud) and the bell. What the bell, search and
 command palette do is owned by [Work Centre](../product/work-centre.md).
 
 There is no strip of open-record tabs under the utility bar on any page.
@@ -329,7 +342,8 @@ two radii.
 | `--page-pad` | `18px` (12px at 760px) |
 | `--row` | `40px` |
 | `--control` | `36px` |
-| `--utility-h` | `48px` (96px at 760px) |
+| `--utility-h` | `48px` (96px at 760px, 56px under 600px) |
+| `--tab-bar-h` | `0px` (56px and the safe area under 600px) |
 | `--env-banner-h` | `0px` (`28px` when `.env-banner` is present) |
 
 Spacing steps are 4, 8, 12, 18 and 24px. Panels and panes are `--gap`
@@ -347,10 +361,10 @@ Layouts are desktop-first and reflow at these widths:
 | 980px | The rail lies down; `admin-nav` wraps into rows; `--content-max` is released; the Work Centre ledgers fold Owner and Received into the task cell |
 | 900px | The repair spec form takes two columns |
 | 760px | Single column: panes stack with a top border, fact grids take one column and metric strips two, page actions wrap, dialogs pad 10px |
-| 599px | A dialog fills the screen: its body scrolls, its head and foot stay (a staff account's settings and Compare estimates, with two bodies, scroll whole); typed text, selects and text areas are 16px, which a phone does not zoom; an Inbox row puts Type on its own line; Work Centre ledgers and the repair spec grid being edited scroll inside their own box |
+| 599px | The rail is a bar at the foot of the screen with More, and the utility bar one row; buttons, tabs, chips, boxes and the labels of ticks are at least 44px high; a dialog fills the screen: its body scrolls, its head and foot stay (a staff account's settings and Compare estimates, with two bodies, scroll whole); typed text, selects and text areas are 16px, which a phone does not zoom; an Inbox row puts Type on its own line; Work Centre ledgers and the repair spec grid being edited scroll inside their own box |
 
-The reflow keeps a constrained desktop window or 200% zoom usable; it does
-not make a mobile product. Page stylesheets add their own steps inside this
+The reflow keeps a constrained desktop window or 200% zoom usable, and under
+600px fits the pages to a phone. Page stylesheets add their own steps inside this
 scale. Reduced motion removes every transition; forced colours outline the
 current route, the selected tab and section link, and primary and dark
 buttons in `CanvasText` and `ButtonText`.
@@ -445,8 +459,8 @@ match Lucide v0.468.0.
 | chevron-left | 15600F6026449B1774765FC1D3FEB031B138A5BBBBDCAE093BBF74916FC9FC1C | Back, pagination, rail Collapse |
 | chevron-down | 1F53994823DCEF6CADA4CEC22977DA374C990426263586E4EC311A143D7DBAEC | Disclosure, select, section fold |
 | arrow-right | 8D71DDF9FA45179F46B6BBF17B1F6EFE7E75CE2268A52339C57D63F254F01543 | Open full record, transitions |
-| user | F65ADAD280F676F332453250E16AA79746715C589E370973D9457DF176742E56 | Staff accounts, With Engineer, Assign, Claimant and parties |
-| more-horizontal | C1A4C4920823A69EC2AC52D857C011D4EEF7E4BDE6051F3D8A2665EEAB25BE60 | Account button, overflow menus |
+| user | F65ADAD280F676F332453250E16AA79746715C589E370973D9457DF176742E56 | Staff accounts, With Engineer, Assign, Claimant and parties; a phone's More: the account line |
+| more-horizontal | C1A4C4920823A69EC2AC52D857C011D4EEF7E4BDE6051F3D8A2665EEAB25BE60 | Account button, overflow menus, a phone's More |
 | clock | A6C097EC634E7D5B12F7455B463F77B3B96FD57C00585F8780BFC90A683701CB | Freshness, due |
 | alert-circle | 563457371665FE2C918D74439CBD5CCFF0382D39B39691DBB7228EEAC26F6F42 | Error summary, blocked |
 | alert-triangle | B90088818042B44505F214F711BB9D79F5751ED6D3E489699D5DC9BF01C2989C | Warning notice, Report a problem, Case alerts |
@@ -643,6 +657,7 @@ is not vocabulary for new work.
 | `brand`, `brand-copy`, `primary-nav`, `nav-label`, `nav-link` | Rail lockup and navigation |
 | `rail-collapse`, `rail-collapsed` (on `app-shell`), `[data-rail-toggle]` | The 64px collapsed rail and its control |
 | `rail-health`, `rail-user`, `avatar` | Rail foot |
+| `[data-nav-bar]`, `nav-more`, `nav-more-places`, `nav-link--more` | A phone's bottom bar: its own places, More, and the places in it |
 | `utility-bar`, `utility-search`, `utility-actions`, `utility-account` | The dark bar; the account button shows below 980px |
 | `bell-wrap`, `bell-count`, `row-list`, `row-form`, `row-button--unread` | The bell and the Notifications dialog's one-button rows |
 | `external-shell`, `external-shell--maintenance`, `auth-identity`, `auth-brand`, `auth-company`, `auth-panel`, `auth-card`, `auth-card--wide`, `auth-card--maintenance`, `maintenance-emblem`, `maintenance-icon`, `maintenance-message`, `maintenance-bar`, `password-reveal`, `glass-wait`, `glass-case` | The navless frame, the Down for maintenance screen and the Glass's window card |

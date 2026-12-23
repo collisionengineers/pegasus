@@ -594,7 +594,8 @@ span.blocker-name{cursor:default;text-decoration:none}
 /* Boxes are 16px on a phone (site.css): the grid keeps its column widths and
    scrolls inside itself, so no figure is cut off. */
 @media(max-width:599px){
-  #section-estimate .grid table:has(td input){min-width:990px}
+  #section-estimate .grid table:has(td input){min-width:1010px}
+  #section-estimate .grid table:has(td input) .col-del{width:50px}
   #section-estimate .grid table:has(td input) .col-type{width:150px}
   #section-estimate .grid table:has(td input) .col-part{width:140px}
   #section-estimate .bar .dsc input{min-width:98px}

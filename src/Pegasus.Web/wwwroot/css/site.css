@@ -36,7 +36,7 @@
   --blue:#285f88;--blue-bg:#eaf3f8;--danger:#98272c;--danger-bg:#fff0f1;
   --purple:#5b3f8f;--purple-bg:#f1ecf9;
   --focus:#d3232a;--rail:220px;--content-max:1580px;--gap:12px;--page-pad:18px;
-  --row:40px;--control:36px;--utility-h:48px;--env-banner-h:0px;--radius:3px;--radius-lg:4px;--shadow:0 8px 24px rgba(25,39,45,.09);
+  --row:40px;--control:36px;--utility-h:48px;--tab-bar-h:0px;--env-banner-h:0px;--radius:3px;--radius-lg:4px;--shadow:0 8px 24px rgba(25,39,45,.09);
   --font:"Inter Variable",Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
 }
@@ -95,6 +95,7 @@ main [id]{scroll-margin-top:calc(92px + var(--env-banner-h))}
 .nav-link[aria-current="page"]{background:var(--surface);color:var(--ink);border-left-color:var(--red)}
 .nav-link .icon{width:17px;height:17px;opacity:.85}
 .nav-link[aria-current="page"] .icon{color:var(--red);opacity:1}
+.nav-more{display:none}
 .rail-spacer{flex:1}
 .rail-health{padding:10px 14px;border-top:1px solid rgba(255,255,255,.08);font-size:11.5px;color:var(--nav-muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .rail-health-line{display:flex;align-items:center;gap:8px}
@@ -1306,6 +1307,67 @@ html[data-send-timing-enhanced] .dialog--send .mail-compose-timing:not(:has(inpu
 @media(max-width:599px){
   input:not([type="checkbox"],[type="radio"],[type="range"],[type="file"]),select,textarea{font-size:16px!important}
 }
+/* The shell on a phone: one bar at the top, and the rail's nav as the bar at
+   the foot of the screen, with More above it. --tab-bar-h is that bar and the
+   phone's own inset below it; whatever reaches the foot of the screen leaves
+   that much room. */
+@media screen and (max-width:599px){
+  :root{--utility-h:56px;--tab-bar-h:calc(56px + env(safe-area-inset-bottom,0px))}
+  html{scroll-padding-bottom:calc(var(--tab-bar-h) + 12px)}
+  .app-shell{display:block}
+  .app-rail{height:0;border:0;overflow:visible}
+  .app-rail .brand{position:fixed;top:var(--env-banner-h);left:0;z-index:31;display:grid;place-items:center;width:52px;height:var(--utility-h);min-height:0;padding:3px 0 0;border:0}
+  .app-rail .brand img{width:36px;height:36px}
+  .app-rail .brand-copy{display:none}
+  .app-rail .primary-nav{position:fixed;inset:auto 0 0;z-index:60;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0;height:var(--tab-bar-h);padding:0 0 env(safe-area-inset-bottom,0px);overflow:visible;background:var(--nav);border-top:1px solid rgba(255,255,255,.14)}
+  .app-rail .primary-nav>.nav-link:not([data-nav-bar]){display:none}
+  .app-rail .nav-link{flex-direction:column;justify-content:center;gap:3px;height:100%;min-height:0;padding:0 2px;border:0;border-top:3px solid transparent;border-radius:0;font-size:11px;font-weight:600;line-height:1.1;white-space:normal;text-align:center;list-style:none;cursor:pointer}
+  .app-rail .nav-link::-webkit-details-marker{display:none}
+  .app-rail .nav-link>span{display:block}
+  .app-rail .nav-link .icon{width:21px;height:21px;opacity:1}
+  .app-rail .nav-link:focus-visible{outline-offset:-3px}
+  .app-rail .nav-link[aria-current="page"],.nav-more:has([aria-current="page"])>.nav-link{border-top-color:var(--red);background:rgba(255,255,255,.1);color:#fff}
+  .app-rail .nav-link[aria-current="page"] .icon{color:inherit}
+  .nav-more{display:block;min-width:0}
+  .nav-more[open]>.nav-link{background:rgba(255,255,255,.1)}
+  .nav-more-places{position:absolute;inset:auto 0 100%;max-height:calc(100vh - var(--env-banner-h) - var(--utility-h) - var(--tab-bar-h));overflow:auto;background:var(--nav);box-shadow:0 -18px 50px rgba(0,0,0,.45)}
+  .app-rail .nav-link--more{flex-direction:row;justify-content:flex-start;gap:14px;width:100%;height:auto;min-height:52px;padding:0 18px;border:0;border-bottom:1px solid rgba(255,255,255,.1);background:none;color:var(--nav-text);font:inherit;font-size:15px;font-weight:500;text-align:left}
+  .app-rail .nav-link--more[aria-current="page"]{box-shadow:inset 3px 0 0 var(--red)}
+  .utility-bar{flex-wrap:nowrap;gap:2px;padding:0 4px 0 54px}
+  .utility-search{order:0;flex:1 1 0;min-width:0;margin-right:6px}
+  .utility-search input{height:44px;padding:7px 8px 7px 34px;text-overflow:ellipsis}
+  .utility-search .shortcut-hint,.utility-account{display:none}
+  .utility-search .case-picker-options{position:fixed;top:calc(var(--env-banner-h) + var(--utility-h));left:var(--page-pad);right:var(--page-pad)}
+  .utility-search .case-picker-options .command-results{max-height:calc(100vh - var(--env-banner-h) - var(--utility-h) - var(--tab-bar-h) - 16px)}
+  .utility-actions{gap:0}
+  .utility-actions .btn{width:44px;padding:0}
+  .utility-actions .btn>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .utility-actions .btn .icon{width:20px;height:20px}
+  .app-main{padding-bottom:calc(var(--tab-bar-h) + 16px)}
+  /* A menu or a list of matches open at the foot of a page scrolls clear of the bar. */
+  .app-main :is(.menu-body,.case-picker-options)::after{content:"";position:absolute;top:100%;width:1px;height:calc(var(--tab-bar-h) + 8px)}
+  .toast-region{bottom:calc(var(--tab-bar-h) + 10px)}
+}
+/* What a thumb presses is 44px. A link in a sentence or a table cell keeps its
+   line, and so does the cross inside an Inbox row's Response needed tag. */
+@media(max-width:599px){
+  button:not(.response-tag-remove,.nav-link),summary:not(.nav-link),.btn,.icon-button,.tab,.chip,.section-link,.link-button,.estimate-tab,.pc-pill,.wa-scope-tab,.admin-nav a,.command-result,select,textarea,input:not([type="checkbox"],[type="radio"],[type="file"]),label:has(>input:is([type="checkbox"],[type="radio"])){min-height:44px!important}
+  .btn--icon,.icon-button,.dialog-close,.dismiss,.pin-toggle,.mail-format,.pc-icon-btn,.wa-chip-unlink,.grid .del{min-width:44px!important}
+  ::file-selector-button{min-height:44px}
+  summary,label:has(>input:is([type="checkbox"],[type="radio"])){align-content:center}
+  .link-button{display:inline-flex;align-items:center}
+  .notice:has(>.dismiss){min-height:46px;padding-right:50px}
+  .notice .dismiss{right:0}
+  .password-reveal{top:0}
+  /* Taller buttons that no longer fit a panel's head go to a second line, and
+     a table with no box of its own scrolls inside its panel. */
+  .panel-actions{flex:0 1 auto}
+  .panel:has(>.table){overflow-x:auto}
+}
+/* The page reaches a phone's edges (viewport-fit=cover, for the bar's inset):
+   held sideways, everything keeps clear of the notch as it did before. */
+body{padding-inline:env(safe-area-inset-left,0px) env(safe-area-inset-right,0px)}
+body :is(.dialog-backdrop,.case-viewer,.panel.is-expanded){left:env(safe-area-inset-left,0px);right:env(safe-area-inset-right,0px)}
 /* A dialog fills a phone's screen, whatever size its own class gives it: the
    body scrolls between the head and the foot. */
 @media screen and (max-width:599px){
