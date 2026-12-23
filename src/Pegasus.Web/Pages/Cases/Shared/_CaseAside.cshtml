@@ -549,6 +549,7 @@
                             @foreach (var task in listedOpenTasks)
                             {
                                 var descriptionId = $"case-open-task-description-{task.Id:N}";
+                                var completeId = $"case-open-task-complete-button-{task.Id:N}";
                                 <li class="blocker" data-open-task="@task.Id">
                                     <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId"
                                        asp-route-section="@Model.Section" asp-route-view="@Model.ViewRoute" asp-route-dialog="tasks"
@@ -557,7 +558,8 @@
                                     {
                                         <form id="case-open-task-complete-@task.Id.ToString("N")" method="post" asp-page="/Cases/Details" asp-page-handler="CompleteCaseTask" asp-route-id="@workflow.CaseId" data-complete-open-task="@task.Id">
                                             @{ CompleteTaskFields(task.Id, task.Version); }
-                                            <button type="submit" class="btn btn--small" aria-describedby="@descriptionId" data-busy-label="@OperatorLabels.Busy.Completing">@CaseWorkspaceLabels.Tasks.Complete</button>
+                                            @* Named by its own word, then its task, so a list of buttons tells them apart. *@
+                                            <button type="submit" class="btn btn--small" id="@completeId" aria-labelledby="@completeId @descriptionId" data-busy-label="@OperatorLabels.Busy.Completing">@CaseWorkspaceLabels.Tasks.Complete</button>
                                         </form>
                                     }
                                 </li>

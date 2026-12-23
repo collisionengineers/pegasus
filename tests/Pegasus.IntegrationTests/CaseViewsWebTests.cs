@@ -1162,7 +1162,7 @@ public sealed class CaseViewsWebTests
             Assert.Contains("handler=CompleteCaseTask", row.Value, StringComparison.Ordinal);
             Assert.Contains("name=\"fromDialog\" value=\"false\"", row.Value, StringComparison.Ordinal);
             Assert.Contains($"name=\"expectedTaskVersion\" value=\"{task.Version}\"", row.Value, StringComparison.Ordinal);
-            Assert.Contains($"aria-describedby=\"{descriptionId}\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains($"id=\"case-open-task-complete-button-{task.Id:N}\" aria-labelledby=\"case-open-task-complete-button-{task.Id:N} {descriptionId}\"", row.Value, StringComparison.Ordinal);
             Assert.Contains($"data-busy-label=\"{OperatorLabels.Busy.Completing}\"", row.Value, StringComparison.Ordinal);
             Assert.Contains($">{CaseWorkspaceLabels.Tasks.Complete}</button>", row.Value, StringComparison.Ordinal);
         }
