@@ -1301,6 +1301,24 @@ html[data-send-timing-enhanced] .dialog--send .mail-compose-timing:not(:has(inpu
   .table-wrap{border-left:0;border-right:0}
   .case-search-layout .table-wrap table{min-width:640px}
 }
+/* A phone zooms the page when a box under 16px takes the focus. This outranks
+   every page's own box size. */
+@media(max-width:599px){
+  input:not([type="checkbox"],[type="radio"],[type="range"],[type="file"]),select,textarea{font-size:16px!important}
+}
+/* A dialog fills a phone's screen, whatever size its own class gives it: the
+   body scrolls between the head and the foot. */
+@media screen and (max-width:599px){
+  .dialog-backdrop{padding:0;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:stretch}
+  .dialog-backdrop>.dialog{width:100%!important;max-width:none!important;height:100%!important;max-height:none!important;border:0;box-shadow:none}
+  .dialog-backdrop>.dialog,.dialog-backdrop>.dialog>form:has(>.dialog-body){display:flex;flex-direction:column}
+  .dialog-backdrop>.dialog>form:has(>.dialog-body),.dialog-backdrop>.dialog .dialog-body,.dialog-backdrop>.dialog>.command-results{flex:1 1 auto;min-height:0}
+  .dialog-backdrop>.dialog .dialog-head,.dialog-backdrop>.dialog .dialog-foot{flex:none}
+  .dialog-backdrop>.dialog .dialog-body:not(:has(.viewer-stage)){align-content:start}
+  .dialog-backdrop>.dialog>.command-results,.dialog-backdrop>.dialog .dialog-body--list .row-list{max-height:none}
+  /* Two bodies: the dialog itself scrolls. */
+  .dialog-backdrop>.account-settings-dialog>form:has(>.dialog-body),.dialog-backdrop>:is(.account-settings-dialog,.dialog--compare) .dialog-body{flex:none}
+}
 @media(prefers-reduced-motion:reduce){
   *{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
   .nav-link,.btn,.metric,.row-button,.scope-button,.admin-nav a{transform:none!important}

@@ -157,6 +157,8 @@
     .wc-tabs { padding: 0 4px; }
     .wc-tabs .tab { padding: 0 10px; font-size: 11px; }
     .wc-toolbar .wc-search { width: 100%; }
+    /* Holds the hidden column names, which otherwise widen the page. */
+    .wc-table { position: relative; }
     .wc-ledger-table { min-width: 590px; }
     .wc-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
