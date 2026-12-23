@@ -900,14 +900,16 @@ public sealed class CaseTasksWebTests
                 $"<li class=\"blocker\" data-open-task=\"{task.Id:D}\">.*?</li>",
                 RegexOptions.Singleline | RegexOptions.CultureInvariant);
             Assert.True(row.Success, $"The open task '{task.Description}' row is not rendered.");
+            var descriptionId = $"case-open-task-description-{task.Id:N}";
             Assert.Matches(
-                $"<a [^>]*data-dialog-open=\"case-tasks-dialog\"[^>]*><strong>{Regex.Escape(task.Description)}</strong></a>",
+                $"<a [^>]*data-dialog-open=\"case-tasks-dialog\"[^>]*><strong id=\"{descriptionId}\">{Regex.Escape(task.Description)}</strong></a>",
                 row.Value);
             Assert.Contains($"id=\"case-open-task-complete-{task.Id:N}\"", row.Value, StringComparison.Ordinal);
             Assert.Contains($"data-complete-open-task=\"{task.Id:D}\"", row.Value, StringComparison.Ordinal);
             Assert.Contains("handler=CompleteCaseTask", row.Value, StringComparison.Ordinal);
             Assert.Contains("name=\"fromDialog\" value=\"false\"", row.Value, StringComparison.Ordinal);
             Assert.Contains($"name=\"expectedTaskVersion\" value=\"{task.Version}\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains($"aria-describedby=\"{descriptionId}\"", row.Value, StringComparison.Ordinal);
             Assert.Contains($"data-busy-label=\"{Pegasus.Web.Presentation.OperatorLabels.Busy.Completing}\"", row.Value, StringComparison.Ordinal);
             Assert.Contains($">{TaskLabels.Complete}</button>", row.Value, StringComparison.Ordinal);
             Assert.Equal(store.CaseVersion.ToString(CultureInfo.InvariantCulture), InputValue(row.Value, "expectedVersion"));

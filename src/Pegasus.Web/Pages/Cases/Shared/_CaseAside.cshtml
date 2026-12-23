@@ -548,15 +548,16 @@
                         <ul class="blocker-list">
                             @foreach (var task in listedOpenTasks)
                             {
+                                var descriptionId = $"case-open-task-description-{task.Id:N}";
                                 <li class="blocker" data-open-task="@task.Id">
                                     <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId"
                                        asp-route-section="@Model.Section" asp-route-view="@Model.ViewRoute" asp-route-dialog="tasks"
-                                       data-dialog-open="case-tasks-dialog"><strong>@task.Description</strong></a>
+                                       data-dialog-open="case-tasks-dialog"><strong id="@descriptionId">@task.Description</strong></a>
                                     @if (Model.TasksMayChange)
                                     {
                                         <form id="case-open-task-complete-@task.Id.ToString("N")" method="post" asp-page="/Cases/Details" asp-page-handler="CompleteCaseTask" asp-route-id="@workflow.CaseId" data-complete-open-task="@task.Id">
                                             @{ CompleteTaskFields(task.Id, task.Version); }
-                                            <button type="submit" class="btn btn--small" data-busy-label="@OperatorLabels.Busy.Completing">@CaseWorkspaceLabels.Tasks.Complete</button>
+                                            <button type="submit" class="btn btn--small" aria-describedby="@descriptionId" data-busy-label="@OperatorLabels.Busy.Completing">@CaseWorkspaceLabels.Tasks.Complete</button>
                                         </form>
                                     }
                                 </li>

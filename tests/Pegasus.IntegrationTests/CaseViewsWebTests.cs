@@ -1154,13 +1154,15 @@ public sealed class CaseViewsWebTests
                 $"<li class=\"blocker\" data-open-task=\"{task.Id:D}\">.*?</li>",
                 RegexOptions.Singleline | RegexOptions.CultureInvariant);
             Assert.True(row.Success, $"The open task '{task.Description}' row is not rendered.");
+            var descriptionId = $"case-open-task-description-{task.Id:N}";
             Assert.Matches(
-                $"<a [^>]*data-dialog-open=\"case-tasks-dialog\"[^>]*><strong>{Regex.Escape(task.Description)}</strong></a>",
+                $"<a [^>]*data-dialog-open=\"case-tasks-dialog\"[^>]*><strong id=\"{descriptionId}\">{Regex.Escape(task.Description)}</strong></a>",
                 row.Value);
             Assert.Contains($"id=\"case-open-task-complete-{task.Id:N}\"", row.Value, StringComparison.Ordinal);
             Assert.Contains("handler=CompleteCaseTask", row.Value, StringComparison.Ordinal);
             Assert.Contains("name=\"fromDialog\" value=\"false\"", row.Value, StringComparison.Ordinal);
             Assert.Contains($"name=\"expectedTaskVersion\" value=\"{task.Version}\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains($"aria-describedby=\"{descriptionId}\"", row.Value, StringComparison.Ordinal);
             Assert.Contains($"data-busy-label=\"{OperatorLabels.Busy.Completing}\"", row.Value, StringComparison.Ordinal);
             Assert.Contains($">{CaseWorkspaceLabels.Tasks.Complete}</button>", row.Value, StringComparison.Ordinal);
         }
@@ -1192,7 +1194,7 @@ public sealed class CaseViewsWebTests
         var next = NextAction(html);
 
         Assert.Contains($"data-open-task=\"{task.Id:D}\"", next, StringComparison.Ordinal);
-        Assert.Contains($"<strong>{task.Description}</strong>", next, StringComparison.Ordinal);
+        Assert.Contains($"<strong id=\"case-open-task-description-{task.Id:N}\">{task.Description}</strong>", next, StringComparison.Ordinal);
         Assert.Contains("data-dialog-open=\"case-tasks-dialog\"", next, StringComparison.Ordinal);
         Assert.DoesNotContain("handler=CompleteCaseTask", next, StringComparison.Ordinal);
     }

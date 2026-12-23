@@ -647,7 +647,9 @@
     }
     // The pressed control drawn afresh: a Case action redraws the Case, so
     // the result shows on the button that took the pressed one's place. Most
-    // Case forms have no id, so a form is also found by its action.
+    // Case forms have no id, so a form is also found by its action, naming the
+    // same image (data-busy-solo only) or task: after a task Complete the
+    // pressed row is gone and another task's form shares its action.
     function replacementFor(control, form) {
         if (!form) {
             return null;
@@ -656,15 +658,21 @@
         var action = form.getAttribute('action');
         if (!next && action) {
             // A tag row (data-busy-solo) shares its action with the tag form of
-            // every other image tile: the form drawn in place of its own is
-            // the one naming the same image. Other forms are found by action.
+            // every other image tile, and every task's Complete shares its
+            // action with the other tasks': the form drawn in place of the
+            // pressed one names the same image (data-busy-solo only) or task.
             var image = control.hasAttribute('data-busy-solo') ? form.elements.namedItem('occurrenceId') : null;
+            var task = form.elements.namedItem('taskId');
             next = Array.prototype.find.call(document.forms, function (candidate) {
                 if (candidate.getAttribute('action') !== action) {
                     return false;
                 }
-                var theirs = image && candidate.elements.namedItem('occurrenceId');
-                return !image || (theirs && theirs.value === image.value);
+                var theirsImage = image && candidate.elements.namedItem('occurrenceId');
+                if (image && !(theirsImage && theirsImage.value === image.value)) {
+                    return false;
+                }
+                var theirsTask = task && candidate.elements.namedItem('taskId');
+                return !task || (theirsTask && theirsTask.value === task.value);
             }) || null;
         }
         if (!(next instanceof HTMLFormElement) || next === form) {
