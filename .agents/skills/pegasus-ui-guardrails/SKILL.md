@@ -51,7 +51,7 @@ It is not:
 
 - a marketing site;
 - a consumer dashboard;
-- a mobile-first product;
+- a mobile-first product: there is one Pegasus, whose pages also fit a phone;
 - an analytics showcase;
 - a card-heavy SaaS admin template;
 - an experimental design surface.

@@ -30,6 +30,9 @@ public static partial class OperatorLabels
         public const string Search = "Search";
         public const string Tools = "Tools";
         public const string Administration = "Administration";
+
+        /// <summary>A phone's fifth place: everything its bottom bar has no room for.</summary>
+        public const string More = "More";
     }
 
     /// <summary>The Tools page's own words; its other words are the Case's.</summary>

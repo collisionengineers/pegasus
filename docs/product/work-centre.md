@@ -64,10 +64,18 @@ Search and the command palette are how staff get back to a record.
   browser and painted by the server on the next page), the freshness line
   ("Current · HH:MM", the shell's one clock) and the signed-in person's
   name and role, which open the account dialog.
+- On a phone (under 600px wide) the rail is a bar at the foot of the screen:
+  Work Centre, Inbox, Upload, Cases and **More**. More opens the other places
+  above the bar, in the order above, and ends with the signed-in person's
+  name, which opens the account dialog. It shows a place on the same terms as
+  the table, so the bar has fewer places where one is absent. More opens
+  without script; Escape or a press elsewhere closes it. Collapse and the
+  freshness line are not shown there.
 
 ### Utility bar, account dialog and pages outside the rail
 
-- The utility bar holds the global search box, **New case** and the bell.
+- The utility bar holds the global search box, **New case** and the bell. On
+  a phone New case shows as a plus.
   Typing two to 300 characters (after trimming) in the global search box
   suggests up to eight matches shared across record types: matching Cases
   first (including Triage, Closed and Audit entries in Search order), then

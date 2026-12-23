@@ -37,11 +37,66 @@
     // The rail's remembered width is served in the first paint (no inline
     // script under the CSP): site.js mirrors the choice into this cookie.
     var railCollapsed = ShellPreferences.RailCollapsed(Context.Request);
+
+    const string RailLinkClass = "nav-link";
+    const string MoreLinkClass = "nav-link nav-link--more";
+
+    // The places a phone keeps under More. Each is written once, with the
+    // condition that shows it, and drawn in the rail and in More, so the two
+    // never offer different places.
+    async Task WhatsAppLink(string linkClass)
+    {
+        if (WhatsAppBridge.IsConfigured)
+        {
+            <a class="@linkClass" asp-page="/WhatsApp/Overview" aria-current="@CurrentWhen("/WhatsApp")" data-nav-whatsapp>
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-message-square")" /></svg>
+                <span>@OperatorLabels.Nav.WhatsApp</span>
+            </a>
+        }
+    }
+
+    async Task PhotoCaptureLink(string linkClass)
+    {
+        if (photoCaptureEnabled)
+        {
+            <a class="@linkClass" asp-page="/PhotoCapture/Index" aria-current="@CurrentWhen("/PhotoCapture")">
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-camera")" /></svg>
+                <span>@OperatorLabels.Nav.PhotoCapture</span>
+            </a>
+        }
+    }
+
+    async Task SearchLink(string linkClass)
+    {
+        <a class="@linkClass" asp-page="/Search/Index" aria-current="@CurrentWhen("/Search")">
+            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-search")" /></svg>
+            <span>@OperatorLabels.Nav.Search</span>
+        </a>
+    }
+
+    async Task ToolsLink(string linkClass)
+    {
+        <a class="@linkClass" asp-page="/Tools/Index" aria-current="@CurrentWhen("/Tools")">
+            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-wrench")" /></svg>
+            <span>@OperatorLabels.Nav.Tools</span>
+        </a>
+    }
+
+    async Task AdministrationLink(string linkClass)
+    {
+        if (isAdministrator)
+        {
+            <a class="@linkClass" asp-page="/Administration/Index" aria-current="@CurrentWhen("/Administration")">
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-settings")" /></svg>
+                <span>@OperatorLabels.Nav.Administration</span>
+            </a>
+        }
+    }
 }
 <html lang="en" data-busy-label="@OperatorLabels.Busy.Working" data-busy-still="@OperatorLabels.Busy.Still" data-icon-sprite="@IconSprite.Url" data-maintenance-heading="@OperatorLabels.Shell.DownForMaintenance" data-maintenance-message="@OperatorLabels.Shell.DownForMaintenanceSignedInMessage">
 <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>@ViewData["Title"] · Pegasus</title>
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
     @* A page's own stylesheet loads here, in the head, before first paint. *@
@@ -56,60 +111,64 @@
                 <img src="~/images/pegasus-mark-refined-128.png" asp-append-version="true" alt="" aria-hidden="true" />
                 <span class="brand-copy"><strong>PEGASUS</strong><span>Case management</span></span>
             </a>
+            @* Under 600px this nav is the bar at the foot of the screen: the
+               [data-nav-bar] links, and More with every other place. More is a
+               details, so it opens without script. *@
             <nav class="primary-nav" aria-label="Primary">
                 <div class="nav-label">@OperatorLabels.Nav.Work</div>
-                <a class="nav-link" asp-page="/Index" aria-current="@CurrentWhen("/Index")">
+                <a class="nav-link" asp-page="/Index" aria-current="@CurrentWhen("/Index")" data-nav-bar>
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-layout-dashboard")" /></svg>
                     <span>@OperatorLabels.Nav.WorkCentre</span>
                 </a>
                 @if (inboxEnabled)
                 {
-                    <a class="nav-link" asp-page="/Mail/Index" aria-current="@CurrentWhen("/Mail")">
+                    <a class="nav-link" asp-page="/Mail/Index" aria-current="@CurrentWhen("/Mail")" data-nav-bar>
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-inbox")" /></svg>
                         <span>@OperatorLabels.Nav.Inbox</span>
                     </a>
                 }
-                @if (WhatsAppBridge.IsConfigured)
-                {
-                    <a class="nav-link" asp-page="/WhatsApp/Overview" aria-current="@CurrentWhen("/WhatsApp")" data-nav-whatsapp>
-                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-message-square")" /></svg>
-                        <span>@OperatorLabels.Nav.WhatsApp</span>
-                    </a>
-                }
+                @{ await WhatsAppLink(RailLinkClass); }
                 @if (inboxEnabled)
                 {
-                    <a class="nav-link" asp-page="/Upload" aria-current="@CurrentWhen("/Upload")">
+                    <a class="nav-link" asp-page="/Upload" aria-current="@CurrentWhen("/Upload")" data-nav-bar>
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-upload")" /></svg>
                         <span>@OperatorLabels.Nav.Upload</span>
                     </a>
                 }
-                <a class="nav-link" asp-page="/Cases/Index" aria-current="@CurrentWhen("/Cases", "/Unidentified", "/ImageIntake", "/Intake")">
+                <a class="nav-link" asp-page="/Cases/Index" aria-current="@CurrentWhen("/Cases", "/Unidentified", "/ImageIntake", "/Intake")" data-nav-bar>
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-list-checks")" /></svg>
                     <span>@OperatorLabels.Nav.Cases</span>
                 </a>
-                @if (photoCaptureEnabled)
-                {
-                    <a class="nav-link" asp-page="/PhotoCapture/Index" aria-current="@CurrentWhen("/PhotoCapture")">
-                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-camera")" /></svg>
-                        <span>@OperatorLabels.Nav.PhotoCapture</span>
-                    </a>
-                }
-                <a class="nav-link" asp-page="/Search/Index" aria-current="@CurrentWhen("/Search")">
-                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-search")" /></svg>
-                    <span>@OperatorLabels.Nav.Search</span>
-                </a>
-                <a class="nav-link" asp-page="/Tools/Index" aria-current="@CurrentWhen("/Tools")">
-                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-wrench")" /></svg>
-                    <span>@OperatorLabels.Nav.Tools</span>
-                </a>
+                @{ await PhotoCaptureLink(RailLinkClass); }
+                @{ await SearchLink(RailLinkClass); }
+                @{ await ToolsLink(RailLinkClass); }
                 @if (isAdministrator)
                 {
                     <div class="nav-label">@OperatorLabels.Nav.Manage</div>
-                    <a class="nav-link" asp-page="/Administration/Index" aria-current="@CurrentWhen("/Administration")">
-                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-settings")" /></svg>
-                        <span>@OperatorLabels.Nav.Administration</span>
-                    </a>
+                    await AdministrationLink(RailLinkClass);
                 }
+                <details class="nav-more" data-menu>
+                    <summary class="nav-link">
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-more-horizontal")" /></svg>
+                        <span>@OperatorLabels.Nav.More</span>
+                    </summary>
+                    <div class="nav-more-places">
+                        @{
+                            await WhatsAppLink(MoreLinkClass);
+                            await PhotoCaptureLink(MoreLinkClass);
+                            await SearchLink(MoreLinkClass);
+                            await ToolsLink(MoreLinkClass);
+                            await AdministrationLink(MoreLinkClass);
+                        }
+                        @if (User.Identity?.IsAuthenticated == true)
+                        {
+                            <button type="button" class="@MoreLinkClass" data-dialog-open="account-dialog">
+                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-user")" /></svg>
+                                <span>@userName<span class="sr-only"> Account menu</span></span>
+                            </button>
+                        }
+                    </div>
+                </details>
             </nav>
             <div class="rail-spacer"></div>
             @* The rail narrows to icons (C3); site.js remembers the

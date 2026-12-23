@@ -1540,7 +1540,10 @@
                 }
                 document.removeEventListener('keydown', onKeydown, true);
                 if (invoker) {
-                    invoker.focus();
+                    // An item of a menu that closed as the dialog opened is
+                    // hidden and takes no focus: its menu's button does.
+                    var menu = invoker.closest('details[data-menu]:not([open])');
+                    (menu ? menu.querySelector('summary') : invoker).focus();
                 }
                 dialog.dispatchEvent(new CustomEvent('pegasus:dialog-close', { bubbles: true }));
             }
