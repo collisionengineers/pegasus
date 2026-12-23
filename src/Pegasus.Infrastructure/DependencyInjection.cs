@@ -454,6 +454,7 @@ public static class DependencyInjection
         services.AddScoped<IRevokePrincipalCredential, RevokePrincipalCredential>();
         services.AddScoped<IGetPrincipalCredential, GetPrincipalCredential>();
         services.AddScoped<IAuthenticatePrincipalCredential, AuthenticatePrincipalCredential>();
+        services.AddScoped<IPrincipalApiCallWriter, EfPrincipalApiCallWriter>();
         // The submission row is both the idempotency record and the
         // Principal binding processing reads, so the Worker composes the
         // bindings port too.

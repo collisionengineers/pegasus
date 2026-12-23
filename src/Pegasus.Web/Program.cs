@@ -1298,6 +1298,8 @@ if (!app.Environment.IsDevelopment())
     });
 }
 
+// Outside the fault handler below, so a fault is recorded with the status given.
+app.UsePrincipalApiCallRecord();
 // A fault under /api/principal is a 500 problem document, never the HTML error
 // page: this handler sits inside /Error and the developer exception page, so it
 // catches first in every environment.

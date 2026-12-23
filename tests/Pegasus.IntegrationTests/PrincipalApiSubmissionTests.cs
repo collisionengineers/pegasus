@@ -171,6 +171,14 @@ public sealed class PrincipalApiSubmissionTests
             Assert.DoesNotContain(fault, await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         }
         Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM PrincipalSubmissions"));
+        // Each is recorded with the status its caller was given.
+        Assert.Equal(
+            [
+                ("GET /api/principal/v1/submissions/{id:guid}", 500),
+                ("POST /api/principal/v1/submissions", 500),
+                ("GET /api/principal/v1/submissions/{id:guid}", 408)
+            ],
+            (await ReadCallsAsync(faulting)).Select(call => (call.Route, call.StatusCode)));
 
         static Exception Fault(IServiceProvider provider) =>
             provider.GetRequiredService<IHttpContextAccessor>().HttpContext?.Request.Headers.ContainsKey(unreadable) == true
@@ -252,6 +260,93 @@ public sealed class PrincipalApiSubmissionTests
             """));
         Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT COUNT(*) FROM SecurityEvents WHERE SubjectId LIKE N'%{secret}%'"));
+        // No Principal was established, so neither is a recorded call.
+        Assert.Empty(await ReadCallsAsync(api));
+    }
+
+    /// <summary>
+    /// Every route's call is recorded with the Principal and key that made it,
+    /// the route's pattern, the status and the time, a refused one included.
+    /// The key is the one presented, so a reset leaves the earlier calls'.
+    /// </summary>
+    [Fact]
+    public async Task EveryCallWithAnAcceptedKeyIsRecorded()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var api = WithPrincipalApi(factory);
+        using var client = IntakeWebDriver.CreateClient(api);
+        var secret = await IssueQdosCredentialAsync(api);
+        var before = DateTimeOffset.UtcNow.AddMinutes(-1);
+
+        foreach (var (method, path, status) in new[]
+                 {
+                     (HttpMethod.Get, "/api/principal/v1/cases?limit=10", HttpStatusCode.OK),
+                     (HttpMethod.Get, "/api/principal/v1/cases?limit=0", HttpStatusCode.BadRequest),
+                     (HttpMethod.Get, "/api/principal/v1/cases/QDOS26999-p", HttpStatusCode.NotFound),
+                     (HttpMethod.Get, $"{Submissions}/{Guid.NewGuid():D}", HttpStatusCode.NotFound),
+                     (HttpMethod.Delete, "/api/principal/v1/cases", HttpStatusCode.MethodNotAllowed)
+                 })
+        {
+            using var response = await SendAsync(client, method, path, secret);
+            Assert.Equal(status, response.StatusCode);
+        }
+
+        using (var submitted = await SubmitAsync(
+                   client, secret, "recorded-1", [("note.pdf", IntakeTestEvidence.CreatePdf("Provider test"))]))
+        {
+            Assert.Equal(HttpStatusCode.Created, submitted.StatusCode);
+        }
+        await PauseQdosCredentialAsync(api);
+        using (var paused = await SubmitAsync(
+                   client, secret, "recorded-2", [("note.pdf", IntakeTestEvidence.CreatePdf("Provider test"))]))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, paused.StatusCode);
+        }
+
+        var calls = await ReadCallsAsync(api);
+        Assert.Equal(
+            [
+                ("GET /api/principal/v1/cases", 200),
+                ("GET /api/principal/v1/cases", 400),
+                ("GET /api/principal/v1/cases/{reference}", 404),
+                ("GET /api/principal/v1/submissions/{id:guid}", 404),
+                ("DELETE /api/principal/v1/cases", 405),
+                ("POST /api/principal/v1/submissions", 201),
+                ("POST /api/principal/v1/submissions", 403)
+            ],
+            calls.Select(call => (call.Route, call.StatusCode)));
+        var principalId = await (await factory.DatabaseAsync).ScalarAsync<Guid>(
+            "SELECT PrincipalId FROM PrincipalApiCredentials");
+        Assert.All(calls, call =>
+        {
+            Assert.Equal(principalId, call.PrincipalId);
+            Assert.Equal(secret.Substring(4, 16), call.KeyId);
+            Assert.InRange(call.CalledAtUtc, before, DateTimeOffset.UtcNow.AddMinutes(1));
+            Assert.True(call.DurationMilliseconds >= 0);
+        });
+    }
+
+    /// <summary>
+    /// A record that cannot be written leaves the caller's answer as it was.
+    /// </summary>
+    [Fact]
+    public async Task ACallThatCannotBeRecordedIsStillAnswered()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var api = WithPrincipalApi(factory);
+        using var unrecorded = api.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IPrincipalApiCallWriter>();
+            services.AddScoped<IPrincipalApiCallWriter, FailingCallWriter>();
+        }));
+        using var client = IntakeWebDriver.CreateClient(unrecorded);
+        var secret = await IssueQdosCredentialAsync(unrecorded);
+
+        using var response = await SendAsync(client, HttpMethod.Get, "/api/principal/v1/cases", secret);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(JsonValueKind.Array, (await ReadJsonAsync(response)).GetProperty("items").ValueKind);
+        Assert.Empty(await ReadCallsAsync(unrecorded));
     }
 
     [Fact]
@@ -1530,6 +1625,23 @@ public sealed class PrincipalApiSubmissionTests
 
             Assert.Equal(1, dispatched);
         }
+    }
+
+    private static async Task<List<PrincipalApiCallEntity>> ReadCallsAsync(WebApplicationFactory<Program> api)
+    {
+        await using var scope = api.Services.CreateAsyncScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        return await context.PrincipalApiCalls.AsNoTracking()
+            .OrderBy(call => call.CalledAtUtc)
+            .ToListAsync();
+    }
+
+    private sealed class FailingCallWriter : IPrincipalApiCallWriter
+    {
+        public Task AppendAsync(PrincipalApiCall answered, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("The call record failed for this test.");
     }
 
     private sealed class LateTimeProvider(TimeProvider inner, TimeSpan offset) : TimeProvider

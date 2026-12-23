@@ -68,7 +68,9 @@ zero, so the next allocation is `QDOSyy001`.
   the schema has it), mailbox configuration and Graph subscriptions,
   `Organizations*`/`Principals*`, `InspectionLocation*`, `PrincipalDomain*`/
   `PrincipalReferences`, `WorkflowConfigurations`, `SendToAiControl`,
-  `SecurityEvents`, `ValuationPresets`, `EmailTemplates`, `CaseListPresets`,
+  `SecurityEvents`, `PrincipalApiCalls` (the permanent record of Principal
+  API calls, preserved where the schema has it),
+  `ValuationPresets`, `EmailTemplates`, `CaseListPresets`,
   `ReleaseNotes`/`ReleaseNoteAcknowledgements`, `PrincipalApiCredentials` and
   `UnroadworthyReasons` (administrator-managed configuration; the wipe never
   deletes the last four), `ImageTags` (the image-tag

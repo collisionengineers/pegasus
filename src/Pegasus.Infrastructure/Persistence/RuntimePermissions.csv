@@ -87,6 +87,7 @@ pegasus_web_runtime_role,D,DELETE,PhotoCaptureBatches
 pegasus_web_runtime_role,D,DELETE,PhotoCaptureItems
 pegasus_web_runtime_role,D,DELETE,PhotoCaptureTokens
 pegasus_web_runtime_role,D,DELETE,PhotoCaptures
+pegasus_web_runtime_role,D,DELETE,PrincipalApiCalls
 pegasus_web_runtime_role,D,DELETE,PrincipalSequenceLineages
 pegasus_web_runtime_role,D,DELETE,Principals
 pegasus_web_runtime_role,D,DELETE,ProblemReports
@@ -252,6 +253,7 @@ pegasus_web_runtime_role,G,INSERT,Organizations
 pegasus_web_runtime_role,G,INSERT,PhotoCaptureItems
 pegasus_web_runtime_role,G,INSERT,PhotoCaptureTokens
 pegasus_web_runtime_role,G,INSERT,PhotoCaptures
+pegasus_web_runtime_role,G,INSERT,PrincipalApiCalls
 pegasus_web_runtime_role,G,INSERT,PrincipalApiCredentials
 pegasus_web_runtime_role,G,INSERT,PrincipalSequenceLineages
 pegasus_web_runtime_role,G,INSERT,PrincipalSubmissions
@@ -634,6 +636,7 @@ pegasus_worker_runtime_role,D,DELETE,PhotoCaptureBatches
 pegasus_worker_runtime_role,D,DELETE,PhotoCaptureItems
 pegasus_worker_runtime_role,D,DELETE,PhotoCaptureTokens
 pegasus_worker_runtime_role,D,DELETE,PhotoCaptures
+pegasus_worker_runtime_role,D,DELETE,PrincipalApiCalls
 pegasus_worker_runtime_role,D,DELETE,PrincipalSequenceLineages
 pegasus_worker_runtime_role,D,DELETE,Principals
 pegasus_worker_runtime_role,D,DELETE,ProblemReports
