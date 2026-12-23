@@ -204,7 +204,7 @@ public sealed class GetMailAsSentTests
         public Task<RetainedMailPreview?> GetPreviewAsync(Guid id, RetainedMailSummary? summary, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task<RetainedMailDetail?> GetByOriginReceiptAsync(Guid originReceiptId, CancellationToken cancellationToken) =>
+        public Task<RetainedMailDetail?> GetByOriginReceiptAsync(Guid originReceiptId, CancellationToken cancellationToken, bool withConversation = false) =>
             throw new NotSupportedException();
 
         public Task<Guid?> FindIdByExternalReceiptTokenAsync(string externalReceiptToken, CancellationToken cancellationToken) =>

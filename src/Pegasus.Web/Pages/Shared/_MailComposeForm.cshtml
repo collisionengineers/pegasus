@@ -204,6 +204,15 @@
                 @afterAttachments(null)
             }
         </div>
+        @if (Model.InDialog && Model.Conversation.Count > 0)
+        {
+            @* The conversation being answered, reading only: after the fields in
+               the Tab order, beside them on screen and under them where the
+               window is narrow. *@
+            <section class="mail-compose-conversation" data-compose-conversation aria-label="@Labels.Conversation" tabindex="0">
+                <partial name="/Pages/Shared/_MailConversation.cshtml" model="Model.Conversation" />
+            </section>
+        }
         <footer class="mail-compose-footer">
             @if (Model.InDialog && Model.BackHref is null)
             {

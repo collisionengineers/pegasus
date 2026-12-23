@@ -437,9 +437,10 @@ public sealed class RetainedMailTests
         await sut.ExecuteAsync(Caseworker(), detail.Summary.Id, CancellationToken.None);
         await sut.ExecuteAsync(Caseworker(), detail.Summary.Id, null, withConversation: true, CancellationToken.None);
 
-        Assert.Equal(2, queries.ConversationAsked.Count);
-        Assert.False(queries.ConversationAsked[0]);
-        Assert.True(queries.ConversationAsked[1]);
+        await sut.ExecuteByOriginReceiptAsync(Caseworker(), Guid.NewGuid(), CancellationToken.None);
+        await sut.ExecuteByOriginReceiptAsync(Caseworker(), Guid.NewGuid(), withConversation: true, CancellationToken.None);
+
+        Assert.Equal([false, true, false, true], queries.ConversationAsked);
     }
 
     private static MailClassificationDossier Unclassified() =>
@@ -1043,9 +1044,11 @@ public sealed class RetainedMailTests
 
         public Task<RetainedMailDetail?> GetByOriginReceiptAsync(
             Guid originReceiptId,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool withConversation = false)
         {
             OriginReceiptId = originReceiptId;
+            ConversationAsked.Add(withConversation);
             return Task.FromResult(DetailToReturn);
         }
 

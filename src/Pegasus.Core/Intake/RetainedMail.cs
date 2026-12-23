@@ -648,9 +648,11 @@ public interface IRetainedMailQueries
         RetainedMailSummary? summary,
         CancellationToken cancellationToken);
 
+    /// <summary>The retained message an intake receipt came from, read as <see cref="GetAsync"/> reads it.</summary>
     Task<RetainedMailDetail?> GetByOriginReceiptAsync(
         Guid originReceiptId,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        bool withConversation = false);
 
     /// <summary>
     /// The identifier of the retained message with this external receipt token,
@@ -961,9 +963,16 @@ public sealed class GetRetainedMail(
         return await CompleteAsync(detail, cancellationToken);
     }
 
+    public Task<RetainedMailDetail?> ExecuteByOriginReceiptAsync(
+        ActionActor actor,
+        Guid originReceiptId,
+        CancellationToken cancellationToken = default)
+        => ExecuteByOriginReceiptAsync(actor, originReceiptId, withConversation: false, cancellationToken);
+
     public async Task<RetainedMailDetail?> ExecuteByOriginReceiptAsync(
         ActionActor actor,
         Guid originReceiptId,
+        bool withConversation,
         CancellationToken cancellationToken = default)
     {
         StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
@@ -974,7 +983,7 @@ public sealed class GetRetainedMail(
                 nameof(originReceiptId));
         }
 
-        var detail = await queries.GetByOriginReceiptAsync(originReceiptId, cancellationToken);
+        var detail = await queries.GetByOriginReceiptAsync(originReceiptId, cancellationToken, withConversation);
         return await CompleteAsync(detail, cancellationToken);
     }
 

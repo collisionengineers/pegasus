@@ -36,6 +36,9 @@ public sealed class TriageCaseView(TriageDetail triage)
 
     public RetainedMailDetail? RetainedMail { get; set; }
 
+    /// <summary>The request e-mail's conversation, shown beside the reply; empty when no composer is offered.</summary>
+    public IReadOnlyList<MailConversationRow> ReplyConversation { get; set; } = [];
+
     public StaffMailOperation? ReplyOperation { get; set; }
 
     public bool ReplyOperationBlocked { get; set; }
@@ -701,9 +704,11 @@ public sealed partial class DetailsModel
             return await ReloadTriageCaseAsync(id, actionActor, ports, draft, cancellationToken);
         }
 
+        // A refusal redraws the composer from this read, its conversation included.
         var detail = await ports.RetainedMail.ExecuteByOriginReceiptAsync(
             actionActor,
             origin.ReceiptId,
+            withConversation: true,
             cancellationToken);
         if (detail is null)
         {
@@ -984,6 +989,7 @@ public sealed partial class DetailsModel
                 ?? await ports.RetainedMail.ExecuteByOriginReceiptAsync(
                     actor,
                     origin.ReceiptId,
+                    withConversation: view.ReplyPurpose is not null && !view.OutcomeReplySent,
                     cancellationToken);
             if (view.RetainedMail is { } retainedMail)
             {
@@ -1018,6 +1024,10 @@ public sealed partial class DetailsModel
                 var replyRecipients = StaffMailReplyRecipients.TriageReply(retainedMail);
                 view.ReplyTo = string.Join("; ", replyRecipients.Select(r => r.Address));
                 view.ReplySubject = TriageReplySubject(retainedMail.Summary);
+                if (view.OffersComposer)
+                {
+                    view.ReplyConversation = MailConversation.Rows(retainedMail, ports.AsSentRenderer?.Version);
+                }
                 if (view.OffersReply)
                 {
                     // The Administrator's saved template, or the built-in body

@@ -353,6 +353,63 @@ public sealed class StaffCorrespondenceWebTests
 
     /// <summary>What Graph answers that leaves a send's outcome unknown: a 503, or no answer in time.</summary>
     /// <summary>
+    /// Reply, Reply all and Forward show the whole conversation beside the
+    /// form (v72): every retained message, oldest first, only the one being
+    /// answered unfolded, inside the form and after its fields. It adds no field to what
+    /// is posted. The /Inbox/{id} page keeps the conversation under its
+    /// composer, drawn once.
+    /// </summary>
+    [Theory]
+    [InlineData("reply")]
+    [InlineData("reply-all")]
+    [InlineData("forward")]
+    public async Task AComposerThatAnswersAMessageShowsItsConversation(string mode)
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var seedClient = IntakeWebDriver.CreateClient(baseFactory);
+        var caseId = await SeedSupportedCaseAsync(baseFactory, seedClient, "SC08 THREAD", "SC08-MSG-THREAD");
+        var earlier = await SeedRetainedCorrespondenceAsync(baseFactory, caseId, body: "The earlier message.");
+        var answered = await SeedRetainedCorrespondenceAsync(baseFactory, caseId, body: "The message being answered.");
+        await using (var scope = baseFactory.Services.CreateAsyncScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            var message = await context.RetainedMailboxMessages.SingleAsync(item => item.Id == earlier.MessageId);
+            message.ConversationIdentity = answered.ConversationId;
+            message.ReceivedAtUtc = NowUtc.AddHours(-2);
+            await context.SaveChangesAsync();
+        }
+        using var factory = Configure(baseFactory, new RecordingStaffMailSend());
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        var dialogue = await IntakeWebDriver.GetHtmlAsync(
+            client, $"/Inbox/{answered.MessageId:D}?handler=Dialog&compose={mode}");
+
+        var form = Regex.Match(dialogue, "<form\\b[^>]*id=\"mailComposerForm\"[^>]*>.*?</form>", RegexOptions.Singleline).Value;
+        var conversation = Regex.Match(
+            form, "<section class=\"mail-compose-conversation\"[^>]*>.*?</section>", RegexOptions.Singleline).Value;
+        Assert.Contains("aria-label=\"Conversation\"", conversation, StringComparison.Ordinal);
+        Assert.True(
+            form.IndexOf("name=\"CorrespondenceBody\"", StringComparison.Ordinal)
+                < form.IndexOf("data-compose-conversation", StringComparison.Ordinal),
+            "The conversation follows the fields in the Tab order.");
+        Assert.Equal(
+            [earlier.MessageId.ToString("D"), answered.MessageId.ToString("D")],
+            Regex.Matches(conversation, "data-mail-msg=\"([^\"]*)\"").Select(match => match.Groups[1].Value));
+        var opened = Assert.Single(
+            Regex.Matches(conversation, "<details\\b[^>]*>").Select(match => match.Value),
+            tag => Regex.IsMatch(tag, "\\sopen(=|\\s|>)"));
+        Assert.Contains($"data-mail-msg=\"{answered.MessageId:D}\"", opened, StringComparison.Ordinal);
+        Assert.Contains("The earlier message.", conversation, StringComparison.Ordinal);
+        Assert.Contains("The message being answered.", conversation, StringComparison.Ordinal);
+        Assert.DoesNotMatch("<(form|input|select|textarea)\\b|\\sname=", conversation);
+
+        var page = await IntakeWebDriver.GetHtmlAsync(client, $"/Inbox/{answered.MessageId:D}?compose={mode}");
+        Assert.DoesNotContain("data-compose-conversation", page, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(page, "data-mail-stack"));
+    }
+
+    /// <summary>
     /// The one send-e-mail dialogue: Reply all's To and Cc are Send report's boxes, starting on the
     /// original's recipients; what staff leave in them is what is sent, and
     /// a To emptied is refused without a send.
@@ -371,7 +428,7 @@ public sealed class StaffCorrespondenceWebTests
         var html = await IntakeWebDriver.GetHtmlAsync(
             client, $"/Inbox/{seeded.MessageId:D}?handler=Dialog&compose=reply-all");
 
-        Assert.Contains("class=\"dialog mail-compose-dialog dialog--send\"", html, StringComparison.Ordinal);
+        Assert.Contains("class=\"dialog mail-compose-dialog dialog--send mail-compose-dialog--conversation\"", html, StringComparison.Ordinal);
         Assert.Matches("<span class=\"recip-box\">\\s*<input name=\"CorrespondenceTo\" type=\"email\" value=\"reply@example.invalid\"", html);
         Assert.Matches("<span class=\"recip-box\">\\s*<input name=\"CorrespondenceTo\" type=\"email\" value=\"other-to@example.invalid\"", html);
         Assert.Matches("<span class=\"recip-box\">\\s*<input name=\"CorrespondenceCc\" type=\"email\" value=\"copy@example.invalid\"", html);
@@ -426,6 +483,7 @@ public sealed class StaffCorrespondenceWebTests
         var dialogue = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}/Chaser?handler=Dialog");
         Assert.Contains("data-dialog=\"mailMessageDialog\"", dialogue, StringComparison.Ordinal);
         Assert.Contains("class=\"dialog mail-compose-dialog dialog--send\"", dialogue, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-compose-conversation", dialogue, StringComparison.Ordinal);
         Assert.Equal("true", InputValue(dialogue, "Dialog"));
         Assert.Equal(
             "instructions@principal.example; images@repairer.example; office@repairer.example",
@@ -926,6 +984,7 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Contains("id=\"mailMessageDialog\"", dialogue, StringComparison.Ordinal);
         Assert.DoesNotContain("data-delete-case-correspondence", dialogue, StringComparison.Ordinal);
         Assert.Contains("class=\"dialog mail-compose-dialog dialog--send\"", dialogue, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-compose-conversation", dialogue, StringComparison.Ordinal);
         Assert.Matches("<h2 id=\"mailMessageDialog-title\"[^>]*>New message</h2>", dialogue);
         Assert.Equal(await ReportRecipientsAsync(factory, caseId), Recipients(dialogue, "To"));
         Assert.Equal(

@@ -62,6 +62,13 @@ public sealed class MailComposerView
     /// <summary>The form is drawn; false once a send is under way or done, when only <see cref="Status"/> shows.</summary>
     public bool OffersForm { get; init; } = true;
 
+    /// <summary>
+    /// The conversation of the message being answered, shown beside the form
+    /// so staff can read it while they write; empty where the send answers no
+    /// message, or its page already draws the conversation.
+    /// </summary>
+    public IReadOnlyList<MailConversationRow> Conversation { get; init; } = [];
+
     // ---- the form ---------------------------------------------------------
 
     public required string Action { get; init; }
@@ -237,5 +244,8 @@ public sealed class MailComposerView
         public const string Cancel = "Cancel";
         public const string Send = "Send";
         public const string CloseDialog = "Close dialog";
+
+        /// <summary>The conversation's accessible name; never shown.</summary>
+        public const string Conversation = "Conversation";
     }
 }

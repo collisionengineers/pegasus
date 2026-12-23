@@ -1123,9 +1123,10 @@ internal sealed class EfRetainedMailboxMessageStore(
 
     public async Task<RetainedMailDetail?> GetByOriginReceiptAsync(
         Guid originReceiptId,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken,
+        bool withConversation = false) =>
         await FindIdByOriginReceiptAsync(originReceiptId, cancellationToken) is { } retainedId
-            ? await GetAsync(retainedId, cancellationToken)
+            ? await GetAsync(retainedId, cancellationToken, withConversation: withConversation)
             : null;
 
     private async Task<Guid?> FindIdByOriginReceiptAsync(
