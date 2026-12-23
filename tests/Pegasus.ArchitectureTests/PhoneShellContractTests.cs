@@ -21,6 +21,19 @@ public sealed class PhoneShellContractTests
         Assert.Contains("var(--tab-bar-h)", Read("src/Pegasus.Web/wwwroot/css/upload.css"), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A dialog, the image viewer and an expanded panel cover the bar, so each
+    /// keeps its own foot clear of the phone's strip there.
+    /// </summary>
+    [Fact]
+    public void WhatCoversThePhoneBarKeepsClearOfTheFootOfTheScreen()
+    {
+        var site = Read("src/Pegasus.Web/wwwroot/css/site.css");
+
+        Assert.Contains("body :is(.case-viewer,.panel.is-expanded){padding-bottom:env(safe-area-inset-bottom,0px)}", site, StringComparison.Ordinal);
+        Assert.Matches(@"\.dialog-backdrop>\.dialog\{width:100%!important;[^}]*padding-bottom:env\(safe-area-inset-bottom,0px\)", site);
+    }
+
     [Fact]
     public void ClosingADialogOpenedFromAMenuReturnsFocusToTheMenusButton()
     {

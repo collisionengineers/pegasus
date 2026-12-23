@@ -658,7 +658,7 @@ is not vocabulary for new work.
 | `rail-collapse`, `rail-collapsed` (on `app-shell`), `[data-rail-toggle]` | The 64px collapsed rail and its control |
 | `rail-health`, `rail-user`, `avatar` | Rail foot |
 | `[data-nav-bar]`, `nav-more`, `nav-more-places`, `nav-link--more` | A phone's bottom bar: its own places, More, and the places in it |
-| `utility-bar`, `utility-search`, `utility-actions`, `utility-account` | The dark bar; the account button shows below 980px |
+| `utility-bar`, `utility-search`, `utility-actions`, `utility-account` | The dark bar; the account button shows below 980px, and under 600px More has it |
 | `bell-wrap`, `bell-count`, `row-list`, `row-form`, `row-button--unread` | The bell and the Notifications dialog's one-button rows |
 | `external-shell`, `external-shell--maintenance`, `auth-identity`, `auth-brand`, `auth-company`, `auth-panel`, `auth-card`, `auth-card--wide`, `auth-card--maintenance`, `maintenance-emblem`, `maintenance-icon`, `maintenance-message`, `maintenance-bar`, `password-reveal`, `glass-wait`, `glass-case` | The navless frame, the Down for maintenance screen and the Glass's window card |
 | `skip-link`, `sr-only` | Accessibility |

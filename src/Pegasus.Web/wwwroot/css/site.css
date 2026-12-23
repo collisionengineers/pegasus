@@ -725,7 +725,7 @@ html[data-send-timing-enhanced] .dialog--send .mail-compose-timing:not(:has(inpu
    --------------------------------------------------------------------------- */
 
 /* Above the Case viewer (1200), so a toast raised while it is open is seen (v36 item V). */
-.toast-region{position:fixed;right:16px;bottom:38px;z-index:1300;display:flex;flex-direction:column;gap:7px;pointer-events:none}
+.toast-region{position:fixed;right:calc(16px + env(safe-area-inset-right,0px));bottom:calc(38px + env(safe-area-inset-bottom,0px));z-index:1300;display:flex;flex-direction:column;gap:7px;pointer-events:none}
 .toast{position:relative;width:min(370px,calc(100vw - 32px));padding:11px 38px 11px 13px;background:var(--nav);color:#fff;border-left:4px solid #71ad7a;box-shadow:var(--shadow);font-size:11px;animation:toast-in .18s ease-out}
 .toast strong{display:block;margin-bottom:3px}
 .toast--warning{border-left-color:#e0a144}
@@ -1349,10 +1349,11 @@ html[data-send-timing-enhanced] .dialog--send .mail-compose-timing:not(:has(inpu
   .toast-region{bottom:calc(var(--tab-bar-h) + 10px)}
 }
 /* What a thumb presses is 44px. A link in a sentence or a table cell keeps its
-   line, and so does the cross inside an Inbox row's Response needed tag. */
+   line, and so do an Inbox row's Response needed button and that tag's cross.
+   A text area and a Work Centre tab are already taller. */
 @media(max-width:599px){
-  button:not(.response-tag-remove,.nav-link),summary:not(.nav-link),.btn,.icon-button,.tab,.chip,.section-link,.link-button,.estimate-tab,.pc-pill,.wa-scope-tab,.admin-nav a,.command-result,select,textarea,input:not([type="checkbox"],[type="radio"],[type="file"]),label:has(>input:is([type="checkbox"],[type="radio"])){min-height:44px!important}
-  .btn--icon,.icon-button,.dialog-close,.dismiss,.pin-toggle,.mail-format,.pc-icon-btn,.wa-chip-unlink,.grid .del{min-width:44px!important}
+  button:not(.response-tag-remove,.response-tag-add,.nav-link),summary:not(.nav-link),.btn,.icon-button:not(.response-tag-add),.tab:not(.wc-tabs .tab),.chip,.section-link,.link-button,.estimate-tab,.pc-pill,.wa-scope-tab,.admin-nav a,.command-result,select,input:not([type="checkbox"],[type="radio"],[type="file"]),label:has(>input:is([type="checkbox"],[type="radio"])){min-height:44px!important}
+  .btn--icon,.icon-button:not(.response-tag-add),.dialog-close,.dismiss,.pin-toggle,.mail-format,.pc-icon-btn,.wa-chip-unlink,.grid .del{min-width:44px!important}
   ::file-selector-button{min-height:44px}
   summary,label:has(>input:is([type="checkbox"],[type="radio"])){align-content:center}
   .link-button{display:inline-flex;align-items:center}
@@ -1365,14 +1366,16 @@ html[data-send-timing-enhanced] .dialog--send .mail-compose-timing:not(:has(inpu
   .panel:has(>.table){overflow-x:auto}
 }
 /* The page reaches a phone's edges (viewport-fit=cover, for the bar's inset):
-   held sideways, everything keeps clear of the notch as it did before. */
+   everything keeps clear of the notch, held sideways, and of the strip at the
+   foot of the screen. Each inset is 0 on a desktop. */
 body{padding-inline:env(safe-area-inset-left,0px) env(safe-area-inset-right,0px)}
 body :is(.dialog-backdrop,.case-viewer,.panel.is-expanded){left:env(safe-area-inset-left,0px);right:env(safe-area-inset-right,0px)}
+body :is(.case-viewer,.panel.is-expanded){padding-bottom:env(safe-area-inset-bottom,0px)}
 /* A dialog fills a phone's screen, whatever size its own class gives it: the
    body scrolls between the head and the foot. */
 @media screen and (max-width:599px){
   .dialog-backdrop{padding:0;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:stretch}
-  .dialog-backdrop>.dialog{width:100%!important;max-width:none!important;height:100%!important;max-height:none!important;border:0;box-shadow:none}
+  .dialog-backdrop>.dialog{width:100%!important;max-width:none!important;height:100%!important;max-height:none!important;padding-bottom:env(safe-area-inset-bottom,0px);border:0;box-shadow:none}
   .dialog-backdrop>.dialog,.dialog-backdrop>.dialog>form:has(>.dialog-body){display:flex;flex-direction:column}
   .dialog-backdrop>.dialog>form:has(>.dialog-body),.dialog-backdrop>.dialog .dialog-body,.dialog-backdrop>.dialog>.command-results{flex:1 1 auto;min-height:0}
   .dialog-backdrop>.dialog .dialog-head,.dialog-backdrop>.dialog .dialog-foot{flex:none}
