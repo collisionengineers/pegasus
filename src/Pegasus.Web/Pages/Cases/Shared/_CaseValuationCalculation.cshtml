@@ -129,7 +129,7 @@
                                number, so the two rows can be told apart. *@
                             otherNumber++;
                             <div class="add add--custom @(row.Selected ? "on" : null)" data-valuation-add="@index" data-valuation-other>
-                                <input type="checkbox" name="selection.AdditionSelected" value="@index" form="@lineForm" id="f-valuation-add-@index" checked="@(row.Selected ? "checked" : null)" data-preset-toggle data-valuation-input aria-label="@ValuationLabels.OtherIncrease(otherNumber)" />
+                                <label class="add-tick"><input type="checkbox" name="selection.AdditionSelected" value="@index" form="@lineForm" id="f-valuation-add-@index" checked="@(row.Selected ? "checked" : null)" data-preset-toggle data-valuation-input aria-label="@ValuationLabels.OtherIncrease(otherNumber)" /></label>
                                 <input type="hidden" name="selection.AdditionPresetId" value="@Guid.Empty" form="@lineForm" />
                                 <input type="hidden" name="selection.AdditionPresetVersion" value="0" form="@lineForm" />
                                 <input type="text" name="selection.AdditionLabel" form="@lineForm" maxlength="@ValuationCalculationPolicy.MaximumAdditionLabelLength"
