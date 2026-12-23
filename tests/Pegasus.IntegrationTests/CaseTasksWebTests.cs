@@ -819,6 +819,11 @@ public sealed class CaseTasksWebTests
         Assert.Contains($"data-complete-open-task=\"{other.Id:D}\"", openList.Value, StringComparison.Ordinal);
         Assert.Contains("name=\"fromDialog\" value=\"false\"", openList.Value, StringComparison.Ordinal);
         Assert.Contains("name=\"expectedTaskVersion\" value=\"1\"", openList.Value, StringComparison.Ordinal);
+        // A take-over task is the step once, with one Complete; it is not repeated in the list.
+        Assert.Equal(1, Occurrences(html, $"id=\"case-next-task-complete-{takeover.Id:N}\""));
+        Assert.Equal(1, Occurrences(html, $"data-complete-next-task=\"{takeover.Id:D}\""));
+        Assert.DoesNotContain($"id=\"case-open-task-complete-{takeover.Id:N}\"", html, StringComparison.Ordinal);
+        Assert.Equal(2, Occurrences(html, "handler=CompleteCaseTask"));
 
         // Completing from Next action (fromDialog=false) returns to the Case without opening the dialog, with the notice.
         using var completed = await workspace.Client.PostAsync(
@@ -887,6 +892,7 @@ public sealed class CaseTasksWebTests
             "<div class=\"sub-panel blockers\" data-open-tasks>.*?</div>",
             RegexOptions.Singleline | RegexOptions.CultureInvariant);
         Assert.True(openList.Success, "The Report sent open-tasks sub-panel is not rendered.");
+        var initialRows = new Dictionary<Guid, string>();
         foreach (var task in new[] { first, second })
         {
             var row = Regex.Match(
@@ -904,9 +910,14 @@ public sealed class CaseTasksWebTests
             Assert.Contains($"name=\"expectedTaskVersion\" value=\"{task.Version}\"", row.Value, StringComparison.Ordinal);
             Assert.Contains($"data-busy-label=\"{Pegasus.Web.Presentation.OperatorLabels.Busy.Completing}\"", row.Value, StringComparison.Ordinal);
             Assert.Contains($">{TaskLabels.Complete}</button>", row.Value, StringComparison.Ordinal);
+            Assert.Equal(store.CaseVersion.ToString(CultureInfo.InvariantCulture), InputValue(row.Value, "expectedVersion"));
+            initialRows[task.Id] = row.Value;
         }
         Assert.Equal(2, Occurrences(openList.Value, "data-dialog-open=\"case-tasks-dialog\""));
         Assert.Equal(2, Occurrences(openList.Value, "handler=CompleteCaseTask"));
+        var firstKey = InputValue(initialRows[first.Id], "operationKey");
+        var secondKey = InputValue(initialRows[second.Id], "operationKey");
+        Assert.NotEqual(firstKey, secondKey);
 
         // Completing from the card posts with fromDialog=false and returns to the Case, not the dialog.
         using var completed = await workspace.Client.PostAsync(
@@ -915,10 +926,10 @@ public sealed class CaseTasksWebTests
                 workspace.AntiforgeryToken,
                 ("id", store.CaseId.ToString("D")),
                 ("taskId", first.Id.ToString("D")),
-                ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
-                ("expectedTaskVersion", first.Version.ToString(CultureInfo.InvariantCulture)),
-                ("operationKey", "8a8b8c8d8e8f80818283848586878889"),
-                ("editLeaseToken", store.LeaseToken),
+                ("expectedVersion", InputValue(initialRows[first.Id], "expectedVersion")),
+                ("expectedTaskVersion", InputValue(initialRows[first.Id], "expectedTaskVersion")),
+                ("operationKey", firstKey),
+                ("editLeaseToken", InputValue(initialRows[first.Id], "editLeaseToken")),
                 ("fromDialog", "false")));
         Assert.Equal(HttpStatusCode.Redirect, completed.StatusCode);
         var location = completed.Headers.Location?.OriginalString ?? string.Empty;
@@ -928,13 +939,43 @@ public sealed class CaseTasksWebTests
         Assert.Equal(first.Id, done.TaskId);
         Assert.Equal(first.Version, done.ExpectedTaskVersion);
         Assert.Equal(TaskLabels.CompleteReason, done.Reason);
+        // A task completion moves the Case version on, so the redrawn card must give the
+        // other row the new version and a fresh operation key for its own Complete.
+        store.AdvanceBySystemWork();
         var afterComplete = WebUtility.HtmlDecode(await GetHtmlAsync(workspace.Client, location));
         Assert.Contains(TaskLabels.CompletedNotice, afterComplete, StringComparison.Ordinal);
-        // The completed task no longer appears in the card's open-tasks list.
         store.OpenTasks = [second];
         var afterListRead = WebUtility.HtmlDecode(await GetHtmlAsync(workspace.Client, location));
-        Assert.Contains($"data-open-task=\"{second.Id:D}\"", afterListRead, StringComparison.Ordinal);
         Assert.DoesNotContain($"data-open-task=\"{first.Id:D}\"", afterListRead, StringComparison.Ordinal);
+        var redrawnSecond = Regex.Match(
+            afterListRead,
+            $"<li class=\"blocker\" data-open-task=\"{second.Id:D}\">.*?</li>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        Assert.True(redrawnSecond.Success, "The remaining open task's row is not redrawn.");
+        Assert.Equal(store.CaseVersion.ToString(CultureInfo.InvariantCulture), InputValue(redrawnSecond.Value, "expectedVersion"));
+        var secondRedrawnKey = InputValue(redrawnSecond.Value, "operationKey");
+        Assert.NotEqual(firstKey, secondRedrawnKey);
+        Assert.NotEqual(secondKey, secondRedrawnKey);
+        using var secondCompleted = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=CompleteCaseTask",
+            Form(
+                workspace.AntiforgeryToken,
+                ("id", store.CaseId.ToString("D")),
+                ("taskId", second.Id.ToString("D")),
+                ("expectedVersion", InputValue(redrawnSecond.Value, "expectedVersion")),
+                ("expectedTaskVersion", InputValue(redrawnSecond.Value, "expectedTaskVersion")),
+                ("operationKey", secondRedrawnKey),
+                ("editLeaseToken", InputValue(redrawnSecond.Value, "editLeaseToken")),
+                ("fromDialog", "false")));
+        Assert.Equal(HttpStatusCode.Redirect, secondCompleted.StatusCode);
+        var secondLocation = secondCompleted.Headers.Location?.OriginalString ?? string.Empty;
+        Assert.StartsWith($"/Cases/{store.CaseId:D}", secondLocation, StringComparison.Ordinal);
+        Assert.DoesNotContain("dialog=tasks", secondLocation, StringComparison.Ordinal);
+        Assert.Equal(2, store.TaskCompletions.Count);
+        Assert.Equal(second.Id, store.TaskCompletions[1].TaskId);
+        Assert.Equal(store.CaseVersion, store.TaskCompletions[1].ExpectedCaseVersion);
+        Assert.Equal(second.Version, store.TaskCompletions[1].ExpectedTaskVersion);
+        Assert.Equal(secondRedrawnKey, store.TaskCompletions[1].OperationKey);
 
         // While a colleague holds the lease, Complete is omitted and the description link stays.
         store.OpenTasks = [first, second];

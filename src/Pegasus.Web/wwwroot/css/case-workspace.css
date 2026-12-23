@@ -82,10 +82,11 @@
 .next-step-task-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .next-step-task-actions form{flex:1 1 auto;margin:0}
 .next-step-task-actions form .btn{width:100%}
-/* An open task in Next action: the row's padding moves to the description link that opens the Tasks dialog (v41 K3), and Complete sits beside it when tasks may change. */
+/* An open task in Next action: the row's padding moves to the description link that opens the Tasks dialog (v41 K3), and Complete sits beside it when tasks may change. The description wraps; the button keeps its width. */
 [data-open-tasks] .blocker{display:flex;align-items:center;gap:8px;padding:0}
-[data-open-tasks] .blocker>a{display:block;flex:1 1 auto;min-width:0;padding:9px 10px;color:inherit;text-decoration:none}
+[data-open-tasks] .blocker>a{display:block;flex:1 1 auto;min-width:0;padding:9px 10px;color:inherit;text-decoration:none;overflow-wrap:anywhere}
 [data-open-tasks] .blocker>form{flex:none;margin:0;padding-right:8px}
+[data-open-tasks] .blocker>form .btn{white-space:nowrap}
 /* Report not ready: everything outstanding, folded until opened. The
    requirement is the link; an amber dot marks each item, never a fill. */
 .report-not-ready>.panel-head h2{display:flex;align-items:center;gap:6px}
