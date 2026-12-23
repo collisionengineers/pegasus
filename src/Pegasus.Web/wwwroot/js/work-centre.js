@@ -43,6 +43,18 @@
         return;
     }
 
+    // On a phone the strip of tabs scrolls sideways: the tab in view is brought
+    // to its middle, so Needs attention, the last of five, can be seen.
+    var phone = window.matchMedia('(max-width: 599px)');
+    function showCurrentTab() {
+        var strip = root().querySelector('.wc-tabs');
+        var tab = strip && strip.querySelector('[aria-selected="true"]');
+        if (tab && phone.matches) {
+            strip.scrollLeft += tab.getBoundingClientRect().left - strip.getBoundingClientRect().left
+                - (strip.clientWidth - tab.offsetWidth) / 2;
+        }
+    }
+
     // The section tabs (v30 WD) are links to the same page with ?tab=; with
     // script they switch the rendered panels in place and write the tab into
     // the address, so a background refresh and F5 keep the section.
@@ -71,6 +83,7 @@
         if (focus) {
             target.focus();
         }
+        showCurrentTab();
         return true;
     }
 
@@ -243,11 +256,19 @@
             }
         }
 
+        // The filter chips a phone folds stay as the person left them.
+        var kinds = live.querySelector('[data-wc-kinds]');
+        var nextKinds = next.querySelector('[data-wc-kinds]');
+        if (kinds && nextKinds) {
+            nextKinds.open = kinds.open;
+        }
+
         // Adopt rather than clone: a retained stale section keeps its existing
         // event listeners and controls while the successful sections are new.
         var adopted = document.adoptNode(next);
         live.replaceWith(adopted);
         restoreScroll(adopted, savedScroll);
+        showCurrentTab();
         if (retained) {
             setOutcome(adopted, 'partial');
         }
@@ -355,6 +376,7 @@
         focusable.focus({ preventScroll: false });
     }
 
+    showCurrentTab();
     focusNamedRow();
 
     window.setInterval(function () {

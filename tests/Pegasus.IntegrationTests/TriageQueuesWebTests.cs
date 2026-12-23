@@ -374,7 +374,7 @@ public sealed class TriageQueuesWebTests
         Assert.True(start >= 0, $"{reference} is not listed With Engineer.");
         var row = html[start..html.IndexOf("</tr>", start, StringComparison.Ordinal)];
         Assert.Contains(
-            $"<td><span class=\"cases-quiet\">{Pegasus.Web.Presentation.OperatorLabels.CaseWorkspace.Unassigned}</span></td>",
+            $"<td data-label=\"Engineer\"><span class=\"cases-quiet\">{Pegasus.Web.Presentation.OperatorLabels.CaseWorkspace.Unassigned}</span></td>",
             row,
             StringComparison.Ordinal);
     }
@@ -621,8 +621,8 @@ public sealed class TriageQueuesWebTests
         Assert.Contains(registration, html, StringComparison.Ordinal);
         Assert.Contains(provider, html, StringComparison.Ordinal);
         // The table gives Provider and Assignee their own cells.
-        Assert.Contains($"<td>{provider}</td>", html, StringComparison.Ordinal);
-        Assert.Contains($"<td>{DevelopmentOfflineIdentity.UserName}</td>", WebUtility.HtmlDecode(html), StringComparison.Ordinal);
+        Assert.Contains($"<td data-label=\"Principal\">{provider}</td>", html, StringComparison.Ordinal);
+        Assert.Contains($"<td data-label=\"Assignee\">{DevelopmentOfflineIdentity.UserName}</td>", WebUtility.HtmlDecode(html), StringComparison.Ordinal);
         // The claim number is retained on the summary as its own member, and
         // is no longer what the row calls the reference.
         var summary = Assert.Single(

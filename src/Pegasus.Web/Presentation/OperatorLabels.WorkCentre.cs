@@ -37,6 +37,12 @@ public static partial class OperatorLabels
         public const string FindInWorkCentre = "Filter Work Centre items";
         public const string FindWorkCentrePlaceholder = "Filter by Case, VRM, claimant or action…";
         public const string FindPlaceholder = "Find in this work";
+
+        /// <summary>Read aloud only, for a phone's Cases sort list (operator, 23 December 2026).</summary>
+        public const string Sort = "Sort";
+
+        /// <summary>The Needs attention filter chips, and the button that opens them on a phone.</summary>
+        public const string Kinds = "Kinds";
         public const string ClearFilters = "Clear filters";
         public const string NothingNeedsAttention = "Nothing needs attention";
         public const string NoMatches = "No work matches these filters.";

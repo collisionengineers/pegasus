@@ -223,6 +223,10 @@ Europe/London, both to the instant of the read. All are office-wide.
 | Reports sent | Reports whose earliest send falls in the window, each once. E-mail uses Outlook Sent time, falling back to when Pegasus first observed it if that time is absent; a report-sent mark uses the time it was marked. An Inspection + Audit Case's two reports count two even when one e-mail carried both. A re-send is not counted and there is no Re-send figure, and an initial report's send is not counted. Management Reports counts the same sends ([administration](administration.md)) |
 | E-mails received | Mailbox receipts; uploads, other channels and pictures [split off](image-intake.md#image-intake-records) an e-mail are not counted |
 
+On a phone (under 600px wide) the five counts take two short rows and Activity
+is drawn under the panel of tabs; read aloud and by keyboard it still follows
+Office queues.
+
 Each card reads on its own. A failed read shows the card's unavailable
 notice ("Activity is unavailable." for Activity) and no figure. A dismissal
 changes no figure.
@@ -251,6 +255,8 @@ list cannot be read it says **Scheduled e-mails are unavailable.**
 - The chosen tab travels in the address, so Refresh, F5 and the background
   refresh keep it. One search box in the panel head applies `q` to the
   active tab, on the server.
+- On a phone the tabs are one strip that scrolls sideways to the tab in view,
+  and every row is a card.
 
 ### Needs attention
 
@@ -297,7 +303,9 @@ any filter. **Find** narrows the scoped list by a case-insensitive match on
 the row's reference, title, detail (Principal, sender or instruction) and
 owner, before paging, and travels with every address on the page. **Clear
 filters** appears when a chip or term is on. A filter that matches nothing
-keeps the toolbar and says "No work matches these filters."
+keeps the toolbar and says "No work matches these filters." On a phone the
+chips fold behind a **Kinds** button, open while a chip is on; a refresh leaves
+them as they were.
 
 **The ledger** has the columns Next action (with the kind beneath),
 Record / detail (the reference links to the Case or the Unidentified item;
@@ -462,6 +470,13 @@ Missing orders the 100 Not ready Cases the queue read, which under that sort
 are the newest. Under any other sort Not ready reads the first 100 in that
 order. Triage and Unassigned Images keep their order and have plain headings.
 An unknown `sort`, `dir` or `engineer` value answers Not found.
+
+**On a phone** the open queue is one line with its count, which opens the
+others. A row is a card with its headings as captions, so a list beside the
+filters, spoken as "Sort", offers the same columns: choosing one gives that
+column's first direction, and the arrow turns it round. Both keep the queue and
+its filters and, like a heading, start at page 1. A press on a card opens the
+row and its reference opens the Case, as in the table.
 
 The rail keeps Principal and, where the next queue has that column, the sort.
 Find and Engineer stay with their queue. Sorting, filtering and paging close

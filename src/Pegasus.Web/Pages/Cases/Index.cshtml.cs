@@ -365,19 +365,20 @@ public sealed class IndexModel(
     /// <summary>
     /// A heading's address: the sorted column turns round; another column takes
     /// its first press, Received and Last Update newest first and the rest ascending. The
-    /// fragment names the heading, so the keyboard returns to it.
+    /// fragment names the heading, or the control given, so the keyboard returns to it.
     /// </summary>
-    public string SortHref(Column column)
+    public string SortHref(Column column, string? returnTo = null)
     {
         var descending = column.Sort == ActiveSort ? !SortsDescending : StartsNewestFirst(column.Sort);
         var isDefault = column.Sort == ReceivedSort && descending;
+        var fragment = returnTo ?? $"cases-sort-{column.Sort}";
         return Address(
             Queue,
             selected: null,
             page: 1,
             keepFilters: true,
             sort: isDefault ? null : column.Sort,
-            direction: isDefault ? null : descending ? Descending : Ascending) + $"#cases-sort-{column.Sort}";
+            direction: isDefault ? null : descending ? Descending : Ascending) + $"#{fragment}";
     }
 
     /// <summary>

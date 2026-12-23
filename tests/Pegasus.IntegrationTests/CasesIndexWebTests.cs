@@ -1076,6 +1076,60 @@ public sealed class CasesIndexWebTests
     }
 
     /// <summary>
+    /// Issue 3032: a phone draws the open queue as one line and sorts from a
+    /// list of the same columns, which keeps the filters; the arrow beside it
+    /// turns the open sort round as its heading does.
+    /// </summary>
+    [Fact]
+    public async Task APhoneNamesTheOpenQueueOnOneLineAndSortsFromAList()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ImageIntakeTestData.SeedInstructionCaseAsync(factory, client, "AA11 AAA", "V73-SORT-01");
+
+        var plain = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=review");
+        Assert.Matches(
+            new Regex(@"<details class=""cases-queue-fold"" data-cases-queue-fold>.*?<span>Review</span>\s*<span class=""cases-queue-count"">1</span>.*?</details>\s*<form[^>]*scope-list", RegexOptions.Singleline),
+            plain);
+        var form = SortForm(plain);
+        var headings = Regex.Matches(plain, "id=\"cases-sort-([a-z-]+)\"").Select(match => match.Groups[1].Value).ToArray();
+        Assert.Contains("last-update", headings);
+        Assert.Equal(headings, Regex.Matches(form, "<option value=\"([a-z-]+)\"").Select(match => match.Groups[1].Value).ToArray());
+        Assert.Matches("<option value=\"received\" selected=\"selected\">", form);
+        Assert.Contains($"<label class=\"sr-only\" for=\"queue-sort\">{Pegasus.Web.Presentation.OperatorLabels.WorkCentre.Sort}</label>", form, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"dir\"", form, StringComparison.Ordinal);
+
+        var sorted = SortForm(await IntakeWebDriver.GetHtmlAsync(
+            client, "/Cases?tab=review&find=AA11AAA&urgent=true&sort=last-update&dir=asc"));
+        Assert.Matches("<option value=\"last-update\" selected=\"selected\">Last Update</option>", sorted);
+        Assert.Contains("<input type=\"hidden\" name=\"tab\" value=\"review\" />", sorted, StringComparison.Ordinal);
+        Assert.Contains("<input type=\"hidden\" name=\"find\" value=\"AA11AAA\" />", sorted, StringComparison.Ordinal);
+        Assert.Contains("<input type=\"hidden\" name=\"urgent\" value=\"true\" />", sorted, StringComparison.Ordinal);
+        Assert.Contains("#icon-arrow-up", sorted, StringComparison.Ordinal);
+        var turned = Regex.Match(sorted, "id=\"queue-sort-direction\" href=\"([^\"]+)\"");
+        Assert.True(turned.Success);
+        var address = WebUtility.HtmlDecode(turned.Groups[1].Value);
+        Assert.Contains("sort=last-update&dir=desc", address, StringComparison.Ordinal);
+        Assert.Contains("find=AA11AAA", address, StringComparison.Ordinal);
+        Assert.EndsWith("#queue-sort-direction", address, StringComparison.Ordinal);
+
+        foreach (var tab in new[] { "triage", "unassigned", "unassigned&show=unidentified" })
+        {
+            var other = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab={tab}");
+            Assert.Contains("data-cases-queue-fold", other, StringComparison.Ordinal);
+            Assert.DoesNotContain("queue-sort", other, StringComparison.Ordinal);
+        }
+
+        static string SortForm(string html)
+        {
+            var match = Regex.Match(html, "<form method=\"get\" action=\"/Cases#queue-sort\".*?</form>", RegexOptions.Singleline);
+            Assert.True(match.Success);
+            return match.Value;
+        }
+    }
+
+    /// <summary>
     /// The list load costs the same statements for four rows as for two.
     /// </summary>
     [Fact]

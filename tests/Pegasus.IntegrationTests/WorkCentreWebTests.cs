@@ -48,7 +48,9 @@ public sealed class WorkCentreWebTests
         Assert.Contains("Scheduled e-mails", html, StringComparison.Ordinal);
         Assert.Contains("QDOS26123", html, StringComparison.Ordinal);
         Assert.Contains("Reviewed subject", html, StringComparison.Ordinal);
-        Assert.Contains("booker", html, StringComparison.Ordinal);
+        // A phone's card shows the heading beside these two.
+        Assert.Contains($"<td data-label=\"{OperatorLabels.WorkCentre.Owner}\">booker</td>", html, StringComparison.Ordinal);
+        Assert.Contains($"<td data-label=\"{OperatorLabels.WorkCentre.Due}\">", html, StringComparison.Ordinal);
         Assert.Contains("Review required", html, StringComparison.Ordinal);
         Assert.Contains("The Case is on hold.", html, StringComparison.Ordinal);
         Assert.Contains("case-files-correspondence", html, StringComparison.Ordinal);
@@ -238,6 +240,9 @@ public sealed class WorkCentreWebTests
         Assert.Matches("data-wc-kind=\"held\">Held<span class=\"n\">3</span>", html);
         Assert.Matches("data-wc-kind=\"triage\">Triage<span class=\"n\">5</span>", html);
         Assert.Contains("class=\"chip on\"", html, StringComparison.Ordinal);
+        // A phone folds the chips behind Kinds (issue 3032), open while one is on.
+        Assert.Contains("<details class=\"wc-kinds\" data-wc-kinds open=\"open\">", html, StringComparison.Ordinal);
+        Assert.Contains("<details class=\"wc-kinds\" data-wc-kinds>", await GetOkAsync(client, "/?q=QDOS26&tab=attention"), StringComparison.Ordinal);
         Assert.Contains("name=\"q\" value=\"QDOS26\"", html, StringComparison.Ordinal);
         // Clear filters drops both the kinds and the term; the chip links keep the term.
         Assert.Contains($"href=\"/?scope=office&amp;tab=attention\" data-wc-clear>{OperatorLabels.WorkCentre.ClearFilters}</a>", html, StringComparison.Ordinal);

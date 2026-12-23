@@ -61,6 +61,16 @@ else
 {
 <section class="pane-layout pane-layout--2 queue-layout cases-queue @(isCaseScope ? "cases-queue--cases" : null)" data-cases-queue="@Model.Queue">
     <aside class="pane">
+        @* On a phone the open queue is one line that opens the list after it
+           (issue 3032): cases-index.css draws it and folds the list there only. *@
+        <details class="cases-queue-fold" data-cases-queue-fold>
+            <summary class="btn">
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href(Model.CurrentTab.Icon)" /></svg>
+                <span>@Model.CurrentTab.Label</span>
+                <span class="cases-queue-count">@Model.Count(Model.CurrentTab)</span>
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-down")" /></svg>
+            </summary>
+        </details>
         @* The rail: one continuous list with no headings or dividers (issue
            1046), buttons carrying tab=X in one GET form, so a scope opens
            with a plain native submit and keeps the Principal filter and the
@@ -159,6 +169,44 @@ else
                        href="@Model.Href(page: 1, keepFilters: false)"
                        hidden="@(Model.OffersClear ? null : "hidden")">Clear</a>
                 </form>
+                @* A phone's rows are cards with no headings to press (issue 3032):
+                   the same columns as a list, and the direction as an arrow. Its
+                   own form, so another column takes its own first direction, as its
+                   heading does; Find refreshes what it carries. *@
+                var sortedColumn = columns.First(item => item.Sort == Model.ActiveSort);
+                <form method="get" action="/Cases#queue-sort" class="cases-sort" data-auto-submit>
+                    <div class="cases-sort-fields" data-auto-submit-results="cases-sort">
+                        <input type="hidden" name="tab" value="@Model.Queue" />
+                        @if (Model.FindFilter is not null)
+                        {
+                            <input type="hidden" name="find" value="@Model.FindFilter" />
+                        }
+                        @if (Model.PrincipalFilter is not null)
+                        {
+                            <input type="hidden" name="principal" value="@Model.PrincipalFilter" />
+                        }
+                        @if (Model.EngineerFilter is not null)
+                        {
+                            <input type="hidden" name="engineer" value="@Model.EngineerFilter" />
+                        }
+                        @if (Model.UrgentOnly)
+                        {
+                            <input type="hidden" name="urgent" value="true" />
+                        }
+                        <label class="sr-only" for="queue-sort">@OperatorLabels.WorkCentre.Sort</label>
+                        <select id="queue-sort" name="sort">
+                            @foreach (var column in columns.Where(item => item.Sort is not null))
+                            {
+                                <option value="@column.Sort" selected="@(column == sortedColumn ? "selected" : null)">@column.Label</option>
+                            }
+                        </select>
+                        <noscript><button type="submit" class="btn">Apply</button></noscript>
+                        <a class="btn btn--icon" id="queue-sort-direction" href="@Model.SortHref(sortedColumn, "queue-sort-direction")">
+                            <span class="sr-only">@OperatorLabels.WorkCentre.Sort @sortedColumn.Label</span>
+                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href(Model.SortsDescending ? "icon-arrow-down" : "icon-arrow-up")" /></svg>
+                        </a>
+                    </div>
+                </form>
             }
             else if (Model.Queue == "unassigned")
             {
@@ -217,8 +265,11 @@ else
                             var rowHref = Model.RowHref(row);
                             <tr data-cases-row="@row.Id" data-select-url="@rowHref"
                                 aria-selected="@(open ? "true" : "false")" tabindex="-1">
-                                @foreach (var cell in row.Cells)
+                                @for (var index = 0; index < row.Cells.Count; index++)
                                 {
+                                    var cell = row.Cells[index];
+                                    // The heading, which a phone's card shows beside the value.
+                                    var heading = columns[index].Label;
                                     switch (cell.Kind)
                                     {
                                         case IndexModel.CellKind.Link:
@@ -237,22 +288,22 @@ else
                                             </td>
                                             break;
                                         case IndexModel.CellKind.Mono:
-                                            <td class="mono nowrap">@cell.Text</td>
+                                            <td class="mono nowrap" data-label="@heading">@cell.Text</td>
                                             break;
                                         case IndexModel.CellKind.Late:
-                                            <td class="nowrap cases-late">@cell.Text</td>
+                                            <td class="nowrap cases-late" data-label="@heading">@cell.Text</td>
                                             break;
                                         case IndexModel.CellKind.Date:
-                                            <td class="nowrap">@cell.Text</td>
+                                            <td class="nowrap" data-label="@heading">@cell.Text</td>
                                             break;
                                         case IndexModel.CellKind.Received:
-                                            <td class="nowrap cases-received">@cell.Text</td>
+                                            <td class="nowrap cases-received" data-label="@heading">@cell.Text</td>
                                             break;
                                         case IndexModel.CellKind.Lack:
-                                            <td><span class="cases-lack @(cell.Tone == "neutral" ? "is-neutral" : null)">@cell.Text</span></td>
+                                            <td data-label="@heading"><span class="cases-lack @(cell.Tone == "neutral" ? "is-neutral" : null)">@cell.Text</span></td>
                                             break;
                                         case IndexModel.CellKind.LastUpdate:
-                                            <td class="cases-update">
+                                            <td class="cases-update" data-label="@heading">
                                                 @if (cell.ReportTag is { } reportTag)
                                                 {
                                                     <span class="cases-update-stack">
@@ -281,16 +332,16 @@ else
                                             </td>
                                             break;
                                         case IndexModel.CellKind.Quiet:
-                                            <td><span class="cases-quiet">@cell.Text</span></td>
+                                            <td data-label="@heading"><span class="cases-quiet">@cell.Text</span></td>
                                             break;
                                         case IndexModel.CellKind.Chip:
-                                            <td>
+                                            <td data-label="@heading">
                                                 <partial name="Shared/_StatusChip" model="@cell.Text"
                                                          view-data='new ViewDataDictionary(ViewData) { ["StatusTone"] = cell.Tone }' />
                                             </td>
                                             break;
                                         default:
-                                            <td>@cell.Text</td>
+                                            <td data-label="@heading">@cell.Text</td>
                                             break;
                                     }
                                 }
