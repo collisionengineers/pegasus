@@ -174,9 +174,9 @@ public sealed class PrincipalApiSubmissionTests
         // Each is recorded with the status its caller was given.
         Assert.Equal(
             [
+                ("GET /api/principal/v1/submissions/{id:guid}", 408),
                 ("GET /api/principal/v1/submissions/{id:guid}", 500),
-                ("POST /api/principal/v1/submissions", 500),
-                ("GET /api/principal/v1/submissions/{id:guid}", 408)
+                ("POST /api/principal/v1/submissions", 500)
             ],
             (await ReadCallsAsync(faulting)).Select(call => (call.Route, call.StatusCode)));
 
@@ -276,7 +276,6 @@ public sealed class PrincipalApiSubmissionTests
         using var api = WithPrincipalApi(factory);
         using var client = IntakeWebDriver.CreateClient(api);
         var secret = await IssueQdosCredentialAsync(api);
-        var before = DateTimeOffset.UtcNow.AddMinutes(-1);
 
         foreach (var (method, path, status) in new[]
                  {
@@ -306,11 +305,11 @@ public sealed class PrincipalApiSubmissionTests
         var calls = await ReadCallsAsync(api);
         Assert.Equal(
             [
+                ("DELETE /api/principal/v1/cases", 405),
                 ("GET /api/principal/v1/cases", 200),
                 ("GET /api/principal/v1/cases", 400),
                 ("GET /api/principal/v1/cases/{reference}", 404),
                 ("GET /api/principal/v1/submissions/{id:guid}", 404),
-                ("DELETE /api/principal/v1/cases", 405),
                 ("POST /api/principal/v1/submissions", 201),
                 ("POST /api/principal/v1/submissions", 403)
             ],
@@ -321,7 +320,7 @@ public sealed class PrincipalApiSubmissionTests
         {
             Assert.Equal(principalId, call.PrincipalId);
             Assert.Equal(secret.Substring(4, 16), call.KeyId);
-            Assert.InRange(call.CalledAtUtc, before, DateTimeOffset.UtcNow.AddMinutes(1));
+            Assert.Equal(IntakeWebApplicationFactory.FixedUtcNow, call.CalledAtUtc);
             Assert.True(call.DurationMilliseconds >= 0);
         });
     }
@@ -1627,15 +1626,18 @@ public sealed class PrincipalApiSubmissionTests
         }
     }
 
+    /// <summary>
+    /// By route, then status: the suite's clock is fixed, so the calls'
+    /// own times do not order them.
+    /// </summary>
     private static async Task<List<PrincipalApiCallEntity>> ReadCallsAsync(WebApplicationFactory<Program> api)
     {
         await using var scope = api.Services.CreateAsyncScope();
         await using var context = await scope.ServiceProvider
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
             .CreateDbContextAsync();
-        return await context.PrincipalApiCalls.AsNoTracking()
-            .OrderBy(call => call.CalledAtUtc)
-            .ToListAsync();
+        var calls = await context.PrincipalApiCalls.AsNoTracking().ToListAsync();
+        return [.. calls.OrderBy(call => call.Route, StringComparer.Ordinal).ThenBy(call => call.StatusCode)];
     }
 
     private sealed class FailingCallWriter : IPrincipalApiCallWriter
