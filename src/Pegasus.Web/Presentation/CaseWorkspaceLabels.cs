@@ -88,7 +88,8 @@ public static class CaseWorkspaceLabels
         public const string ReviewOn = "Review on";
         public const string CorrectPrincipal = "Correct principal";
         public const string CreateAudit = "Create audit";
-        public const string CreateAuditReplacesReport = "This replaces the unsent first report.";
+        public const string UndoAudit = "Undo audit";
+        public const string ReplacesUnsentReport = "This replaces the unsent first report.";
         public const string MarkReportSent = "Mark report sent";
         public const string ExportCase = "Export case";
         public const string LogQuery = "Log query";
@@ -1691,8 +1692,7 @@ public static class CaseWorkspaceLabels
         public const string LaunchRefused =
             "The Glass's estimate was not started. Retry the operation.";
 
-        public const string ResumeRefused =
-            "The Glass's session was not resumed. Retry the operation.";
+        public const string ResumeRefused = Pegasus.Core.Assessment.GlassRepairEstimateSessionPolicy.ResumeRefused;
 
         /// <summary>
         /// This Pegasus does not reach Glass's: a command that still arrives is

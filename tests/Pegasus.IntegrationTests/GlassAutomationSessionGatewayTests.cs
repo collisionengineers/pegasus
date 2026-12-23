@@ -255,6 +255,27 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(2, harness.Import.Requests.Count);
     }
 
+    /// <summary>The connector's return held on an Audit undone since lands on no other report.</summary>
+    [Fact]
+    public async Task AHeldFinishOfAnUndoneAuditsSessionIsRefused()
+    {
+        var harness = Harness.Create();
+        var session = await AutomationStartAsync(harness);
+        harness.Mva.Respond("GET /ere/aco/selected.php", _ => EditorPage("selected.html", null));
+        harness.Import.Refusal = new CaseEditLeaseExpiredException(harness.CaseId, Harness.CaseVersion);
+        var held = await AutomationFinishAsync(harness, session);
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingImport, held.State);
+        harness.Import.Refusal = null;
+        harness.CaseAuthority.WorkUndone =
+            new GlassRepairEstimateRefusalException(GlassRepairEstimateSessionPolicy.ResumeRefused);
+
+        var refused = await Assert.ThrowsAsync<GlassRepairEstimateRefusalException>(
+            () => AutomationFinishAsync(harness, held, "mcp:finish-2"));
+
+        Assert.Equal(GlassRepairEstimateSessionPolicy.ResumeRefused, refused.Message);
+        Assert.Single(harness.Import.Requests);
+    }
+
     /// <summary>
     /// Interrupted work settles as a staff session's does: a start that never
     /// reached Glass's stays Prepared and a later start runs it; a finish

@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Workflow;
+using Pegasus.Infrastructure.Glass;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
 
@@ -279,6 +280,60 @@ public sealed class GlassRepairEstimatePersistenceTests
         Assert.Equal(canonicalKey, await harness.ActiveAccountKeyAsync(created.Session.Id));
         Assert.Equal(created.Session.Id, replayed.Session.Id);
         Assert.Equal(canonicalKey, replayed.Session.NormalizedExternalAccountKey);
+    }
+
+    /// <summary>
+    /// A session made while an Audit stood is that Audit's. Undone, its return
+    /// is neither resumed nor offered to reopen; a session made before the
+    /// Audit, or after the Undo, is another report's and stays.
+    /// </summary>
+    [Fact]
+    public async Task ASessionMadeOnAnUndoneAuditIsRefusedAndItsReturnIsLeftOut()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var created = Harness.StartUtc;
+        var undone = created.AddHours(2);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.CaseWorks.Add(new()
+            {
+                Id = Guid.NewGuid(),
+                CaseId = harness.CaseId,
+                Kind = CaseWorkKinds.Audit,
+                CreatedAtUtc = created,
+                UndoneAtUtc = undone
+            });
+            await context.SaveChangesAsync();
+        }
+        var authority = new EfGlassRepairEstimateCaseAuthority(harness.Factory, harness.TimeProvider);
+
+        async Task<Guid> SessionAsync(string key, DateTimeOffset at)
+        {
+            var material = harness.Material(EngineerAccountKey, GlassRepairEstimateSessionState.Completed, key);
+            var stored = await harness.Store.CreateAsync(
+                new(material.Session with { CreatedAtUtc = at }, material.ProtectedProviderState, material.CallbackDigest),
+                default);
+            return stored.Material.Session.Id;
+        }
+
+        var before = await SessionAsync("before-audit", created.AddMinutes(-1));
+        _ = await SessionAsync("on-audit", created.AddHours(1));
+        var after = await SessionAsync("after-undo", undone);
+
+        await authority.RequireStandingWorkAsync(harness.CaseId, created.AddMinutes(-1), default);
+        await authority.RequireStandingWorkAsync(harness.CaseId, undone, default);
+        await authority.RequireStandingWorkAsync(harness.OtherCaseId, created.AddHours(1), default);
+        foreach (var at in new[] { created, created.AddHours(1) })
+        {
+            var refused = await Assert.ThrowsAsync<GlassRepairEstimateRefusalException>(
+                () => authority.RequireStandingWorkAsync(harness.CaseId, at, default));
+            Assert.Equal(GlassRepairEstimateSessionPolicy.ResumeRefused, refused.Message);
+        }
+
+        var facts = await harness.Store.GetReturnFactsForCaseAsync(harness.CaseId, default);
+        Assert.Equal(
+            new[] { before, after }.Order(),
+            facts.Select(fact => fact.Session.Id).Order());
     }
 
     [Fact]

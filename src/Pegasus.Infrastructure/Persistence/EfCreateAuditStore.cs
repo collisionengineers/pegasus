@@ -6,15 +6,13 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
-using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
-/// Creates the Audit work of an Inspection + Audit Case or a standalone Audit
-/// Case (Original engineer report workflow) in one transaction under the Case's
+/// Creates or undoes Audit work in one transaction under the Case's
 /// workflow lock: the Audit work row, the primary report's approval and sent
 /// evidence moved onto the primary work, the Case back in Report preparation
 /// with its Engineers, the <c>a.</c> or <c>ap.</c> Audit reference, a copy of
@@ -22,13 +20,18 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <c>original_report.*</c> fields), and the custody work that creates the
 /// Audit's subfolder. Replays return the committed result.
 /// </summary>
-public sealed class EfCreateAuditStore(
+public sealed partial class EfCreateAuditStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
-    TimeProvider timeProvider) : ICreateAuditStore
+    TimeProvider timeProvider) : ICreateAuditStore, IUndoAuditStore
 {
     internal const string EventKind = "audit_created";
 
-    public async Task<CreateAuditOutcome> CreateAsync(
+    public Task<CreateAuditOutcome> CreateAsync(
+        CreateAuditRequest request,
+        CancellationToken cancellationToken) =>
+        StoreConcurrencyRetry.ExecuteAsync(token => CreateOnceAsync(request, token), cancellationToken);
+
+    private async Task<CreateAuditOutcome> CreateOnceAsync(
         CreateAuditRequest request,
         CancellationToken cancellationToken)
     {
@@ -37,53 +40,10 @@ public sealed class EfCreateAuditStore(
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken);
 
-        if (await context.CaseEditLeaseOperations.AsNoTracking().AnyAsync(
-                item => item.CaseId == request.CaseId && item.OperationKey == request.OperationKey,
-                cancellationToken))
-        {
-            throw new CaseOperationConflictException(request.CaseId, request.OperationKey);
-        }
-
-        // A replay is answered from the committed record before the workflow is read:
-        // it needs only the Case's identity, not the tracked workflow.
-        var replay = await context.CaseWorkflowEvents.AsNoTracking()
-            .SingleOrDefaultAsync(
-                item => item.CaseId == request.CaseId && item.OperationKey == request.OperationKey,
-                cancellationToken);
+        var replay = await FindEventAsync(context, request.CaseId, request.OperationKey, cancellationToken);
         if (replay is not null)
         {
-            // One read: the Case's identity (the hash check's reference and the answer's
-            // Audit reference) and its Audit work's id.
-            var committed = await context.Cases.AsNoTracking()
-                .Where(item => item.Id == request.CaseId)
-                .Select(item => new
-                {
-                    Identity = new CaseIdentity(
-                        item.Id, item.Principal.Code, item.Year, item.Sequence, item.Reference, item.AuditReference),
-                    AuditWorkId = item.Works
-                        .Where(work => work.Kind == CaseWorkKinds.Audit)
-                        .Select(work => (Guid?)work.Id)
-                        .FirstOrDefault()
-                })
-                .SingleAsync(cancellationToken);
-            if (!string.Equals(replay.EventType, EventKind, StringComparison.Ordinal)
-                || !CaseOperationReplay.FixedTimeEquals(
-                    replay.RequestHash,
-                    Fingerprint(request, CaseReferenceFormat.AuditReport(committed.Identity.Reference))))
-            {
-                throw new CaseOperationConflictException(request.CaseId, request.OperationKey);
-            }
-
-            var replayed = await ReplayAsync(
-                context,
-                request.CaseId,
-                committed.Identity,
-                committed.AuditWorkId
-                    ?? throw new InvalidDataException($"Case '{request.CaseId}' has no Audit work."),
-                replay.ResultJson,
-                request,
-                timeProvider.GetUtcNow(),
-                cancellationToken);
+            var replayed = await ReplayAsync(context, request, replay, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return replayed;
         }
@@ -105,7 +65,7 @@ public sealed class EfCreateAuditStore(
         var fingerprint = Fingerprint(request, auditReference);
 
         // Tracked: the primary row takes the Inspection report's evidence.
-        var works = await context.CaseWorks
+        var works = await context.ActiveCaseWorks
             .Where(item => item.CaseId == request.CaseId)
             .ToListAsync(cancellationToken);
         // The one Create audit rule, asked of what this transaction read: never
@@ -139,46 +99,21 @@ public sealed class EfCreateAuditStore(
 
         var primary = works.SingleOrDefault(item => item.Kind == CaseWorkKinds.Primary)
             ?? throw new InvalidDataException($"Case '{request.CaseId}' has no primary work.");
-        var currentIds = await context.Set<CaseReportGenerationEntity>().AsNoTracking()
-            .Where(item => item.WorkId == primary.Id && item.SupersededById == null
-                && item.State != nameof(CaseReportGenerationState.Stale))
-            .Select(item => item.Id).ToArrayAsync(cancellationToken);
-        var affected = new List<CaseReportGenerationRecord>();
         var omissions = CourtPartsOmissions.FromStorage(caseEntity.Principal.CourtPartsOmissions);
-        foreach (var generationId in currentIds)
-        {
-            var generation = await EfCaseReportGenerationStore.LoadRecordAsync(
-                context, request.CaseId, generationId, cancellationToken);
-            if (generation is not null && CourtPartsPolicy.ChangesReport(
-                omissions.For(generation.Snapshot.Report.Outcome) & ~generation.Snapshot.Report.OmittedCourtParts,
-                generation.Snapshot.Report))
-                affected.Add(generation);
-        }
-        var sent = affected.Count != 0 && await EfCaseReportSendHistoryQueries.AnySendAsync(
-            context, request.CaseId, primary.Id, cancellationToken);
-        Guid[] sendingOperations = sent
-            ? await context.Set<StaffMailSendOperationEntity>().AsNoTracking()
-                .Where(send => send.Purpose == StaffMailPurpose.CaseReport && send.State == StaffMailState.Sending
-                    && context.Set<CaseReportGenerationEntity>().Any(generation => generation.WorkId == primary.Id
-                        && (generation.Id == send.ContextId || generation.Id == send.SecondContextId)))
-                .Select(send => send.Id).ToArrayAsync(cancellationToken)
-            : [];
-        var deliverable = sent ? null : affected.FirstOrDefault(CaseReportDeliveryPolicy.IsDeliverable);
-        if (request.ConfirmsReplacement && request.ConfirmedReplacement != deliverable?.Id)
-            throw new CaseVersionConflictException(request.CaseId, request.ExpectedVersion, workflow.Version);
-        var intent = sent || affected.Count == 0 ? AuditPrimaryReportIntent.None
-            : deliverable is not null && request.RendersReplacement ? AuditPrimaryReportIntent.Replace
-            : AuditPrimaryReportIntent.Stale;
-        if (intent != AuditPrimaryReportIntent.None)
-            await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, request.CaseId, primary.Id,
-                CaseReportStaleReasons.ReportContentChanged, now, cancellationToken);
+        var primaryReport = await ChangePrimaryReportAsync(
+            context, workflow, primary.Id, request, omissions.For, now, cancellationToken);
         var beforeVersion = workflow.Version;
         var beforeJson = JsonSerializer.Serialize(new
         {
             workflow.State,
             workflow.ReportApprovalId,
             workflow.ReportSentEvidenceId,
-            caseEntity.AuditReference
+            caseEntity.AuditReference,
+            DueState = workflow.DueWork?.State,
+            NextChaseAtUtc = workflow.DueWork?.NextChaseAtUtc,
+            HeldAtUtc = workflow.DueWork?.HeldAtUtc,
+            RemainingChaseIntervalTicks = workflow.DueWork?.RemainingChaseIntervalTicks,
+            MissingMaterialReason = workflow.DueWork?.MissingMaterialReason
         });
 
         var auditWork = new CaseWorkEntity
@@ -233,26 +168,31 @@ public sealed class EfCreateAuditStore(
 
         await CopyReportWordingsAsync(context, primary.Id, auditWork.Id, cancellationToken);
 
-        var custodyWork = new ExternalWorkItemEntity
+        // One Case, reference, operation and creation owner, including
+        // while a worker owns a lease or the original operation awaits retry.
+        var custodyKey = CustodyOperationKey(caseEntity.Id);
+        var custodyWork = await context.ExternalWorkItems.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.OperationKey == custodyKey, cancellationToken);
+        var newCustody = custodyWork is null;
+        if (custodyWork is null)
         {
-            Id = Guid.NewGuid(),
-            CaseId = caseEntity.Id,
-            Case = caseEntity,
-            Kind = ExternalWorkKinds.CreateAuditReferenceCustody,
-            OperationKey = CustodyOperationKey(caseEntity.Id),
-            State = ExternalWorkStatePersistence.Pending,
-            AttemptCount = 0,
-            DueAtUtc = now,
-            AuditFolderCreationToken = CustodyCreationOwner.Create()
-        };
-        context.ExternalWorkItems.Add(custodyWork);
+            custodyWork = new ExternalWorkItemEntity
+            {
+                Id = Guid.NewGuid(),
+                CaseId = caseEntity.Id,
+                Case = caseEntity,
+                Kind = ExternalWorkKinds.CreateAuditReferenceCustody,
+                OperationKey = custodyKey,
+                State = ExternalWorkStatePersistence.Pending,
+                AttemptCount = 0,
+                DueAtUtc = now,
+                AuditFolderCreationToken = CustodyCreationOwner.Create()
+            };
+            context.ExternalWorkItems.Add(custodyWork);
+        }
 
         var actorName = await ActorNameAsync(context, request.Actor, cancellationToken);
-        string? issuedToken = null;
-        if (intent == AuditPrimaryReportIntent.Replace && request.ContinuesSession)
-            issuedToken = CaseMutationGuard.CompleteSessionWrite(workflow, true, now)?.Token;
-        else
-            CaseMutationGuard.Complete(workflow, keepsLease: intent == AuditPrimaryReportIntent.Replace);
+        var issuedToken = CompleteWrite(workflow, request, primaryReport.Intent, now);
         CaseMutationHistory.Add(
             context,
             workflow,
@@ -271,88 +211,83 @@ public sealed class EfCreateAuditStore(
                 AuditReference = auditReference,
                 PrimaryReportApprovalId = primary.ReportApprovalId,
                 PrimaryReportSentEvidenceId = primary.ReportSentEvidenceId,
-                PrimaryReportIntent = intent.ToString(),
+                PrimaryReportIntent = primaryReport.Intent.ToString(),
                 workflow.AssignedEngineerId,
                 workflow.SignOffEngineerId
             }),
             "create-audit-v1",
             now,
-            resultJson: JsonSerializer.Serialize(new
-            {
-                PrimaryReportIntent = intent.ToString(), AuditWorkId = auditWork.Id,
-                SendingOperationIds = sendingOperations,
-                AffectedPrimaryGenerationIds = sendingOperations.Length == 0 ? Array.Empty<Guid>() : affected.Select(item => item.Id).ToArray()
-            }));
+            resultJson: primaryReport.ResultJson());
 
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(
             new CreateAuditResult(identity with { AuditReference = auditReference }, auditWork.Id, auditReference, IsReplay: false)
-                { Intent = intent, IssuedSessionToken = issuedToken, CommittedVersion = workflow.Version },
-            custodyWork.Id);
+                { Intent = primaryReport.Intent, IssuedSessionToken = issuedToken, CommittedVersion = workflow.Version },
+            custodyWork.Id, PublishCustody: newCustody);
     }
 
-    private static async Task<CreateAuditOutcome> ReplayAsync(
-        PegasusDbContext context,
-        Guid caseId,
-        CaseIdentity identity,
-        Guid auditWorkId,
-        string? resultJson,
-        CreateAuditRequest request,
-        DateTimeOffset now,
+    private static async Task<CaseWorkflowEventEntity?> FindEventAsync(
+        PegasusDbContext context, Guid caseId, string operationKey, CancellationToken cancellationToken)
+    {
+        if (await context.CaseEditLeaseOperations.AsNoTracking().AnyAsync(
+                item => item.CaseId == caseId && item.OperationKey == operationKey, cancellationToken))
+        {
+            throw new CaseOperationConflictException(caseId, operationKey);
+        }
+
+        return await context.CaseWorkflowEvents.AsNoTracking().SingleOrDefaultAsync(
+            item => item.CaseId == caseId && item.OperationKey == operationKey, cancellationToken);
+    }
+
+    private static IQueryable<ActionHistoryEntity> History(
+        PegasusDbContext context, Guid caseId, string eventKind, string operationKey)
+    {
+        var aggregateId = caseId.ToString("D");
+        return context.ActionHistory.AsNoTracking().Where(row => row.AggregateType == "case"
+            && row.AggregateId == aggregateId && row.EventKind == eventKind && row.CorrelationId == operationKey);
+    }
+
+    private sealed record CreatedWork(Guid AuditWorkId, string AuditReference, string? PrimaryReportIntent);
+
+    private async Task<CreateAuditOutcome> ReplayAsync(
+        PegasusDbContext context, CreateAuditRequest request, CaseWorkflowEventEntity replay,
         CancellationToken cancellationToken)
     {
-        var auditReference = identity.AuditReference
-            ?? throw new InvalidDataException($"Case '{caseId}' has an Audit work without its Audit reference.");
+        var caseId = request.CaseId;
+        var identity = await context.Cases.AsNoTracking().Where(item => item.Id == caseId)
+            .Select(item => new CaseIdentity(
+                item.Id, item.Principal.Code, item.Year, item.Sequence, item.Reference, item.AuditReference))
+            .SingleAsync(cancellationToken);
+        if (replay.EventType != EventKind || !CaseOperationReplay.FixedTimeEquals(
+                replay.RequestHash, Fingerprint(request, CaseReferenceFormat.AuditReport(identity.Reference))))
+        {
+            throw new CaseOperationConflictException(caseId, request.OperationKey);
+        }
+
+        // The Case may no longer have an Audit, or have a different one.
+        // The original action already records exactly which work it created.
+        var json = await History(context, caseId, EventKind, request.OperationKey)
+            .Select(item => item.AfterJson).SingleAsync(cancellationToken);
+        var created = JsonSerializer.Deserialize<CreatedWork>(json!)
+            ?? throw new InvalidDataException("Missing committed Audit work.");
         var operationKey = CustodyOperationKey(caseId);
         var custodyWorkId = await context.ExternalWorkItems.AsNoTracking()
             .Where(item => item.OperationKey == operationKey)
             .Select(item => item.Id)
             .SingleAsync(cancellationToken);
-        var intent = AuditPrimaryReportIntent.None;
-        if (resultJson is not null)
-        {
-            using var result = JsonDocument.Parse(resultJson);
-            if (result.RootElement.TryGetProperty("PrimaryReportIntent", out var stored))
-                intent = Enum.Parse<AuditPrimaryReportIntent>(stored.GetString()!);
-        }
-        var documents = new List<AuditReplacementDocument>();
-        if (intent == AuditPrimaryReportIntent.Replace)
-        {
-            foreach (var kind in Enum.GetValues<CaseReportArtifactKind>())
-            {
-                var key = AuditReplacementKeys.For(auditWorkId, kind);
-                var artifact = await context.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
-                    .SingleOrDefaultAsync(item => item.OperationKey == key, cancellationToken);
-                if (artifact is null) continue;
-                var generation = await EfCaseReportGenerationStore.LoadRecordAsync(context, caseId, artifact.GenerationId, cancellationToken)
-                    ?? throw new InvalidDataException("The report generation is unavailable.");
-                var record = generation.Artifacts.Single(item => item.Id == artifact.Id);
-                documents.Add(new(kind, null, generation.Id, [], record.Filing, record.FailureCode,
-                    CaseReportDeliveryPolicy.IsDeliverable(record)));
-            }
-        }
-        var report = documents.SingleOrDefault(item => item.Kind == CaseReportArtifactKind.AssessmentReport);
-        var observation = report?.IsRecorded == true ? AuditPrimaryReportObservation.Made : report?.Filing switch
-        {
-            CaseReportArtifactFiling.Stored => AuditPrimaryReportObservation.Made,
-            CaseReportArtifactFiling.StorageFailed => AuditPrimaryReportObservation.Failed,
-            CaseReportArtifactFiling.NotProduced or null => AuditPrimaryReportObservation.NotMade,
-            _ => AuditPrimaryReportObservation.Pending
-        };
-        string? retainedToken = null;
-        if (request.ContinuesSession)
-        {
-            var workflow = await context.CaseWorkflows.AsNoTracking()
-                .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
-            if (workflow is not null && CaseEditAuthority.CanResume(
-                CaseMutationGuard.RetainedHolderKind(workflow.EditLeaseHolderKind), workflow.EditLeaseHolder,
-                workflow.EditLeaseExpiresAtUtc, request.Actor, now))
-                retainedToken = CaseMutationGuard.RetainedLeaseToken(workflow);
-        }
+        var intent = created.PrimaryReportIntent is { } recorded
+            ? Enum.Parse<AuditPrimaryReportIntent>(recorded)
+            : AuditPrimaryReportIntent.None;
+        var (observed, documents) = await ReadReplacementAsync(
+            context, caseId, intent, kind => AuditReplacementKeys.For(created.AuditWorkId, kind), cancellationToken);
+        var retainedToken = await RetainedTokenAsync(context, request, cancellationToken);
         return new(
-            new CreateAuditResult(identity with { AuditReference = auditReference }, auditWorkId, auditReference, IsReplay: true)
-                { Intent = intent, Observed = observation, ReplacementDocuments = documents, RetainedSessionToken = retainedToken },
+            new CreateAuditResult(identity with { AuditReference = created.AuditReference }, created.AuditWorkId, created.AuditReference, IsReplay: true)
+                {
+                    Intent = intent, Observed = observed, ReplacementDocuments = documents,
+                    RetainedSessionToken = retainedToken, CommittedVersion = replay.AfterVersion
+                },
             custodyWorkId);
     }
 
@@ -690,7 +625,7 @@ public sealed class EfCreateAuditStore(
         return actor.SubjectId;
     }
 
-    /// <summary>One Audit per Case, so one <c>a.</c> folder custody operation per Case.</summary>
+    /// <summary>One Audit folder custody operation per Case, shared by every creation.</summary>
     private static string CustodyOperationKey(Guid caseId) =>
         string.Create(CultureInfo.InvariantCulture, $"audit-reference-custody:{caseId:N}");
 

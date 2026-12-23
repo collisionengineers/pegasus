@@ -308,8 +308,9 @@ report's success; the Automation call fails.
   prints bank details, source documents and each
   image's order, rotation and crop.
 - **Staleness.** A generation goes stale when an accepted report fact,
-  its source evidence or its signatory changes, or when Create audit changes
-  the court parts of an unsent primary report ([cases](cases.md#create-audit));
+  its source evidence or its signatory changes, or when Create audit or Undo
+  audit changes the court parts of an unsent primary report
+  ([cases](cases.md#create-audit)), and an undone Audit's own generation does;
   notes, no-op saves and recipient edits do not. A signatory change that lands while the press or
   the Worker is confirming the report waits for that confirmation to
   commit and then stales the generation; a confirmation never writes over a
@@ -731,9 +732,11 @@ an AI draft whose send left the job as it was reopens too, to say so
 ## Send operations
 
 The transition into Sending takes the Case workflow lock and rechecks each
-carried report generation is current and deliverable. Create audit takes the
-same lock: it either sees the send in progress and leaves the first report
-alone, or stales the report first and the send is refused before transport.
+carried report generation is current and deliverable. Create audit and
+Undo audit take the same lock: each either sees the send in progress and
+leaves the first report alone, or stales the report first and the send is
+refused before transport. A pending send that carries the Audit's report, as
+either attachment, prevents [Undo audit](cases.md#undo-audit).
 
 Each send is one durable operation keyed by sender, mailbox and operation
 key with a server payload hash; a reused key with another payload fails.

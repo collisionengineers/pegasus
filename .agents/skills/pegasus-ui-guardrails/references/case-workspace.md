@@ -201,6 +201,9 @@ offered while a colleague holds it. Typical entries include:
 - Undo garage authorisation, on a Garage authorisation & invoice Audit whose garage is
   authorised and that is open and not held: the reason dialog (`_ReasonDialog`), as Return to
   Review;
+- Undo audit, on a Case whose Audit Core allows to be undone
+  ([Undo audit](../../../../docs/product/cases.md#undo-audit)) while no colleague is editing: the
+  reason dialog (`_ReasonDialog`), as Return to Review;
 - Archive, greyed in a `.menu-gated` span whose `title` reads "Complete or cancel every open
   task first." while the Case has an open task;
 - Send chaser, on any open Case where staff mail is composed in: a

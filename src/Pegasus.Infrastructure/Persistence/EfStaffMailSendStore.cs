@@ -90,8 +90,25 @@ internal sealed class EfStaffMailSendStore(
         }
 
         if (command.Purpose == StaffMailPurpose.CaseReport)
+        {
+            // Order the durable preparation against Undo. A preparation
+            // committed first blocks Undo until it settles. If Undo won,
+            // neither report in this envelope can send the retired work.
+            var reports = db.Set<CaseReportGenerationEntity>().AsNoTracking();
+            var caseId = await reports.Where(item => item.Id == command.ContextId)
+                .Select(item => (Guid?)item.CaseId).SingleOrDefaultAsync(cancellationToken)
+                ?? throw new InvalidOperationException("The case report generation is unavailable.");
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, caseId, cancellationToken);
+            var secondId = command.SecondReport?.ContextId;
+            var matching = await reports.CountAsync(item =>
+                item.CaseId == caseId && item.Work.UndoneAtUtc == null
+                && (item.Id == command.ContextId || item.Id == secondId), cancellationToken);
+            if (matching != (secondId.HasValue ? 2 : 1))
+            {
+                throw new InvalidOperationException("The case report generation is unavailable.");
+            }
             await EfScheduledReportGuard.CheckAsync(db, command, null, false, cancellationToken);
-
+        }
         // The marker names the durable operation, not a separate random identity.
         var operationId = Guid.NewGuid();
         var entity = new StaffMailSendOperationEntity
@@ -407,16 +424,16 @@ internal sealed class EfStaffMailSendStore(
         PegasusDbContext db, Guid caseId, StaffMailSendOperationEntity send,
         DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var auditId = await db.CaseWorks.AsNoTracking().Where(work => work.CaseId == caseId
-                && work.Kind == CaseWorkKinds.Audit).Select(work => (Guid?)work.Id).SingleOrDefaultAsync(cancellationToken);
-        if (auditId is null) return;
+        // The last Create audit or Undo audit decides: a later one read the
+        // report afresh, and recorded the sends in flight that spared it.
         var resultJson = await db.CaseWorkflowEvents.AsNoTracking()
-            .Where(item => item.CaseId == caseId && item.EventType == EfCreateAuditStore.EventKind)
+            .Where(item => item.CaseId == caseId && (item.EventType == EfCreateAuditStore.EventKind
+                || item.EventType == EfCreateAuditStore.UndoEventKind))
             .OrderByDescending(item => item.AfterVersion).Select(item => item.ResultJson)
             .FirstOrDefaultAsync(cancellationToken);
         if (resultJson is null) return;
         var held = JsonSerializer.Deserialize<AuditSendHold>(resultJson);
-        if (held?.AuditWorkId != auditId || held.SendingOperationIds is not { Length: > 0 } recordedSends
+        if (held?.SendingOperationIds is not { Length: > 0 } recordedSends
             || held.AffectedPrimaryGenerationIds is not { Length: > 0 } affected) return;
         var carriedPrimary = await db.Set<CaseReportGenerationEntity>().AsNoTracking().AnyAsync(item =>
             item.CaseId == caseId && item.WorkId == caseId
@@ -434,7 +451,7 @@ internal sealed class EfStaffMailSendStore(
                 CaseReportStaleReasons.ReportContentChanged, now);
     }
 
-    private sealed record AuditSendHold(Guid AuditWorkId, Guid[]? SendingOperationIds, Guid[]? AffectedPrimaryGenerationIds);
+    private sealed record AuditSendHold(Guid[]? SendingOperationIds, Guid[]? AffectedPrimaryGenerationIds);
 
     private static async Task RequireCurrentReportAsync(
         PegasusDbContext db, Guid caseId, Guid generationId, CancellationToken cancellationToken)

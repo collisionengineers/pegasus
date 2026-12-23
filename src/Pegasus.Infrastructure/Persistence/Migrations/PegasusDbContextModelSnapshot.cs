@@ -3300,6 +3300,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("ReportSentEvidenceId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("UndoneAtUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ReportApprovalId")
@@ -3311,13 +3314,16 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasFilter("[ReportSentEvidenceId] IS NOT NULL");
 
                     b.HasIndex("CaseId", "Kind")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("[UndoneAtUtc] IS NULL");
 
                     b.ToTable("CaseWorks", null, t =>
                         {
                             t.HasCheckConstraint("CK_CaseWorks_Kind", "[Kind] IN (N'primary', N'audit')");
 
                             t.HasCheckConstraint("CK_CaseWorks_PrimaryId", "[Kind] <> N'primary' OR [Id] = [CaseId]");
+
+                            t.HasCheckConstraint("CK_CaseWorks_Undone", "[UndoneAtUtc] IS NULL OR [Kind] = N'audit'");
                         });
                 });
 

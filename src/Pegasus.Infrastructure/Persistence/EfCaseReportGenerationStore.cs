@@ -260,7 +260,7 @@ public sealed class EfCaseReportGenerationStore(
             .Select(item => new
             {
                 item.Type,
-                HasAuditWork = context.CaseWorks.Any(work => work.CaseId == item.Id && work.Kind == CaseWorkKinds.Audit),
+                HasAuditWork = context.ActiveCaseWorks.Any(work => work.CaseId == item.Id && work.Kind == CaseWorkKinds.Audit),
                 item.Principal.InspectionReportNameFirst,
                 item.Principal.InspectionReportNameResend,
                 item.Principal.AuditReportNameFirst,
@@ -1705,6 +1705,7 @@ public sealed class EfCaseReportGenerationStore(
         {
             WorkId = generation.WorkId,
             WorkKind = CaseWorkKinds.Parse(generation.Work.Kind),
+            WorkUndone = generation.Work.UndoneAtUtc is not null,
             IsInitial = generation.IsInitial,
         };
 

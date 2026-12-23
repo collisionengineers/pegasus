@@ -2402,6 +2402,22 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             item.OperationKey == AuditReplacementKeys.For(created.AuditWorkId, CaseReportArtifactKind.AssessmentReport));
         var replacement = await real.Store.GetAsync(harness.StaffActor, harness.CaseId, artifact.GenerationId, default);
         Assert.Equal((ReportCourtParts)7, replacement!.Snapshot.Report.OmittedCourtParts);
+        if (failure != "success") return;
+
+        // Undo makes the first report again with the parts it had left out.
+        var version = await read.CaseWorkflows.AsNoTracking().Where(item => item.CaseId == harness.CaseId)
+            .Select(item => item.Version).SingleAsync();
+        var undone = await new UndoAudit(new EfCreateAuditStore(harness.Factory, Harness.Clock), acts).ExecuteAsync(
+            new(harness.CaseId, version, harness.StaffActor, harness.Key("audit-undo"), "Created in error",
+                harness.Lease.Token, created.AuditWorkId, RendersReplacement: true), default);
+        Assert.Equal(AuditPrimaryReportIntent.Replace, undone.Intent);
+        Assert.Equal(AuditPrimaryReportObservation.Made, undone.Observed);
+        Assert.Equal(nameof(CaseReportGenerationState.Stale), (await read.Set<CaseReportGenerationEntity>().AsNoTracking()
+            .SingleAsync(item => item.Id == artifact.GenerationId)).State);
+        var restored = await read.Set<GeneratedCaseArtifactEntity>().AsNoTracking().SingleAsync(item =>
+            item.OperationKey == AuditReplacementKeys.ForUndo(created.AuditWorkId, CaseReportArtifactKind.AssessmentReport));
+        var full = await real.Store.GetAsync(harness.StaffActor, harness.CaseId, restored.GenerationId, default);
+        Assert.Equal(ReportCourtParts.None, full!.Snapshot.Report.OmittedCourtParts);
     }
 
     private sealed class NoopAuditPublisher : ICommittedExternalWorkPublisher
@@ -3399,6 +3415,103 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     [Fact]
+    public async Task UndoBetweenTheAuditFreezeAndItsFilingKeepsTheBytesWithoutMakingTheReportReady()
+    {
+        await using var harness = await Harness.CreateIsolatedAsync();
+        var caseId = harness.CaseId;
+        var actor = harness.StaffActor;
+        var audits = new EfCreateAuditStore(harness.Factory, Harness.Clock);
+        var (auditId, lease) = await CreateAuditToReportAsync(harness, audits);
+        var renderer = new RecordingRenderer(harness)
+        {
+            // Freeze has committed. The renderer has not yet returned any bytes to custody.
+            Before = () => new UndoAudit(audits, ActsFor(harness.Generate(
+                new RecordingCustody(harness), new RefusingRenderer()))).ExecuteAsync(new(
+                caseId, lease.Version, actor, harness.Key("undo"),
+                "Created in error", lease.Token, auditId), default)
+        };
+        var generated = await harness.Generate(new RecordingCustody(harness), renderer).ExecuteAsync(
+            harness.Request() with { ExpectedCaseVersion = lease.Version, LeaseToken = lease.Token }, default);
+
+        var generation = Assert.IsType<CaseReportGenerationRecord>(generated.Generation);
+        Assert.Equal(auditId, generation.WorkId);
+        Assert.Equal(CaseReportArtifactStatus.Confirmed, Assert.Single(generation.Artifacts).Status);
+        Assert.Equal(CaseReportGenerationState.Stale, generation.State);
+        Assert.Empty(await harness.ReadyEventsAsync());
+        Assert.Null(await harness.Store.GetCurrentAsync(actor, caseId, CaseWorkSelector.Current, default));
+        await using var read = await harness.Factory.CreateDbContextAsync();
+        Assert.Equal(caseId, await CaseWorkScope.CurrentIdAsync(read, caseId, default));
+    }
+
+    /// <summary>
+    /// An Audit's report failed to draw, then the Audit was undone and created
+    /// again. A retry of the first press draws and files nothing, on either Audit.
+    /// </summary>
+    [Fact]
+    public async Task ARetryOfAnUndoneAuditsUndrawnReportIsRefusedAndLeavesTheNextAuditAlone()
+    {
+        await using var harness = await Harness.CreateIsolatedAsync();
+        var caseId = harness.CaseId;
+        var actor = harness.StaffActor;
+        var audits = new EfCreateAuditStore(harness.Factory, Harness.Clock);
+        var (auditId, lease) = await CreateAuditToReportAsync(harness, audits);
+        var press = harness.Request() with { ExpectedCaseVersion = lease.Version, LeaseToken = lease.Token };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => harness.Generate(
+            new RecordingCustody(harness), new RefusingRenderer()).ExecuteAsync(press, default));
+        await new UndoAudit(audits, ActsFor(harness.Generate(new RecordingCustody(harness), new RefusingRenderer())))
+            .ExecuteAsync(new(caseId, lease.Version, actor, harness.Key("undo"),
+                "Created in error", lease.Token, auditId), default);
+        await using var read = await harness.Factory.CreateDbContextAsync();
+        var version = await read.CaseWorkflows.AsNoTracking().Where(item => item.CaseId == caseId)
+            .Select(item => item.Version).SingleAsync();
+        var again = await ClaimAsync(harness, version, "edit-again");
+        var next = (await audits.CreateAsync(
+            new(caseId, version, actor, harness.Key("create-again"), again.Token), default)).Result.AuditWorkId;
+        var custody = new RecordingCustody(harness);
+        var renderer = new RecordingRenderer(harness);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => harness.Generate(custody, renderer).ExecuteAsync(press, default));
+
+        Assert.Equal("The case report generation is unavailable.", refused.Message);
+        Assert.Empty(renderer.Kinds);
+        Assert.Equal(0, custody.Calls);
+        var generation = await read.Set<CaseReportGenerationEntity>().AsNoTracking().SingleAsync();
+        Assert.Equal(auditId, generation.WorkId);
+        Assert.Null((await read.Set<GeneratedCaseArtifactEntity>().AsNoTracking().SingleAsync()).VersionId);
+        Assert.Equal(next, await CaseWorkScope.CurrentIdAsync(read, caseId, default));
+    }
+
+    private static Task<CaseEditLease> ClaimAsync(Harness harness, long version, string key) =>
+        new CaseEditLeases(new EfCaseWorkflowStore(harness.Factory, Harness.Clock), new InProcessCaseEditSignal())
+            .ClaimAsync(new(harness.CaseId, version, harness.StaffActor, harness.Key(key)), default);
+
+    /// <summary>Gives the harness's Case an Audit that can be reported on, and a lease to do it under.</summary>
+    private static async Task<(Guid AuditId, CaseEditLease Lease)> CreateAuditToReportAsync(
+        Harness harness, EfCreateAuditStore audits)
+    {
+        await using (var seed = await harness.Factory.CreateDbContextAsync())
+        {
+            var workflow = await seed.CaseWorkflows.Include(item => item.Case)
+                .SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.Case.Type = CaseTypeCodes.InspectionAndAudit;
+            workflow.AssignedEngineerId = harness.SignatoryId;
+            seed.CaseDataSnapshots.Add(new()
+            {
+                WorkId = harness.CaseId, OriginReceivedAtUtc = Harness.StartUtc,
+                CompletenessPolicyKey = "test", CompletenessPolicyVersion = 1, AcceptedAtUtc = Harness.StartUtc
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        var created = await audits.CreateAsync(
+            new(harness.CaseId, 1, harness.StaffActor, harness.Key("create"), harness.Lease.Token), default);
+        var lease = await ClaimAsync(harness, 2, "edit-audit");
+        harness.UseAuditWork(created.Result.AuditWorkId, lease.Version);
+        return (created.Result.AuditWorkId, lease);
+    }
+
+    [Fact]
     public async Task AMaterialChangeBetweenFreezeAndConfirmLeavesTheGenerationConfirmedButStale()
     {
         await using var harness = await Harness.CreateAsync(database);
@@ -4353,7 +4466,11 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         public void AcceptEngineerValue(decimal value) => snapshotSource.AcceptEngineerValue(value);
 
         /// <summary>The current work's inputs are read from the Audit's work from now on.</summary>
-        public void UseAuditWork(Guid auditWorkId) => snapshotSource.AuditWorkId = auditWorkId;
+        public void UseAuditWork(Guid auditWorkId, long caseVersion = 1)
+        {
+            snapshotSource.AuditWorkId = auditWorkId;
+            snapshotSource.CaseVersion = caseVersion;
+        }
 
         /// <summary>Types the three boxes with no basis card, so no applied valuation row exists.</summary>
         public void TypeValues(decimal retail, decimal trade, decimal engineer) =>
@@ -5023,6 +5140,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         /// <summary>The Audit work, once the test gives the Case one; the current work is then the Audit's.</summary>
         public Guid? AuditWorkId { get; set; }
+        public long CaseVersion { get; set; } = 1;
 
         /// <summary>The Principal's images rule, as the real source reads it with the Principal.</summary>
         public bool IncludeVehicleImages { get; set; } = true;
@@ -5050,7 +5168,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                             PrincipalInvoice = PrincipalInvoice,
                             FeeNoteBankDetails = FeeNoteBankDetails,
                         },
-                        Readiness(current), reference, 1)
+                        Readiness(current), reference, CaseVersion)
                     {
                         WorkId = workId,
                         // The work's kind, as the real source reads it with the work.

@@ -139,6 +139,12 @@ subfolder. The Case keeps one state, one Files and one Notes; no second Case
 and no second number is created.
 _Avoid_: Combined report, two-spec Inspection, linked Audit Case
 
+**Undo audit**:
+Takes back the Audit that **Create audit** added, before that Audit's report
+is sent. The Case returns to its first report's work. History and filed files
+stay, and creating the Audit again gives it the same reference
+([cases](docs/product/cases.md#undo-audit)).
+
 **Triage**:
 A Case type for an assessment request that is not a definitive instruction.
 Its Case/PO is `t.` plus the next number from the Principal's sequence

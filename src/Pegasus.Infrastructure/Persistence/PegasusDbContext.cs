@@ -26,6 +26,10 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<CaseSequenceEntity> CaseSequences => Set<CaseSequenceEntity>();
     internal DbSet<CaseEntity> Cases => Set<CaseEntity>();
     internal DbSet<CaseWorkEntity> CaseWorks => Set<CaseWorkEntity>();
+
+    // Undo retains the Audit and its dependent rows for history. A Case's
+    // live work, including joins and correlated subqueries, excludes it.
+    internal IQueryable<CaseWorkEntity> ActiveCaseWorks => CaseWorks.Where(work => work.UndoneAtUtc == null);
     internal DbSet<CaseIntakeLinkEntity> CaseIntakeLinks => Set<CaseIntakeLinkEntity>();
     internal DbSet<CaseDataSnapshotEntity> CaseDataSnapshots => Set<CaseDataSnapshotEntity>();
     internal DbSet<CaseDataFieldEntity> CaseDataFields => Set<CaseDataFieldEntity>();
