@@ -406,7 +406,7 @@ public sealed class ImageIntakeWebTests
         var edit = await ClaimEditAsync(factory, client, recordId);
         var ticks = Regex.Matches(edit.Html, "<input type=\"checkbox\" class=\"gallery-tick\"[^>]*value=\"(?<id>[^\"]+)\" form=\"split-images-form\" aria-label=\"Select shot-[23]\\.png\"");
         Assert.Equal(2, ticks.Count);
-        Assert.Equal(2, Regex.Matches(edit.Html, "<label class=\"gallery-tick-press\"><input type=\"checkbox\" class=\"gallery-tick\"").Count);
+        Assert.Equal(2, Regex.Count(edit.Html, "<label class=\"gallery-tick-press\"><input type=\"checkbox\" class=\"gallery-tick\""));
         Assert.Contains("data-dialog-open=\"split-images-dialog\"", edit.Html, StringComparison.Ordinal);
 
         async Task<HttpResponseMessage> SplitAsync(params string[] assetIds) => await client.PostAsync(
