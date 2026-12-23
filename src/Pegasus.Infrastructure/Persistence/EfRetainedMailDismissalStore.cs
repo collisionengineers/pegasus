@@ -84,10 +84,13 @@ internal sealed class EfRetainedMailDismissalStore(
         var shown = !settled && (byStaff || !marking)
             ? await EfRetainedMailboxMessageStore.ResponseSummaryAsync(context, messageId, cancellationToken)
             : null;
-        if (settled || (byStaff && shown?.ResponseTag == RetainedMailResponseTag.ResponseNeeded))
+        var showing = byStaff && shown?.ResponseTag == RetainedMailResponseTag.ResponseNeeded;
+        if (settled || showing)
         {
             await transaction.CommitAsync(cancellationToken);
-            return before.ToResult(messageId, isReplay: false);
+            var unchanged = before.ToResult(messageId, isReplay: false);
+            // A template's tag shows with no mark stored: it answers marked too.
+            return showing ? unchanged with { IsMarked = true } : unchanged;
         }
 
         var received = RetainedMailResponseTagPolicy.CanMark(

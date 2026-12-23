@@ -378,7 +378,7 @@ A received message may carry one tag, on its row after the attachment count
 and in the message's context bar. It is separate from the category and from
 read state.
 
-**Response Needed** shows while the message waits for an answer. Either of
+**Response Needed** shows while the message waits for an answer. Any of
 these sets it:
 
 - A template that asks for an answer: QDOS's Triage request, its

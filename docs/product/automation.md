@@ -342,7 +342,8 @@ and other Case work.
   other new act is refused. A message already marked, or whose tag was removed,
   is left as it is, and the answer says which. A member of staff through a
   connector marks as on the Inbox instead: no reason is kept, an answered
-  message is refused and a removed tag can be added again.
+  message is refused, a removed tag can be added again and a message already
+  showing the tag is left as it is and answers as marked.
   `pegasus_mail_list` and `pegasus_mail_get` give each message's `responseTag`
   ([mailbox](mailbox.md#response-needed-and-replied)).
 - Where a page offers an act only in some situations, one Core rule says

@@ -88,7 +88,10 @@
 }
 /* A row with no tag offers it where the tag stands: compact, so the line keeps
    its height, and as quiet as the row actions until the row is in use. */
-.inbox-subject-line .response-tag-add { min-width: 24px; min-height: 18px; height: 18px; padding: 0; opacity: .3; }
+.inbox-subject-line .response-tag-add { position: relative; min-width: 24px; min-height: 18px; height: 18px; padding: 0; opacity: .3; }
+/* The press takes the row actions' 32px square without growing the line; its
+   4px each side stays inside the 7px gap from the subject. */
+.inbox-subject-line .response-tag-add::after { content: ""; position: absolute; inset: -7px -4px; }
 .inbox-subject-line .response-tag-add .icon { width: 13px; height: 13px; }
 .inbox-row.inbox-ledger-row:hover .response-tag-add,
 .inbox-row.inbox-ledger-row:focus-within .response-tag-add,

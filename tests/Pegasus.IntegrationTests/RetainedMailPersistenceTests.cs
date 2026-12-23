@@ -2655,6 +2655,69 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
     }
 
     /// <summary>
+    /// #3024: a template sets Response Needed with no mark stored. A member of
+    /// staff's add on that e-mail writes nothing and answers marked.
+    /// </summary>
+    [Fact]
+    public async Task StaffAddingATagATemplateSetAnswersMarkedAndWritesNothing()
+    {
+        var database = await shared.FreshAsync();
+        var received = await RetainTemplateTaggedAsync(database);
+        var id = await RetainedIdAsync(database, received);
+        await using var scope = database.CreateAsyncScope();
+        var tags = scope.ServiceProvider.GetRequiredService<IRetainedMailResponseTagStore>();
+
+        var added = await tags.MarkAsync(
+            new(id, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), null, "add-template"), default);
+
+        Assert.True(added!.IsMarked);
+        Assert.False(added.IsRemoved);
+        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, received));
+        await using var context = await database.CreateContextAsync();
+        var reference = id.ToString("D");
+        Assert.False(await context.ActionHistory.AnyAsync(item => item.AggregateId == reference));
+        Assert.Null((await context.RetainedMailboxMessages.SingleAsync(item => item.Id == id)).ResponseNeededAtUtc);
+    }
+
+    /// <summary>#3024: staff remove a template's tag and add it again.</summary>
+    [Fact]
+    public async Task StaffAddATagATemplateSetAgainAfterRemovingIt()
+    {
+        var database = await shared.FreshAsync();
+        var received = await RetainTemplateTaggedAsync(database);
+        var id = await RetainedIdAsync(database, received);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await using var scope = database.CreateAsyncScope();
+        var tags = scope.ServiceProvider.GetRequiredService<IRetainedMailResponseTagStore>();
+
+        await tags.RemoveAsync(new(id, staff, "remove-template"), default);
+        Assert.Equal(RetainedMailResponseTag.None, await ResponseTagAsync(database, received));
+        var added = await tags.MarkAsync(new(id, staff, null, "add-removed"), default);
+
+        Assert.True(added!.IsMarked);
+        Assert.False(added.IsRemoved);
+        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, received));
+        await using var context = await database.CreateContextAsync();
+        var reference = id.ToString("D");
+        Assert.Equal(2, await context.ActionHistory.CountAsync(item => item.AggregateId == reference));
+        var retained = await context.RetainedMailboxMessages.SingleAsync(item => item.Id == id);
+        Assert.Equal(staff.SubjectId, retained.ResponseNeededBySubjectId);
+        Assert.Null(retained.ResponseNeededRemovedAtUtc);
+    }
+
+    /// <summary>A received e-mail whose tag comes from a template alone.</summary>
+    private static async Task<RetainedMailboxMessage> RetainTemplateTaggedAsync(LocalDbTestDatabase database)
+    {
+        await SeedPollStateAsync(database);
+        var received = Message("template-tagged", subject: "Inspection");
+        await RetainAsync(database, received);
+        await StoreClassifiedReceiptAsync(
+            database, received, MailClassificationResult.Classified(
+                MailCategory.NewInstruction, [], "fixture", "test", 1, needsResponse: true));
+        return received;
+    }
+
+    /// <summary>
     /// #2946: an instruction forwarded in by staff is answered when the
     /// forwarding mailbox answered the original, and the forward itself, which
     /// names the original too, is no answer.

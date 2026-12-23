@@ -139,7 +139,11 @@ public sealed record RemoveResponseNeededRequest(
     ActionActor Actor,
     string OperationKey);
 
-/// <summary>The message's Response Needed state after the act, or as replayed.</summary>
+/// <summary>
+/// The message's Response Needed state after the act, or as replayed. A member
+/// of staff's mark on a message already showing the tag answers marked,
+/// whatever set it.
+/// </summary>
 public sealed record RetainedMailResponseState(
     Guid MessageId,
     bool IsMarked,
@@ -155,7 +159,7 @@ public interface IRetainedMailResponseTagStore
     /// Null when the message is not retained. For the Automation Actor a message
     /// already marked, or whose tag was removed, is left as it is. A member of
     /// staff's mark puts a removed tag back and leaves a message already showing
-    /// it as it is. A new act the tag does not offer throws
+    /// it as it is, answering marked. A new act the tag does not offer throws
     /// <see cref="RetainedMailResponseTagRefusedException"/> and writes nothing.
     /// </summary>
     Task<RetainedMailResponseState?> MarkAsync(
