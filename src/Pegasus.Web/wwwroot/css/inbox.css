@@ -8,7 +8,7 @@
    and the actions sit in the grid; a tick neither opens nor pins the row. */
 .inbox-ledger-head, .inbox-row.inbox-ledger-row {
   display: grid;
-  grid-template-columns: 38px 176px 156px minmax(224px, 1fr) 190px 104px 100px;
+  grid-template-columns: 38px 176px 156px minmax(260px, 1fr) 190px 104px 64px;
   align-items: center;
   gap: 12px;
   padding: 0 12px;
@@ -85,6 +85,16 @@
 .response-tag:focus-within .response-tag-remove { opacity: 1; }
 @media (max-width: 1100px) {
   .response-tag-remove { opacity: 1; }
+}
+/* A row with no tag offers it where the tag stands: compact, so the line keeps
+   its height, and as quiet as the row actions until the row is in use. */
+.inbox-subject-line .response-tag-add { min-width: 24px; min-height: 18px; height: 18px; padding: 0; opacity: .3; }
+.inbox-subject-line .response-tag-add .icon { width: 13px; height: 13px; }
+.inbox-row.inbox-ledger-row:hover .response-tag-add,
+.inbox-row.inbox-ledger-row:focus-within .response-tag-add,
+.inbox-row.inbox-ledger-row[aria-current="true"] .response-tag-add { opacity: 1; }
+@media (max-width: 1100px) {
+  .inbox-subject-line .response-tag-add { opacity: 1; }
 }
 .inbox-sender-addr {
   font-size: 12px; font-weight: 500; color: var(--ink);
