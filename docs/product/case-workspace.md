@@ -160,9 +160,11 @@ report's own, a Held Case included; otherwise the first that applies:
   and focuses it while editing.
 - The Damage markers step has **View images** beside its control once an
   image can be read, opening the window Pop out opens.
-- Once Report sent is recorded, open tasks follow the step, oldest first,
-  each opening the Tasks dialog. A cancellation message linked to an open
-  Case adds Cancellation received with Open message.
+- Once Report sent is recorded, open tasks follow the step, oldest first:
+  each description opens the Tasks dialog, and each task offers Complete in
+  one press (when tasks may change; returns to the Case without opening the
+  dialog). A cancellation message linked to an open Case adds Cancellation
+  received with Open message.
 - A stale generation adds the dismissable warning "A newer fact changed
   after this generation. Generate again before delivery."
 - The Cases list's Current work names the same step
@@ -677,7 +679,8 @@ has an **Urgent** filter.
 ### Tasks
 
 - The Actions menu's Tasks dialog (each open task in Next action opens it
-  too). Tasks belong to the Case, so both views show one list; a post
+  from its description too, and its Complete finishes it in place when tasks
+  may change). Tasks belong to the Case, so both views show one list; a post
   returns with `?dialog=tasks`.
 - Open tasks first, then Scheduled ones (amber for Open, navy for Scheduled,
   green for Completed, neutral for Cancelled). Each row names the task (with

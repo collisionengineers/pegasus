@@ -340,8 +340,11 @@ and other Case work.
   the tag. Only a received message can be marked, one already answered
   included, and only a message showing Response Needed has a tag to remove; any
   other new act is refused. A message already marked, or whose tag was removed,
-  is left as it is, and the answer says which. `pegasus_mail_list` and `pegasus_mail_get`
-  give each message's `responseTag`
+  is left as it is, and the answer says which. A member of staff through a
+  connector marks as on the Inbox instead: no reason is kept, an answered
+  message is refused, a removed tag can be added again and a message already
+  showing the tag is left as it is and answers as marked.
+  `pegasus_mail_list` and `pegasus_mail_get` give each message's `responseTag`
   ([mailbox](mailbox.md#response-needed-and-replied)).
 - Where a page offers an act only in some situations, one Core rule says
   so, and the page, its handler and the tool all follow it: a new act the

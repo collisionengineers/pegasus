@@ -18,7 +18,7 @@ earlier dated record is one row in [operations history](operations-history.md).
 | Estate | Live Cases, not a disposable estate: a wipe or a destructive migration destroys real work |
 | Azure target | Listed in the [release skill](../.agents/skills/pegasus-release/SKILL.md). The Web runs on one Linux B2 instance with Always On and the `/health/warm` start-up ping: the operator's chosen warm settings, not a minimum |
 | Secrets | The Web and the Worker resolve them server-side through app-setting Key Vault references, each with its own managed identity. Since release 1.31.0 the Web identity also reads the DVLA and DVSA secrets (`dvla-api-key`, `dvsa-client-id`, `dvsa-client-secret`, `dvsa-api-key`), which the Worker alone read before |
-| Database | Azure SQL Standard S1 (20 DTU) in UK South, raised from S0 (10 DTU) at 12:52Z on 18 December 2026, during Release 1.29.0. Two settings are on since 13:35Z on 11 December 2026: statistics refresh in the background (`AUTO_UPDATE_STATISTICS_ASYNC`), and identical statements arriving together share one plan build (`OPTIMIZED_SP_EXECUTESQL`). Neither is declared in `infra/`, so a rebuilt or restored-into-new database needs them set again |
+| Database | Azure SQL Standard S1 (20 DTU) in UK South, raised from S0 (10 DTU) at 12:52Z on 18 December 2026, during Release 1.29.0. Two settings are on since 13:35Z on 11 December 2026: statistics refresh in the background (`AUTO_UPDATE_STATISTICS_ASYNC`), and identical statements arriving together share one plan build (`OPTIMIZED_SP_EXECUTESQL`). Query Store may hold 500 MB, raised from 100 MB at 13:43Z on 23 December 2026. None of the three is declared in `infra/`, so a rebuilt or restored-into-new database needs them set again |
 
 ## Hosted test instance
 
