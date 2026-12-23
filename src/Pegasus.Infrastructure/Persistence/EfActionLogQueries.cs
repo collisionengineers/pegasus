@@ -67,11 +67,13 @@ internal sealed class EfActionLogQueries(IDbContextFactory<PegasusDbContext> con
             {
                 var upperSearchText = searchText.ToUpperInvariant();
                 // Binary matching can differ from linguistic matching where a stored value holds a non-ASCII character.
+#pragma warning disable CA1304, CA1311 // EF translates only the parameterless ToUpper, to SQL UPPER; no .NET culture is used.
                 actionQuery = actionQuery.Where(item => EF.Functions.Collate(
                     (item.AggregateType + "\u001f" + item.AggregateId + "\u001f" + item.EventKind
                         + "\u001f" + item.ActorSubjectId + "\u001f" + item.Outcome
                         + "\u001f" + item.CorrelationId).ToUpper(),
                     PegasusDbContext.BinaryCollation).Contains(upperSearchText));
+#pragma warning restore CA1304, CA1311
             }
             else
             {
