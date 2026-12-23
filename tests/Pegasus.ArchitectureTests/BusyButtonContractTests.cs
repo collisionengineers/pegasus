@@ -202,6 +202,32 @@ public sealed partial class BusyButtonContractTests
         }
     }
 
+    /// <summary>
+    /// A replacement button after a redraw names the same task as the pressed
+    /// form: another open task's Complete shares the action, so matching the
+    /// action alone would put the pressed task's done tick on its neighbour.
+    /// The image occurrence stays limited to data-busy-solo controls.
+    /// </summary>
+    [Fact]
+    public void AReplacementTaskButtonNamesTheSameTask()
+    {
+        var site = Read("src/Pegasus.Web/wwwroot/js/site.js");
+        const string signature = "function replacementFor(control, form) {";
+        var start = site.IndexOf(signature, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"{signature} is missing from site.js.");
+        var end = site.IndexOf("\n    }", start, StringComparison.Ordinal);
+        Assert.True(end > start, "replacementFor has no closing brace at the script's indent.");
+        var body = site[start..end];
+
+        Assert.Contains(
+            "var image = control.hasAttribute('data-busy-solo') ? form.elements.namedItem('occurrenceId') : null;",
+            body,
+            StringComparison.Ordinal);
+        Assert.Contains("var task = form.elements.namedItem('taskId');", body, StringComparison.Ordinal);
+        Assert.Contains("var theirsTask = task && candidate.elements.namedItem('taskId');", body, StringComparison.Ordinal);
+        Assert.Contains("return !task || (theirsTask && theirsTask.value === task.value);", body, StringComparison.Ordinal);
+    }
+
     private static string? Attribute(string attributes, string name)
     {
         var match = Regex.Match(attributes, $"(?<![\\w-]){Regex.Escape(name)}\\s*=\\s*\"([^\"]*)\"");

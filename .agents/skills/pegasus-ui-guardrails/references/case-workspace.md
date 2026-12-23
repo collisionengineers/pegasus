@@ -141,7 +141,7 @@ Important ownership decisions:
   ordinary task, the current stage, or a stage the Case moves through), and a stage choice
   reveals the unticked take-over box. Its body loads when the dialog opens, like Files and Notes, and it acts through
   its own posts, which return with `?dialog=tasks`. Once Report sent is recorded the aside's Next action lists the
-  open tasks, each opening the dialog; do not add task actions to Report.
+  open tasks, each description opening the dialog and, when tasks may change, its Complete finishing the task in place; do not add task actions to Report.
 
 Case images are not repeated under Damage. A Report image-selection/preview strip may summarize the
 same evidence only where Report needs that decision.
@@ -418,7 +418,7 @@ the first outstanding Case requirement, else
 the state's step, else the report's first blocker, drawn in full with one full-width control. Do not
 list anything else in it, except that while the Case is Unassigned Take sits beside Assign Engineer,
 and that once Report sent is recorded the Case's open
-tasks are the step or follow it, in the blocker style, each opening the Tasks dialog. On a Garage authorisation & invoice Audit the **Authorise garage** blocker is the step ahead of the other report blockers, drawn in the blocker style with one full-width **Mark done** button that posts at once (`data-authorise-garage`; no dialog, no reason); it links no section, and while a colleague holds the lease it is its words alone. A Held Case's step is Release Hold; the repair invoice hold of a garage Audit also draws Upload after it (`data-next-upload`, opening Upload for this Case as Add evidence does). When no step remains, as on a closed or archived Case, the Next action is not drawn. Everything outstanding is the **Report not ready** card below, folded
+tasks are the step or follow it, in the blocker style, each description opening the Tasks dialog and, when tasks may change, its Complete finishing it in place. On a Garage authorisation & invoice Audit the **Authorise garage** blocker is the step ahead of the other report blockers, drawn in the blocker style with one full-width **Mark done** button that posts at once (`data-authorise-garage`; no dialog, no reason); it links no section, and while a colleague holds the lease it is its words alone. A Held Case's step is Release Hold; the repair invoice hold of a garage Audit also draws Upload after it (`data-next-upload`, opening Upload for this Case as Add evidence does). When no step remains, as on a closed or archived Case, the Next action is not drawn. Everything outstanding is the **Report not ready** card below, folded
 until opened and remembered per browser (`data-collapse-folded`): the Case requirements (in any state), then every
 report blocker under its section's name, the requirement as its link to the section that owns the
 fact rather than repeating it. A stale generation's warning notice sits at the top of Next action;
