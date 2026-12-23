@@ -77,7 +77,11 @@ public enum CaseSearchOrder
 
     /// <summary>By a Held Case's review date.</summary>
     HoldReviewAsc,
-    HoldReviewDesc
+    HoldReviewDesc,
+
+    /// <summary>By the date shown in Last Update.</summary>
+    LastUpdateAsc,
+    LastUpdateDesc
 }
 
 public sealed record SearchCasesQuery(
@@ -153,6 +157,10 @@ public sealed record CaseSearchItem(
     public bool HasOpenQuery { get; init; }
 
     public bool IsUrgent { get; init; }
+
+    /// <summary>Last Update and its source when the numbered search sorted by it.</summary>
+    public DateTimeOffset? LastUpdateAtUtc { get; init; }
+    public CaseLastUpdate? LastUpdateEvent { get; init; }
 
     /// <summary>
     /// The Triage state of a Triage Case row (<see cref="CaseType"/> is
@@ -683,6 +691,17 @@ public sealed record CaseHeader(
     CaseWorkSet? Works = null);
 
 public sealed record CaseLastUpdate(string EventType, string? Reason, DateTimeOffset OccurredAtUtc);
+
+/// <summary>Chooses the date shown for a Case's latest update.</summary>
+public static class CaseLastUpdateDate
+{
+    public static DateTimeOffset? Select(DateTimeOffset? eventAt, string? eventType, bool noteHasReason,
+        DateTimeOffset? stateEnteredAt, DateTimeOffset? createdAt) =>
+        eventAt is { } instant && (stateEnteredAt is null || instant >= stateEnteredAt)
+            && (eventType != "operator_note" || noteHasReason)
+                ? instant
+                : stateEnteredAt ?? createdAt;
+}
 
 public interface ICaseQueryStore
 {
