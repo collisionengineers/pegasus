@@ -208,6 +208,7 @@ public sealed class IntakePersistenceIntegrationTests
         // spaces and parentheses are stripped before comparing.
         Assert.Equal(
             "CaseTasks.IX_CaseTasks_State:State ASC||;"
+            + "CaseWorkflowEvents.IX_CaseWorkflowEvents_CaseId_OccurredAtUtc_AfterVersion_Id:CaseId ASC,OccurredAtUtc DESC,AfterVersion DESC,Id DESC||ActorKind,EventType,Reason;"
             + "CaseWorkflowEvents.IX_CaseWorkflowEvents_CaseId_OccurredAtUtc_Id:CaseId ASC,OccurredAtUtc DESC,Id DESC||;"
             + "DocumentContentCacheEntries.IX_DocumentContentCacheEntries_DocumentVersionId_Variant:DocumentVersionId ASC,Variant ASC|[DocumentVersionId]ISNOTNULL|ExpiresAtUtc;"
             + "DocumentOccurrences.IX_DocumentOccurrences_CaseId_RecordedAtUtc_Id:CaseId ASC,RecordedAtUtc DESC,Id DESC||;"
@@ -232,6 +233,7 @@ public sealed class IntakePersistenceIntegrationTests
                     FROM sys.indexes AS i
                     WHERE i.name IN (
                         N'IX_CaseTasks_State',
+                        N'IX_CaseWorkflowEvents_CaseId_OccurredAtUtc_AfterVersion_Id',
                         N'IX_CaseWorkflowEvents_CaseId_OccurredAtUtc_Id',
                         N'IX_DocumentContentCacheEntries_DocumentVersionId_Variant',
                         N'IX_DocumentOccurrences_CaseId_RecordedAtUtc_Id',

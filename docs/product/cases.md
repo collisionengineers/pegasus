@@ -385,7 +385,7 @@ unlink and garage authorisation undo do not count.
 
 The date is the office day and month, with the year when it differs from the
 current office year. Hovering shows the full office date and time. The column
-appears on every Case queue, is not sortable, and is absent from Triage and
+appears on every Case queue, sorts by that date and time in both directions, and is absent from Triage and
 Unassigned Images.
 
 On **With Engineer**, an open scheduled report is shown above the Last Update

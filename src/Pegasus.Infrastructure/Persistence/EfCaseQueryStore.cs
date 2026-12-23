@@ -1,7 +1,5 @@
-using System.Data;
 using System.Linq.Expressions;
 using System.Text.Json;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core;
 using Pegasus.Core.Actors;
@@ -28,11 +26,19 @@ public sealed class EfCaseQueryStore(
     {
         ArgumentNullException.ThrowIfNull(caseIds);
         if (caseIds.Count == 0) { return new Dictionary<Guid, CaseLastUpdate>(); }
-        var ids = JsonSerializer.Serialize(caseIds.Distinct());
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var rows = await LastUpdateRows(context).Where(row => caseIds.Contains(row.CaseId) && row.EventType != null)
+            .ToArrayAsync(cancellationToken);
+        return rows.ToDictionary(row => row.CaseId,
+            row => new CaseLastUpdate(row.EventType!, row.Reason, row.OccurredAtUtc!.Value));
+    }
+
+    private static IQueryable<LastStaffUpdateRow> LastUpdateRows(PegasusDbContext context)
+    {
         const string sql =
             "SELECT page.CaseId, latest.EventType, latest.Reason, latest.OccurredAtUtc "
-            + "FROM OPENJSON(@ids) WITH (CaseId uniqueidentifier '$') AS page "
-            + "CROSS APPLY (SELECT TOP (1) e.EventType, e.Reason, e.OccurredAtUtc "
+            + "FROM dbo.CaseWorkflows AS page "
+            + "OUTER APPLY (SELECT TOP (1) e.EventType, e.Reason, e.OccurredAtUtc "
             + "FROM dbo.CaseWorkflowEvents AS e WHERE e.CaseId = page.CaseId AND ("
             + "(e.EventType = N'operator_note' AND e.ActorKind = N'Staff') OR "
             + "e.EventType IN (N'manual_case_created', N'case_created_as_replacement', "
@@ -47,20 +53,15 @@ public sealed class EfCaseQueryStore(
             + "(e.Reason COLLATE Latin1_General_100_BIN2 = N'Set to Unassigned' "
             + "AND DATALENGTH(e.Reason) = DATALENGTH(N'Set to Unassigned'))))) "
             + "ORDER BY e.OccurredAtUtc DESC, e.AfterVersion DESC, e.Id DESC) AS latest";
-        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var idsParameter = new SqlParameter("@ids", SqlDbType.NVarChar, -1) { Value = ids };
-        var rows = await context.Database.SqlQueryRaw<LastStaffUpdateRow>(sql, idsParameter)
-            .ToArrayAsync(cancellationToken);
-        return rows.ToDictionary(row => row.CaseId,
-            row => new CaseLastUpdate(row.EventType, row.Reason, row.OccurredAtUtc));
+        return context.Database.SqlQueryRaw<LastStaffUpdateRow>(sql);
     }
 
     private sealed class LastStaffUpdateRow
     {
         public Guid CaseId { get; set; }
-        public string EventType { get; set; } = string.Empty;
+        public string? EventType { get; set; }
         public string? Reason { get; set; }
-        public DateTimeOffset OccurredAtUtc { get; set; }
+        public DateTimeOffset? OccurredAtUtc { get; set; }
     }
 
     /// <inheritdoc />
@@ -208,6 +209,11 @@ public sealed class EfCaseQueryStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var rows = ApplySearchFilters(SearchRows(context, query.Filters.IncludeTriage), query.Filters);
 
+        if (query.Order is CaseSearchOrder.LastUpdateAsc or CaseSearchOrder.LastUpdateDesc)
+        {
+            return await SearchByLastUpdateAsync(context, rows, query, cancellationToken);
+        }
+
         var skip = checked((query.Page - 1) * query.PageSize);
         var ordered = OrderPage(context, rows, query.Order);
         var page = await ordered
@@ -229,6 +235,39 @@ public sealed class EfCaseQueryStore(
             query.PageSize,
             query.Page > 1,
             hasNextPage);
+    }
+
+    private async Task<SearchCasesResult> SearchByLastUpdateAsync(
+        PegasusDbContext context, IQueryable<SearchRow> rows, SearchCasesQuery query, CancellationToken cancellationToken)
+    {
+        // Mirrors CaseLastUpdateDate.Select; keep the SQL-translatable expression
+        // here and compare both owners across every branch in integration tests.
+        var candidates = from row in rows
+                         join update in LastUpdateRows(context) on row.CaseId equals update.CaseId
+                         select new
+                         {
+                             Row = row,
+                             Update = update,
+                             Date = update.OccurredAtUtc != null
+                                 && (row.StateEnteredAtUtc == null || update.OccurredAtUtc >= row.StateEnteredAtUtc)
+                                 && (update.EventType != "operator_note" || update.Reason != null)
+                                     ? update.OccurredAtUtc!.Value
+                                     : row.StateEnteredAtUtc ?? row.CreatedAtUtc
+                         };
+        var ordered = query.Order == CaseSearchOrder.LastUpdateAsc
+            ? candidates.OrderBy(item => item.Date)
+            : candidates.OrderByDescending(item => item.Date);
+        var page = await ordered.ThenBy(item => item.Row.Reference).ThenBy(item => item.Row.CaseId)
+            .Skip(checked((query.Page - 1) * query.PageSize)).Take(query.PageSize + 1)
+            .ToArrayAsync(cancellationToken);
+        var now = timeProvider.GetUtcNow();
+        var items = page.Take(query.PageSize).Select(item => MapSearchItem(item.Row, now) with
+        {
+            LastUpdateAtUtc = item.Date,
+            LastUpdateEvent = item.Update.EventType == null ? null : new CaseLastUpdate(
+                item.Update.EventType, item.Update.Reason, item.Update.OccurredAtUtc!.Value)
+        }).ToArray();
+        return new(items, query.Page, query.PageSize, query.Page > 1, page.Length > query.PageSize);
     }
 
     /// <summary>

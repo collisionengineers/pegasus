@@ -174,6 +174,17 @@ public sealed class CasesIndexWebTests
                 _ => throw new InvalidOperationException()
             };
             AssertLastUpdate(html, emptyId, stageWords, stageAt);
+            Assert.Contains("sort=last-update&amp;dir=desc", html, StringComparison.Ordinal);
+            var newest = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab={tab}&sort=last-update&dir=desc");
+            var oldest = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab={tab}&sort=last-update&dir=asc");
+            Assert.Contains("aria-sort=\"descending\"", newest, StringComparison.Ordinal);
+            Assert.Contains("aria-sort=\"ascending\"", oldest, StringComparison.Ordinal);
+            AssertLastUpdate(newest, caseId, note, at);
+            AssertLastUpdate(newest, emptyId, stageWords, stageAt);
+            Assert.True(newest.IndexOf($"data-cases-row=\"{caseId:D}\"", StringComparison.Ordinal)
+                < newest.IndexOf($"data-cases-row=\"{emptyId:D}\"", StringComparison.Ordinal));
+            Assert.True(oldest.IndexOf($"data-cases-row=\"{emptyId:D}\"", StringComparison.Ordinal)
+                < oldest.IndexOf($"data-cases-row=\"{caseId:D}\"", StringComparison.Ordinal));
         }
         var filtered = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held&find=AB12CDE");
         Assert.Contains("data-auto-submit-results=\"cases-table\"", filtered, StringComparison.Ordinal);
@@ -217,6 +228,8 @@ public sealed class CasesIndexWebTests
         }
         var noStageTime = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held");
         AssertLastUpdate(noStageTime, emptyId, "Created", IntakeWebApplicationFactory.FixedUtcNow);
+        var sortedCreated = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held&sort=last-update&dir=asc");
+        AssertLastUpdate(sortedCreated, emptyId, "Created", IntakeWebApplicationFactory.FixedUtcNow);
         AssertLastUpdate(saved, caseId, note, at);
         var savedFind = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held&find=AB12CDE");
         AssertLastUpdate(savedFind, caseId, note, at);

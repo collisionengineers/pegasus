@@ -79,6 +79,7 @@ public sealed class IndexModel(
     private const string PrincipalSort = "principal";
     private const string ReceivedSort = "received";
     private const string DueSort = "due";
+    private const string LastUpdateSort = "last-update";
     private const string MissingSort = "missing";
     private const string EngineerSort = "engineer";
     private const string StateSort = "state";
@@ -89,7 +90,7 @@ public sealed class IndexModel(
     private static readonly string[] SortKeys =
     [
         ReferenceSort, RegistrationSort, ClaimantSort, PrincipalSort, ReceivedSort, DueSort,
-        MissingSort, EngineerSort, StateSort
+        MissingSort, EngineerSort, StateSort, LastUpdateSort
     ];
 
     private readonly ICaseEngineerChoices _engineerChoices =
@@ -314,7 +315,9 @@ public sealed class IndexModel(
         bool IsUrgent = false,
         CaseLifecycleState? CaseState = null,
         DateTimeOffset? CaseCreatedAtUtc = null,
-        DateTimeOffset? CaseStateEnteredAtUtc = null);
+        DateTimeOffset? CaseStateEnteredAtUtc = null,
+        DateTimeOffset? LastUpdateAtUtc = null,
+        CaseLastUpdate? LastUpdateEvent = null);
 
     public IReadOnlyList<QueueRow> Rows { get; private set; } = [];
 
@@ -329,7 +332,7 @@ public sealed class IndexModel(
         new("Principal", "c-prin", PrincipalSort),
         new("Received", "c-date", ReceivedSort),
         new("Due", "c-date", DueSort),
-        new("Last Update", "c-update")
+        new("Last Update", "c-update", LastUpdateSort)
     ];
 
     /// <summary>The open scope's columns. Review has no State column: every row there is in Review.</summary>
@@ -349,8 +352,8 @@ public sealed class IndexModel(
     /// <summary>The column the open queue is sorted by; null where the list has a fixed order.</summary>
     public string? ActiveSort => ListsCases(Queue) ? SortColumn ?? ReceivedSort : null;
 
-    /// <summary>Newest received first is the default, so Received alone starts descending.</summary>
-    public bool SortsDescending => SortDirection is null ? ActiveSort == ReceivedSort : SortDirection == Descending;
+    /// <summary>Received and Last Update start newest first.</summary>
+    public bool SortsDescending => SortDirection is null ? ActiveSort is ReceivedSort or LastUpdateSort : SortDirection == Descending;
 
     /// <summary><c>aria-sort</c> of a heading: only the sorted column states it.</summary>
     public string? AriaSort(Column column) =>
@@ -358,12 +361,12 @@ public sealed class IndexModel(
 
     /// <summary>
     /// A heading's address: the sorted column turns round; another column takes
-    /// its first press, Received newest first and the rest ascending. The
+    /// its first press, Received and Last Update newest first and the rest ascending. The
     /// fragment names the heading, so the keyboard returns to it.
     /// </summary>
     public string SortHref(Column column)
     {
-        var descending = column.Sort == ActiveSort ? !SortsDescending : column.Sort == ReceivedSort;
+        var descending = column.Sort == ActiveSort ? !SortsDescending : column.Sort is ReceivedSort or LastUpdateSort;
         var isDefault = column.Sort == ReceivedSort && descending;
         return Address(
             Queue,
@@ -608,10 +611,13 @@ public sealed class IndexModel(
                     .GroupBy(item => item.CaseId)
                     .ToDictionary(group => group.Key, group => (IReadOnlyList<ScheduledMail>)group.ToArray());
             }
-            var updates = await _caseQueryStore.GetLastStaffUpdatesAsync(ids, cancellationToken);
+            var updates = ActiveSort == LastUpdateSort
+                ? new Dictionary<Guid, CaseLastUpdate>()
+                : await _caseQueryStore.GetLastStaffUpdatesAsync(ids, cancellationToken);
             Rows = Rows.Select(row =>
             {
                 updates.TryGetValue(row.Id, out var update);
+                if (row.LastUpdateAtUtc is not null) { update = row.LastUpdateEvent; }
                 var lastUpdate = CaseLastUpdateLabels.Select(
                     row.CaseState, row.CaseCreatedAtUtc, row.CaseStateEnteredAtUtc, update);
                 var cell = lastUpdate is { } value
@@ -781,6 +787,8 @@ public sealed class IndexModel(
         (PrincipalSort, false) => CaseSearchOrder.PrincipalAsc,
         (PrincipalSort, true) => CaseSearchOrder.PrincipalDesc,
         (ReceivedSort, false) => CaseSearchOrder.ReceivedAsc,
+        (LastUpdateSort, false) => CaseSearchOrder.LastUpdateAsc,
+        (LastUpdateSort, true) => CaseSearchOrder.LastUpdateDesc,
         (DueSort, false) => CaseSearchOrder.DueAsc,
         (DueSort, true) => CaseSearchOrder.DueDesc,
         (EngineerSort, false) => CaseSearchOrder.EngineerAsc,
@@ -1201,7 +1209,9 @@ public sealed class IndexModel(
             IsUrgent: item.IsUrgent,
             CaseState: item.State,
             CaseCreatedAtUtc: item.CreatedAtUtc,
-            CaseStateEnteredAtUtc: item.StateEnteredAtUtc);
+            CaseStateEnteredAtUtc: item.StateEnteredAtUtc,
+            LastUpdateAtUtc: item.LastUpdateAtUtc,
+            LastUpdateEvent: item.LastUpdateEvent);
     }
 
     private Cell NotReadyCell(CaseSearchItem item)

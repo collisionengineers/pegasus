@@ -352,6 +352,82 @@ public sealed class CaseCursorQueryPersistenceTests
     }
 
     [Fact]
+    public async Task LastUpdateSortMatchesDisplayedDatesAcrossPagesAndDateBranches()
+    {
+        var counter = new SqlStatementCounter();
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureDatabase: options => options.AddInterceptors(counter));
+        var (_, lineageId, principalId) = await SeedPrincipalAsync(database, "LUDT");
+        var ids = new List<Guid>();
+        for (var i = 0; i < 7; i++)
+        {
+            ids.Add(await SeedCaseAsync(database, principalId, lineageId, $"LUDT3100{i}", i + 1,
+                BaseUtcNow.AddDays(i)));
+        }
+
+        await using (var db = await database.CreateContextAsync())
+        {
+            var workflows = await db.CaseWorkflows.Where(w => ids.Contains(w.CaseId)).ToArrayAsync();
+            for (var i = 0; i < ids.Count; i++)
+            {
+                var workflow = workflows.Single(w => w.CaseId == ids[i]);
+                workflow.StateEnteredAtUtc = i is 0 or 1 ? null : BaseUtcNow.AddDays(i + 10);
+            }
+            void Add(int index, int day, string? reason, string type = "operator_note") =>
+                db.CaseWorkflowEvents.Add(new CaseWorkflowEventEntity
+                {
+                    Id = Guid.NewGuid(), CaseId = ids[index], EventType = type,
+                    OperationKey = $"sort-{index}", RequestHash = new string('0', 64),
+                    ActorKind = nameof(ActorKind.Staff), ActorSubjectId = "fixture", ActorRolesJson = "[]",
+                    Reason = reason, OccurredAtUtc = BaseUtcNow.AddDays(day),
+                    BeforeVersion = 0, AfterVersion = 1
+                });
+            Add(1, 21, "note without stage");
+            Add(2, 22, "new note");
+            Add(3, 3, "old note");
+            Add(4, 14, "same instant");
+            Add(5, 25, null);
+            Add(6, 26, null, "case_held");
+            await db.SaveChangesAsync();
+        }
+
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await using var scope = database.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<ICaseQueryStore>();
+        var filters = new CaseSearchFilters(Principal: "LUDT");
+        async Task<List<CaseSearchItem>> Read(CaseSearchOrder order)
+        {
+            var result = new List<CaseSearchItem>();
+            for (var page = 1; page <= 4; page++)
+            {
+                counter.Reset();
+                var part = await store.SearchAsync(new(actor, filters, page, 2, order), CancellationToken.None);
+                Assert.Equal(1, counter.Count);
+                result.AddRange(part.Items);
+            }
+            return result;
+        }
+        var asc = await Read(CaseSearchOrder.LastUpdateAsc);
+        var desc = await Read(CaseSearchOrder.LastUpdateDesc);
+        Assert.Equal(ids.Count, asc.Count);
+        Assert.Equal(asc.Select(item => item.CaseId).Reverse(), desc.Select(item => item.CaseId));
+        Assert.Equal(asc.Select(item => item.LastUpdateAtUtc).Order(), asc.Select(item => item.LastUpdateAtUtc));
+        Assert.Equal(ids.ToHashSet(), asc.Select(item => item.CaseId).ToHashSet());
+        var expectedDays = new[] { 0, 21, 22, 13, 14, 15, 26 };
+        foreach (var item in asc)
+        {
+            Assert.Equal(BaseUtcNow.AddDays(expectedDays[ids.IndexOf(item.CaseId)]), item.LastUpdateAtUtc);
+            var expected = CaseLastUpdateDate.Select(item.LastUpdateEvent?.OccurredAtUtc,
+                item.LastUpdateEvent?.EventType, item.LastUpdateEvent?.Reason is not null,
+                item.StateEnteredAtUtc, item.CreatedAtUtc);
+            Assert.Equal(expected, item.LastUpdateAtUtc);
+            var displayed = Pegasus.Web.Presentation.CaseLastUpdateLabels.Select(item.State,
+                item.CreatedAtUtc, item.StateEnteredAtUtc, item.LastUpdateEvent);
+            Assert.Equal(expected, displayed?.AtUtc);
+        }
+    }
+
+    [Fact]
     public async Task LastUpdateUsesOneBoundedReadForStageActsAndStaffNotes()
     {
         var counter = new SqlStatementCounter();

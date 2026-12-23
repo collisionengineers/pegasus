@@ -172,6 +172,10 @@ internal static class CaseWorkflowModelConfiguration
             // completions by event type and time from this index alone.
             entity.HasIndex(item => new { item.EventType, item.OccurredAtUtc })
                 .IncludeProperties(item => new { item.CaseId });
+            // Last Update sorts and displays the latest qualifying event.
+            entity.HasIndex(item => new { item.CaseId, item.OccurredAtUtc, item.AfterVersion, item.Id })
+                .IsDescending(false, true, true, true)
+                .IncludeProperties(item => new { item.EventType, item.ActorKind, item.Reason });
             // The Case's paged history reads newest first by this key.
             entity.HasIndex(item => new { item.CaseId, item.OccurredAtUtc, item.Id })
                 .IsDescending(false, true, true);
