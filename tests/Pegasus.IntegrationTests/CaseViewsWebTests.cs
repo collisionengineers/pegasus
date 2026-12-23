@@ -1119,8 +1119,8 @@ public sealed class CaseViewsWebTests
         }
         Pegasus.Core.Tasks.CaseOpenTask[] openTasks =
         [
-            new(Guid.NewGuid(), "Send the invoice to the Principal"),
-            new(Guid.NewGuid(), "Phone the claimant")
+            new(Guid.NewGuid(), "Send the invoice to the Principal", Version: 2),
+            new(Guid.NewGuid(), "Phone the claimant", Version: 5)
         ];
         using var host = new ReadingHost(store, services =>
         {
@@ -1148,15 +1148,53 @@ public sealed class CaseViewsWebTests
         {
             Assert.Contains($"data-open-task=\"{task.Id:D}\"", list, StringComparison.Ordinal);
             Assert.Contains(task.Description, list, StringComparison.Ordinal);
-            // The row is the link: its description opens the dialog (v41 K3).
+            // The description is the link to the dialog (v41 K3), and Complete sits beside it.
+            var row = Regex.Match(
+                list,
+                $"<li class=\"blocker\" data-open-task=\"{task.Id:D}\">.*?</li>",
+                RegexOptions.Singleline | RegexOptions.CultureInvariant);
+            Assert.True(row.Success, $"The open task '{task.Description}' row is not rendered.");
             Assert.Matches(
-                $"<li class=\"blocker\" data-open-task=\"{task.Id:D}\">\\s*<a [^>]*data-dialog-open=\"case-tasks-dialog\"[^>]*><strong>{Regex.Escape(task.Description)}</strong></a>\\s*</li>",
-                list);
+                $"<a [^>]*data-dialog-open=\"case-tasks-dialog\"[^>]*><strong>{Regex.Escape(task.Description)}</strong></a>",
+                row.Value);
+            Assert.Contains($"id=\"case-open-task-complete-{task.Id:N}\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains("handler=CompleteCaseTask", row.Value, StringComparison.Ordinal);
+            Assert.Contains("name=\"fromDialog\" value=\"false\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains($"name=\"expectedTaskVersion\" value=\"{task.Version}\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains($"data-busy-label=\"{OperatorLabels.Busy.Completing}\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains($">{CaseWorkspaceLabels.Tasks.Complete}</button>", row.Value, StringComparison.Ordinal);
         }
         // Each opens the Tasks dialog, with ?dialog=tasks drawing it open without script.
         Assert.Equal(openTasks.Length, Occurrences(list, "data-dialog-open=\"case-tasks-dialog\""));
+        Assert.Equal(openTasks.Length, Occurrences(list, "handler=CompleteCaseTask"));
         Assert.Contains("dialog=tasks", list, StringComparison.Ordinal);
         Assert.DoesNotContain("section-tasks", list, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A Held Case still lists its open tasks but offers no Complete, as the
+    /// Tasks dialog offers no actions on a Held Case.
+    /// </summary>
+    [Fact]
+    public async Task AHeldCaseListsOpenTasksWithoutComplete()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.Held,
+            HoldReason = "Awaiting the claimant",
+            ReportSentEvidence = SentEvidence(InspectionSentAtUtc)
+        };
+        var task = new Pegasus.Core.Tasks.CaseOpenTask(Guid.NewGuid(), "Return the keys");
+        using var host = new ReadingHost(store, services =>
+            Substitute<IGetCasePageFrame>(services, new PageFrameWithOpenTasks(store, [task])));
+
+        var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
+        var next = NextAction(html);
+
+        Assert.Contains($"data-open-task=\"{task.Id:D}\"", next, StringComparison.Ordinal);
+        Assert.Contains($"<strong>{task.Description}</strong>", next, StringComparison.Ordinal);
+        Assert.Contains("data-dialog-open=\"case-tasks-dialog\"", next, StringComparison.Ordinal);
+        Assert.DoesNotContain("handler=CompleteCaseTask", next, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -1190,8 +1228,9 @@ public sealed class CaseViewsWebTests
         Assert.Contains("disabled aria-disabled=\"true\" data-archive-case>", bar, StringComparison.Ordinal);
         Assert.DoesNotContain("data-dialog-open=\"case-archive-dialog\"", bar, StringComparison.Ordinal);
 
-        // The task remains, so the card is drawn, holding the task list.
+        // The task remains, so the card is drawn, holding the task list without Complete.
         Assert.Contains("data-open-tasks>", NextAction(html), StringComparison.Ordinal);
+        Assert.DoesNotContain("handler=CompleteCaseTask", NextAction(html), StringComparison.Ordinal);
     }
 
     /// <summary>

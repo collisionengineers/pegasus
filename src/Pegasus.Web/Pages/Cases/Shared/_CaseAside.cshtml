@@ -43,6 +43,23 @@
             <button type="button" class="@StepButton" data-dialog-open="case-create-audit-dialog" data-next-create-audit>@Frame.CreateAudit</button>
         }
     }
+    // The fields a task's Complete form posts from Next action: the task and Case versions,
+    // a fresh operation key, the render lease when one is held, and a return to the Case.
+    void CompleteTaskFields(Guid taskId, long taskVersion)
+    {
+        <input type="hidden" name="id" value="@workflow.CaseId" />
+        <input type="hidden" name="taskId" value="@taskId" />
+        <input type="hidden" name="expectedVersion" value="@workflow.Version" />
+        <input type="hidden" name="expectedTaskVersion" value="@taskVersion" />
+        <input type="hidden" name="operationKey" value="@CaseMutationPageModel.NewOperationKey()" />
+        if (!string.IsNullOrWhiteSpace(Model.RenderLeaseToken))
+        {
+            <input type="hidden" name="editLeaseToken" value="@Model.RenderLeaseToken" />
+        }
+        <input type="hidden" name="view" value="@Model.ViewRoute" />
+        <input type="hidden" name="section" value="@Model.Section" />
+        <input type="hidden" name="fromDialog" value="false" />
+    }
     string FormatMoney(decimal value) => "£" + value.ToString("N2", CultureInfo.GetCultureInfo("en-GB"));
     string SectionLabel(string key) => OperatorLabels.CaseWorkspace.Sections.First(section => section.Key == key).Label;
     var repairSpecLabel = SectionLabel("estimate");
@@ -307,15 +324,7 @@
                                 @if (Model.TasksMayChange)
                                 {
                                     <form id="case-next-task-complete-@takeover.Id.ToString("N")" method="post" asp-page="/Cases/Details" asp-page-handler="CompleteCaseTask" asp-route-id="@workflow.CaseId" data-complete-next-task="@takeover.Id">
-                                        <input type="hidden" name="id" value="@workflow.CaseId" />
-                                        <input type="hidden" name="taskId" value="@takeover.Id" />
-                                        <input type="hidden" name="expectedVersion" value="@workflow.Version" />
-                                        <input type="hidden" name="expectedTaskVersion" value="@takeover.Version" />
-                                        <input type="hidden" name="operationKey" value="@CaseMutationPageModel.NewOperationKey()" />
-                                        @if (!string.IsNullOrWhiteSpace(Model.RenderLeaseToken)) { <input type="hidden" name="editLeaseToken" value="@Model.RenderLeaseToken" /> }
-                                        <input type="hidden" name="view" value="@Model.ViewRoute" />
-                                        <input type="hidden" name="section" value="@Model.Section" />
-                                        <input type="hidden" name="fromDialog" value="false" />
+                                        @{ CompleteTaskFields(takeover.Id, takeover.Version); }
                                         <button type="submit" class="btn btn--primary" data-busy-label="@OperatorLabels.Busy.Completing">@CaseWorkspaceLabels.Tasks.Complete</button>
                                     </form>
                                 }
@@ -530,9 +539,10 @@
                     @* Once Report sent is recorded the Case's open tasks follow
                        the step (operator, 6 October 2026), and while any is open
                        Archive is greyed: one row per open task, oldest first, each
-                       row the link that opens the Tasks dialog, which owns them
-                       (v41 K3). A task already drawn as the take-over step above
-                       is not repeated here. *@
+                       description opening the Tasks dialog, which owns them
+                       (v41 K3), with Complete in one press when tasks may change.
+                       A task already drawn as the
+                       take-over step above is not repeated here. *@
                     <div class="sub-panel blockers" data-open-tasks>
                         <h3>@CaseWorkspaceLabels.Tasks.Title</h3>
                         <ul class="blocker-list">
@@ -542,6 +552,13 @@
                                     <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId"
                                        asp-route-section="@Model.Section" asp-route-view="@Model.ViewRoute" asp-route-dialog="tasks"
                                        data-dialog-open="case-tasks-dialog"><strong>@task.Description</strong></a>
+                                    @if (Model.TasksMayChange)
+                                    {
+                                        <form id="case-open-task-complete-@task.Id.ToString("N")" method="post" asp-page="/Cases/Details" asp-page-handler="CompleteCaseTask" asp-route-id="@workflow.CaseId" data-complete-open-task="@task.Id">
+                                            @{ CompleteTaskFields(task.Id, task.Version); }
+                                            <button type="submit" class="btn btn--small" data-busy-label="@OperatorLabels.Busy.Completing">@CaseWorkspaceLabels.Tasks.Complete</button>
+                                        </form>
+                                    }
                                 </li>
                             }
                         </ul>

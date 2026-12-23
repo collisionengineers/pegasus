@@ -807,7 +807,7 @@ public sealed class CaseTasksWebTests
         Assert.Contains($"data-busy-label=\"{Pegasus.Web.Presentation.OperatorLabels.Busy.Completing}\"", step.Value, StringComparison.Ordinal);
         Assert.Contains("data-dialog-open=\"case-tasks-dialog\"", step.Value, StringComparison.Ordinal);
 
-        // The open-tasks sub-panel lists the other open task and does not repeat the take-over task.
+        // The open-tasks sub-panel lists the other open task with Complete and does not repeat the take-over task.
         var openList = Regex.Match(
             html,
             "<div class=\"sub-panel blockers\" data-open-tasks>.*?</div>",
@@ -815,6 +815,10 @@ public sealed class CaseTasksWebTests
         Assert.True(openList.Success, "The Report sent open-tasks sub-panel is not rendered.");
         Assert.Contains(other.Description, openList.Value, StringComparison.Ordinal);
         Assert.DoesNotContain($"data-open-task=\"{takeover.Id:D}\"", openList.Value, StringComparison.Ordinal);
+        Assert.Contains($"id=\"case-open-task-complete-{other.Id:N}\"", openList.Value, StringComparison.Ordinal);
+        Assert.Contains($"data-complete-open-task=\"{other.Id:D}\"", openList.Value, StringComparison.Ordinal);
+        Assert.Contains("name=\"fromDialog\" value=\"false\"", openList.Value, StringComparison.Ordinal);
+        Assert.Contains("name=\"expectedTaskVersion\" value=\"1\"", openList.Value, StringComparison.Ordinal);
 
         // Completing from Next action (fromDialog=false) returns to the Case without opening the dialog, with the notice.
         using var completed = await workspace.Client.PostAsync(
@@ -845,6 +849,105 @@ public sealed class CaseTasksWebTests
         Assert.True(lockedStep.Success, "The take-over step should still render while a colleague edits.");
         Assert.DoesNotContain("handler=CompleteCaseTask", lockedStep.Value, StringComparison.Ordinal);
         Assert.Contains("data-dialog-open=\"case-tasks-dialog\"", lockedStep.Value, StringComparison.Ordinal);
+        var lockedOpenList = Regex.Match(
+            lockedHtml,
+            "<div class=\"sub-panel blockers\" data-open-tasks>.*?</div>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        Assert.True(lockedOpenList.Success, "The open-tasks sub-panel should still render while a colleague edits.");
+        Assert.DoesNotContain("handler=CompleteCaseTask", lockedOpenList.Value, StringComparison.Ordinal);
+        Assert.Contains($"data-open-task=\"{other.Id:D}\"", lockedOpenList.Value, StringComparison.Ordinal);
+        Assert.Contains("data-dialog-open=\"case-tasks-dialog\"", lockedOpenList.Value, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Every open task listed in Next action offers Complete in one press when tasks may change:
+    /// each row keeps its description link to the Tasks dialog, Complete posts with
+    /// fromDialog=false and returns to the Case with the completed notice, and the button is
+    /// omitted while a colleague holds the lease.
+    /// </summary>
+    [Fact]
+    public async Task NextActionListsEachOpenTaskWithCompleteThatReturnsToTheCase()
+    {
+        var first = new CaseOpenTask(Guid.NewGuid(), "Send the invoice to the Principal", Version: 3);
+        var second = new CaseOpenTask(Guid.NewGuid(), "Phone the claimant", Version: 5);
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportSent,
+            OpenTasks = [first, second]
+        };
+        using var workspace = await EnterEditModeAsync(store, services =>
+        {
+            Substitute<IGetCaseTasksSection>(services, store);
+            Substitute<ICompleteCaseTask>(services, store);
+        });
+
+        var html = WebUtility.HtmlDecode(await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}"));
+        var openList = Regex.Match(
+            html,
+            "<div class=\"sub-panel blockers\" data-open-tasks>.*?</div>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        Assert.True(openList.Success, "The Report sent open-tasks sub-panel is not rendered.");
+        foreach (var task in new[] { first, second })
+        {
+            var row = Regex.Match(
+                openList.Value,
+                $"<li class=\"blocker\" data-open-task=\"{task.Id:D}\">.*?</li>",
+                RegexOptions.Singleline | RegexOptions.CultureInvariant);
+            Assert.True(row.Success, $"The open task '{task.Description}' row is not rendered.");
+            Assert.Matches(
+                $"<a [^>]*data-dialog-open=\"case-tasks-dialog\"[^>]*><strong>{Regex.Escape(task.Description)}</strong></a>",
+                row.Value);
+            Assert.Contains($"id=\"case-open-task-complete-{task.Id:N}\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains($"data-complete-open-task=\"{task.Id:D}\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains("handler=CompleteCaseTask", row.Value, StringComparison.Ordinal);
+            Assert.Contains("name=\"fromDialog\" value=\"false\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains($"name=\"expectedTaskVersion\" value=\"{task.Version}\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains($"data-busy-label=\"{Pegasus.Web.Presentation.OperatorLabels.Busy.Completing}\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains($">{TaskLabels.Complete}</button>", row.Value, StringComparison.Ordinal);
+        }
+        Assert.Equal(2, Occurrences(openList.Value, "data-dialog-open=\"case-tasks-dialog\""));
+        Assert.Equal(2, Occurrences(openList.Value, "handler=CompleteCaseTask"));
+
+        // Completing from the card posts with fromDialog=false and returns to the Case, not the dialog.
+        using var completed = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=CompleteCaseTask",
+            Form(
+                workspace.AntiforgeryToken,
+                ("id", store.CaseId.ToString("D")),
+                ("taskId", first.Id.ToString("D")),
+                ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
+                ("expectedTaskVersion", first.Version.ToString(CultureInfo.InvariantCulture)),
+                ("operationKey", "8a8b8c8d8e8f80818283848586878889"),
+                ("editLeaseToken", store.LeaseToken),
+                ("fromDialog", "false")));
+        Assert.Equal(HttpStatusCode.Redirect, completed.StatusCode);
+        var location = completed.Headers.Location?.OriginalString ?? string.Empty;
+        Assert.StartsWith($"/Cases/{store.CaseId:D}", location, StringComparison.Ordinal);
+        Assert.DoesNotContain("dialog=tasks", location, StringComparison.Ordinal);
+        var done = Assert.Single(store.TaskCompletions);
+        Assert.Equal(first.Id, done.TaskId);
+        Assert.Equal(first.Version, done.ExpectedTaskVersion);
+        Assert.Equal(TaskLabels.CompleteReason, done.Reason);
+        var afterComplete = WebUtility.HtmlDecode(await GetHtmlAsync(workspace.Client, location));
+        Assert.Contains(TaskLabels.CompletedNotice, afterComplete, StringComparison.Ordinal);
+        // The completed task no longer appears in the card's open-tasks list.
+        store.OpenTasks = [second];
+        var afterListRead = WebUtility.HtmlDecode(await GetHtmlAsync(workspace.Client, location));
+        Assert.Contains($"data-open-task=\"{second.Id:D}\"", afterListRead, StringComparison.Ordinal);
+        Assert.DoesNotContain($"data-open-task=\"{first.Id:D}\"", afterListRead, StringComparison.Ordinal);
+
+        // While a colleague holds the lease, Complete is omitted and the description link stays.
+        store.OpenTasks = [first, second];
+        store.HoldLease(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]));
+        var lockedHtml = WebUtility.HtmlDecode(await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}"));
+        var lockedList = Regex.Match(
+            lockedHtml,
+            "<div class=\"sub-panel blockers\" data-open-tasks>.*?</div>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        Assert.True(lockedList.Success, "The open-tasks sub-panel should still render while a colleague edits.");
+        Assert.DoesNotContain("handler=CompleteCaseTask", lockedList.Value, StringComparison.Ordinal);
+        Assert.Equal(2, Occurrences(lockedList.Value, "data-dialog-open=\"case-tasks-dialog\""));
+        Assert.Contains(second.Description, lockedList.Value, StringComparison.Ordinal);
     }
 
     private static void AssertTaskMutation(
