@@ -41,8 +41,9 @@ public static partial class OperatorLabels
         /// <summary>Read aloud only, for a phone's Cases sort list (operator, 23 December 2026).</summary>
         public const string Sort = "Sort";
 
-        /// <summary>Read aloud only: the arrow that turns the open sort round, after its column's heading.</summary>
-        public static string SortBy(string heading) => $"{Sort} {heading}";
+        /// <summary>Read aloud only: the arrow that turns the open sort round. Its column's heading, then the
+        /// order the list is in, ascending or descending, as the table's heading says it.</summary>
+        public static string SortBy(string heading, string? direction) => $"{Sort} {heading}, {direction}";
 
         /// <summary>The Needs attention filter chips, and the button that opens them on a phone.</summary>
         public const string Kinds = "Kinds";

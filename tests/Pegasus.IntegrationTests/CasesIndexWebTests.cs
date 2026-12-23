@@ -1099,6 +1099,7 @@ public sealed class CasesIndexWebTests
         Assert.Matches("<option value=\"received\" selected=\"selected\">", form);
         Assert.Contains($"<label class=\"sr-only\" for=\"queue-sort\">{Pegasus.Web.Presentation.OperatorLabels.WorkCentre.Sort}</label>", form, StringComparison.Ordinal);
         Assert.DoesNotContain("name=\"dir\"", form, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"sr-only\">Sort Received, descending</span>", form, StringComparison.Ordinal);
 
         var sorted = SortForm(await IntakeWebDriver.GetHtmlAsync(
             client, "/Cases?tab=review&find=AA11AAA&urgent=true&sort=last-update&dir=asc"));
@@ -1107,7 +1108,7 @@ public sealed class CasesIndexWebTests
         Assert.Contains("<input type=\"hidden\" name=\"find\" value=\"AA11AAA\" />", sorted, StringComparison.Ordinal);
         Assert.Contains("<input type=\"hidden\" name=\"urgent\" value=\"true\" />", sorted, StringComparison.Ordinal);
         Assert.Contains("#icon-arrow-up", sorted, StringComparison.Ordinal);
-        Assert.Contains($"<span class=\"sr-only\">{Pegasus.Web.Presentation.OperatorLabels.WorkCentre.SortBy("Last Update")}</span>", sorted, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"sr-only\">Sort Last Update, ascending</span>", sorted, StringComparison.Ordinal);
         var turned = Regex.Match(sorted, "id=\"queue-sort-direction\" href=\"([^\"]+)\"");
         Assert.True(turned.Success);
         var address = WebUtility.HtmlDecode(turned.Groups[1].Value);

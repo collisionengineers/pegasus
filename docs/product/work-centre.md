@@ -474,9 +474,10 @@ An unknown `sort`, `dir` or `engineer` value answers Not found.
 **On a phone** the open queue is one line with its count, which opens the
 others. A row is a card with its headings as captions, so a list beside the
 filters, spoken as "Sort", offers the same columns: choosing one gives that
-column's first direction, and the arrow turns it round. Both keep the queue and
-its filters and, like a heading, start at page 1. A press on a card opens the
-row and its reference opens the Case, as in the table.
+column's first direction, and the arrow turns it round. The arrow is spoken with
+the column and the order the list is in ("Sort Received, descending"). Both keep
+the queue and its filters and, like a heading, start at page 1. A press on a card
+opens the row and its reference opens the Case, as in the table.
 
 The rail keeps Principal and, where the next queue has that column, the sort.
 Find and Engineer stay with their queue. Sorting, filtering and paging close
