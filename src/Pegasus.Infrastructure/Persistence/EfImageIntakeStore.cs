@@ -23,7 +23,7 @@ public sealed partial class EfImageIntakeStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
     TimeProvider? timeProvider = null,
     IEnumerable<IPrincipalCaseMatchPolicy>? caseMatchPolicies = null,
-    DashboardReaderGate? dashboardReaderGate = null) : IImageIntakeStore, ILinkedWhatsAppBurstStore
+    DashboardReaderGate? dashboardReaderGate = null) : IImageIntakeStore, IImageIntakeSplitStore, ILinkedWhatsAppBurstStore
 {
     internal const string MergedEventType = "image_initiated_case_merged";
 
@@ -287,6 +287,62 @@ public sealed partial class EfImageIntakeStore(
             }
         }
 
+        var (entity, custodyWorkId) = await AddRecordAsync(
+            context, request.Origin, request.SubmissionGroupId, vrm, request.Actor, request.Reason,
+            operationKey, requestFingerprint, now, cancellationToken);
+        RegisterReceipt(
+            context, receipt, entity.ImageIntakeReference, request.Actor, request.Reason,
+            operationKey, requestFingerprint, now);
+
+        if (request.SubmissionGroupId is { } submissionGroupId)
+        {
+            // The group is the registration unit: every image-only member
+            // receipt still awaiting sorting moves to the registered decision
+            // against the one reference, in this same transaction, so no
+            // member is ever left looking unresolved after its group
+            // resolved.
+            await RegisterGroupMemberReceiptsAsync(
+                context,
+                submissionGroupId,
+                request.Origin.ReceiptId,
+                entity.ImageIntakeReference,
+                request,
+                operationKey,
+                requestFingerprint,
+                now,
+                cancellationToken);
+        }
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new IntakeVersionConflictException();
+        }
+
+        return new(Map(entity) with { PendingExternalWorkId = custodyWorkId });
+    }
+
+    /// <summary>
+    /// Adds the record with its next Image reference and the queued work that
+    /// stores its folder, in the caller's transaction. Registration and a
+    /// split both make their record here.
+    /// </summary>
+    private static async Task<(ImageIntakeEntity Record, Guid CustodyWorkId)> AddRecordAsync(
+        PegasusDbContext context,
+        ImageIntakeOrigin origin,
+        Guid? submissionGroupId,
+        string vrm,
+        ActionActor actor,
+        string reason,
+        string operationKey,
+        string requestFingerprint,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
         // UPDLOCK, HOLDLOCK, as CaseIdentityAllocator: Image intakes of one
         // vehicle registration queue here, and a missing row locks its key.
         var sequence = await context.ImageIntakeSequences
@@ -312,18 +368,18 @@ public sealed partial class EfImageIntakeStore(
         var entity = new ImageIntakeEntity
         {
             Id = Guid.NewGuid(),
-            OriginReceiptId = request.Origin.ReceiptId,
-            SourceChannel = sourceChannel,
-            ExternalReceiptToken = sourceToken,
-            SourceHash = sourceHash,
-            EvaluationRevisionId = request.Origin.EvaluationRevisionId,
-            SubmissionGroupId = request.SubmissionGroupId,
+            OriginReceiptId = origin.ReceiptId,
+            SourceChannel = ToChannelCode(origin.SourceIdentity.Channel),
+            ExternalReceiptToken = origin.SourceIdentity.ExternalReceiptToken.Trim(),
+            SourceHash = origin.SourceHash.ToLowerInvariant(),
+            EvaluationRevisionId = origin.EvaluationRevisionId,
+            SubmissionGroupId = submissionGroupId,
             NormalizedVehicleRegistration = vrm,
             ImageIntakeReference = reference,
             CreatedAtUtc = now,
-            CreatedByActorKind = request.Actor.Kind.ToString(),
-            CreatedByActorSubjectId = request.Actor.SubjectId,
-            Reason = request.Reason.Trim(),
+            CreatedByActorKind = actor.Kind.ToString(),
+            CreatedByActorSubjectId = actor.SubjectId,
+            Reason = reason.Trim(),
             CreationOperationKey = operationKey,
             RequestFingerprint = requestFingerprint,
             LifecycleState = ToCode(ImageInitiatedCaseState.AwaitingInstruction),
@@ -348,12 +404,28 @@ public sealed partial class EfImageIntakeStore(
             DueAtUtc = now,
             CaseRootCreationToken = CustodyCreationOwner.Create()
         });
+        return (entity, custodyWorkId);
+    }
 
+    /// <summary>
+    /// Records on the receipt that its picture is registered under the
+    /// reference, with the receipt's own history row.
+    /// </summary>
+    private static void RegisterReceipt(
+        PegasusDbContext context,
+        IntakeReceiptEntity receipt,
+        string imageIntakeReference,
+        ActionActor actor,
+        string reason,
+        string operationKey,
+        string requestFingerprint,
+        DateTimeOffset now)
+    {
         var beforeVersion = receipt.Version;
         var beforeJson = Snapshot(receipt);
         receipt.Decision = EfIntakeReceiptStore.ToCode(IntakeDecision.ImageIntakeRegistered);
         receipt.DecisionReason =
-            $"Vehicle images {reference} was registered for this image-only material.";
+            $"Vehicle images {imageIntakeReference} was registered for this image-only material.";
         receipt.FailureCode = null;
         receipt.FailureReason = null;
         receipt.Version++;
@@ -363,10 +435,10 @@ public sealed partial class EfImageIntakeStore(
             IntakeReceiptId = receipt.Id,
             IntakeReceipt = receipt,
             EventType = "image_intake_registered",
-            ActorKind = request.Actor.Kind.ToString(),
-            ActorSubjectId = request.Actor.SubjectId,
-            ActorRolesJson = JsonSerializer.Serialize(request.Actor.Roles.OrderBy(role => role)),
-            Reason = request.Reason.Trim(),
+            ActorKind = actor.Kind.ToString(),
+            ActorSubjectId = actor.SubjectId,
+            ActorRolesJson = JsonSerializer.Serialize(actor.Roles.OrderBy(role => role)),
+            Reason = reason.Trim(),
             OperationKey = operationKey,
             RequestFingerprint = requestFingerprint,
             OccurredAtUtc = now,
@@ -376,37 +448,6 @@ public sealed partial class EfImageIntakeStore(
             BeforeJson = beforeJson,
             AfterJson = Snapshot(receipt)
         });
-
-        if (request.SubmissionGroupId is { } submissionGroupId)
-        {
-            // The group is the registration unit: every image-only member
-            // receipt still awaiting sorting moves to the registered decision
-            // against the one reference, in this same transaction, so no
-            // member is ever left looking unresolved after its group
-            // resolved.
-            await RegisterGroupMemberReceiptsAsync(
-                context,
-                submissionGroupId,
-                request.Origin.ReceiptId,
-                reference,
-                request,
-                operationKey,
-                requestFingerprint,
-                now,
-                cancellationToken);
-        }
-
-        try
-        {
-            await context.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            throw new IntakeVersionConflictException();
-        }
-
-        return new(Map(entity) with { PendingExternalWorkId = custodyWorkId });
     }
 
     /// <summary>
@@ -898,33 +939,9 @@ public sealed partial class EfImageIntakeStore(
                 continue;
             }
 
-            var beforeVersion = receipt.Version;
-            var beforeJson = Snapshot(receipt);
-            receipt.Decision = EfIntakeReceiptStore.ToCode(IntakeDecision.ImageIntakeRegistered);
-            receipt.DecisionReason =
-                $"Vehicle images {imageIntakeReference} was registered for this image-only material.";
-            receipt.FailureCode = null;
-            receipt.FailureReason = null;
-            receipt.Version++;
-            context.IntakeMutationHistory.Add(new IntakeMutationHistoryEntity
-            {
-                Id = Guid.NewGuid(),
-                IntakeReceiptId = receipt.Id,
-                IntakeReceipt = receipt,
-                EventType = "image_intake_registered",
-                ActorKind = request.Actor.Kind.ToString(),
-                ActorSubjectId = request.Actor.SubjectId,
-                ActorRolesJson = JsonSerializer.Serialize(request.Actor.Roles.OrderBy(role => role)),
-                Reason = request.Reason.Trim(),
-                OperationKey = $"{operationKey}:{receipt.Id:N}",
-                RequestFingerprint = requestFingerprint,
-                OccurredAtUtc = now,
-                ExpectedIntakeVersion = beforeVersion,
-                BeforeIntakeVersion = beforeVersion,
-                AfterIntakeVersion = receipt.Version,
-                BeforeJson = beforeJson,
-                AfterJson = Snapshot(receipt)
-            });
+            RegisterReceipt(
+                context, receipt, imageIntakeReference, request.Actor, request.Reason,
+                $"{operationKey}:{receipt.Id:N}", requestFingerprint, now);
         }
     }
 
@@ -2392,7 +2409,11 @@ public sealed partial class EfImageIntakeStore(
                         .Where(assetsByReceipt.ContainsKey)
                         .SelectMany(receiptId => InstructionEvidenceImages
                             .Select(assetsByReceipt[receiptId])
-                            .Select(asset => ToImage(receiptId, asset, preparations.GetValueOrDefault(asset.Id))))
+                            .Select(asset => ToImage(
+                                receiptId,
+                                asset,
+                                ImageIntakeSplitRules.ArrivalOf(assetsByReceipt[receiptId], asset),
+                                preparations.GetValueOrDefault(asset.Id))))
                         .ToArray());
             }
         }
@@ -2458,11 +2479,13 @@ public sealed partial class EfImageIntakeStore(
     private static ImageIntakeImage ToImage(
         Guid receiptId,
         IntakeAssetRecord asset,
+        ImageArrival arrival = default,
         PreCaseImagePreparation? preparation = null) =>
         new(receiptId, asset.FileName, asset.MediaType, asset.CustodyState)
         {
             AssetId = asset.Id,
             ContentHash = asset.ContentHash,
+            Arrival = arrival,
             Preparation = preparation
         };
 

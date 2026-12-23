@@ -547,6 +547,10 @@ its asset.
 - Storing it is queued work. A Box failure never blocks or rolls back a
   registration or a merge; it retries on its own schedule
   ([Retries](#retries)), then the failure is recorded on the record.
+- When pictures are split off to another record
+  ([image-intake](image-intake.md#image-intake-records)), storing the new
+  record's folder moves their files there from the original's folder. They
+  keep their Box file and version ids and nothing is uploaded again.
 - When the record merges into a Case ([image-intake](image-intake.md)),
   photographs the Case already holds stay in the record's folder with its
   Box binding. The other files move into the Case folder. Only an emptied

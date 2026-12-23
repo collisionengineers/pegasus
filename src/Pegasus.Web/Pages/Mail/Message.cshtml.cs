@@ -812,7 +812,6 @@ public sealed class MessageModel(
                     quotedSentText: null,
                     Detail.BodyPlainText,
                     Detail.Attachments,
-                    summary.IntakeReceiptId,
                     isOpened: true)
             ];
         }
@@ -839,7 +838,6 @@ public sealed class MessageModel(
                 message.Text,
                 // A quoted message has no files of its own.
                 message.Direction == RetainedMailDirection.Quoted ? [] : message.Attachments,
-                message.IntakeReceiptId,
                 isOpened) with
             {
                 // Only a kept message offers its view as sent (v54 D5, D6).
@@ -865,7 +863,6 @@ public sealed class MessageModel(
         string? quotedSentText,
         string? text,
         IReadOnlyList<RetainedMailAttachment> attachments,
-        Guid? intakeReceiptId,
         bool isOpened)
     {
         var name = string.IsNullOrWhiteSpace(senderDisplayName) ? null : senderDisplayName.Trim();
@@ -895,11 +892,11 @@ public sealed class MessageModel(
             timeText,
             Excerpt(text),
             string.IsNullOrWhiteSpace(text) ? null : MailBodyPresentation.Present(text),
-            attachments.Select(attachment => ConversationFileOf(attachment, intakeReceiptId)).ToArray(),
+            attachments.Select(ConversationFileOf).ToArray(),
             isOpened);
     }
 
-    private static ConversationFile ConversationFileOf(RetainedMailAttachment attachment, Guid? intakeReceiptId)
+    private static ConversationFile ConversationFileOf(RetainedMailAttachment attachment)
     {
         var kind = Pegasus.Core.Documents.CaseDocumentPreviews.KindOf(attachment.MediaType, attachment.FileName);
         var typeLabel = OperatorLabels.Inbox.FileType(kind);
@@ -909,7 +906,7 @@ public sealed class MessageModel(
             Pegasus.Core.Documents.CaseDocumentPreviewKind.Image => "icon-file-image",
             _ => "icon-file"
         };
-        if (intakeReceiptId is not { } receiptId || attachment.IntakeAssetId is not { } assetId)
+        if (attachment.IntakeReceiptId is not { } receiptId || attachment.IntakeAssetId is not { } assetId)
         {
             return new(attachment, typeLabel, glyph);
         }

@@ -200,13 +200,18 @@ public sealed record RetainedMailCursorPage(
 /// Its intake asset's custody is confirmed in Box, so a Word file has a PDF
 /// rendering to view; false where it has no asset or none yet.
 /// </param>
+/// <param name="IntakeReceiptId">
+/// The receipt that holds the asset, which its address names: the message's own,
+/// or the one a picture split off to another record has.
+/// </param>
 public sealed record RetainedMailAttachment(
     string FileName,
     string MediaType,
     long ContentLength,
     bool IsSearchable = false,
     Guid? IntakeAssetId = null,
-    bool IsHeldInBox = false);
+    bool IsHeldInBox = false,
+    Guid? IntakeReceiptId = null);
 
 /// <summary>
 /// One kept message of the conversation, in the same mailbox and from any of

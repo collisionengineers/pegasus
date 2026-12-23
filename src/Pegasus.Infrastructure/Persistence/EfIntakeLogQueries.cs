@@ -171,8 +171,9 @@ internal sealed class EfIntakeLogQueries(
             .CountAsync(cancellationToken);
     }
 
+    // A picture split off an e-mail was not received: the log keeps the e-mail.
     private static IQueryable<IntakeReceiptEntity> Newest(IQueryable<IntakeReceiptEntity> query) =>
-        query
+        SplitEmailPictures.Exclude(query)
             .OrderByDescending(item => item.ReceivedAtUtc)
             .ThenByDescending(item => item.Id)
             .Take(MaximumCandidates);
@@ -269,8 +270,10 @@ internal sealed class EfIntakeLogQueries(
             new IntakeLogActions(
                 // Re-evaluate applies only before the file became a Case and
                 // while its Unidentified item is not closed: the store
-                // refuses both, so the drawer does not offer them.
-                CanReevaluate: receipt.AcceptedCaseId is null && !unidentifiedClosed,
+                // refuses both, so the drawer does not offer them. A picture
+                // split off an e-mail has no evaluation of its own to repeat.
+                CanReevaluate: receipt.AcceptedCaseId is null && !unidentifiedClosed
+                    && receipt.SourceReaderKey != SplitEmailPictures.ReaderKey,
                 CanRetryAllocation: IntakeAllocationRetryRule.IsAvailable(
                     attempts.LastOrDefault(), receipt.AcceptedCaseId, receipt.CurrentCaseId),
                 CanRetryOcr: IntakeOcrRetryPolicy.CanRetry(

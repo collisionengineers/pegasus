@@ -345,6 +345,9 @@ public sealed record ImageIntakeImage(
     /// <summary>The retained asset's content hash, which names its address.</summary>
     public string? ContentHash { get; init; }
 
+    /// <summary>How the image reached its receipt, which decides whether it can be split off.</summary>
+    public ImageArrival Arrival { get; init; }
+
     /// <summary>
     /// The crop and rotation recorded on the image (no tags). It is null only
     /// when no preparation row exists; a cleared crop keeps its row, with

@@ -1303,7 +1303,8 @@ internal sealed partial class EfQueuedCustodyProcessor(
             intake.ImageIntakeReference,
             operationKey,
             caseRootCreationToken,
-            assets);
+            assets,
+            await LoadSplitMovesAsync(context, intake.Id, [.. assets.Select(asset => asset.AssetId)], cancellationToken));
     }
 
     private static async Task<ImageMergePayload> LoadImageMergePayloadAsync(
@@ -1486,8 +1487,10 @@ internal sealed partial class EfQueuedCustodyProcessor(
             leaseGuard,
             cancellationToken);
         await leaseGuard.RequireCurrentAsync(cancellationToken);
+        var moved = await MoveSplitAssetsAsync(payload, root, leaseGuard, cancellationToken);
+        var movedIds = moved.Select(item => item.AssetId).ToHashSet();
         var retained = await RetainTogetherAsync(
-            payload.Assets,
+            payload.Assets.Where(asset => !movedIds.Contains(asset.AssetId)).ToArray(),
             leaseGuard,
             async (asset, index, token) =>
             {
@@ -1508,7 +1511,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
                 return (AssetId: asset.AssetId, Version: version);
             },
             cancellationToken);
-        await CompleteImageCreateAsync(workId, leaseToken, root, retained, cancellationToken);
+        await CompleteImageCreateAsync(workId, leaseToken, root, [.. moved, .. retained], cancellationToken);
     }
 
     /// <summary>
@@ -2228,7 +2231,8 @@ internal sealed partial class EfQueuedCustodyProcessor(
         string ImageReference,
         string OperationKey,
         string? CaseRootCreationToken,
-        IReadOnlyList<ImageAssetPayload> Assets) : CustodyWorkPayload;
+        IReadOnlyList<ImageAssetPayload> Assets,
+        IReadOnlyList<SplitMove> SplitMoves) : CustodyWorkPayload;
 
     private sealed record ImageAssetPayload(
         Guid IntakeReceiptId,

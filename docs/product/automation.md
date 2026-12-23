@@ -1475,6 +1475,17 @@ event that states the old and the new registration, and pairing runs again on
 the corrected registration. A merged or Staff-closed record cannot be
 corrected.
 
+`split_images` is the pages' Split images
+([image intake](image-intake.md#image-intake-records)), with `assetIds`,
+`vehicleRegistration` and `reason`. In `pegasus_image_intake_action` it takes
+the images `pegasus_image_intake_get` marks `canSplit`, under the record
+version and edit lease the other changes take, and answers with the record
+and the new one's `splitImageIntakeId` and `splitImageIntakeReference`. In
+`pegasus_unidentified_action` it takes the `images`
+`pegasus_unidentified_get` marks `canSplit`, and the item stays open with the
+rest. The same key repeated with the same details answers with the record it
+made; with different details it is refused.
+
 `pegasus_pre_case_image_get` reads the photographs of either record that
 carry a retained asset, as its page shows them: the receipt each came from,
 the asset identifier `pegasus_pre_case_image_action` and
