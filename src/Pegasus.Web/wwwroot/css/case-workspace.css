@@ -1078,7 +1078,8 @@ body.case-images-window{margin:0;background:var(--surface-2)}
   /* A section's head: the fold arrow stays on the title's line. A head with
      only Edit is that one line; with other buttons they stand under it, and a
      menu there opens under the whole head, so it never leaves the screen. */
-  .case-record .record-section>.panel-head{position:relative;flex-wrap:wrap;gap:4px 8px;padding:4px 4px 4px 12px}
+  .case-record .record-section:not(.is-expanded)>.panel-head{position:relative}
+  .case-record .record-section>.panel-head{flex-wrap:wrap;gap:4px 8px;padding:4px 4px 4px 12px}
   .case-record .record-section>.panel-head>h2{font-size:16px}
   .case-record .record-section>.panel-head>.meta{order:1;flex:1 0 100%;padding:0 8px 4px 0;text-align:left;white-space:normal}
   .case-record .record-section>.panel-head>.panel-actions{flex:1 1 0;flex-wrap:nowrap}
@@ -1151,7 +1152,7 @@ body.case-images-window{margin:0;background:var(--surface-2)}
   #case-tasks-dialog [data-case-tasks] tbody td:first-child{flex:1 0 100%;font-size:15.5px;font-weight:600}
   #case-tasks-dialog tbody td:nth-child(4){margin-left:auto}
   #case-tasks-dialog [data-case-tasks] tbody td.task-actions{flex:1 0 100%}
-  #case-tasks-dialog [data-case-tasks] .row-actions{display:grid;justify-content:stretch;gap:8px;margin-top:8px}
+  #case-tasks-dialog [data-case-tasks] .row-actions{display:grid;justify-content:stretch;gap:8px;margin-top:8px;reading-flow:grid-order}
   #case-tasks-dialog [data-case-tasks] .row-actions form.task-assign{display:grid;grid-template-columns:minmax(0,1fr) 96px;gap:8px}
   #case-tasks-dialog [data-case-tasks] .task-assign select{width:100%;height:44px}
   #case-tasks-dialog [data-case-tasks] .task-outcomes{order:-1;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
@@ -1160,7 +1161,7 @@ body.case-images-window{margin:0;background:var(--surface-2)}
   #case-tasks-dialog .task-schedule-options .btn{flex:1 0 100%}
 
   /* A photograph: the picture at full width, the others under it, the tools at the foot. */
-  .case-viewer{grid-template:52px minmax(0,1fr) auto auto/minmax(0,1fr);reading-flow:grid-order}
+  .case-viewer{grid-template:52px minmax(0,1fr) auto auto/minmax(0,1fr)}
   .case-viewer-top{display:contents}
   .case-viewer-title{grid-area:1/1;padding:0 54px 0 14px}
   .case-viewer-title b{font-size:15px}

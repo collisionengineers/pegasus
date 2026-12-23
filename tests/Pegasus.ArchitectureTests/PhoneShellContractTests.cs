@@ -132,6 +132,22 @@ public sealed class PhoneShellContractTests
         Assert.Matches(@"event\.preventDefault\(\);\s*openSectionMenu\(false\);", script);
     }
 
+    /// <summary>
+    /// A full-screen Repair Spec keeps its heading, which holds the button that
+    /// closes it, in view: a phone has no Escape key.
+    /// </summary>
+    [Fact]
+    public void AFullScreenPanelsHeadingStaysInViewOnAPhone()
+    {
+        Assert.Contains(
+            ".panel.is-expanded>.panel-head{position:sticky;top:0",
+            Read("src/Pegasus.Web/wwwroot/css/site.css"),
+            StringComparison.Ordinal);
+        var phone = CasePhoneRules();
+        Assert.Contains(".case-record .record-section:not(.is-expanded)>.panel-head{position:relative}", phone, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\.record-section>\.panel-head\{[^}]*position:", phone);
+    }
+
     /// <summary>The phone rules stand last in the Case page's stylesheet, so they win over the rules they answer.</summary>
     private static string CasePhoneRules()
     {
