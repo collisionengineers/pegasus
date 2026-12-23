@@ -286,6 +286,7 @@ span.blocker-name{cursor:default;text-decoration:none}
 #section-valuation .add input[type=number],#section-valuation .add input[type=text]{min-height:30px;padding:3px 8px;font-size:12px;border:1px solid var(--line-strong);border-radius:var(--radius);width:100%;min-width:0}
 #section-valuation .add .amt{text-align:right;font-family:var(--mono)}
 #section-valuation .add:not(.on) .amt,#section-valuation .add:not(.on) input[type=text]{opacity:.55}
+#section-valuation .add>.add-tick{display:contents}
 #section-valuation .add .add-check{display:inline-grid;place-items:center;width:15px;height:15px;color:var(--green)}
 #section-valuation .add .add-check .icon{width:13px;height:13px}
 #section-valuation .add--vat label{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px}
@@ -1099,9 +1100,14 @@ body.case-images-window{margin:0;background:var(--surface-2)}
   .record-section .fc>:is(label,.lbl){margin-left:2px;font-size:11px;white-space:normal}
   .record-section .fc .fv{min-height:40px;font-size:14.5px}
 
+  /* The labour rate cards wrap; none is cut at the edge. */
+  #section-estimate .rseg{flex-wrap:wrap}
+  #section-estimate .rseg-btn{flex:1 1 auto;padding-inline:7px}
+
   #section-valuation .add{grid-template-columns:24px minmax(0,1fr) 96px;min-height:48px}
   #section-valuation .add input[type=checkbox]{width:22px;height:22px}
   #section-valuation .add>label{display:flex;align-items:center;min-height:44px}
+  #section-valuation .add>.add-tick{display:flex;justify-content:center;min-width:44px;margin-left:-10px}
 
   /* Files: a document's buttons under its name; two photographs to a line. */
   :is(#section-files,#section-notes) .tab{padding-inline:6px;font-size:13px}

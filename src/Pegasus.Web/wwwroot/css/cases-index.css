@@ -20,6 +20,10 @@
 .cases-bar .cases-urgent-toggle[aria-pressed="true"] .icon,
 .cases-bar .cases-urgent-toggle.is-on .icon { color: #fff; }
 
+/* Drawn on a phone only: the open queue as one line, and sorting from a list. */
+.cases-queue-fold,
+.cases-sort { display: none; }
+
 .cases-table { overflow-x: auto; }
 .cases-table .table { table-layout: fixed; }
 .cases-table .table th { height: 36px; padding: 0; text-transform: none; letter-spacing: 0; font-size: 11.5px; color: var(--muted); background: var(--surface-2); }
@@ -147,4 +151,86 @@
 @media (forced-colors: active) {
     .cases-table .table th[aria-sort] { border-bottom: 2px solid CanvasText; }
     .cases-lack::before { forced-color-adjust: none; }
+}
+
+/* ---- phone ---- the open queue is one line that opens the others, the filters
+   and the sort share lines, and a row is a card: its headings, which cannot be
+   pressed there, stand beside the values as captions. */
+@media (max-width: 599px) {
+    .page-header { flex-direction: row; align-items: center; }
+    .page-header .page-actions { width: auto; }
+    .page-header .freshness { font-size: 12px; }
+
+    .cases-queue > .pane:first-child { flex-direction: column; padding: 8px; }
+    .cases-queue-fold { display: block; }
+    .cases-queue-fold > summary { display: flex; justify-content: flex-start; gap: 8px; width: 100%; font-size: 15px; list-style: none; }
+    .cases-queue-fold > summary::-webkit-details-marker { display: none; }
+    .cases-queue-fold > summary > .icon:last-child { margin-left: auto; }
+    .cases-queue-fold[open] > summary > .icon:last-child { transform: rotate(180deg); }
+    .cases-queue-count { min-width: 26px; padding: 2px 8px; border-radius: 999px; background: var(--surface-3); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+    .cases-queue-fold:not([open]) + .scope-list { display: none; }
+    .queue-layout.cases-queue > .pane:first-child .scope-list { max-height: none; padding: 6px 0 0; overflow: visible; }
+    .cases-queue .scope-button { min-height: 48px; font-size: 14px; }
+    .cases-queue .scope-button > span:last-child:not(.scope-visual-icon) { font-size: 12px; }
+
+    /* The queue line names the queue; the heading stays for a screen reader. */
+    .cases-bar { position: relative; padding: 8px; }
+    .cases-bar h2 { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+    .cases-bar:not(:has(form)) { min-height: 0; padding: 0; border: 0; }
+    .cases-filters { display: contents; }
+    .cases-bar :is(.cases-find, .chips) { flex: 1 0 100%; }
+    .cases-bar :is(.cases-filters > select, .cases-filters > .btn, .cases-urgent-toggle, .cases-sort) { flex: 1 1 calc(50% - 4px); min-width: 0; max-width: none; }
+    .cases-find .icon { top: 15px; }
+    .cases-bar .chip { font-size: 12.5px; }
+    .cases-bar .cases-urgent-toggle { font-size: 13.5px; }
+    .cases-queue .cases-bar form.cases-sort { display: block; min-width: 150px; }
+    .cases-sort-fields { display: flex; gap: 4px; }
+    .cases-sort-fields > select { flex: 1 1 0; min-width: 0; max-width: none; padding-right: 0; }
+    .cases-sort-fields > .btn--icon { flex: none; padding: 0; }
+
+    .cases-table { overflow: visible; }
+    .cases-table .table,
+    .cases-table .table tbody { display: block; min-width: 0; }
+    .cases-table .table :is(thead, colgroup) { display: none; }
+    .cases-table .table tbody tr { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 13fr) 48px; align-items: baseline; gap: 3px 8px; padding: 4px 4px 11px 12px; border-bottom: 1px solid var(--line); }
+    .cases-table .table tbody td { display: block; width: auto; height: auto; padding: 0; border: 0; font-size: 13.5px; }
+    .cases-table .table tbody td:is(.nowrap, .mono) { font-size: 13.5px; white-space: normal; }
+    .cases-table .table td[data-label]::before { content: attr(data-label) " "; color: var(--muted); font: 400 12px var(--font); }
+    .cases-table .table td[data-label]:has(> .status)::before { content: none; }
+    .cases-table .table tbody td.cases-ref { grid-column: 1 / 3; margin-bottom: -3px; }
+    .cases-ref-top { gap: 0 8px; }
+    .cases-ref .table-row-link { display: inline-flex; align-items: center; min-height: 44px; font-size: 16px; }
+    .cases-editing { margin: 0 0 6px; font-size: 12.5px; }
+    .cases-table .table td.cases-open { grid-area: 1 / 3 / 6 / 4; align-self: center; }
+    .cases-open .icon-button { width: 48px; height: 48px; }
+    .cases-table .status:not(.status--urgent) { font-size: 11.5px; white-space: normal; }
+    .cases-lack { display: inline; }
+    .cases-lack::before { display: inline-block; margin-right: 5px; }
+
+    .cases-queue:not(.cases-queue--cases) .table tbody tr { grid-template-columns: repeat(2, minmax(0, 1fr)) 48px; }
+
+    /* A Case: registration and claimant say what they are; then in pairs, with
+       Last Update across the card at the foot. */
+    .cases-queue--cases .table td:is(:nth-child(2), :nth-child(3)) { font-size: 14.5px; }
+    .cases-queue--cases .table td:nth-child(2) { font-weight: 600; }
+    .cases-queue--cases .cases-table .table td:is(:nth-child(2), :nth-child(3))::before { content: none; }
+    .cases-queue--cases .table td:nth-child(4) { grid-area: 3 / 1; }
+    .cases-queue--cases .table td:nth-child(5) { grid-area: 4 / 2; }
+    .cases-queue--cases .table td:nth-child(6) { grid-area: 4 / 1; }
+    .cases-queue--cases .table td:nth-child(8) { grid-area: 3 / 2; }
+    .cases-queue--cases .table td.cases-update { grid-area: 5 / 1 / 6 / 3; }
+    .cases-update-stack { display: inline; padding: 0; }
+    .cases-update-stack .cases-scheduled-tag { margin: 2px 0; }
+    .cases-update-content { display: inline; }
+    .cases-update-stack .cases-update-content { display: block; font-size: 13px; }
+    .cases-queue--cases .cases-update-text { max-width: none; white-space: normal; }
+    .cases-update-time { font-size: 13px; }
+
+    .cases-table .table tbody tr[aria-selected="true"] { outline: 2px solid transparent; outline-offset: -2px; background: var(--navy-bg); box-shadow: inset 3px 0 0 var(--red); }
+    .cases-table .table tbody tr[aria-selected="true"] td { background: none; box-shadow: none; }
+    .cases-table .table tbody tr.cases-detail-row { display: block; padding: 0; }
+    .cases-detail { padding: 12px; }
+    .cases-facts dt { font-size: 12px; }
+    .cases-facts dd { font-size: 14px; }
+    .cases-list .pagination { font-size: 13px; }
 }

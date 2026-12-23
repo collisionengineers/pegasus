@@ -58,7 +58,7 @@ public sealed class CaseListDueWebTests
         }
 
         var list = await GetAsync(client, $"/Cases?queue=review&selected={caseId:D}");
-        Assert.Contains("<td class=\"nowrap\">18 Jun 2040</td>", list, StringComparison.Ordinal);
+        Assert.Contains("<td class=\"nowrap\" data-label=\"Due\">18 Jun 2040</td>", list, StringComparison.Ordinal);
         Assert.Matches(new Regex(@"<dt>Due</dt>\s*<dd>18 Jun 2040</dd>"), list);
         Assert.Matches(
             new Regex(@"<dt>Current work</dt>\s*<dd>" + Regex.Escape(CaseWorkspaceLabels.AssignEngineer) + "</dd>"),
@@ -81,8 +81,8 @@ public sealed class CaseListDueWebTests
         }
         var late = await GetAsync(client, $"/Cases?queue=review&selected={caseId:D}");
         Assert.Contains(
-            $"<td class=\"nowrap cases-late\">{OperatorLabels.DueDate(now)}</td>", late, StringComparison.Ordinal);
-        Assert.DoesNotContain("<td class=\"nowrap\">18 Jun 2040</td>", late, StringComparison.Ordinal);
+            $"<td class=\"nowrap cases-late\" data-label=\"Due\">{OperatorLabels.DueDate(now)}</td>", late, StringComparison.Ordinal);
+        Assert.DoesNotContain("<td class=\"nowrap\" data-label=\"Due\">18 Jun 2040</td>", late, StringComparison.Ordinal);
     }
 
     /// <summary>

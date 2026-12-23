@@ -148,6 +148,46 @@ public sealed class PhoneShellContractTests
         Assert.DoesNotMatch(@"\.record-section>\.panel-head\{[^}]*position:", phone);
     }
 
+    /// <summary>
+    /// The queue line and the Kinds button are drawn, and what they open is
+    /// folded, on a phone only: from 600px up the list and the chips always show.
+    /// </summary>
+    [Fact]
+    public void TheQueueLineAndTheKindsButtonFoldOnAPhoneOnly()
+    {
+        var (casesWide, casesPhone) = Split("cases-index.css");
+        Assert.Matches(@"\.cases-queue-fold,\s*\.cases-sort \{ display: none; \}", casesWide);
+        Assert.Contains(".cases-queue-fold:not([open]) + .scope-list { display: none; }", casesPhone, StringComparison.Ordinal);
+
+        var (workWide, workPhone) = Split("work-centre.css");
+        Assert.Contains(".wc-kinds { display: none; }", workWide, StringComparison.Ordinal);
+        Assert.Contains(".wc-toolbar:has(> .wc-kinds:not([open])) + .wc-filters { display: none; }", workPhone, StringComparison.Ordinal);
+        // The WhatsApp page's cards share this wrapper and keep its spacing.
+        Assert.DoesNotMatch(@"(?m)^\s*\.wc-stats-grid \{", workPhone);
+
+        static (string Wide, string Phone) Split(string file)
+        {
+            var css = Read("src/Pegasus.Web/wwwroot/css/" + file);
+            var at = css.IndexOf("@media (max-width: 599px)", StringComparison.Ordinal);
+            Assert.True(at > 0);
+            return (css[..at], css[at..]);
+        }
+    }
+
+    /// <summary>
+    /// The Work Centre's refresh replaces the page's body: the strip goes back
+    /// to the tab in view and Kinds stays as it was left. With no work there is
+    /// no strip.
+    /// </summary>
+    [Fact]
+    public void ARefreshKeepsThePhonesStripAndKindsAsTheyWere()
+    {
+        var script = Read("src/Pegasus.Web/wwwroot/js/work-centre.js");
+
+        Assert.Contains("var tab = strip && strip.querySelector('[aria-selected=\"true\"]');", script, StringComparison.Ordinal);
+        Assert.Matches(@"nextKinds\.open = kinds\.open;[\s\S]*live\.replaceWith\(adopted\);\s*restoreScroll\(adopted, savedScroll\);\s*showCurrentTab\(\);", script);
+    }
+
     /// <summary>The phone rules stand last in the Case page's stylesheet, so they win over the rules they answer.</summary>
     private static string CasePhoneRules()
     {

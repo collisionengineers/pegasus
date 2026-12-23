@@ -102,6 +102,8 @@
 .wc-due--today { color: var(--amber); }
 .wc-none { padding: 34px 20px; text-align: center; color: var(--muted); font-size: 12px; line-height: 1.7; }
 .wc-fold { display: none; }
+/* The button that opens the Kinds chips, drawn on a phone only. */
+.wc-kinds { display: none; }
 
 .wc-inline-detail td { padding: 0; height: auto; background: var(--surface-2); }
 .wc-context { display: grid; grid-template-columns: minmax(220px, .75fr) minmax(0, 1.6fr); gap: 16px 28px; padding: 20px 24px; border-left: 3px solid var(--red); }
@@ -151,16 +153,113 @@
     .wc-context { grid-template-columns: 1fr; }
 }
 
+/* On a phone the queue totals take two short rows, Activity goes under the
+   list, Kinds folds behind its button and a row of every tab is a card. The
+   WhatsApp page's figure cards share the first rule only. */
 @media (max-width: 599px) {
     .wc-queues, .wc-activity-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .work-centre .page-header { align-items: flex-start; flex-direction: column; gap: 12px; }
-    .wc-tabs { padding: 0 4px; }
-    .wc-tabs .tab { padding: 0 10px; font-size: 11px; }
-    .wc-toolbar .wc-search { width: 100%; }
-    /* Holds the hidden column names, which otherwise widen the page. */
-    .wc-table { position: relative; }
-    .wc-ledger-table { min-width: 590px; }
+
+    /* Activity is drawn last by order alone: read aloud and by keyboard it
+       still follows Office queues, as in the markup. */
+    .work-centre { display: flex; flex-direction: column; }
+    .work-centre .page-header { flex-direction: row; gap: 10px; margin-bottom: 8px; }
+    .work-centre .page-header .page-title { flex: none; }
+    .work-centre .page-header h1 { font-size: 20px; }
+    .work-centre .page-header .page-actions { flex: 0 1 auto; width: auto; min-width: 0; margin-left: auto; }
+    .wc-refresh { min-width: 0; }
+    .wc-refresh-outcome { min-width: 0; font-size: 12px; text-align: right; white-space: normal; }
+    .work-centre .wc-stats-grid { display: contents; }
+    .work-centre .wc-stat-card { gap: 6px; margin-bottom: 10px; padding: 10px; }
+    .work-centre .wc-stat-card[data-wc-activity] { order: 1; margin: 12px 0 0; }
+    .work-centre .wc-stat-link { display: inline-flex; align-items: center; min-height: 44px; margin-block: -6px; font-size: 13px; }
+    .work-centre .wc-queues { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+    .work-centre .wc-queue-cell { grid-column: span 2; display: flex; align-items: center; justify-content: space-between; gap: 3px; min-height: 44px; padding: 4px 5px; }
+    .work-centre .wc-queue-cell:nth-child(n + 4) { grid-column: span 3; }
+    .work-centre .wc-queue-label { font-size: 12px; line-height: 1.2; letter-spacing: -.01em; white-space: normal; }
+    .work-centre .wc-queue-val { font-size: 16px; }
+    .work-centre :is(.wc-act-label, .wc-act-week) { font-size: 12px; }
+    .work-centre .wc-act-label:has(a) { overflow: visible; }
+    .work-centre .wc-act-label a { position: relative; display: inline-flex; align-items: center; min-width: 100%; min-height: 44px; margin: -13px 0 -14px; }
+
+    /* The strip of tabs scrolls to the one in view (work-centre.js). */
+    .wc-panel-head { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; padding: 0; }
+    .wc-panel-head .wc-tabs { padding: 0 10px; scrollbar-width: none; }
+    .wc-tabs .tab { padding: 0 11px; font-size: 13px; }
+    .wc-tabs .tab-count { font-size: 11px; }
+    .wc-search { width: auto; margin: 8px 10px; }
+
+    .wc-toolbar { flex-wrap: nowrap; gap: 8px; padding: 8px 10px; }
+    .wc-toolbar-left { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; min-width: 0; }
+    .wc-toolbar-left .wc-switch { grid-area: 1 / 2 / 3 / 3; height: 46px; padding: 0; }
+    .wc-switch a { padding: 0 10px; font-size: 13px; }
+    .wc-toolbar h2 { font-size: 13.5px; letter-spacing: -.02em; }
+    .wc-toolbar .meta, .wc-subbar .meta { font-size: 12px; }
+    .wc-kinds { display: block; flex: none; }
+    .wc-kinds > summary { gap: 4px; padding: 0 9px; list-style: none; }
+    .wc-kinds > summary::-webkit-details-marker { display: none; }
+    .wc-kinds[open] > summary > .icon { transform: rotate(180deg); }
+    .wc-toolbar:has(> .wc-kinds:not([open])) + .wc-filters { display: none; }
+    .wc-filters, .wc-subbar { padding: 8px 10px; }
+    .work-centre .pagination { font-size: 13px; }
+    .work-centre .chip { padding: 0 14px; font-size: 13.5px; }
+    .work-centre .chip .n { font-size: 12px; }
+
+    /* A row is a card: what to do and when, which Case, then the buttons. */
+    .wc-table { overflow: visible; position: relative; }
+    .wc-ledger-table, .wc-ledger-table tbody { display: block; min-width: 0; }
+    .wc-ledger-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .wc-ledger-table tbody tr { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto 44px; gap: 2px 8px; padding: 10px 6px 10px 12px; border-bottom: 1px solid var(--line); }
+    .wc-table .wc-ledger-table tbody tr > td { grid-column: 1 / -1; display: block; width: auto; height: auto; padding: 0; border: 0; font-size: 13px; overflow-wrap: anywhere; }
+    .wc-table .wc-ledger-table tbody tr > td:empty { display: none; }
+    .wc-ledger-table tbody tr.wc-group-row { display: block; padding: 7px 12px; background: var(--surface-2); }
+    .wc-group-row h3 { font-size: 11.5px; }
+    .wc-ledger-table small { margin-top: 0; font-size: 12.5px; }
+    .wc-task-link { font-size: 15px; line-height: 1.35; }
+    .wc-ledger-table tbody tr > td.wc-col-action { grid-area: auto / 1 / auto / 3; margin-top: 6px; text-align: left; }
+    .wc-ledger-table tbody tr > td.wc-col-dismiss { grid-column: 3; margin-top: 6px; }
+    .wc-ledger-table td.wc-col-action > .btn { width: auto; min-width: 150px; justify-content: center; }
+    .wc-row-actions { flex-wrap: wrap; justify-content: flex-start; gap: 8px; }
+    .wc-table--fold .wc-row-actions > .btn { flex: 0 1 auto; min-width: 150px; justify-content: center; }
+    .wc-dismiss .btn--icon { min-height: 44px; }
+    .wc-dismiss .btn--icon .icon { width: 18px; height: 18px; }
+    .wc-col-record .mono a, .wc-scheduled-table td:first-child a, .wc-system-table .wc-task-link { position: relative; z-index: 1; display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; }
+
+    /* Needs attention: a press on the card opens its facts, as its title does. */
+    .wc-table--fold tbody tr > td.wc-col-task { grid-area: 1 / 1 / 2 / 2; }
+    .wc-table--fold tbody tr > td.wc-col-due { grid-area: 1 / 2 / 2 / 4; padding-right: 6px; }
+    .wc-due { font-size: 12.5px; }
+    .wc-table--fold .wc-task-link { display: block; }
+    .wc-table--fold .wc-task-link::after { content: ""; position: absolute; inset: 0 0 60px; }
+    .wc-table--fold .wc-col-task small, .wc-table--fold .wc-fold { display: inline; font-size: 12.5px; }
+    .wc-table--fold .wc-fold::before { content: " · "; }
+    .wc-table .wc-table--fold tbody td:is(.wc-col-owner, .wc-col-received) { display: none; }
+    .wc-table .wc-table--fold tbody td.wc-col-action { width: auto; }
+    .wc-table .wc-table--fold tbody td.wc-col-record { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-block: -6px -4px; }
+    .wc-ledger-table tbody tr[aria-selected="true"] { outline: 2px solid transparent; outline-offset: -2px; background: var(--navy-bg); box-shadow: inset 3px 0 0 var(--red); }
+    .wc-ledger-table tbody tr[aria-selected="true"] > td:nth-child(n) { outline: none; background: none; box-shadow: none; }
+    .wc-ledger-table tbody tr.wc-inline-detail { display: block; padding: 0; }
+    .wc-context { gap: 10px; padding: 12px; }
     .wc-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .wc-facts dt { font-size: 12px; }
+    .wc-facts dd { font-size: 14px; }
+    .wc-context-actions .btn { min-width: 150px; justify-content: center; }
+
+    /* New cases: a press on the card opens the Case, as its reference does. */
+    .wc-new-cases-table .wc-task-link::after { content: ""; position: absolute; inset: 0 52px 0 0; }
+    .wc-new-cases-table tbody tr > td.wc-col-ref { grid-column: 1; }
+    .wc-new-cases-table tbody tr > td.wc-col-arrival { grid-area: 1 / 2; }
+    .wc-new-cases-table tbody tr > td:is(:nth-child(2), .wc-col-time) { grid-column: 1 / 3; }
+    .wc-new-cases-table tbody tr > td.wc-col-time { color: var(--muted); font-size: 12.5px; }
+    .wc-new-cases-table tbody tr > td.wc-col-dismiss { grid-area: 1 / 3 / 4 / 4; margin: 0; align-self: center; }
+
+    /* System Actions, AI Actions and Scheduled e-mails. */
+    .wc-system-table tbody tr > td:nth-child(3), .wc-jobs-table tbody tr > td.wc-col-started { color: var(--muted); font-size: 12.5px; }
+    .wc-system-table tbody tr > td.wc-col-action { grid-column: 1 / -1; }
+    .wc-system-table .wc-dismiss { margin-left: auto; }
+    .wc-jobs-table tbody tr > td.wc-col-job { grid-area: 1 / 1; font-size: 15px; }
+    .wc-jobs-table tbody tr > td.wc-col-state { grid-area: 1 / 2 / 2 / 4; padding-right: 6px; }
+    .wc-scheduled-table tbody tr > td:nth-child(2) { font-size: 14.5px; font-weight: 600; }
+    .wc-scheduled-table td[data-label]::before { content: attr(data-label) " "; color: var(--muted); font-size: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
