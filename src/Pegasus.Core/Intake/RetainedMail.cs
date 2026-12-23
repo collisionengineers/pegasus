@@ -200,13 +200,18 @@ public sealed record RetainedMailCursorPage(
 /// Its intake asset's custody is confirmed in Box, so a Word file has a PDF
 /// rendering to view; false where it has no asset or none yet.
 /// </param>
+/// <param name="IntakeReceiptId">
+/// The receipt that holds the asset, which its address names: the message's own,
+/// or the one a picture split off to another record has.
+/// </param>
 public sealed record RetainedMailAttachment(
     string FileName,
     string MediaType,
     long ContentLength,
     bool IsSearchable = false,
     Guid? IntakeAssetId = null,
-    bool IsHeldInBox = false);
+    bool IsHeldInBox = false,
+    Guid? IntakeReceiptId = null);
 
 /// <summary>
 /// One kept message of the conversation, in the same mailbox and from any of
@@ -648,9 +653,11 @@ public interface IRetainedMailQueries
         RetainedMailSummary? summary,
         CancellationToken cancellationToken);
 
+    /// <summary>The retained message an intake receipt came from, read as <see cref="GetAsync"/> reads it.</summary>
     Task<RetainedMailDetail?> GetByOriginReceiptAsync(
         Guid originReceiptId,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        bool withConversation = false);
 
     /// <summary>
     /// The identifier of the retained message with this external receipt token,
@@ -961,9 +968,16 @@ public sealed class GetRetainedMail(
         return await CompleteAsync(detail, cancellationToken);
     }
 
+    public Task<RetainedMailDetail?> ExecuteByOriginReceiptAsync(
+        ActionActor actor,
+        Guid originReceiptId,
+        CancellationToken cancellationToken = default)
+        => ExecuteByOriginReceiptAsync(actor, originReceiptId, withConversation: false, cancellationToken);
+
     public async Task<RetainedMailDetail?> ExecuteByOriginReceiptAsync(
         ActionActor actor,
         Guid originReceiptId,
+        bool withConversation,
         CancellationToken cancellationToken = default)
     {
         StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
@@ -974,7 +988,7 @@ public sealed class GetRetainedMail(
                 nameof(originReceiptId));
         }
 
-        var detail = await queries.GetByOriginReceiptAsync(originReceiptId, cancellationToken);
+        var detail = await queries.GetByOriginReceiptAsync(originReceiptId, cancellationToken, withConversation);
         return await CompleteAsync(detail, cancellationToken);
     }
 

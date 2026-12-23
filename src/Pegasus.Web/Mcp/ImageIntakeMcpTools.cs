@@ -35,7 +35,8 @@ internal sealed record ImageIntakeToolImage(
     Guid? AssetId,
     string FileName,
     string MediaType,
-    string CustodyState);
+    string CustodyState,
+    [property: Description("Whether the split_images action of pegasus_image_intake_action takes this image's assetId.")] bool CanSplit = false);
 
 internal sealed record ImageIntakeToolCandidate(
     Guid CaseId,
@@ -109,14 +110,16 @@ internal sealed record ImageIntakeToolDetail(
     IReadOnlyList<ImageIntakeToolHistoryEntry> History,
     string CorrelationId,
     ImageIntakeSourceToolItem? ImageSource = null,
-    IReadOnlyList<string>? FilesAlreadyHeld = null);
+    IReadOnlyList<string>? FilesAlreadyHeld = null,
+    [property: Description("split_images only: the Image Intake record the images were split off to.")] Guid? SplitImageIntakeId = null,
+    string? SplitImageIntakeReference = null);
 
 /// <summary>
 /// The Image Intake record (staff label Vehicle images) for the Automation
 /// Actor: the list the Cases page's images awaiting instruction shows, the
-/// record as its page shows it, and the page's three changes, recording the known
-/// Principal, Close with reason and correcting the registration, through the same
-/// Core commands under <c>automation.intake</c>. Each change presents an Image Intake lease from
+/// record as its page shows it, and the page's four changes, recording the known
+/// Principal, Close with reason, correcting the registration and splitting images
+/// off, through the same Core commands under <c>automation.intake</c>. Each change presents an Image Intake lease from
 /// <c>pegasus_edit_begin</c>, or holds the record's edit scope for its one
 /// command.
 /// </summary>
@@ -129,6 +132,7 @@ internal sealed class ImageIntakeMcpTools(
     ITriageQueries triages,
     OneCommandEdit leases,
     CorrectImageIntakeRegistration correctRegistration,
+    SplitImageIntake splitImages,
     ListAwaitingImageIntakesByCursor listAwaiting,
     FindImageIntakesByCursor find,
     AutomationMcpAuditor auditor,
@@ -243,15 +247,16 @@ internal sealed class ImageIntakeMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One change to an Image Intake record (staff label Vehicle images), as on its page. set_principal records, replaces or clears the known Principal: principalId from pegasus_image_intake_get principalOptions, or omitted for Not known; it takes no reason. close is Close with reason: the record leaves those awaiting instruction for good. correct_registration corrects the as-read registration of a record awaiting its Case: vehicleRegistration, and it takes no reason; the correction is a named history event that states the old and the new registration, the Image reference keeps its name, and pairing runs again on the corrected registration. Each needs the record version from pegasus_image_intake_get and returns the updated record.")]
+    [Description("One change to an Image Intake record (staff label Vehicle images), as on its page. set_principal records, replaces or clears the known Principal: principalId from pegasus_image_intake_get principalOptions, or omitted for Not known; it takes no reason. close is Close with reason: the record leaves those awaiting instruction for good. correct_registration corrects the as-read registration of a record awaiting its Case: vehicleRegistration, and it takes no reason; the correction is a named history event that states the old and the new registration, the Image reference keeps its name, and pairing runs again on the corrected registration. split_images moves the images named by assetIds to a new Image Intake record under vehicleRegistration, with a reason: for a record whose images show two vehicles. It takes the images pegasus_image_intake_get marks canSplit (never one inside a PDF or a Word file), of a record awaiting instruction with no linked Case; the new record is named by splitImageIntakeId and splitImageIntakeReference, and in both records' history. Each needs the record version from pegasus_image_intake_get and returns the updated record.")]
     public async Task<ImageIntakeToolDetail> ActAsync(
         [Description(IdDescription)] Guid imageIntakeId,
-        [Description("set_principal, close or correct_registration.")] string action,
+        [Description("set_principal, close, correct_registration or split_images.")] string action,
         [Description("The record version the caller observed; a stale value fails closed.")] long expectedVersion,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("set_principal only: the active Principal's identifier; omit for Not known.")] Guid? principalId = null,
-        [Description("close only: why the record is closed, at most 500 characters.")] string? reason = null,
-        [Description("correct_registration only: the vehicle registration as it should read; it is uppercased and separators are removed, as register_images takes it.")] string? vehicleRegistration = null,
+        [Description("close: why the record is closed, at most 500 characters. split_images: why the images are split, at most 440 characters.")] string? reason = null,
+        [Description("correct_registration: the vehicle registration as it should read. split_images: the registration of the images split off. It is uppercased and separators are removed, as register_images takes it.")] string? vehicleRegistration = null,
+        [Description("split_images only: assetId of each image to split off, from pegasus_image_intake_get images.")] IReadOnlyList<Guid>? assetIds = null,
         [Description(AutomationToolText.ImageIntakeLeaseToken)] string? editLeaseToken = null,
         CancellationToken cancellationToken = default)
     {
@@ -264,6 +269,12 @@ internal sealed class ImageIntakeMcpTools(
                 var id = AutomationMcpErrors.RequireId(imageIntakeId, "Image Intake record identifier");
                 var close = false;
                 var correct = false;
+                var split = false;
+                if (assetIds is not null && action?.Trim() is not "split_images")
+                {
+                    throw new McpException("Only split_images takes assetIds.");
+                }
+
                 switch (action?.Trim())
                 {
                     case "set_principal":
@@ -289,8 +300,16 @@ internal sealed class ImageIntakeMcpTools(
                         }
 
                         break;
+                    case "split_images":
+                        split = true;
+                        if (principalId is not null)
+                        {
+                            throw new McpException("split_images takes assetIds, vehicleRegistration and reason, and no principalId.");
+                        }
+
+                        break;
                     default:
-                        throw new McpException("action must be set_principal, close or correct_registration.");
+                        throw new McpException("action must be set_principal, close, correct_registration or split_images.");
                 }
                 _ = await imageIntakes.GetAsync(id, cancellationToken)
                     ?? throw new McpException("The Image Intake record was not found.");
@@ -305,6 +324,24 @@ internal sealed class ImageIntakeMcpTools(
                     ImageIntakeLifecycleRules.ValidateCorrectRegistration(correction);
                 }
 
+                var splitRequest = split
+                    ? new SplitImageIntakeRequest(
+                        Pegasus.Core.Intake.IntakeRecord.VehicleImages(id), assetIds ?? [],
+                        ImageIntakeLifecycleRules.NormalizeRegistrationInput(vehicleRegistration), context.Actor,
+                        AutomationMcpErrors.DeriveOperationGuid("split-images", context.Actor, key).ToString("N"),
+                        reason ?? string.Empty)
+                    { ExpectedVersion = expectedVersion }
+                    : null;
+                // The split moved the record on, so a repeat of its key is
+                // answered before the version and the lease are looked at.
+                var splitOff = splitRequest is null
+                    ? null
+                    : await splitImages.FindReplayAsync(splitRequest, cancellationToken);
+                if (splitOff is not null)
+                {
+                    return await ReadSplitAsync(splitOff);
+                }
+
                 try
                 {
                     await leases.RunImageIntakeAsync(
@@ -315,7 +352,12 @@ internal sealed class ImageIntakeMcpTools(
                         key,
                         async token =>
                         {
-                            if (correction is not null)
+                            if (splitRequest is not null)
+                            {
+                                splitOff = (await splitImages.ExecuteAsync(
+                                    splitRequest with { EditLeaseToken = token }, cancellationToken)).Record;
+                            }
+                            else if (correction is not null)
                             {
                                 await correctRegistration.ExecuteAsync(correction with { EditLeaseToken = token }, cancellationToken);
                             }
@@ -354,7 +396,11 @@ internal sealed class ImageIntakeMcpTools(
                         current?.LifecycleVersion ?? expectedVersion);
                 }
 
-                return await ReadDetailAsync(id, AutomationMcpAuditor.CorrelationId(context, key), MayReadChats(context), cancellationToken);
+                return await ReadSplitAsync(splitOff);
+
+                async Task<ImageIntakeToolDetail> ReadSplitAsync(ImageIntakeRecord? made) =>
+                    await ReadDetailAsync(id, AutomationMcpAuditor.CorrelationId(context, key), MayReadChats(context), cancellationToken)
+                        with { SplitImageIntakeId = made?.Id, SplitImageIntakeReference = made?.ImageIntakeReference };
             },
             cancellationToken);
     }
@@ -385,6 +431,7 @@ internal sealed class ImageIntakeMcpTools(
                 detail.GroupExpectedMemberCount,
                 detail.DeclaredIncidentDate)
             : null;
+        var splittable = ImageIntakeSplitRules.SplittableImages(detail, images);
         return new ImageIntakeToolDetail(
             record.Id,
             record.ImageIntakeReference,
@@ -406,7 +453,8 @@ internal sealed class ImageIntakeMcpTools(
                 image.AssetId,
                 image.FileName,
                 image.MediaType,
-                image.CustodyState.ToString())).ToArray(),
+                image.CustodyState.ToString(),
+                image.AssetId is { } assetId && splittable.Contains(assetId))).ToArray(),
             readings.Select(RegistrationReadingToolItem.From).ToArray(),
             candidates.Select(candidate => new ImageIntakeToolCandidate(
                 candidate.CaseId,

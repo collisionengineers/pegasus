@@ -586,6 +586,109 @@ public sealed class AutomationIntakeRecordIngressTests
         Assert.All(readings, reading => Assert.Equal("Suggested", reading.GetProperty("outcome").GetString()));
     }
 
+    /// <summary>
+    /// One upload of three photographs, two vehicles: the connector splits one
+    /// off the open item, registers the rest and splits another off that
+    /// record, and a repeated key answers with the record it made.
+    /// </summary>
+    [Fact]
+    public async Task SplitImagesTakesPicturesOffAnItemAndOffARecord()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var staff = IntakeWebDriver.CreateClient(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.IntakeScope);
+        var form = await IntakeWebDriver.GetUploadFormTokensAsync(staff);
+        var upload = await IntakeWebDriver.PostUploadManyAsync(
+            staff, form.AntiforgeryToken, form.ExternalReceiptToken,
+            [.. Enumerable.Range(1, 3).Select(index => ($"shot-{index}.jpg", "image/jpeg", MultiFormatFixture.Photograph(index)))]);
+        var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
+        await IntakeWebDriver.ProcessQueuedAsync(mcpFactory, upload);
+        string reference;
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
+            reference = Assert.IsType<UnidentifiedItem>(await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>()
+                .GetByOriginAsync(UnidentifiedOrigin.SubmissionGroup(groupId), CancellationToken.None)).Reference;
+        }
+
+        Guid[] assetIds;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_unidentified_get", new { reference })))
+        {
+            var images = (await ReadStructuredContentAsync(response)).GetProperty("images").EnumerateArray().ToArray();
+            Assert.All(images, image => Assert.True(image.GetProperty("canSplit").GetBoolean()));
+            assetIds = [.. images.Select(image => image.GetProperty("assetId").GetGuid())];
+        }
+        Assert.Equal(3, assetIds.Length);
+
+        var itemSplit = new
+        {
+            reference, action = "split_images", assetIds = new[] { assetIds[2] }, vehicleRegistration = "xy34 zzz",
+            reason = "Another car.", operationKey = "mcp:split-item"
+        };
+        Guid firstSplit = default;
+        foreach (var (rpcId, isReplay) in new[] { (2, false), (3, true) })
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_unidentified_action", itemSplit));
+            var result = await ReadStructuredContentAsync(response);
+            Assert.Equal(isReplay, result.GetProperty("isReplay").GetBoolean());
+            Assert.Equal("XY34ZZZ-01", result.GetProperty("imageIntakeReference").GetString());
+            var made = result.GetProperty("imageIntakeId").GetGuid();
+            Assert.True(!isReplay || made == firstSplit);
+            firstSplit = made;
+        }
+
+        Guid imageIntakeId;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_unidentified_action", new
+        {
+            reference, action = "register_images", vehicleRegistration = "ab12 cde", reason = "Read from the image.",
+            operationKey = "mcp:register-rest"
+        })))
+        {
+            imageIntakeId = (await ReadStructuredContentAsync(response)).GetProperty("imageIntakeId").GetGuid();
+        }
+        await ImageIntakeTestData.ProcessImageCaseCustodyAsync(factory);
+
+        long version;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_image_intake_get", new { imageIntakeId })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            version = detail.GetProperty("version").GetInt64();
+            // The picture the record was registered from stays with it.
+            Assert.Equal(
+                [(assetIds[0], false), (assetIds[1], true)],
+                detail.GetProperty("images").EnumerateArray()
+                    .Select(image => (image.GetProperty("assetId").GetGuid(), image.GetProperty("canSplit").GetBoolean())).ToArray());
+        }
+
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_image_intake_action", new
+        {
+            imageIntakeId, action = "close", expectedVersion = version, reason = "Done.", assetIds = new[] { assetIds[1] },
+            operationKey = "mcp:split-stray"
+        })))
+        {
+            Assert.Contains("Only split_images takes assetIds.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+
+        var recordSplit = new
+        {
+            imageIntakeId, action = "split_images", expectedVersion = version, assetIds = new[] { assetIds[1] },
+            vehicleRegistration = "xy34 zzz", reason = "Another car.", operationKey = "mcp:split-record"
+        };
+        foreach (var rpcId in new[] { 7, 8 })
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_image_intake_action", recordSplit));
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.Equal(version + 1, detail.GetProperty("version").GetInt64());
+            Assert.Equal("XY34ZZZ-02", detail.GetProperty("splitImageIntakeReference").GetString());
+            Assert.Equal(assetIds[0], Assert.Single(detail.GetProperty("images").EnumerateArray()).GetProperty("assetId").GetGuid());
+            Assert.Equal("Images split to XY34ZZZ-02. Another car.",
+                Assert.Single(detail.GetProperty("history").EnumerateArray()).GetProperty("reason").GetString());
+        }
+    }
+
     [Fact]
     public async Task CorrectRegistrationChangesTheRegistrationAndKeepsTheImageReference()
     {
@@ -607,7 +710,7 @@ public sealed class AutomationIntakeRecordIngressTests
                 vehicleRegistration = "   ", operationKey = "mcp:correct-blank" },
                 "A normalized vehicle registration is required."),
             (3, new { imageIntakeId, action = "re_register", expectedVersion = version, operationKey = "mcp:correct-unknown" },
-                "action must be set_principal, close or correct_registration."),
+                "action must be set_principal, close, correct_registration or split_images."),
             (4, new { imageIntakeId, action = "set_principal", expectedVersion = version,
                 vehicleRegistration = "ab12 cde", operationKey = "mcp:correct-stray" },
                 "set_principal takes principalId and no reason or vehicleRegistration.")

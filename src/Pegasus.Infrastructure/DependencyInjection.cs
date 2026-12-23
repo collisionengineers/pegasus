@@ -211,6 +211,7 @@ public static class DependencyInjection
         services.AddScoped<IReverseIntakeLink, ReverseIntakeLink>();
         services.AddScoped<EfImageIntakeStore>();
         services.AddScoped<ILinkedWhatsAppBurstStore>(provider => provider.GetRequiredService<EfImageIntakeStore>());
+        services.AddScoped<IImageIntakeSplitStore>(provider => provider.GetRequiredService<EfImageIntakeStore>());
         services.AddScoped<IImageIntakeStore>(provider => provider.GetRequiredService<EfImageIntakeStore>());
         services.AddScoped<IImageIntakeQueries>(provider => provider.GetRequiredService<EfImageIntakeStore>());
         services.AddScoped<ListAwaitingImageIntakesByCursor>();
@@ -239,6 +240,7 @@ public static class DependencyInjection
         services.AddScoped<IIntakeRecordCorrespondence, EfIntakeRecordCorrespondence>();
         services.AddScoped<GetIntakeRecordCorrespondence>();
         services.AddScoped<CorrectImageIntakeRegistration>();
+        services.AddScoped<SplitImageIntake>();
         // Photo links. Registered for both hosts: the Web gates its
         // endpoints and pages, the Worker its settle sweep.
         services.AddScoped<IPhotoCaptureStore, EfPhotoCaptureStore>();
@@ -788,6 +790,7 @@ public static class DependencyInjection
             provider => provider.GetRequiredService<EfLinkedCaseReplacementStore>());
         services.AddScoped<ICreateLinkedReplacement, CreateLinkedReplacement>();
         services.AddScoped<ICreateAuditStore, EfCreateAuditStore>();
+        services.AddScoped<IUndoAuditStore, EfCreateAuditStore>();
         services.AddScoped<IPutCaseOnHold, PutCaseOnHold>();
         services.AddScoped<ReleaseCaseHold>();
         services.AddScoped<ReturnCaseToReview>();
@@ -1066,6 +1069,7 @@ public static class DependencyInjection
         services.AddScoped<IGenerateCaseReport, GenerateCaseReport>();
         services.AddScoped<CaseReportActs>();
         services.AddScoped<ICreateAudit, CreateAudit>();
+        services.AddScoped<UndoAudit>();
         services.AddScoped<GenerateCaseAssessmentReportDraft>();
         services.AddScoped<IRenderCaseEstimateDocument, RenderCaseEstimateDocument>();
         return services;

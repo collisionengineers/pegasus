@@ -392,6 +392,9 @@ public sealed record CaseSectionFrame(
     /// </summary>
     public CaseAuditLimit? AuditLimit { get; init; }
 
+    /// <summary>The Audit has Sent evidence, an active mark or a send that has yet to settle.</summary>
+    public bool AuditSentOrSending { get; init; }
+
     /// <summary>
     /// The primary work's recorded original-report outcome
     /// (<see cref="AssessmentVocabulary.OriginalReportOutcome"/>),
@@ -856,25 +859,33 @@ public sealed class GetCaseEditBasis(
             throw new ArgumentException("A case identifier is required.", nameof(query));
         }
 
-        // The data read needs only the identity and the work, not the frame,
-        // and each store opens its own context, so the two overlap.
-        var frameTask = store.GetSectionFrameAsync(query.CaseId, cancellationToken);
-        var dataTask = caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken);
-        await Task.WhenAll(frameTask, dataTask);
-        var frame = frameTask.Result;
-        if (frame is null)
+        while (true)
         {
-            return null;
-        }
+            // The data read needs only the identity and the work, not the frame,
+            // and each store opens its own context, so the two overlap.
+            var frameTask = store.GetSectionFrameAsync(query.CaseId, cancellationToken);
+            var dataTask = caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken);
+            await Task.WhenAll(frameTask, dataTask);
+            var frame = frameTask.Result;
+            if (frame is null)
+            {
+                return null;
+            }
 
-        var data = dataTask.Result
-            ?? throw new InvalidDataException("The accepted case is missing its typed data projection.");
-        if (data.Identity.CaseId != frame.Workflow.CaseId)
-        {
-            throw new InvalidDataException("A composed case projection belongs to another case.");
-        }
+            var data = dataTask.Result
+                ?? throw new InvalidDataException("The accepted case is missing its typed data projection.");
+            if (data.Identity.CaseId != frame.Workflow.CaseId)
+            {
+                throw new InvalidDataException("A composed case projection belongs to another case.");
+            }
 
-        return new(frame, data);
+            // A change that landed between the two is read again: an undone
+            // Audit's data never stands beside the Case's next version.
+            if (data.Version == frame.Workflow.Version)
+            {
+                return new(frame, data);
+            }
+        }
     }
 }
 
@@ -979,12 +990,13 @@ public sealed class GetCasePageFrame(
         CaseSectionQueries.Validate(query);
         // A caller that already holds the Case's data as the Case now stands
         // (the save's own projection, answering the commit it just made) hands
-        // it in and the data read is skipped (#1951); it is used only while the
-        // frame shows the same version and state, so a write that landed in
-        // between is read, not papered over. Otherwise the two reads need only
-        // the Case id and work, and each opens its own context, so they run
-        // together. A missing Case is a quiet null from the frame whatever the
-        // data read returned.
+        // it in and the data read is skipped (#1951). Otherwise the two reads
+        // need only the Case id and work, and each opens its own context, so
+        // they run together. Either way the data is used only while the frame
+        // shows the same version and state, so a write that landed in between
+        // is read, not papered over: an undone Audit's data is never offered
+        // for saving at the Case's next version. A missing Case is a quiet
+        // null from the frame whatever the data read returned.
         var frameRead = store.GetPageFrameAsync(query.CaseId, cancellationToken);
         var dataRead = query.Data is null
             ? caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken)
@@ -1008,7 +1020,7 @@ public sealed class GetCasePageFrame(
         }
 
         var read = dataRead.Result;
-        if (query.Data is { } known
+        if (read is { } known
             && (known.Version != frame.Frame.Workflow.Version || known.State != frame.Frame.Workflow.State))
         {
             read = await caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken);

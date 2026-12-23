@@ -2762,6 +2762,7 @@
         var action = (submitter && submitter.getAttribute('formaction')) || form.getAttribute('action') || window.location.href;
         var method = ((submitter && submitter.getAttribute('formmethod')) || form.getAttribute('method') || 'get').toUpperCase();
         var pin = pinAct(form, body);
+        if (form.hasAttribute('data-create-audit-form')) { startOnTheAudit(); }
         var request = { method: method, credentials: 'same-origin', redirect: 'follow', headers: { 'X-Requested-With': 'fetch', 'Accept': isCommit ? 'application/json' : 'text/html' } };
         if (method === 'GET') {
             var url = new URL(action, window.location.href);
@@ -3287,6 +3288,19 @@
         }
         pinByKeyboard = event.detail === 0;
     }, true);
+    // Create audit starts on the Audit. A page that was on the first report's
+    // view when its Audit was undone still names that view in its address, its
+    // section links and Refresh, none of which a redraw replaces.
+    function startOnTheAudit() {
+        function started(address) {
+            var url = new URL(address);
+            url.searchParams.delete('view');
+            return url.toString();
+        }
+        window.history.replaceState(window.history.state, '', started(window.location.href));
+        record.querySelectorAll('[data-section-link]').forEach(function (link) { link.href = started(link.href); });
+        record.querySelectorAll('[data-refresh-field="view"]').forEach(function (field) { field.remove(); });
+    }
     function pinAct(form, body) {
         var from = form.getAttribute('data-pin-form');
         if (!from) { return null; }

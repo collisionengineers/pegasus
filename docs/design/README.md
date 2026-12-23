@@ -343,7 +343,7 @@ Layouts are desktop-first and reflow at these widths:
 | 1440px | Record frames fold the aside above the column |
 | 1360px | `case-context` hides; admin grids drop to two columns |
 | 1180px | `queue-layout`'s first pane narrows to 170px; the advanced search grid takes three columns; `case-overview-grid` stacks |
-| 1100px | `pane-layout--3` drops its first pane; the identity ribbon wraps three items to a row |
+| 1100px | `pane-layout--3` drops its first pane; the identity ribbon wraps three items to a row; a composer's conversation moves under its form |
 | 980px | The rail lies down; `admin-nav` wraps into rows; `--content-max` is released; the Work Centre ledgers fold Owner and Received into the task cell |
 | 900px | The repair spec form takes two columns |
 | 760px | Single column: panes stack with a top border, fact grids take one column and metric strips two, page actions wrap, dialogs pad 10px |
@@ -688,6 +688,7 @@ is not vocabulary for new work.
 | --- | --- |
 | `dialog-backdrop`, `dialog`, `dialog-head`, `dialog-body`, `dialog-foot` | Modal dialog |
 | `mail-compose-dialog` and its `mail-compose-*` parts, `dialog--send`, `send-files`, `send-file`, `recip-box` | The one send-e-mail dialogue, drawn by `_MailComposer` from a `MailComposerView` at 880px: fields that scroll above a pinned footer; From, To and Cc (and Case / PO where offered) in two columns, then Subject, Message and attachments or Files rows; Cancel and the one primary Send. A composer's own fields are its slots; without script, or after a refused send, it renders as a page card |
+| `mail-compose-dialog--conversation`, `mail-compose-conversation` | The send-e-mail dialogue when it answers a message: up to 1320px, the form at the left and the conversation (`_MailConversation`) at the right in equal columns, each scrolling on its own above the one footer. At 1100px and below it is 880px and the window's height, with the conversation under the form |
 | `command-dialog`, `report-preview` | Command palette; report draft preview |
 | `toast-region`, `toast` | Toasts |
 
@@ -728,6 +729,7 @@ record of those classes.
 | `_ReasonDialog` | A dialog naming the requirement and consequence, with a labelled reason, confirm and cancel |
 | `_EvidenceViewer`, `_ImageGallery` | Evidence viewer and image gallery |
 | `_MailComposer`, `_MailComposeCard`, `_MailComposeForm`, `_MailSendStatus` | The one send-e-mail dialogue and its page form |
+| `_MailConversation` | An e-mail conversation as one stack of rows, from `MailConversation.Rows`: the e-mail dialogue, the message page and a composer that answers a message |
 | `_UploadPicker`, `_UploadReview` and its parts, `_UploadDestinationCard` | Upload |
 | `_PhotoCaptureDetails`, `_PhotoLinkDefaults` | What a photo link's sender told us, and photo link settings |
 | `_NotificationList`, `_ReleaseNoteBody` | Notification rows and a release note |

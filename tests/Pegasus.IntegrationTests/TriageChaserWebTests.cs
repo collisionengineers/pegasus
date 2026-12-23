@@ -42,6 +42,13 @@ public sealed partial class QdosTriageIntegrationTests
         Assert.Contains("data-correspondence-row=", html, StringComparison.Ordinal);
         Assert.Contains("reply@example.invalid", html, StringComparison.Ordinal);
         Assert.Contains("Re: Originating triage subject", html, StringComparison.Ordinal);
+        // The request e-mail is beside the form, unfolded (v72).
+        var conversation = System.Text.RegularExpressions.Regex.Match(
+            html,
+            "<section class=\"mail-compose-conversation\"[^>]*>.*?</section>",
+            System.Text.RegularExpressions.RegexOptions.Singleline).Value;
+        Assert.Contains("data-mail-opened", conversation, StringComparison.Ordinal);
+        Assert.Contains("Originating triage body.", conversation, StringComparison.Ordinal);
         Assert.Equal(0, send.SendCalls);
     }
 
@@ -263,6 +270,7 @@ public sealed partial class QdosTriageIntegrationTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var html = await response.Content.ReadAsStringAsync();
         Assert.Contains("The send operation key is invalid or has expired.", html, StringComparison.Ordinal);
+        Assert.Contains("data-compose-conversation", html, StringComparison.Ordinal);
         Assert.Equal(0, send.SendCalls);
         // The redraw reuses the message and the mailbox the refused send read.
         Assert.Equal(1, counts.OriginMessageReads);
@@ -1653,10 +1661,10 @@ public sealed partial class QdosTriageIntegrationTests
             inner.GetPreviewAsync(id, summary, cancellationToken);
 
         public Task<RetainedMailDetail?> GetByOriginReceiptAsync(
-            Guid originReceiptId, CancellationToken cancellationToken)
+            Guid originReceiptId, CancellationToken cancellationToken, bool withConversation = false)
         {
             counts.OriginMessageReads++;
-            return inner.GetByOriginReceiptAsync(originReceiptId, cancellationToken);
+            return inner.GetByOriginReceiptAsync(originReceiptId, cancellationToken, withConversation);
         }
 
         public Task<Guid?> FindIdByExternalReceiptTokenAsync(

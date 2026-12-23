@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
@@ -176,6 +177,133 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.False(await db.IntakeManualAssociations.AnyAsync(row => row.IsActive));
         Assert.False(await db.Set<CaseImageFilingEntity>().AnyAsync());
         Assert.Equal(nameof(UnidentifiedState.Open), await db.UnidentifiedItems.Select(row => row.State).SingleAsync());
+    }
+
+    private static Task<Guid> PictureIdAsync(PegasusDbContext db, Guid receiptId) =>
+        db.IntakeAssets.Where(asset => asset.IntakeReceiptId == receiptId).Select(asset => asset.Id).SingleAsync();
+
+    /// <summary>
+    /// A set with two cars, its first picture split off: that picture's message
+    /// neither chooses the Case of the set it was sent in nor is linked to it.
+    /// </summary>
+    [Fact]
+    public async Task APictureSplitOffASetNoLongerSpeaksForIt()
+    {
+        using var host = new IntakeWebApplicationFactory("Development", true, new SweepClock(),
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var first = await CreateDestinationAsync(services, "MJ68WFB");
+        var second = await CreateDestinationAsync(services, "AB12CDE");
+        await SettlePicturesAsync(database, services);
+        await using var db = await database.CreateContextAsync();
+        var messages = await db.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
+            .ToDictionaryAsync(row => row.ProviderMessageId);
+        var item = await db.UnidentifiedItems.AsNoTracking().SingleAsync();
+        var ticked = await PictureIdAsync(db, messages["shot-0"].IntakeReceiptId!.Value);
+        var made = await services.GetRequiredService<SplitImageIntake>().ExecuteAsync(new(
+            IntakeRecord.Unidentified(item.Id), [ticked], "XY34ZZZ",
+            LinkActor(), "split-first", "Another car."), default);
+
+        await LinkAsync(database, first, "shot-0");
+        await LinkAsync(database, second, "shot-1");
+        var candidate = Assert.Single(await services.GetRequiredService<ILinkedWhatsAppBurstStore>()
+            .ListLinkedBurstsAsync(5, default));
+        Assert.Equal(second, candidate.CaseId);
+        Assert.Null(candidate.ImageIntakeId);
+
+        string[] kept = [WhatsAppBurstIntake.MemberToken(messages["shot-0"].Id, 1)];
+        var rest = await EfImageSourceResolution.WindowAsync(db, kept, default);
+        Assert.Equal(messages["shot-1"].Id, Assert.Single(rest!.Members));
+        var split = await EfImageSourceResolution.WindowAsync(db, [made.Record.Origin.SourceIdentity.ExternalReceiptToken], default);
+        Assert.Equal(messages["shot-0"].Id, Assert.Single(split!.Members));
+        Assert.Equal(nameof(UnidentifiedState.Open), await db.UnidentifiedItems.Select(row => row.State).SingleAsync());
+    }
+
+    /// <summary>
+    /// A close of the item, or a link of the picture that would stay, is under
+    /// way: the split waits for it, then refuses and moves nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("close")]
+    [InlineData("link")]
+    public async Task ASplitWaitsForACompetingChangeAndThenMovesNothing(string change)
+    {
+        using var host = new IntakeWebApplicationFactory("Development", true, new SweepClock(),
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        await using var scope = host.Services.CreateAsyncScope();
+        var database = await host.DatabaseAsync;
+        var caseId = await CreateDestinationAsync(scope.ServiceProvider, "MJ68WFB");
+        await SettlePicturesAsync(database, scope.ServiceProvider);
+        await using var rival = await database.CreateContextAsync();
+        var receiptIds = await rival.Set<RetainedWhatsAppMessageEntity>()
+            .ToDictionaryAsync(row => row.ProviderMessageId, row => row.IntakeReceiptId!.Value);
+        var itemId = await rival.UnidentifiedItems.Select(row => row.Id).SingleAsync();
+        var ticked = await PictureIdAsync(rival, receiptIds["shot-0"]);
+
+        await using var changing = await rival.Database.BeginTransactionAsync();
+        if (change == "close")
+        {
+            Assert.NotNull(await EfUnidentifiedStore.LockItemAsync(rival, itemId, default));
+        }
+        else
+        {
+            await EfIntakeReceiptStore.LockAsync(rival, receiptIds["shot-1"], default);
+        }
+        // The split locks the group, then the item, then the receipts.
+        var gate = new LockStatementGate(expected: change == "close" ? 2 : 3);
+        var store = new EfImageIntakeStore(new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>()
+                .UseSqlServer(database.ConnectionString)
+                .AddInterceptors(gate)
+                .Options));
+        var split = Task.Run(() => store.SplitAsync(new(
+            IntakeRecord.Unidentified(itemId), [ticked], "XY34ZZZ", LinkActor(), "split-waiting", "Another car."), default));
+        if (await Task.WhenAny(gate.Reached.Task, split, Task.Delay(TimeSpan.FromMinutes(2))) == split)
+        {
+            // A split that ended before it reached the lock reports its own failure.
+            await split;
+        }
+        Assert.True(gate.Reached.Task.IsCompleted, "The split never reached the lock.");
+        if (change == "close")
+        {
+            var item = await rival.UnidentifiedItems.SingleAsync();
+            item.State = nameof(UnidentifiedState.Resolved);
+            item.ResolvedAtUtc = At;
+            item.ResolvedByActorKind = nameof(ActorKind.Staff);
+            item.ResolvedByActorSubjectId = LinkActor().SubjectId;
+            item.ResolvedByActorRolesJson = "[]";
+            item.ResolutionReason = "Not needed.";
+            item.ResolutionTargetKind = nameof(UnidentifiedResolutionTargetKind.Closed);
+            item.ResolutionTargetId = CloseUnidentified.ClosedTargetId;
+            item.Version++;
+        }
+        else
+        {
+            var receipt = await rival.IntakeReceipts.SingleAsync(row => row.Id == receiptIds["shot-1"]);
+            receipt.ManualAssociation = new()
+            {
+                IntakeReceiptId = receipt.Id,
+                IntakeReceipt = receipt,
+                CaseId = caseId,
+                Case = await rival.Cases.SingleAsync(row => row.Id == caseId),
+                IsActive = true,
+                LinkedAtUtc = At,
+                ActorKind = nameof(ActorKind.Staff),
+                ActorSubjectId = LinkActor().SubjectId,
+                ActorRolesJson = "[]",
+                LastOperationKey = "link-waiting"
+            };
+            receipt.Version++;
+        }
+        await rival.SaveChangesAsync();
+        await changing.CommitAsync();
+
+        Assert.Equal(ImageIntakeSplitRules.NotOffered,
+            (await Assert.ThrowsAsync<InvalidOperationException>(() => split)).Message);
+        Assert.Empty(await rival.ImageIntakes.ToListAsync());
+        Assert.Equal(2, (await rival.IntakeSubmissionGroups.AsNoTracking().Include(row => row.Members).SingleAsync()).Members.Count);
     }
 
     [Fact]

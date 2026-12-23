@@ -494,6 +494,13 @@
                             </button>
                         }
                     }
+                    @if (Model.CanUndoAudit)
+                    {
+                        <button type="button" class="btn" data-dialog-open="case-undo-audit-dialog">
+                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-left")" /></svg>
+                            <span>@Frame.UndoAudit</span>
+                        </button>
+                    }
                 }
                 @if (offersAdverseClosure)
                 {

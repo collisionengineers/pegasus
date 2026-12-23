@@ -72,3 +72,18 @@
   line-height: 1;
   cursor: pointer;
 }
+
+/* The tick that chooses a picture to split off its record. */
+.gallery > li { position: relative; }
+
+.gallery-tick {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  left: 6px;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--navy);
+  cursor: pointer;
+}

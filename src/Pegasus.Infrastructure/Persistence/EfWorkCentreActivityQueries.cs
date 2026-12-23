@@ -69,12 +69,14 @@ internal sealed class EfWorkCentreActivityQueries(IDbContextFactory<PegasusDbCon
     }
 
     // E-mails received counts mail arrivals only; a manual upload is also a
-    // receipt and must not inflate the figure (PLAT-012).
+    // receipt and must not inflate the figure (PLAT-012), nor may a picture
+    // staff split off an e-mail, whose receipt is on the e-mail's channel.
     private static IQueryable<DateTimeOffset> EmailsReceived(PegasusDbContext context, DateTimeOffset weekStartUtc)
     {
         var mailbox = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.Mailbox);
         return context.IntakeReceipts
-            .Where(item => item.ReceivedAtUtc >= weekStartUtc && item.SourceChannel == mailbox)
+            .Where(item => item.ReceivedAtUtc >= weekStartUtc && item.SourceChannel == mailbox
+                && !SplitEmailPictures.ReceiptIds(context, mailbox).Contains(item.Id))
             .Select(item => item.ReceivedAtUtc);
     }
 

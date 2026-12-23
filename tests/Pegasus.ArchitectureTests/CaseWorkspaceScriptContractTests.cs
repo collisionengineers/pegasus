@@ -911,6 +911,28 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     /// <summary>
+    /// Create audit opens the Audit. A page left on the first report's view by
+    /// an Undo still names that view in its address, its section links and
+    /// Refresh, which a redraw keeps.
+    /// </summary>
+    [Fact]
+    public void CreateAuditDropsTheFirstReportsViewFromThePage()
+    {
+        var root = RepositoryRoot.Find();
+        var script = File.ReadAllText(Path.Combine(root, "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+        Assert.Contains("if (form.hasAttribute('data-create-audit-form')) { startOnTheAudit(); }", script, StringComparison.Ordinal);
+        var start = FunctionBody(script, "    function startOnTheAudit() {", "    ");
+        Assert.Contains("url.searchParams.delete('view');", start, StringComparison.Ordinal);
+        Assert.Contains("[data-section-link]", start, StringComparison.Ordinal);
+        Assert.Contains("[data-refresh-field=\"view\"]", start, StringComparison.Ordinal);
+        Assert.Contains(
+            "asp-page-handler=\"CreateAudit\" data-create-audit-form",
+            File.ReadAllText(Path.Combine(
+                root, "src", "Pegasus.Web", "Pages", "Cases", "Shared", "_CaseDialogs.cshtml")),
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Every button that opens the Send report composer, and the Generate
     /// report form, carries the words the alert check's go-on button reads.
     /// </summary>

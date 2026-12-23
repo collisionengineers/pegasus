@@ -90,7 +90,7 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
         // accepted registration as a photo link, on the current work.
         var currentIds = CaseWorkScope.CurrentWorkIds(context);
         var registrations =
-            from work in context.CaseWorks
+            from work in context.ActiveCaseWorks
             join field in context.CaseDataFields on work.Id equals field.WorkId
             where currentIds.Contains(work.Id) && field.FieldName == CaseDataFieldNames.VehicleRegistration
                 && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact)

@@ -389,6 +389,59 @@ public sealed class GlassRepairEstimateCallbackWebTests
         Assert.Single(await workspace.EstimatesAsync());
     }
 
+    /// <summary>
+    /// The same pass over a return whose Audit was undone while it waited:
+    /// Glass's is not asked, and nothing lands on the first report.
+    /// </summary>
+    [Fact]
+    public async Task ARetryPassLeavesTheReturnOfAnUndoneAuditAlone()
+    {
+        var clock = new GlassRepairEstimateGatewayTests.TestClock(FixedUtcNow);
+        await using var workspace = await Workspace.CreateAsync(clock: clock);
+        await workspace.ClaimLeaseAsync();
+        var correlation = await workspace.LaunchAndReadCorrelationAsync();
+        workspace.Mva.Set("GET /ere/export-vehicle/", new(HttpStatusCode.ServiceUnavailable, string.Empty));
+        using (var returned = await workspace.ReturnAsync(correlation))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(returned, workspace.CaseId);
+        }
+        var waiting = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, waiting.State);
+        var services = workspace.Services;
+        await using (var scope = services.CreateAsyncScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            context.CaseWorks.Add(new()
+            {
+                Id = Guid.NewGuid(),
+                CaseId = workspace.CaseId,
+                Kind = CaseWorkKinds.Audit,
+                CreatedAtUtc = waiting.CreatedAtUtc.AddMinutes(-1),
+                UndoneAtUtc = waiting.CreatedAtUtc.AddMinutes(1)
+            });
+            await context.SaveChangesAsync();
+        }
+        workspace.Mva.Set("GET /ere/export-vehicle/", new(HttpStatusCode.OK,
+            "<a href=\"/ndp_download/export_1.xml\">Download</a>"));
+        clock.Offset = TimeSpan.FromMinutes(5);
+        var exports = workspace.Mva.Count("GET /ere/export-vehicle/");
+        using var pass = new Pegasus.Web.Background.GlassReturnRetryService(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            services.GetRequiredService<Pegasus.Web.Background.ProviderWorkQueue>(),
+            services.GetRequiredService<GlassRepairEstimateAvailability>(),
+            clock,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Pegasus.Web.Background.GlassReturnRetryService>.Instance);
+
+        await pass.PassAsync(CancellationToken.None);
+
+        var left = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, left.State);
+        Assert.Equal(waiting.Version, left.Version);
+        Assert.Equal(exports, workspace.Mva.Count("GET /ere/export-vehicle/"));
+        Assert.Empty(await workspace.EstimatesAsync());
+    }
+
     [Fact]
     public async Task ReplacingTheOwnersCredentialCancelsAWaitingReturn()
     {

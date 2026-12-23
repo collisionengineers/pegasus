@@ -428,6 +428,10 @@ against the version's hash and length, while their filing is pending
 - Each document records which folder holds it, and is always found through
   that record, never from a reference prefix. An Audit report waits as
   pending custody until the audit folder exists.
+- [Undo audit](cases.md#undo-audit) keeps the Audit's folder, its files and
+  the original filing operation. A late confirmation still belongs to it.
+  Creating the Audit again uses the same folder and operation, even while
+  filing is pending.
 - A Case file's Box name starts with its Case document number. A photo
   link's items are named by number, story position and label (see
   [photo-capture](photo-capture.md)).
@@ -543,6 +547,10 @@ its asset.
 - Storing it is queued work. A Box failure never blocks or rolls back a
   registration or a merge; it retries on its own schedule
   ([Retries](#retries)), then the failure is recorded on the record.
+- When pictures are split off to another record
+  ([image-intake](image-intake.md#image-intake-records)), storing the new
+  record's folder moves their files there from the original's folder. They
+  keep their Box file and version ids and nothing is uploaded again.
 - When the record merges into a Case ([image-intake](image-intake.md)),
   photographs the Case already holds stay in the record's folder with its
   Box binding. The other files move into the Case folder. Only an emptied

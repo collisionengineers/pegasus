@@ -803,7 +803,8 @@ public sealed partial class DetailsModel
         {
             return FragmentNotFound();
         }
-        var workspace = await workspaceRead;
+        var workspace = await AtLeastAtAsync(
+            estimateFrame.Workflow.Version, await workspaceRead, id, actor, work, cancellationToken);
         estimateData = workspace?.Data;
         ApplyAssessmentAccess(actor, estimateFrame.Workflow);
         if (leaseRead is not null && await leaseRead)

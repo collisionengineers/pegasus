@@ -6,9 +6,9 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>
 /// Resolves which work of a Case a read or write addresses, inside the
 /// caller's own context and transaction. The current work is the Audit work
-/// once one exists, else the primary work (whose id is the Case id). Writers
-/// resolve it after their version, lease, archive and lock guards: Create
-/// audit takes the same workflow lock and bumps the version, so a write
+/// while it stands, else the primary work (whose id is the Case id). Writers
+/// resolve it after their version, lease, archive and lock guards. Create
+/// and Undo take the same workflow lock and bump the version, so a write
 /// against the old current work is refused as stale.
 /// </summary>
 internal static class CaseWorkScope
@@ -20,7 +20,7 @@ internal static class CaseWorkScope
     {
         // Tracked, so a row this context adds to the work is fixed up to it
         // and its Work navigation names the Case before it is saved.
-        var works = await context.CaseWorks
+        var works = await context.ActiveCaseWorks
             .Where(work => work.CaseId == caseId)
             .ToListAsync(cancellationToken);
         return works.SingleOrDefault(work => work.Kind == CaseWorkKinds.Audit)?.Id ?? caseId;
@@ -49,20 +49,20 @@ internal static class CaseWorkScope
         Guid caseId,
         CaseWorkSelector selector) =>
         selector == CaseWorkSelector.Primary
-            ? context.CaseWorks.Where(work => work.Id == caseId).Select(work => work.Id)
-            : CurrentWorkIds(context.CaseWorks.Where(work => work.CaseId == caseId), context);
+            ? context.ActiveCaseWorks.Where(work => work.Id == caseId).Select(work => work.Id)
+            : CurrentWorkIds(context.ActiveCaseWorks.Where(work => work.CaseId == caseId), context);
 
     /// <summary>
     /// The current work of every Case, for joins: each Case's Audit work where
     /// it has one, else its primary work.
     /// </summary>
     public static IQueryable<Guid> CurrentWorkIds(PegasusDbContext context) =>
-        CurrentWorkIds(context.CaseWorks, context);
+        CurrentWorkIds(context.ActiveCaseWorks, context);
 
     private static IQueryable<Guid> CurrentWorkIds(IQueryable<CaseWorkEntity> works, PegasusDbContext context) =>
         works
             .Where(work => work.Kind == CaseWorkKinds.Audit
-                || !context.CaseWorks.Any(audit =>
+                || !context.ActiveCaseWorks.Any(audit =>
                     audit.CaseId == work.CaseId && audit.Kind == CaseWorkKinds.Audit))
             .Select(work => work.Id);
 
@@ -71,7 +71,7 @@ internal static class CaseWorkScope
         Guid caseId,
         CancellationToken cancellationToken)
     {
-        var rows = await context.CaseWorks.AsNoTracking()
+        var rows = await context.ActiveCaseWorks.AsNoTracking()
             .Include(work => work.ReportApproval)
             .Include(work => work.ReportSentEvidence)
             .Where(work => work.CaseId == caseId)

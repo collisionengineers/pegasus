@@ -20,6 +20,7 @@ public sealed class DetailsModel(
     IImageIntakeCaseCandidates imageIntakeCaseCandidates,
     IImageIntakeStore imageIntakeStore,
     CorrectImageIntakeRegistration correctRegistration,
+    SplitImageIntake splitImages,
     IGetIntake getIntake,
     ITriageQueries triageQueries,
     IEditScopeLeases editScopes,
@@ -134,6 +135,9 @@ public sealed class DetailsModel(
     public override bool IsOpen => Detail.State == ImageInitiatedCaseState.AwaitingInstruction;
 
     public IReadOnlyList<ImageIntakeImage> Images { get; private set; } = [];
+
+    /// <summary>The pictures, by asset, Split images offers.</summary>
+    public IReadOnlySet<Guid> SplittableImages => ImageIntakeSplitRules.SplittableImages(Detail, Images);
 
     public IReadOnlyList<ImageIntakeCaseCandidate> AssociationCandidates { get; private set; } = [];
 
@@ -481,6 +485,58 @@ public sealed class DetailsModel(
             ModelState.AddModelError(string.Empty, exception.Message);
             return await OnGetAsync(id, cancellationToken);
         }
+    }
+
+    /// <summary>Split images: the ticked pictures become a Vehicle images record under the registration typed.</summary>
+    public async Task<IActionResult> OnPostSplitImagesAsync(
+        Guid id,
+        long expectedVersion,
+        Guid[] assetIds,
+        string? vehicleRegistration,
+        string? reason,
+        string editLeaseToken,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        string refusal;
+        try
+        {
+            var split = await splitImages.ExecuteAsync(
+                new(IntakeRecord.VehicleImages(id), assetIds,
+                    ImageIntakeLifecycleRules.NormalizeRegistrationInput(vehicleRegistration), actor,
+                    $"image-intake-split:{id:N}:{expectedVersion}", reason ?? string.Empty)
+                {
+                    ExpectedVersion = expectedVersion,
+                    EditLeaseToken = editLeaseToken
+                },
+                cancellationToken);
+            TempData["Confirmation"] = OperatorLabels.RegisterImages.Registered(split.Record.ImageIntakeReference);
+            return RedirectToPage(new { id });
+        }
+        catch (EditScopeConflictException)
+        {
+            refusal = await EditConflictMessageAsync(id, actor, cancellationToken);
+        }
+        catch (EditScopeExpiredException)
+        {
+            refusal = "Editing expired before this change was saved. Reload and try again.";
+        }
+        catch (Exception exception) when (exception is DbUpdateConcurrencyException
+            or EditScopeVersionConflictException or ImageIntakeOperationConflictException)
+        {
+            refusal = ChangedWhileWorking;
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        {
+            refusal = exception.Message;
+        }
+
+        ModelState.AddModelError(string.Empty, refusal);
+        return await OnGetAsync(id, cancellationToken);
     }
 
     public async Task<IActionResult> OnPostCloseAsync(
