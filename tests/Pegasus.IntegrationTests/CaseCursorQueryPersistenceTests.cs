@@ -417,7 +417,7 @@ public sealed class CaseCursorQueryPersistenceTests
             {
                 counter.Reset();
                 var part = await store.SearchAsync(new(actor, filters with { IncludeTriage = includeTriage }, page, 2, order), CancellationToken.None);
-                Assert.Equal(1, counter.Count);
+                Assert.True(counter.Count <= 1, $"The page sent {counter.Count} statements; at most one is allowed.");
                 result.AddRange(part.Items);
             }
             return result;

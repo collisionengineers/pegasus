@@ -194,7 +194,7 @@ else
                                 if (isCaseScope && column.Sort is not null)
                                 {
                                     var sorted = Model.ActiveSort == column.Sort;
-                                    var arrow = (sorted ? Model.SortsDescending : column.Sort == "received") ? "icon-arrow-down" : "icon-arrow-up";
+                                    var arrow = (sorted ? Model.SortsDescending : IndexModel.StartsNewestFirst(column.Sort)) ? "icon-arrow-down" : "icon-arrow-up";
                                     <th scope="col" aria-sort="@Model.AriaSort(column)">
                                         <a id="cases-sort-@column.Sort" href="@Model.SortHref(column)">
                                             <span>@column.Label</span>

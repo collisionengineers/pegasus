@@ -352,8 +352,11 @@ public sealed class IndexModel(
     /// <summary>The column the open queue is sorted by; null where the list has a fixed order.</summary>
     public string? ActiveSort => ListsCases(Queue) ? SortColumn ?? ReceivedSort : null;
 
-    /// <summary>Received and Last Update start newest first.</summary>
-    public bool SortsDescending => SortDirection is null ? ActiveSort is ReceivedSort or LastUpdateSort : SortDirection == Descending;
+    /// <summary>Whether a heading first sorts newest first.</summary>
+    public static bool StartsNewestFirst(string? sort) => sort is ReceivedSort or LastUpdateSort;
+
+    /// <summary>The direction of the active heading.</summary>
+    public bool SortsDescending => SortDirection is null ? StartsNewestFirst(ActiveSort) : SortDirection == Descending;
 
     /// <summary><c>aria-sort</c> of a heading: only the sorted column states it.</summary>
     public string? AriaSort(Column column) =>
@@ -366,7 +369,7 @@ public sealed class IndexModel(
     /// </summary>
     public string SortHref(Column column)
     {
-        var descending = column.Sort == ActiveSort ? !SortsDescending : column.Sort is ReceivedSort or LastUpdateSort;
+        var descending = column.Sort == ActiveSort ? !SortsDescending : StartsNewestFirst(column.Sort);
         var isDefault = column.Sort == ReceivedSort && descending;
         return Address(
             Queue,

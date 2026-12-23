@@ -3607,11 +3607,6 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex("CaseId", "OccurredAtUtc", "Id")
                         .IsDescending(false, true, true);
 
-                    b.HasIndex("CaseId", "OccurredAtUtc", "AfterVersion", "Id")
-                        .IsDescending(false, true, true, true);
-
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("CaseId", "OccurredAtUtc", "AfterVersion", "Id"), new[] { "EventType", "ActorKind", "Reason" });
-
                     b.ToTable("CaseWorkflowEvents", (string)null);
                 });
 
