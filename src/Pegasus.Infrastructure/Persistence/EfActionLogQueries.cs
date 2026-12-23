@@ -66,7 +66,7 @@ internal sealed class EfActionLogQueries(IDbContextFactory<PegasusDbContext> con
             if (searchText.All(character => character is >= ' ' and <= '~'))
             {
                 var upperSearchText = searchText.ToUpperInvariant();
-                // Binary matching can differ from linguistic matching for stored width variants and ligatures.
+                // Binary matching can differ from linguistic matching where a stored value holds a non-ASCII character.
                 actionQuery = actionQuery.Where(item => EF.Functions.Collate(
                     (item.AggregateType + "\u001f" + item.AggregateId + "\u001f" + item.EventKind
                         + "\u001f" + item.ActorSubjectId + "\u001f" + item.Outcome

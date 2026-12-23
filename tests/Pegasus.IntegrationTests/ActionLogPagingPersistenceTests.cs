@@ -200,7 +200,7 @@ public sealed class ActionLogPagingPersistenceTests
         await using (var db = await database.CreateContextAsync())
         {
             var actionIds = await db.ActionHistory.Select(item => item.Id).ToArrayAsync();
-            string[] terms = [text, "nEeDlE", "leftpartrightpart", "plain", "café"];
+            string[] terms = [text, "nEeDlE", "leftpartrightpart", "plain", "café", "cafe"];
             foreach (var term in terms)
             {
                 var oldMatches = await db.ActionHistory.AsNoTracking().Where(item =>
@@ -216,6 +216,7 @@ public sealed class ActionLogPagingPersistenceTests
                 Assert.Equal(oldMatches.Order(), currentActionIds);
                 if (term == "leftpartrightpart") { Assert.DoesNotContain(boundaryId, currentActionIds); }
                 if (term is "plain" or "café") { Assert.Contains(accentedId, currentActionIds); }
+                if (term == "cafe") { Assert.DoesNotContain(accentedId, currentActionIds); }
                 if (term == "café")
                 {
                     Assert.All(LogReads(), sql => Assert.DoesNotContain("COLLATE Latin1_General_100_BIN2", sql, StringComparison.Ordinal));

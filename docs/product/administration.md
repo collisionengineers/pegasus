@@ -494,9 +494,10 @@ The one view over permanent history and the security log.
   Result, From and To. The period defaults to the last 31 days and runs to
   366; an invalid one shows "Choose a valid date range." Newest first, with
   a toggle. From, To and Time use London office time in whole minutes.
-  For printable ASCII search text, Action history compares case-insensitively
-  without treating width variants or ligatures as equivalent. Non-ASCII search
-  text and security log searches use linguistic matching.
+  Search text of plain ASCII characters is compared with the action history
+  character by character, ignoring case, so a stored value holding any other
+  character may match differently from the language rules that other search
+  text and the security log keep.
 - If the Action logs cannot be read, the page shows “Activity is unavailable.”
   instead of an empty result, with the filters still available.
 - Actors are named: staff by username, with a connector's calls in the area
