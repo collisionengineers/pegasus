@@ -37,6 +37,9 @@ The section row owns:
 - section navigation;
 - Refresh.
 
+On a phone the ribbon scrolls away and the row stays: one button names the section in view and opens
+the list of sections. Next action is then drawn above Pinned notes.
+
 The page always scrolls; there is no Tabs layout.
 
 There is no working-set strip above the ribbon, and no strip of view tabs replaces it.

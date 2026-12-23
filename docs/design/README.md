@@ -361,7 +361,7 @@ Layouts are desktop-first and reflow at these widths:
 | 980px | The rail lies down; `admin-nav` wraps into rows; `--content-max` is released; the Work Centre ledgers fold Owner and Received into the task cell |
 | 900px | The repair spec form takes two columns |
 | 760px | Single column: panes stack with a top border, fact grids take one column and metric strips two, page actions wrap, dialogs pad 10px |
-| 599px | The rail is a bar at the foot of the screen with More, and the utility bar one row; buttons, tabs, chips, boxes and the labels of ticks are at least 44px high; a dialog fills the screen: its body scrolls, its head and foot stay, and the foot's buttons share its width at 48px (a staff account's settings and Compare estimates, with two bodies, scroll whole); typed text, selects and text areas are 16px, which a phone does not zoom; an Inbox row is a card and its list scrolls with the page; the send-e-mail dialogue scrolls as one page; Work Centre ledgers and the repair spec grid being edited scroll inside their own box |
+| 599px | The rail is a bar at the foot of the screen with More, and the utility bar one row; buttons, tabs, chips, boxes and the labels of ticks are at least 44px high; a dialog fills the screen: its body scrolls, its head and foot stay, and the foot's buttons share its width at 48px (a staff account's settings and Compare estimates, with two bodies, scroll whole); typed text, selects and text areas are 16px, which a phone does not zoom; an Inbox row is a card and its list scrolls with the page; the send-e-mail dialogue scrolls as one page; Work Centre ledgers and the repair spec's lines scroll inside their own box; a Case's section row stays in view as one button that names the section and opens the list, Next action leads its aside, facts read two to a line, and its tasks, e-mails and queries are cards; the image viewer has its tools at the foot; Upload leads with Choose files and keeps its buttons above the bar |
 
 The reflow keeps a constrained desktop window or 200% zoom usable, and under
 600px fits the pages to a phone. Page stylesheets add their own steps inside this
@@ -689,7 +689,7 @@ is not vocabulary for new work.
 | `record`, `record-head`, `record-accent`, `record-bar`, `record-body` | Single-record container: a message and the Upload sheet |
 | `sticky-block` (`[data-sticky-block]`) | A record frame's sticky block, measured at runtime into `--sticky-h` |
 | `ribbon`, `ribbon-facts`, `ribbon-item`, `ribbon-ref`, `ribbon-registration`, `ribbon-value`, `ribbon-chips`, `ribbon-actions` | The 56px identity ribbon; the `ribbon-value` in `ribbon-ref` is the page's H1 |
-| `section-row`, `section-nav`, `section-link`, `section-tools` | The 40px section row; the link in view carries `aria-current` |
+| `section-row`, `section-nav`, `section-link`, `section-tools`, `section-menu` | The 40px section row; the link in view carries `aria-current`; on a phone `section-menu` names it and opens the links |
 | `workspace`, `workspace-aside`, `context-card` | A record frame's column beside its 285px aside, and the aside's context cards |
 | `record-section`, `panel[data-collapse]`, `panel-collapse`, `is-collapsed`, `is-editing`, `is-locked` | A foldable section panel, remembered per browser, and the record's edit and read-only states |
 | `fg`, `fc`, `fv`, `fi`, `ro` | One-look cells: the value (`fv`) is a greyed box that becomes its white control (`fi`) while editing; `ro` keeps a cell read-only while the rest edits |

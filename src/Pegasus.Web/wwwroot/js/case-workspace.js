@@ -551,6 +551,7 @@
         links().forEach(function (link) {
             link.setAttribute('aria-current', link.getAttribute('data-section-link') === current ? 'true' : 'false');
         });
+        nameSectionMenu();
         updateSectionFields();
     }
     function updateSectionFields() {
@@ -559,12 +560,58 @@
         record.querySelectorAll('[data-case-section-field], [data-refresh-field="section"]').forEach(function (field) { field.value = activeKey; });
     }
 
+    // ---- a phone's section button -------------------------------------------
+    // Under 600px one button names the section in view and opens the links as a
+    // list under it. A link, a press elsewhere, Escape or leaving the list
+    // closes it.
+    var sectionMenu = record.querySelector('[data-section-menu]');
+    function openSectionMenu(open) {
+        sectionMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    function sectionMenuIsOpen() {
+        return sectionMenu.getAttribute('aria-expanded') === 'true';
+    }
+    function inSectionMenu(element) {
+        return sectionMenu.contains(element) || nav.contains(element);
+    }
+    function nameSectionMenu() {
+        var link = nav.querySelector('[data-section-link][aria-current="true"] span');
+        var name = sectionMenu.querySelector('[data-section-menu-name]');
+        if (link && name.textContent !== link.textContent) { name.textContent = link.textContent; }
+    }
+    sectionMenu.hidden = false;
+    sectionMenu.addEventListener('click', function () { openSectionMenu(!sectionMenuIsOpen()); });
+    nav.parentNode.addEventListener('focusout', function (event) {
+        if (event.relatedTarget && !inSectionMenu(event.relatedTarget)) { openSectionMenu(false); }
+    });
+    // Focus moving back into a ribbon scrolled away brings the ribbon back: the
+    // stylesheet lets the block go while the ribbon holds focus, and only then
+    // is its place in the page the one to scroll to.
+    block.addEventListener('focusin', function (event) {
+        var target = event.target;
+        window.requestAnimationFrame(function () {
+            if (target.closest('.ribbon') && target.getBoundingClientRect().top < 0) {
+                target.scrollIntoView({ block: 'center', behavior: 'instant' });
+            }
+        });
+    });
+    document.addEventListener('pointerdown', function (event) {
+        if (sectionMenuIsOpen() && !inSectionMenu(event.target)) { openSectionMenu(false); }
+    });
+    document.addEventListener('keydown', function (event) {
+        if (event.key !== 'Escape' || !sectionMenuIsOpen()) { return; }
+        var within = inSectionMenu(document.activeElement);
+        openSectionMenu(false);
+        if (within) { sectionMenu.focus(); }
+    });
+
     nav.addEventListener('click', function (event) {
         var link = event.target.closest('[data-section-link]');
         if (!link) {
             return;
         }
         event.preventDefault();
+        openSectionMenu(false);
         jumpTo(link.getAttribute('data-section-link'), true);
     });
     document.addEventListener('click', function (event) {
@@ -7575,8 +7622,10 @@
             // Fit: Zoom is twice what Fit would show at this orientation.
             var style = window.getComputedStyle(stage);
             return {
-                width: stage.offsetWidth - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth) - 28,
-                height: stage.offsetHeight - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth) - 28
+                width: stage.offsetWidth - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth)
+                    - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+                height: stage.offsetHeight - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth)
+                    - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
             };
         }
         function fit() {

@@ -252,6 +252,35 @@
     .up-sheet .record-bar { padding: 10px 12px; }
 }
 
+/* A phone held upright: Choose files leads the sheet, which grows with its
+   files and scrolls with the page, and the action bar stays above the bar at
+   the foot of the screen. */
+@media (max-width: 599px) {
+    .up-sheet, .up-sheet > form { display: block; height: auto; min-height: 0; }
+    .up-sheet .record-head { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px; }
+    .up-sheet-badge { display: none; }
+    .up-sheet .record-identity { gap: 2px 12px; font-size: 12.5px; }
+    .up-sheet .up-declared .up-final-destination { gap: 2px 10px; }
+    .up-sheet .up-declared .up-final-destination p { font-size: 13px; }
+    .up-sheet .record-body { overflow: visible; }
+    .up-sheet .up-drop, .up-sheet.has-files .up-drop { min-height: 0; padding: 14px; gap: 10px; }
+    .up-sheet.is-enhanced :is(.up-drop-badge, .up-drop h2) { display: none; }
+    .up-sheet .up-drop p { font-size: 13px; }
+    .up-sheet.is-enhanced .up-drop label.btn { order: -1; width: 100%; min-height: 52px !important; margin: 0; font-size: 16px; }
+    .up-sheet .up-file { grid-template-columns: 52px minmax(0, 1fr) auto; gap: 4px 10px; padding: 8px 4px 8px 10px; }
+    .up-sheet .up-thumb { grid-row: 1 / span 2; width: 52px; height: 44px; }
+    .up-sheet .up-file:not(.up-file--typed) > * { grid-row: 1; }
+    .up-sheet .up-file-name span:first-child { font-size: 14px; }
+    .up-sheet .up-file-name small { font-size: 12.5px; }
+    .up-sheet .up-file-type { grid-area: 2 / 2 / 3 / 4; }
+    .up-sheet .up-file-type select { width: 100%; }
+    .up-sheet .up-remove { width: 44px; }
+    .up-sheet .up-file-state { padding-right: 8px; font-size: 12.5px; }
+    .up-sheet .record-bar { position: sticky; bottom: var(--tab-bar-h); z-index: 1; display: grid; gap: 6px; padding: 8px 12px; }
+    .up-sheet .record-bar-end { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; margin: 0; padding: 0; border: 0; }
+    .up-transfer { max-width: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
     .up-surface *, .up-progress::after { animation: none !important; transition: none !important; }
     .up-progress::after { transform: none; width: 100%; opacity: .5; }

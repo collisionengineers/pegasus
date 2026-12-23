@@ -125,6 +125,11 @@ public sealed class CaseQueriesSectionWebTests
         Assert.Contains("markQueryDone=true", reply.Value, StringComparison.Ordinal);
         Assert.DoesNotContain("data-case-message-dialog", html, StringComparison.Ordinal);
         Assert.Contains("data-mail-list=\"queries\"", body, StringComparison.Ordinal);
+        // A phone draws the row as a card, each caption being its column's heading.
+        foreach (var heading in new[] { QueryLabels.Category, QueryLabels.Raised, QueryLabels.AssignedTo })
+        {
+            Assert.Contains($"data-label=\"{heading}\"", mail.Markup, StringComparison.Ordinal);
+        }
 
         var staff = rows.Single(row => row.Id == openStaff.Id.ToString("D"));
         Assert.Contains($">{QueryLabels.Open}</span>", staff.Markup, StringComparison.Ordinal);

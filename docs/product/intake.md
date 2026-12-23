@@ -636,6 +636,8 @@ the destination is the staff decision, made first.
   declaration travels with every file and is read again at post; the same
   upload presented for another Case is refused. A replay keeps the Case and
   types first recorded.
+- On a phone Choose files comes first, and Clear and Upload stay above the bar
+  at the foot of the screen, as on an ordinary upload.
 - Each file row has its own type select; a file with no type chosen files as
   Other, and a photograph is an Image whatever was chosen
   ([documents](documents.md)).

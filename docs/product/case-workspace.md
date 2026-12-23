@@ -58,6 +58,10 @@ A Triage Case at the same address renders the Triage Case page instead
   section under the section row. A jump to a blocker's field outlines the
   field and centres it only when it lies more than half a screen down its
   section, so the page never backs into the section before.
+- On a phone the ribbon scrolls away and the section row stays, as one button
+  that names the section in view and opens the list of sections. Facts read two
+  to a line and are edited one to a line. Without script the links stand in the
+  page.
 - Reading and editing show the same fields in the same places. Each value
   carries its source tag (Extracted, AI, E-mail, Lookup, Matrix, Principal,
   Principal API, Automatic, Photo link, Triage) in both modes, a staff value none, and keeps it until staff
@@ -99,6 +103,7 @@ state and current finding); **Figures** (Repair cost inc VAT, Engineer's
 Value, Repair cost of value); **Original report** on the created Audit's
 view;
 **Next action**; and **Report not ready** while anything is outstanding.
+On a phone Next action comes first, above Pinned notes.
 
 ### Next action
 
@@ -598,7 +603,7 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
   Actor pins and unpins through its tool and adds a note pinned (operator,
   21 December 2026: "Allow the Automation Actor").
 - While a note is pinned, **Pinned notes** is the first card in the right
-  sidebar, standing out by a navy edge and a pale navy heading (no amber and
+  sidebar (after Next action on a phone), standing out by a navy edge and a pale navy heading (no amber and
   no warning triangle, which are the alerts'), newest pinned first. Each note
   is headed by its writer and when it was written, beside the pin that unpins
   it. A note longer than five lines (three once the sidebar folds) is cut,
