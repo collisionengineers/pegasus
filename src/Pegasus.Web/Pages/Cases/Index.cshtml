@@ -202,7 +202,7 @@ else
                         </select>
                         <noscript><button type="submit" class="btn">Apply</button></noscript>
                         <a class="btn btn--icon" id="queue-sort-direction" href="@Model.SortHref(sortedColumn, "queue-sort-direction")">
-                            <span class="sr-only">@OperatorLabels.WorkCentre.SortBy(sortedColumn.Label)</span>
+                            <span class="sr-only">@OperatorLabels.WorkCentre.SortBy(sortedColumn.Label, Model.AriaSort(sortedColumn))</span>
                             <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href(Model.SortsDescending ? "icon-arrow-down" : "icon-arrow-up")" /></svg>
                         </a>
                     </div>
