@@ -347,7 +347,7 @@ Layouts are desktop-first and reflow at these widths:
 | 980px | The rail lies down; `admin-nav` wraps into rows; `--content-max` is released; the Work Centre ledgers fold Owner and Received into the task cell |
 | 900px | The repair spec form takes two columns |
 | 760px | Single column: panes stack with a top border, fact grids take one column and metric strips two, page actions wrap, dialogs pad 10px |
-| 599px | A dialog fills the screen: its body scrolls, its head and foot stay; typed text, selects and text areas are 16px, which a phone does not zoom; an Inbox row puts Type on its own line; Work Centre ledgers and the repair spec grid being edited scroll inside their own box |
+| 599px | A dialog fills the screen: its body scrolls, its head and foot stay (a staff account's settings and Compare estimates, with two bodies, scroll whole); typed text, selects and text areas are 16px, which a phone does not zoom; an Inbox row puts Type on its own line; Work Centre ledgers and the repair spec grid being edited scroll inside their own box |
 
 The reflow keeps a constrained desktop window or 200% zoom usable; it does
 not make a mobile product. Page stylesheets add their own steps inside this

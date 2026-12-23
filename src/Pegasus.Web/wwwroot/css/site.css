@@ -1316,8 +1316,8 @@ html[data-send-timing-enhanced] .dialog--send .mail-compose-timing:not(:has(inpu
   .dialog-backdrop>.dialog .dialog-head,.dialog-backdrop>.dialog .dialog-foot{flex:none}
   .dialog-backdrop>.dialog .dialog-body:not(:has(.viewer-stage)){align-content:start}
   .dialog-backdrop>.dialog>.command-results,.dialog-backdrop>.dialog .dialog-body--list .row-list{max-height:none}
-  /* Two bodies, one of them in a form: the dialog itself scrolls. */
-  .dialog-backdrop>.account-settings-dialog>form:has(>.dialog-body),.dialog-backdrop>.account-settings-dialog .dialog-body{flex:none}
+  /* Two bodies: the dialog itself scrolls. */
+  .dialog-backdrop>.account-settings-dialog>form:has(>.dialog-body),.dialog-backdrop>:is(.account-settings-dialog,.dialog--compare) .dialog-body{flex:none}
 }
 @media(prefers-reduced-motion:reduce){
   *{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
