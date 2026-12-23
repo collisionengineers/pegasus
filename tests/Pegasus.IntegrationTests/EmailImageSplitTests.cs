@@ -136,6 +136,61 @@ public sealed class EmailImageSplitTests
     }
 
     /// <summary>
+    /// A split picture still opens from the e-mail's conversation at the receipt
+    /// that holds it now, not the e-mail's own receipt.
+    /// </summary>
+    [Fact]
+    public async Task ASplitPictureInTheMessageLinksToTheReceiptThatHoldsIt()
+    {
+        using var factory = Factory("AB12CDE");
+        var (emailId, messageId) = await ReceiveAsync(factory);
+        await ImageIntakeTestData.ProcessImageCaseCustodyAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var store = services.GetRequiredService<IImageIntakeStore>();
+        var split = services.GetRequiredService<SplitImageIntake>();
+        var detail = Assert.IsType<ImageIntakeDetail>(await store.GetByOriginReceiptAsync(emailId, default));
+        var images = (await store.ListImagesAsync(detail.Record.Id, default))
+            .ToDictionary(image => image.FileName, image => image.AssetId!.Value);
+        var lease = await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.Record.LifecycleVersion, Staff(), "email-split-address-lease"), default);
+        var request = new SplitImageIntakeRequest(
+            IntakeRecord.VehicleImages(detail.Record.Id), [images["below.jpg"], images["side.jpg"]],
+            "XY34ZZZ", Staff(), "email-split-address", "Another car.")
+        {
+            ExpectedVersion = detail.Record.LifecycleVersion,
+            EditLeaseToken = lease.Token
+        };
+        var made = (await split.ExecuteAsync(request, default)).Record;
+        var side = (await store.ListImagesAsync(made.Id, default))
+            .Single(image => image.AssetId == images["side.jpg"]);
+        var sideReceiptId = side.ReceiptId;
+        var sideAssetId = images["side.jpg"];
+        Assert.NotEqual(emailId, sideReceiptId);
+
+        var message = Assert.IsType<RetainedMailDetail>(
+            await services.GetRequiredService<IRetainedMailQueries>().GetAsync(messageId, CancellationToken.None));
+        var sideFile = message.Attachments.Single(file => file.FileName == "side.jpg");
+        Assert.Equal(sideReceiptId, sideFile.IntakeReceiptId!.Value);
+        Assert.Equal(sideAssetId, sideFile.IntakeAssetId!.Value);
+
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Inbox/{messageId:D}");
+        var row = Regex.Matches(
+                html,
+                "<div class=\"mail-file\" data-mail-file>.*?</div>",
+                RegexOptions.Singleline | RegexOptions.CultureInvariant)
+            .Cast<Match>()
+            .Select(match => match.Value)
+            .Single(value => value.Contains("side.jpg", StringComparison.Ordinal));
+        var address = $"/Received/{sideReceiptId:D}/Asset/{sideAssetId:D}";
+        Assert.Contains($"href=\"{address}?inline=true\"", row, StringComparison.Ordinal);
+        Assert.Contains($"data-download-href=\"{address}\"", row, StringComparison.Ordinal);
+        Assert.Contains($"href=\"{address}\" download", row, StringComparison.Ordinal);
+        Assert.DoesNotContain($"/Received/{emailId:D}/", row, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The same e-mail as one open Unidentified item, which has no group: the
     /// page ticks each picture and one must stay. Re-evaluating the e-mail
     /// afterwards does not bring the split picture back, and the picture has no

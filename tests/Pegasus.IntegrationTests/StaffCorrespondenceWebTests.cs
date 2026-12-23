@@ -351,7 +351,6 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Equal(1, send.SendCalls);
     }
 
-    /// <summary>What Graph answers that leaves a send's outcome unknown: a 503, or no answer in time.</summary>
     /// <summary>
     /// Reply, Reply all and Forward show the whole conversation beside the
     /// form (v72): every retained message, oldest first, only the one being
@@ -1274,6 +1273,7 @@ public sealed class StaffCorrespondenceWebTests
                 .To.Select(recipient => recipient.Address));
     }
 
+    /// <summary>What Graph answers that leaves a send's outcome unknown: a 503, or no answer in time.</summary>
     private static Exception AmbiguousProviderAnswer(bool timedOut) => timedOut
         ? new TaskCanceledException("The request timed out.", new TimeoutException())
         : new HttpRequestException("Microsoft Graph returned 503.", null, HttpStatusCode.ServiceUnavailable);
