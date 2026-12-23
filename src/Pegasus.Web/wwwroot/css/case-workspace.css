@@ -1075,12 +1075,19 @@ body.case-images-window{margin:0;background:var(--surface-2)}
   [data-open-tasks] .blocker>a{min-height:44px;font-size:14px}
   .pins .pin-text,.notes-timeline .note-text{font-size:14.5px}
 
-  /* A section's head: its title, then its buttons on as many lines as they need. */
-  .case-record .record-section>.panel-head{flex-wrap:wrap;gap:4px 8px;padding:4px 4px 4px 12px}
+  /* A section's head: the fold arrow stays on the title's line. A head with
+     only Edit is that one line; with other buttons they stand under it, and a
+     menu there opens under the whole head, so it never leaves the screen. */
+  .case-record .record-section>.panel-head{position:relative;flex-wrap:wrap;gap:4px 8px;padding:4px 4px 4px 12px}
   .case-record .record-section>.panel-head>h2{font-size:16px}
-  /* A menu here opens under the whole row of buttons, so it never leaves the screen. */
-  .case-record .record-section>.panel-head .panel-actions{position:relative;flex-wrap:wrap;margin-left:auto}
+  .case-record .record-section>.panel-head>.meta{order:1;flex:1 0 100%;padding:0 8px 4px 0;text-align:left;white-space:normal}
+  .case-record .record-section>.panel-head>.panel-actions{flex:1 1 0;flex-wrap:nowrap}
+  .case-record .record-section>.panel-head .gated>span{white-space:normal}
   .case-record .record-section>.panel-head .menu{position:static}
+  .case-record .record-section>.panel-head:has(>.panel-actions>:not([data-case-edit-form],.avail,.panel-collapse))>h2{margin-block:10px}
+  .case-record .record-section>.panel-head:has(>.panel-actions>:not([data-case-edit-form],.avail,.panel-collapse))>.status{margin-right:48px}
+  .case-record .record-section>.panel-head:has(>.panel-actions>:not([data-case-edit-form],.avail,.panel-collapse))>.panel-actions{order:2;flex:1 0 100%;flex-wrap:wrap}
+  .case-record .record-section>.panel-head:has(>.panel-actions>:not([data-case-edit-form],.avail,.panel-collapse)) .panel-collapse{position:absolute;top:4px;right:4px}
   .case-record .record-section>.panel-body{padding:10px}
   .case-record .record-section .sub-panel{padding-inline:8px}
   .case-record .sub-panel>h3 .panel-collapse{width:44px;height:44px;margin-block:-8px}
