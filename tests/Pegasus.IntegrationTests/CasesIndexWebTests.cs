@@ -1107,6 +1107,7 @@ public sealed class CasesIndexWebTests
         Assert.Contains("<input type=\"hidden\" name=\"find\" value=\"AA11AAA\" />", sorted, StringComparison.Ordinal);
         Assert.Contains("<input type=\"hidden\" name=\"urgent\" value=\"true\" />", sorted, StringComparison.Ordinal);
         Assert.Contains("#icon-arrow-up", sorted, StringComparison.Ordinal);
+        Assert.Contains($"<span class=\"sr-only\">{Pegasus.Web.Presentation.OperatorLabels.WorkCentre.SortBy("Last Update")}</span>", sorted, StringComparison.Ordinal);
         var turned = Regex.Match(sorted, "id=\"queue-sort-direction\" href=\"([^\"]+)\"");
         Assert.True(turned.Success);
         var address = WebUtility.HtmlDecode(turned.Groups[1].Value);
