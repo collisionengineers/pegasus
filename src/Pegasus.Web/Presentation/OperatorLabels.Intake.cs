@@ -34,7 +34,7 @@ public static partial class OperatorLabels
         public const string Title = "Upload";
         public const string ChooseHeading = "Choose the files for this upload";
         public const string DropHeading = "Drop files here";
-        public const string AcceptedKinds = "Images, documents, emails and video";
+        public const string AcceptedKinds = "Images, documents, e-mails and video";
         public const string AcceptedExtensions = "JPG, JPEG, PNG, PDF, DOC, DOCX, ODT, EML, MSG, MP4 or MOV";
         public const string Choose = "Choose files";
         public const string Clear = "Clear";
@@ -208,7 +208,7 @@ public static partial class OperatorLabels
             var image when image.StartsWith("image/", StringComparison.Ordinal) => "Image",
             "application/pdf" => "PDF document",
             "application/msword" or "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "Word document",
-            "message/rfc822" or "application/vnd.ms-outlook" => "Email",
+            "message/rfc822" or "application/vnd.ms-outlook" => "E-mail",
             "video/mp4" or "video/quicktime" => "Video",
             _ => Path.GetExtension(fileName).TrimStart('.').ToUpperInvariant() is { Length: > 0 } extension ? extension + " file" : "File"
         };

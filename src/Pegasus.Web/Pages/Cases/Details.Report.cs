@@ -1113,7 +1113,7 @@ public sealed partial class DetailsModel
             {
                 var prepared = await PostService<SendCaseReport>().PrepareAsync(command, cancellationToken);
                 await PostService<ScheduleMail>().BookReportAsync(prepared, expectedCaseVersion, time, cancellationToken);
-                TempData["CaseStatus"] = "Email scheduled.";
+                TempData["CaseStatus"] = "E-mail scheduled.";
                 return RedirectToPage("/Cases/Details", null, new { id, section = "files" }, "case-files-correspondence");
             }
             operation = await sendCaseReport.ExecuteAsync(command, cancellationToken);

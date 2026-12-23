@@ -10,7 +10,7 @@ Lifecycle is in [cases](cases.md), findings in
 [estimates](estimates.md) and sending in
 [reports-and-sending](reports-and-sending.md).
 
-A Case with outstanding scheduled emails has a **Scheduled emails** link
+A Case with outstanding scheduled e-mails has a **Scheduled e-mails** link
 and count in its ribbon, opening Files → Correspondence.
 
 ## In short

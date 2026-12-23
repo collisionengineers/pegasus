@@ -111,7 +111,7 @@
     if (Model.CurrentDestination is { } current)
     {
         var consequence = receipt.UnlinkCancelsCase
-            ? $"Unlinking this email cancels case {current.Reference}."
+            ? $"Unlinking this e-mail cancels case {current.Reference}."
             : null;
         // Drawn with its button: not for the Case page being edited.
         if (Model.OffersUnlink)

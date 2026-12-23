@@ -1777,7 +1777,7 @@ public sealed partial class EfCaseWorkflowStore(
             if (request.Outcome == CaseClosureOutcome.SourceEmailUnlinked)
             {
                 throw new InvalidOperationException(
-                    "Cancelling on unlink requires unlinking the email that created the case.");
+                    "Cancelling on unlink requires unlinking the e-mail that created the case.");
             }
             workflow.State = request.Outcome.ToString();
             workflow.ClosureOutcome = request.Outcome.ToString();

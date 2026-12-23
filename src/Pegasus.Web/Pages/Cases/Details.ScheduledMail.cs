@@ -13,7 +13,7 @@ public sealed partial class DetailsModel
         try
         {
             if (!await PostService<ScheduleMail>().RequestCheckAsync(actor, id, scheduleId, version, cancellationToken))
-                TempData["CaseError"] = "The scheduled email has changed.";
+                TempData["CaseError"] = "The scheduled e-mail has changed.";
         }
         catch (StaffAuthorizationException) { return Forbid(); }
         return RedirectToPage("/Cases/Details", null, new { id, section = "files" }, "case-files-correspondence");
@@ -31,7 +31,7 @@ public sealed partial class DetailsModel
         {
             if (!await PostService<ScheduleMail>().ChangeAsync(actor, id, scheduleId, version,
                     change == "cancel", sendAt, cancellationToken))
-                TempData["CaseError"] = "The scheduled email has changed.";
+                TempData["CaseError"] = "The scheduled e-mail has changed.";
         }
         catch (StaffAuthorizationException)
         {

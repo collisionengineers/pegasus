@@ -64,9 +64,6 @@ public sealed class ChaserModel(
     [BindProperty]
     public string OperationKey { get; set; } = NewOperationKey();
 
-    [TempData]
-    public string? SendNotice { get; set; }
-
     public bool StaffMailAvailable => staffMailSend is not UnavailableStaffMailSend;
 
     public CaseHeader? Case { get; private set; }
@@ -216,15 +213,15 @@ public sealed class ChaserModel(
             return Page();
         }
 
-        // Only a terminal Sent outcome is a success notice. Anything else —
-        // Submitted (still in flight) or Unknown (ambiguous, never resend) —
-        // must be read off the Send-status panel the redirected GET renders,
-        // never announced as if it had reached the provider.
-        if (Operation.State == StaffMailState.Sent)
+        // An accepted send is done: on the Case with no dialogue. Any other
+        // outcome is read off the Send status the redirected GET renders,
+        // never announced as sent.
+        if (Pegasus.Web.Pages.Mail.StaffMailAccepted.Is(Operation.State))
         {
-            SendNotice = "Correspondence sent.";
+            TempData["CaseStatus"] = Pegasus.Web.Pages.Mail.StaffMailAccepted.Sentence(Operation.State);
+            return RedirectToPage("/Cases/Details", new { id = Id });
         }
-        else if (Operation.State == StaffMailState.Failed)
+        if (Operation.State == StaffMailState.Failed)
         {
             Pegasus.Web.Pages.Mail.StaffMailSendLog.Refused(logger, Operation.Id, sender.Mailbox.Id, Operation.FailureCode);
         }

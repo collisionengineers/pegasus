@@ -8,13 +8,6 @@
 *@
 @{
     Func<object?, object> status = @<text>
-        @if (TempData["SendNotice"] is string sendNotice)
-        {
-            <div class="notice notice--success" role="status">
-                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-check")" /></svg>
-                <span>@sendNotice</span>
-            </div>
-        }
         <partial name="/Pages/Shared/_ErrorSummary.cshtml" />
         @if (Model.Operation is { } operation)
         {

@@ -664,7 +664,7 @@ mileage to the [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-
 | Principal cancelled | Close case | Yes |
 | Collision Engineers rejected | Close case | Yes |
 | Created in error | Correct principal | Never |
-| Source email unlinked | Unlinking the e-mail whose acceptance created the Case ([intake](intake.md)) | Yes |
+| Source e-mail unlinked | Unlinking the e-mail whose acceptance created the Case ([intake](intake.md)) | Yes |
 
 Each reads **Closed**. The disposition and reason are in the history, whose
 line is the event's expansion, for example "Case closed collision engineers
@@ -817,6 +817,6 @@ the Case, each file the reader passed over gets its own line, in the words
 | With Engineer, Report sent | Review | Return to Review |
 | Not ready, Review, With Engineer, Report sent | With Engineer | Create audit (Inspection + Audit, or Original engineer report standalone Audit, once) |
 | Not ready, Review, With Engineer, Held | Principal cancelled, Collision Engineers rejected | Close case |
-| Any open state | Created in error; Source email unlinked | Correct principal; unlinking the e-mail that created the Case |
+| Any open state | Created in error; Source e-mail unlinked | Correct principal; unlinking the e-mail that created the Case |
 | Closed (not Created in error), not archived | Chosen stage | Return to work |
 | Closed | Archived | Archive |

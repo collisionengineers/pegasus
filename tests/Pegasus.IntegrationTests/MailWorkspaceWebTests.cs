@@ -425,7 +425,7 @@ public sealed class MailWorkspaceWebTests
         var page = await GetHtmlAsync(
             client, $"/Inbox/{messageId:D}?mailbox={FirstMailboxFilter}");
         Assert.Contains(
-            $"Unlinking this email cancels case {outcome.Identity.Reference}.",
+            $"Unlinking this e-mail cancels case {outcome.Identity.Reference}.",
             page,
             StringComparison.Ordinal);
 
@@ -2103,7 +2103,7 @@ public sealed class MailWorkspaceWebTests
         await GetHtmlAsync(client, "/Inbox?search=%20%20%20");
         var overlong = await GetHtmlAsync(client, $"/Inbox?search={new string('x', 201)}");
 
-        Assert.Contains("No emails matched “definitely-not-present”.", noMatch, StringComparison.Ordinal);
+        Assert.Contains("No e-mails matched “definitely-not-present”.", noMatch, StringComparison.Ordinal);
         Assert.DoesNotContain("No mail has been received.", noMatch, StringComparison.Ordinal);
         Assert.Contains("Search terms must be 200 characters or fewer.", overlong, StringComparison.Ordinal);
     }

@@ -153,6 +153,8 @@ public static partial class OperatorLabels
         /// rejected Case with no instruction e-mail.
         /// </summary>
         public const string NewMessage = "New message";
+        /// <summary>What staff read once a composer's send is accepted.</summary>
+        public const string EmailSent = "E-mail sent.";
         /// <summary>The reply composer's tick that marks the replied message's open query done on observed Sent.</summary>
         public const string MarkQueryDone = "Mark query done";
         /// <summary>
@@ -261,7 +263,7 @@ public static partial class OperatorLabels
 
         // The form's own field words, as an over-long field's refusal names them.
         public const string OrganisationNameField = "organisation name";
-        public const string EmailField = "email";
+        public const string EmailField = "e-mail";
         public const string PhoneField = "phone";
         public const string AddressField = "address";
         public const string PostcodeField = "postcode";

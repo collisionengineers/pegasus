@@ -774,7 +774,7 @@ public static class CaseLifecycleRules
         if (request.Outcome == CaseClosureOutcome.SourceEmailUnlinked)
         {
             throw new InvalidOperationException(
-                "Cancelling on unlink requires unlinking the email that created the case.");
+                "Cancelling on unlink requires unlinking the e-mail that created the case.");
         }
     }
 
