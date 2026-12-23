@@ -190,6 +190,7 @@ filter's rows in Application Insights with one query a week and recorded in
 | Work Centre, Inbox list, Cases list, Case page open, Photo capture lists | 500 ms |
 | Save, handler fetches, dialog loads, refresh | 300 ms |
 | Everything else (administration, reports, logs) | 1 second |
+| Generate report | 2 seconds, behind a busy state |
 | Report PDF render, exports, first Preview of a Word document | 3 seconds, behind a busy state |
 
 A page within budget gets no efficiency work. A change is built only when it
