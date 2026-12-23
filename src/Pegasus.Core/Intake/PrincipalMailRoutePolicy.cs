@@ -54,7 +54,7 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
             ["ALL"] = ["ac-solicitors.co.uk"],
             ["ALS"] = ["autologistic.co.uk"],
             ["AMS"] = ["amssolicitors.co.uk"],
-            ["AX"] = ["ax-uk.com"],
+            ["AX"] = ["ax-uk.com", "accidentexchange.com"],
             ["BC"] = ["bakercoleman.co.uk"],
             ["BLACK"] = ["blackstone-legal.co.uk"],
             ["CW"] = ["countrywidevehicles.com"],

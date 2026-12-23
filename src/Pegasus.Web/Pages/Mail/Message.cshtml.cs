@@ -2049,14 +2049,13 @@ public sealed class MessageModel(
                     throw new ArgumentException("The Case is closed.");
                 await HttpContext.RequestServices.GetRequiredService<ScheduleMail>()
                     .BookAsync(command, time, cancellationToken);
-                TempData["CaseStatus"] = "Email scheduled.";
+                TempData["CaseStatus"] = "E-mail scheduled.";
                 return RedirectToPage("/Cases/Details", null, new { id = CorrespondenceCase!.Summary.CaseId, section = "files" }, "case-files-correspondence");
             }
             var operation = await staffMailSend.SendAsync(command, cancellationToken);
             CorrespondenceOperation = operation;
-            if (operation.State == StaffMailState.Sent)
-                CorrespondenceNotice = "Correspondence sent.";
-            else if (operation.State == StaffMailState.Failed)
+            CorrespondenceNotice = StaffMailAccepted.Sentence(operation.State);
+            if (operation.State == StaffMailState.Failed)
                 StaffMailSendLog.Refused(logger, operation.Id, sender!.Id, operation.FailureCode);
             if (operation.AiJobRefusal is { } refusal)
                 AiJobNotCompletedNotice = OperatorLabels.QueryResponseJobs.NotCompleted(refusal);
@@ -2083,6 +2082,13 @@ public sealed class MessageModel(
             CorrespondenceOperationId = exception.Operation.Id;
             ModelState.AddModelError(string.Empty, CaseWorkspaceLabels.ReportDelivery.SendUnknown);
             return await ReloadAsync(actor, id, cancellationToken);
+        }
+
+        // An accepted send is done. One that left its AI draft job as it was
+        // reopens instead, where the line saying so is read.
+        if (CorrespondenceOperation is { AiJobRefusal: null } sent && StaffMailAccepted.Is(sent.State))
+        {
+            return LandSent(id);
         }
 
         var failedRejection = IsRejectionInstructionReply && CorrespondenceOperation?.State == StaffMailState.Failed;
@@ -2561,6 +2567,37 @@ public sealed class MessageModel(
             : InDialog || HasRecordRoute ? LandOnInbox(id, compose, mailOperationId, template, rejectionDeleteCaseCorrespondence)
                 : LandOnRecord(id, compose, mailOperationId, template, rejectionDeleteCaseCorrespondence);
 
+    /// <summary>
+    /// Where an accepted send lands: back where the composer was opened from,
+    /// with no dialogue, its sentence on that page's status line.
+    /// </summary>
+    private RedirectToPageResult LandSent(Guid id)
+    {
+        // Nothing reopens to read the composer's notice, so it must not wait
+        // for the message's next opening.
+        var sentence = CorrespondenceNotice;
+        CorrespondenceNotice = null;
+        if (ReturnCase is { } caseId)
+        {
+            TempData["CaseStatus"] = sentence;
+            return LandOnCase(caseId, open: null, compose: null, mailOperationId: null);
+        }
+        if (ReturnRecord is not null)
+        {
+            TempData["Confirmation"] = sentence;
+            return LandOnIntakeRecord();
+        }
+        if (InDialog || HasRecordRoute)
+        {
+            TempData["Confirmation"] = sentence;
+            return LandOnInbox(open: null, compose: null, mailOperationId: null, selected: id);
+        }
+
+        // The message's own page shows it on its own notice line.
+        CorrespondenceNotice = sentence;
+        return LandOnRecord(id);
+    }
+
     // As on a Case, the reopened dialog consumes this message's notices
     // and loads the operation even when the send failed. Dismiss closes it.
     private RedirectToPageResult LandOnIntakeRecord(
@@ -2616,7 +2653,7 @@ public sealed class MessageModel(
     /// and opened by script; with none, the list alone.
     /// </summary>
     private RedirectToPageResult LandOnInbox(Guid? open, string? compose, Guid? mailOperationId,
-        string? template = null, bool? rejectionDeleteCaseCorrespondence = null) =>
+        string? template = null, bool? rejectionDeleteCaseCorrespondence = null, Guid? selected = null) =>
         RedirectToPage("/Mail/Index", new
         {
             mailbox = MailboxFilter,
@@ -2626,7 +2663,7 @@ public sealed class MessageModel(
             sort = SortRouteValue,
             dir = SortDirectionRouteValue,
             pageNumber = PageRouteValue,
-            selected = open,
+            selected = selected ?? open,
             open,
             compose,
             mailOperationId,

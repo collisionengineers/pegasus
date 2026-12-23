@@ -949,7 +949,7 @@ public sealed partial class AssessmentReportDraftWebTests
             GetCaseSectionQuery query,
             CancellationToken cancellationToken) =>
             Task.FromResult<CasePageFrame?>(Frame(query.CaseId) is { } frame
-                ? new(frame, documents ?? [], [], new(null, null), Data(frame))
+                ? new(frame, documents ?? [], new(null, null), Data(frame))
                 : null);
 
         Task<CaseVehicleSection?> IGetCaseVehicleSection.ExecuteAsync(

@@ -188,7 +188,7 @@ _Avoid_: Delete, reopen
 **Closed**:
 What every screen shows for a Case in any of its four closed dispositions:
 `Principal cancelled`, `Collision Engineers rejected`, `Created in error` or
-`Source email unlinked`.
+`Source e-mail unlinked`.
 
 **Associated**:
 The settled outcome for an Image intake whose evidence has been linked to

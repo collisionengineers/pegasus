@@ -295,6 +295,51 @@ public sealed record WhatsAppSuggestedLinkRow(
 public sealed record WhatsAppSuggestedLinkPage(IReadOnlyList<WhatsAppSuggestedLinkRow> Links, int Total);
 
 /// <summary>
+/// What the WhatsApp landing page shows as received and linked, over the
+/// office's today and the last <see cref="PeriodDays"/> days, today included.
+/// A picture counts on the day it was sent, collected or not; a message counts
+/// on the day of its latest standing link. Chats left out of the chat list by
+/// default are left out here.
+/// </summary>
+public sealed record WhatsAppOverview(
+    bool HasChats,
+    WhatsAppOverviewFigure PicturesReceived,
+    WhatsAppOverviewFigure MessagesLinked,
+    IReadOnlyList<WhatsAppReceivedPictures> LatestPictures,
+    IReadOnlyList<WhatsAppLinkedMessages> LatestLinked)
+{
+    public const int PeriodDays = 7;
+
+    /// <summary>The most sets of pictures listed.</summary>
+    public const int MaximumPictureSets = 12;
+
+    /// <summary>The most chat and Case pairs listed.</summary>
+    public const int MaximumLinkedRows = 10;
+
+    /// <summary>What the page reads before any chat is known.</summary>
+    public static WhatsAppOverview NoChats { get; } = new(false, new(0, 0), new(0, 0), [], []);
+}
+
+public sealed record WhatsAppOverviewFigure(int Today, int Period);
+
+/// <summary>One set of received pictures (<see cref="WhatsAppPictureSets"/>), oldest first.</summary>
+public sealed record WhatsAppReceivedPictures(IReadOnlyList<WhatsAppMessageRow> Pictures);
+
+/// <summary>
+/// The messages of one chat linked to one Case in the period: how many, when
+/// the latest was linked, and that message. Where the latest is one of a set of
+/// pictures, <see cref="Latest"/> is the set's first and
+/// <see cref="LatestPictures"/> how many the set holds; otherwise that is 1.
+/// </summary>
+public sealed record WhatsAppLinkedMessages(
+    Guid CaseId,
+    string CaseReference,
+    DateTimeOffset LinkedAtUtc,
+    int Messages,
+    WhatsAppMessageRow Latest,
+    int LatestPictures);
+
+/// <summary>
 /// A chat as a contact's own page shows it. <see cref="State"/>, the evidence
 /// and <see cref="LinkVersion"/> are the link's between the two; all are null
 /// where there is none.
@@ -467,6 +512,15 @@ public interface IWhatsAppReads
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// What was received and linked since <paramref name="periodStartUtc"/>,
+    /// and of that since <paramref name="todayStartUtc"/>, with the latest of each.
+    /// </summary>
+    Task<WhatsAppOverview> ReadOverviewAsync(
+        DateTimeOffset todayStartUtc,
+        DateTimeOffset periodStartUtc,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// The chats confirmed to the contact, newest activity first, then those
     /// suggested for it, the best evidence first.
     /// </summary>
@@ -566,6 +620,18 @@ public sealed class ReadWhatsAppChats(IWhatsAppReads reads)
         var normalized = (query ?? new WhatsAppChatQuery(WhatsAppChatScope.SuggestedLinks, null, 0, WhatsAppPage.DefaultTake))
             .Normalized() with { Scope = WhatsAppChatScope.SuggestedLinks };
         return reads.ListSuggestedLinksAsync(normalized, cancellationToken);
+    }
+
+    /// <summary>What the landing page shows as received and linked, in office days.</summary>
+    public Task<WhatsAppOverview> OverviewAsync(
+        ActionActor actor, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    {
+        Authorize(actor);
+        var today = LondonCalendar.DateAt(nowUtc);
+        return reads.ReadOverviewAsync(
+            LondonCalendar.StartOfDay(today),
+            LondonCalendar.StartOfDay(today.AddDays(1 - WhatsAppOverview.PeriodDays)),
+            cancellationToken);
     }
 
     /// <summary>The chat and its newest page of messages, or null when there is no such chat.</summary>

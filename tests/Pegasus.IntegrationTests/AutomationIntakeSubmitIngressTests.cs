@@ -1,6 +1,9 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Identity;
+using Pegasus.Core.Workflow;
 using Pegasus.Web.Mcp;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
 
@@ -417,6 +420,118 @@ public sealed class AutomationIntakeSubmitIngressTests
         {
             Assert.Contains("not offered", await ReadErrorTextAsync(again), StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>
+    /// link_case takes a presented edit lease token, and a Case version ahead of
+    /// the record's claims nothing and links nothing (#2990).
+    /// </summary>
+    [Fact]
+    public async Task LinkCaseRefusesACaseVersionAheadOfTheRecordsAndTakesAPresentedLeaseToken()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var mcpFactory = WithAutomationMcp(factory);
+        var item = await SeedLinkableItemAsync(factory, mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var (receiptVersion, caseVersion) = await ReadLinkVersionsAsync(client, token, item.Reference);
+
+        using (var ahead = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_unidentified_action", new
+        {
+            reference = item.Reference,
+            action = "link_case",
+            operationKey = "mcp:unidentified-link-ahead",
+            caseId = item.CaseId,
+            expectedReceiptVersion = receiptVersion,
+            expectedCaseVersion = caseVersion + 1
+        })))
+        {
+            Assert.Contains("the case changed since it was read", await ReadErrorTextAsync(ahead), StringComparison.Ordinal);
+        }
+
+        string leaseToken;
+        using (var begin = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_edit_begin", new
+        {
+            recordKind = "Case",
+            recordId = item.CaseId,
+            expectedVersion = caseVersion,
+            operationKey = "mcp:unidentified-link-lease"
+        })))
+        {
+            var lease = await ReadStructuredContentAsync(begin);
+            leaseToken = lease.GetProperty("editLeaseToken").GetString()!;
+            caseVersion = lease.GetProperty("version").GetInt64();
+        }
+
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_unidentified_action", new
+        {
+            reference = item.Reference,
+            action = "link_case",
+            operationKey = "mcp:unidentified-link-leased",
+            caseId = item.CaseId,
+            expectedReceiptVersion = receiptVersion,
+            expectedCaseVersion = caseVersion,
+            editLeaseToken = leaseToken
+        }));
+        Assert.Equal(item.CaseId, (await ReadStructuredContentAsync(response)).GetProperty("linkedCaseId").GetGuid());
+    }
+
+    [Fact]
+    public async Task LinkCaseIsRefusedWhileAColleagueHoldsTheCase()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var mcpFactory = WithAutomationMcp(factory);
+        var item = await SeedLinkableItemAsync(factory, mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var (receiptVersion, caseVersion) = await ReadLinkVersionsAsync(client, token, item.Reference);
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(item.CaseId, caseVersion, ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]), Guid.NewGuid().ToString("N")),
+                CancellationToken.None);
+        }
+
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_unidentified_action", new
+        {
+            reference = item.Reference,
+            action = "link_case",
+            operationKey = "mcp:unidentified-link-held",
+            caseId = item.CaseId,
+            expectedReceiptVersion = receiptVersion,
+            expectedCaseVersion = caseVersion
+        }));
+
+        Assert.Contains("case edit authority is already held", await ReadErrorTextAsync(response), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM IntakeManualAssociations WHERE IntakeReceiptId = '{item.ReceiptId}' AND IsActive = 1"));
+    }
+
+    /// <summary>An open Unidentified item and a Case in Review it can be linked to.</summary>
+    private static async Task<(Guid ReceiptId, string Reference, Guid CaseId)> SeedLinkableItemAsync(
+        IntakeWebApplicationFactory factory,
+        WebApplicationFactory<Program> mcpFactory)
+    {
+        var (originReceiptId, _, _) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
+            factory, Pegasus.Core.Intake.Unidentified.UnidentifiedReasonCode.UnreadableOrCorruptContent);
+        var (receiptId, _, reference) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
+            factory, Pegasus.Core.Intake.Unidentified.UnidentifiedReasonCode.UnreadableOrCorruptContent);
+        var caseId = await ImageIntakeTestData.SeedCaseAsync(
+            mcpFactory.Services, originReceiptId, "LINK42001", nameof(CaseLifecycleState.Review));
+        return (receiptId, reference, caseId);
+    }
+
+    private static async Task<(long Receipt, long Case)> ReadLinkVersionsAsync(HttpClient client, string token, string reference)
+    {
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_unidentified_get", new
+        {
+            reference,
+            caseQuery = "LINK42001"
+        }));
+        var detail = await ReadStructuredContentAsync(response);
+        return (
+            detail.GetProperty("receiptVersion").GetInt64(),
+            Assert.Single(detail.GetProperty("linkDestinations").EnumerateArray()).GetProperty("version").GetInt64());
     }
 
     /// <summary>

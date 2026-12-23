@@ -287,7 +287,7 @@ public sealed class DispatchScheduledMail(
             holds = await store.HoldReasonsAsync(item, token);
             expired = clock.GetUtcNow() - item.DueUtc >= ScheduledMail.Window;
             if (expired || holds.Count > 0)
-                throw new ReportSendNotReadyException("Scheduled email requires review.");
+                throw new ReportSendNotReadyException("Scheduled e-mail requires review.");
         }
 
         try

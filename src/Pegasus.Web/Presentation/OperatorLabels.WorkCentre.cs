@@ -72,8 +72,8 @@ public static partial class OperatorLabels
         public const string NoSystemActions = "No system action in the last 7 days";
         public const string SystemActionsUnavailable = "System actions are unavailable.";
         public const string AiActions = "AI Actions";
-        public const string ScheduledEmails = "Scheduled emails";
-        public const string ScheduledEmailsUnavailable = "Scheduled emails are unavailable.";
+        public const string ScheduledEmails = "Scheduled e-mails";
+        public const string ScheduledEmailsUnavailable = "Scheduled e-mails are unavailable.";
         public const string NoAiActions = "No AI action in the last 7 days";
         public const string AiActionsUnavailable = "AI actions are unavailable.";
         public const string NoReasonRecorded = "No reason recorded";

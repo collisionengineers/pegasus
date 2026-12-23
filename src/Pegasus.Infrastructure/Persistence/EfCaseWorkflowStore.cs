@@ -1451,21 +1451,25 @@ public sealed partial class EfCaseWorkflowStore(
                 throw new InvalidOperationException(evaluation.Message);
             }
 
+            // The Sent item belongs to the report it carried, so only an
+            // e-mail that carried a report of this work can be linked to it.
+            var workId = pastWork?.Id
+                ?? await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+            if (await EvidenceGenerationForWorkAsync(
+                    context, workflow.CaseId, workId, evaluation.Evidence, cancellationToken)
+                is not { } generationId)
+            {
+                throw new InvalidOperationException("That e-mail is no longer available for this report.");
+            }
+
             ApplyReportEvidenceLink(
                 workflow,
                 pastWork,
                 evaluation.Evidence,
                 request.Actor,
                 now);
-            var workId = pastWork?.Id
-                ?? await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
-            if (await EvidenceGenerationForWorkAsync(
-                    context, workflow.CaseId, workId, evaluation.Evidence, cancellationToken)
-                is { } generationId)
-            {
-                replacementBound = await BindReplacementDeclarationAsync(
-                    context, workId, generationId, evaluation.Evidence, cancellationToken);
-            }
+            replacementBound = await BindReplacementDeclarationAsync(
+                context, workId, generationId, evaluation.Evidence, cancellationToken);
             replacementBound = await BindPairedReplacementsAsync(
                     context, workflow.CaseId, evaluation.Evidence, cancellationToken)
                 || replacementBound;
@@ -1473,9 +1477,8 @@ public sealed partial class EfCaseWorkflowStore(
         cancellationToken,
         afterEvent: async (context, workflow, now) =>
         {
-            // Report sent creates the after-send tasks the send recorded, when the linked
-            // Sent item is a Pegasus report send. They are a consequence of the recorded
-            // Sent item, which this transaction records.
+            // Report sent creates the after-send tasks the send recorded. They are a
+            // consequence of the recorded Sent item, which this transaction records.
             if (!replacementBound)
             {
                 var send = await ReportSentAfterSendTasks.SendOfSentEvidenceAsync(
@@ -1774,7 +1777,7 @@ public sealed partial class EfCaseWorkflowStore(
             if (request.Outcome == CaseClosureOutcome.SourceEmailUnlinked)
             {
                 throw new InvalidOperationException(
-                    "Cancelling on unlink requires unlinking the email that created the case.");
+                    "Cancelling on unlink requires unlinking the e-mail that created the case.");
             }
             workflow.State = request.Outcome.ToString();
             workflow.ClosureOutcome = request.Outcome.ToString();

@@ -5,6 +5,7 @@ using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
+using Pegasus.Core.Support;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.Triage;
@@ -77,7 +78,7 @@ public sealed class TriageCasePairing(ITriageStore store) : ITriageCasePairing
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
         {
-            return new(0, 0, 1, exception.GetType().Name);
+            return new(0, 0, 1, ExceptionLogText.TypeOrSql(exception));
         }
 
         var linked = 0;
@@ -97,7 +98,7 @@ public sealed class TriageCasePairing(ITriageStore store) : ITriageCasePairing
             catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
             {
                 failures++;
-                firstFailure ??= exception.GetType().Name;
+                firstFailure ??= ExceptionLogText.TypeOrSql(exception);
             }
         }
 

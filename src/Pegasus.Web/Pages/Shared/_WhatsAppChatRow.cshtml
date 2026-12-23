@@ -1,0 +1,66 @@
+@model Pegasus.Web.Presentation.WhatsAppChatRowView
+@using System.Globalization
+@using Pegasus.Core.WhatsApp
+@using Wa = Pegasus.Web.Presentation.OperatorLabels.WhatsApp
+@{
+    var chat = Model.Chat;
+    var route = Model.Route;
+    var confirmed = chat.Contacts.Where(c => c.State == WhatsAppLinkStates.Confirmed).ToList();
+    var suggested = chat.Contacts.Where(c => c.State == WhatsAppLinkStates.Suggested).ToList();
+}
+<a class="wa-chat-row @(Model.IsSelected ? "is-selected" : null) @(chat.UnreadCount != 0 ? "is-unread" : null)"
+   asp-page="/WhatsApp/Index"
+   asp-route-scope="@route.Scope"
+   asp-route-contact="@route.Contact"
+   asp-route-category="@route.Category"
+   asp-route-search="@route.Search"
+   asp-route-chatId="@chat.ChatId"
+   asp-route-chatSkip="@(route.ChatSkip > 0 ? route.ChatSkip : null)"
+   aria-current="@(Model.IsSelected ? "true" : null)"
+   data-wa-chat-row="@chat.ChatId">
+    <div class="wa-chat-row-top">
+        <span class="wa-chat-name-wrap">
+            @if (chat.UnreadCount != 0)
+            {
+                <span class="wa-unread-dot" title="@Wa.UnreadOnWhatsApp(chat.UnreadCount)"></span>
+                <span class="sr-only">@Wa.UnreadOnWhatsApp(chat.UnreadCount)</span>
+            }
+            <span class="wa-chat-name">@chat.Name</span>
+        </span>
+        @if (chat.LastActivityUtc is { } lastAt)
+        {
+            <span class="wa-chat-time tabular">@Wa.ChatListTime(lastAt, Model.NowUtc)</span>
+        }
+    </div>
+    @if (!string.IsNullOrWhiteSpace(chat.LastMessageText))
+    {
+        <div class="wa-chat-preview">@chat.LastMessageText</div>
+    }
+    <div class="wa-chat-meta-row">
+        @if (confirmed.Count > 0)
+        {
+            var primary = confirmed[0];
+            var extraCount = confirmed.Count - 1;
+            <span class="wa-row-contact">
+                <span class="wa-dot wa-dot--green" aria-hidden="true"></span>
+                <span class="wa-row-contact-name">@primary.ContactName</span>
+                <span class="wa-row-contact-role">· @Wa.ContactRoleLabel(primary.ContactRole)@(extraCount > 0 ? string.Create(CultureInfo.InvariantCulture, $" +{extraCount}") : null)</span>
+            </span>
+        }
+        else if (suggested.Count > 0)
+        {
+            <span class="wa-row-contact wa-row-contact--suggested">
+                <span class="wa-dot wa-dot--amber" aria-hidden="true"></span>
+                <span>@Wa.Suggested: @suggested[0].ContactName</span>
+            </span>
+        }
+        else
+        {
+            <span class="wa-row-contact wa-row-contact--none">@Wa.NoContact</span>
+        }
+        @if (chat.NeedsCaseCount > 0)
+        {
+            <span class="wa-row-work tabular">@Wa.Scope(WhatsAppChatScope.NeedsCase) · @chat.NeedsCaseCount</span>
+        }
+    </div>
+</a>

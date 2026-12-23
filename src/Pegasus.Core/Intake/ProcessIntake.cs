@@ -993,7 +993,7 @@ public sealed class ProcessIntake(
         {
             return IntakeAssessment.Failure(
                 IntakeDecision.Unsupported,
-                "The uploaded source is not readable as a supported email, document, PDF or image.",
+                "The uploaded source is not readable as a supported e-mail, document, PDF or image.",
                 readResult.FailureCode ?? "unsupported_source",
                 readResult.FailureReason ?? "The file is unsupported or corrupt.",
                 readerEvidence);

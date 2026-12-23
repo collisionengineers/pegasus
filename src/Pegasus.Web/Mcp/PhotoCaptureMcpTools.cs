@@ -407,7 +407,7 @@ internal sealed class PhotoCaptureMcpTools(
         [Description("send: the Case.")] Guid? caseId = null,
         [Description("resend: " + CaptureDescription)] Guid? captureId = null,
         [Description("send: the customer's e-mail address; required for email, else kept on the link.")] string? email = null,
-        [Description("text: the UK mobile the text goes to; omit for the Case's claimant contact number (send) or the link's own mobile (resend). send by email: kept on the link.")] string? mobile = null,
+        [Description("text: the UK mobile the text goes to; omit for the Case's claimant contact number (send) or the link's own mobile (resend). send by e-mail: kept on the link.")] string? mobile = null,
         [Description("email: the address of the Outgoing approved mailbox to send from; omit for the Case's default sender.")] string? fromMailbox = null,
         [Description("email: the subject; omit for the standard subject naming the registration.")] string? subject = null,
         [Description("The message, plain text, sent as written; omit for the standard Photo link wording.")] string? message = null,

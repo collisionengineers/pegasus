@@ -95,7 +95,8 @@ stripe. Top to bottom:
 2. **"Work"** label, then the links in this order:
    1. Work Centre (`/`), `layout-dashboard`;
    2. Inbox, `inbox`, and Upload, `upload`, where the deployment composes
-      mail intake;
+      mail intake; between them WhatsApp, `message-square`, where a WhatsApp
+      reader is configured;
    3. Cases, `list-checks`, also current on Unidentified, Vehicle images
       and retained-source pages;
    4. Photo capture, `camera`, while photo capture is switched on;
@@ -507,7 +508,7 @@ match Lucide v0.468.0.
 | aperture | 876FA54FB306FC79253303BBA33CFFF3544B66EA6B038DDD4B61F87C9692D242 | Viewer: Take snapshot from a video |
 | text | 34D0476D663BE4F0ED14BDF8542B0F64D0F11B37D5C77B989521FA05F4E215E1 | Message dialog: plain-text switch |
 | mail-search | 196F212500D2766A00FDD03AFBC1A79B6EB8E3726B2EB62BCFC034366CD90CED | Administration: Mail classifier |
-| message-square | 1CE1CA6906613F829DAC6E9D953C3BE0A32CB2FC650C9EAB8ADA2F02043BE8DB | Administration › Integrations WhatsApp panel; Case Files WhatsApp tab |
+| message-square | 1CE1CA6906613F829DAC6E9D953C3BE0A32CB2FC650C9EAB8ADA2F02043BE8DB | Rail and command palette: WhatsApp; WhatsApp pages; Administration › Integrations WhatsApp panel; Case Files WhatsApp tab |
 | pin | 6DC8B72653B81F20DAB547181866995AEDA7834F91C0B0C77C9977158BDCE0D0 | Pinned notes: the card's head, and the pin button on each pinned note and Case note row |
 | zap | 998D4DC807CBE0CE4AF837D6282BCB925F8B169A1CE6DF4B1A2B06D6210474A0 | Case urgency action, Urgent banner, and the Cases list's Urgent toggle and chip |
 | arrow-left-right | 9293E8A4107D2C7DF8EBD3CDC21E33DBD88D3CB3B2AC75F29094BC7B4F3D517A | Correct principal |
@@ -601,6 +602,10 @@ images. Nor do: `bounded`, `projection`, `lease`, `opaque`, `ingress`,
 extraction-engine, deployment, adapter or version terms. "Provider" is never
 operator copy; "Principal" is the word. These remain valid code
 identifiers. Review enforces this list; no CI check does.
+
+It is written "e-mail" and "e-mails", never "email", in what a person reads
+in Pegasus, connector tool text included. A value or name a connector passes
+(`email`) keeps its own spelling.
 
 ## Accessibility
 
@@ -701,11 +706,11 @@ record of those classes.
 
 | Stylesheet | Pages | Main class families |
 | --- | --- | --- |
-| `work-centre.css` | Work Centre | `wc-*` |
+| `work-centre.css` | Work Centre; the WhatsApp landing page's figure cards | `wc-*` |
 | `cases-index.css` | Cases | the Cases list |
 | `case-workspace.css`, `triage.css` | The Case record, Triage Cases and the images window | damage plan (`damage-*`, `dm`), `valuation-card`, `next-step`, `notes-timeline`, `doc-list`, `derived` |
 | `inbox.css` | Inbox, messages and a Case's mail | `inbox-*`, `dialog--mail`, `mail-stack`, `mail-settings-*`, `mail-sent` |
-| `whatsapp.css` | `/WhatsApp` and Case Files WhatsApp tab | `wa-*` |
+| `whatsapp.css` | WhatsApp landing page and chat view, and Case Files WhatsApp tab | `wa-*` |
 | `upload.css` | Upload, upload status and New case | `up-*` |
 | `unidentified.css`, `pre-case-images.css` | Unidentified record | `unidentified-*` |
 | `image-record.css`, `pre-case-images.css` | Vehicle images record | the image record |

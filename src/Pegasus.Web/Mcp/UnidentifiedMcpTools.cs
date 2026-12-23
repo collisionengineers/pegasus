@@ -431,7 +431,7 @@ internal sealed class UnidentifiedMcpTools(
                         ?? throw new McpException("An exact member receipt identifier is required for a grouped U-reference.");
                     var group = await groupStore.GetAsync(item.Origin.Id, cancellationToken)
                         ?? throw new McpException("The retained Unidentified submission group was not found.");
-                    if (!group.Members.Any(member => member.StagedReceiptId == receiptId))
+                    if (!group.Members.Any(member => MemberReceiptId(member) == receiptId))
                     {
                         throw new McpException("The receipt is not a member of this Unidentified submission group.");
                     }
@@ -451,6 +451,13 @@ internal sealed class UnidentifiedMcpTools(
             cancellationToken);
     }
 
+    /// <summary>
+    /// A member's retained receipt is the one its processing produced, as the
+    /// record page reads it; once processed, the staged id names no receipt row.
+    /// </summary>
+    private static Guid MemberReceiptId(IntakeSubmissionGroupMember member) =>
+        member.ProcessedReceiptId ?? member.StagedReceiptId;
+
     private async Task<IReadOnlyList<UnidentifiedSourceToolItem>> GetSourcesAsync(
         UnidentifiedItem item,
         Pegasus.Core.Identity.ActionActor actor,
@@ -466,9 +473,7 @@ internal sealed class UnidentifiedMcpTools(
         var group = await groupStore.GetAsync(item.Origin.Id, cancellationToken)
             ?? throw new McpException("The retained Unidentified submission group was not found.");
         var members = group.Members.OrderBy(member => member.Ordinal).ToList();
-        // A member's retained receipt is the one its processing produced, as
-        // the record page reads it; the staged id names no receipt row.
-        var memberReceiptIds = members.Select(member => member.ProcessedReceiptId ?? member.StagedReceiptId).ToArray();
+        var memberReceiptIds = members.Select(MemberReceiptId).ToArray();
         var receipts = (await getIntake.ExecuteManyAsync(memberReceiptIds, actor, cancellationToken))
             .ToDictionary(receipt => receipt.Id);
         var result = new List<UnidentifiedSourceToolItem>(members.Count);

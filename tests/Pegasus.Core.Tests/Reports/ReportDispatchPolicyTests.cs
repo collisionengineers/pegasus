@@ -818,6 +818,51 @@ public sealed class ReportDispatchPolicyTests
             Assert.Single(plan.Cc, copy => copy.Address == "x@rule.example").Source);
     }
 
+    /// <summary>
+    /// An In hire condition names the fact and its values as administration
+    /// shows them: Yes, No and Not told (#2980).
+    /// </summary>
+    [Fact]
+    public void AnInHireConditionIsLabelledWithTheFactAndItsWords()
+    {
+        var rules = Every(
+            [],
+            [
+                new ReportSendingRule(
+                    [
+                        [new ReportSendingCondition(ReportSendingFact.InHire, [CaseInHire.Yes])],
+                        [new ReportSendingCondition(ReportSendingFact.InHire, [CaseInHire.No, CaseInHire.NotTold], Not: true)]
+                    ],
+                    [Cc(["x@rule.example"])])
+            ]);
+
+        var plan = Plan(Facts(rules) with { InHire = true });
+
+        Assert.Equal(
+            "Rule 1: In hire Yes or In hire not No or Not told",
+            Assert.Single(plan.Cc, copy => copy.Address == "x@rule.example").Source);
+    }
+
+    /// <summary>
+    /// A label refuses a fact it has no words for instead of reading it as
+    /// Previous job (#2980).
+    /// </summary>
+    [Fact]
+    public void ARuleLabelThrowsForAnUnknownFact()
+    {
+        var unknown = (ReportSendingFact)int.MaxValue;
+        var rules = Every(
+            [],
+            [
+                new ReportSendingRule(
+                    [[new ReportSendingCondition(unknown, ["x"], Not: true)]],
+                    [Cc(["x@rule.example"])])
+            ]);
+        var facts = Facts(rules);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => ReportDispatchPolicy.Plan(facts, Now));
+    }
+
     // ---- subject ---------------------------------------------------------------
 
     // Which mailbox a report leaves from, and whether it is a reply, is

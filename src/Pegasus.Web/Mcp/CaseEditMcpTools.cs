@@ -132,7 +132,7 @@ internal sealed class CaseEditMcpTools(
         [Description("Due by date, yyyy-MM-dd.")] string? dueBy = null,
         [Description("Claim source contact name for this Case.")] string? claimSourceContactName = null,
         [Description("Claim source contact telephone for this Case.")] string? claimSourceContactTelephone = null,
-        [Description("Claim source contact email for this Case.")] string? claimSourceContactEmail = null,
+        [Description("Claim source contact e-mail for this Case.")] string? claimSourceContactEmail = null,
         [Description("Vehicle registration. Changing the one the Case holds needs clearVehicleData.")] string? vehicleRegistration = null,
         [Description("Vehicle make.")] string? vehicleMake = null,
         [Description("Vehicle model.")] string? vehicleModel = null,

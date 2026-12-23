@@ -16,7 +16,21 @@ public static partial class OperatorLabels
     public static class WhatsApp
     {
         public const string Title = "WhatsApp";
-        public const string BackToIntegrations = "Back to Integrations";
+        public const string Chats = "Chats";
+        public const string BackToWhatsApp = "Back to WhatsApp";
+        public const string Waiting = "Waiting";
+        public const string Activity = "Activity";
+        public const string ActivityPeriods = "Today / Last 7 days";
+        public const string PicturesReceived = "Pictures received";
+        public const string MessagesLinkedToCases = "Messages linked to Cases";
+        public const string Linked = "Linked";
+        public const string LatestMessage = "Latest message";
+        public const string Messages = "Messages";
+        public const string Case = "Case";
+        public const string NoChatsNeedACase = "No chats need a Case.";
+        public const string NoPicturesReceived = "No pictures received in the last 7 days";
+        public const string NoMessagesLinked = "No messages linked in the last 7 days";
+        public const string MessagesNotLoaded = "WhatsApp messages could not be loaded.";
         public const string TabLabel = "WhatsApp";
         public const string OpenInWhatsApp = "Open in WhatsApp";
         public const string ChatList = "Chat list";
@@ -485,6 +499,10 @@ public static partial class OperatorLabels
             string.IsNullOrWhiteSpace(role)
                 ? "A contact of that role is already linked to this chat."
                 : $"Unlink existing {ContactRoleLabel(role)} first.";
+
+        /// <summary>The longer figure under today's on the landing page's Activity card.</summary>
+        public static string LastSevenDays(int count) =>
+            string.Create(CultureInfo.InvariantCulture, $"Last 7 days: {count}");
 
         public static string AlbumPhotosCount(int count) =>
             string.Create(CultureInfo.InvariantCulture, $"{count} photos");

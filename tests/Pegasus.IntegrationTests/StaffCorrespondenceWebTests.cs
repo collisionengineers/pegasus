@@ -112,7 +112,9 @@ public sealed class StaffCorrespondenceWebTests
             new FormUrlEncodedContent(ChaserForm(html, mailboxId)));
 
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        Assert.Contains("operationId=", response.Headers.Location!.ToString(), StringComparison.Ordinal);
+        var landing = response.Headers.Location!.OriginalString;
+        Assert.StartsWith($"/Cases/{caseId:D}", landing, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("operationId=", landing, StringComparison.OrdinalIgnoreCase);
         var command = Assert.Single(send.Commands);
         Assert.Equal(StaffMailPurpose.CaseChaser, command.Purpose);
         Assert.Equal(StaffMailComposeMode.New, command.ComposeMode);
@@ -126,13 +128,11 @@ public sealed class StaffCorrespondenceWebTests
             ["instructions@principal.example", "images@repairer.example", "office@repairer.example"],
             command.To.Select(recipient => recipient.Address));
 
-        // The status page the send lands on shows the send and offers no
-        // second form for it.
-        using var status = await client.GetAsync(response.Headers.Location);
-        var statusHtml = await status.Content.ReadAsStringAsync();
-        Assert.Contains("data-mail-send-status", statusHtml, StringComparison.Ordinal);
-        Assert.DoesNotContain("name=\"To\"", statusHtml, StringComparison.Ordinal);
         Assert.Single(recipients.CaseIds);
+
+        // The Case says the send went, once.
+        Assert.Contains("E-mail sent.", await IntakeWebDriver.GetHtmlAsync(client, landing), StringComparison.Ordinal);
+        Assert.DoesNotContain("E-mail sent.", await IntakeWebDriver.GetHtmlAsync(client, landing), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -280,7 +280,7 @@ public sealed class StaffCorrespondenceWebTests
     /// settles it).
     /// </summary>
     [Theory]
-    [InlineData(StaffMailState.Submitted)]
+    [InlineData(StaffMailState.Sending)]
     [InlineData(StaffMailState.Unknown)]
     public async Task UnresolvedChaserOutcomeShowsItsStateWithoutResendOrReconcile(
         StaffMailState unresolvedState)
@@ -403,13 +403,16 @@ public sealed class StaffCorrespondenceWebTests
     /// <summary>
     /// Send chaser opens in the one send-e-mail dialogue over the Case:
     /// the composer is fetched into the Case's e-mail dialogue mount,
-    /// and a send from it lands back on the Case with the dialogue reopening
-    /// on the send's status.
+    /// and a send from it lands back on the Case: with no dialogue when
+    /// accepted, else with the dialogue reopening on the send's status.
     /// </summary>
-    [Fact]
-    public async Task SendChaserOpensInTheDialogueOverTheCaseAndReturnsThere()
+    [Theory]
+    [InlineData(StaffMailState.Submitted, false)]
+    [InlineData(StaffMailState.Sent, false)]
+    [InlineData(StaffMailState.Failed, true)]
+    public async Task SendChaserOpensInTheDialogueOverTheCaseAndReturnsThere(StaffMailState state, bool reopens)
     {
-        var send = new RecordingStaffMailSend();
+        var send = new RecordingStaffMailSend { NextState = state };
         using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
         var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory, new(false, true));
         var mailboxId = await SeedSendableMailboxAsync(baseFactory);
@@ -438,9 +441,11 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         var landing = response.Headers.Location!.ToString();
         Assert.Contains($"/Cases/{caseId:D}", landing, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("compose=chaser", landing, StringComparison.Ordinal);
-        Assert.Contains("mailOperationId=", landing, StringComparison.Ordinal);
+        Assert.Equal(reopens, landing.Contains("compose=chaser", StringComparison.Ordinal));
+        Assert.Equal(reopens, landing.Contains("mailOperationId=", StringComparison.Ordinal));
         Assert.Equal(StaffMailPurpose.CaseChaser, Assert.Single(send.Commands).Purpose);
+        var landed = await IntakeWebDriver.GetHtmlAsync(client, landing);
+        Assert.Equal(!reopens, landed.Contains("E-mail sent.", StringComparison.Ordinal));
     }
 
     private const string RejectionReason = "Outside the area we cover.";
@@ -883,7 +888,8 @@ public sealed class StaffCorrespondenceWebTests
     /// e-mail dialogue opens as a new message, To on the report's recipients,
     /// the subject the registration and the claimant, Message the Case
     /// rejection template. Its send is a new general message for the Case,
-    /// and the dialogue reopens on the send's status. An open Case has none.
+    /// and an accepted one returns to the Case with no dialogue. An open Case
+    /// has none.
     /// </summary>
     [Fact]
     public async Task ClosingAsRejectedWithNoInstructionEmailOpensANewMessageInTheDialogue()
@@ -957,7 +963,8 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         var sent = response.Headers.Location!.ToString();
         Assert.Contains($"/Cases/{caseId:D}", sent, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("compose=new", sent, StringComparison.Ordinal);
+        Assert.DoesNotContain("compose=", sent, StringComparison.Ordinal);
+        Assert.DoesNotContain("mailOperationId=", sent, StringComparison.Ordinal);
         var command = Assert.Single(send.Commands);
         Assert.Equal(StaffMailPurpose.GeneralCorrespondence, command.Purpose);
         Assert.Equal(StaffMailComposeMode.New, command.ComposeMode);
@@ -977,8 +984,8 @@ public sealed class StaffCorrespondenceWebTests
         }
         var files = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=files"));
         var rescheduleId = $"scheduled-mail-reschedule-{scheduledId:N}";
-        Assert.Contains("Scheduled emails", files, StringComparison.Ordinal);
-        Assert.Contains("Scheduled emails (1)", files, StringComparison.Ordinal);
+        Assert.Contains("Scheduled e-mails", files, StringComparison.Ordinal);
+        Assert.Contains("Scheduled e-mails (1)", files, StringComparison.Ordinal);
         Assert.Contains("data-scheduled-emails", files, StringComparison.Ordinal);
         Assert.Contains("#case-files-correspondence", files, StringComparison.Ordinal);
         Assert.DoesNotContain("UK time", files, StringComparison.OrdinalIgnoreCase);
@@ -1006,7 +1013,7 @@ public sealed class StaffCorrespondenceWebTests
             }));
         Assert.Equal(HttpStatusCode.Redirect, denied.StatusCode);
         var changed = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, denied.Headers.Location!.OriginalString));
-        Assert.Contains("The scheduled email has changed.", changed, StringComparison.Ordinal);
+        Assert.Contains("The scheduled e-mail has changed.", changed, StringComparison.Ordinal);
 
         await using (var scope = factory.Services.CreateAsyncScope())
         {
@@ -1036,8 +1043,88 @@ public sealed class StaffCorrespondenceWebTests
 
         var status = await IntakeWebDriver.GetHtmlAsync(
             client,
-            $"/Cases/{caseId:D}/NewMessage?handler=Dialog&mailOperationId={ExtractOperationId(response.Headers.Location):D}");
+            $"/Cases/{caseId:D}/NewMessage?handler=Dialog&mailOperationId={send.OperationId:D}");
         Assert.Contains("data-mail-send-status", status, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Close case's rejection e-mail sent from the Case (#2982): an accepted
+    /// reply to the instruction e-mail returns to the Case with no dialogue,
+    /// and leaves no notice for the message's next opening; a refused one
+    /// reopens on its status.
+    /// </summary>
+    [Theory]
+    [InlineData(StaffMailState.Submitted, false)]
+    [InlineData(StaffMailState.Sent, false)]
+    [InlineData(StaffMailState.Failed, true)]
+    public async Task ARejectionReplyFromTheCaseReopensOnlyWhenNotAccepted(StaffMailState state, bool reopens)
+    {
+        var send = new RecordingStaffMailSend { NextState = state };
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(baseFactory, caseId);
+        await MakeInstructionEmailAsync(baseFactory, caseId, instruction.ReceiptId);
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, emailPrincipal: true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        var composerUrl =
+            $"/Inbox/{instruction.MessageId:D}?handler=Dialog&compose=reply&template=CaseRejection&returnCase={caseId:D}&returnSection=files";
+        var html = await IntakeWebDriver.GetHtmlAsync(client, composerUrl);
+        var form = RetainedReplyForm(html, InputValue(html, "CorrespondenceOperationKey"), "Rejection reply.");
+        form["template"] = InputValue(html, "template");
+        form["returnCase"] = InputValue(html, "returnCase");
+
+        using var response = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=Reply", new FormUrlEncodedContent(form));
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var landing = response.Headers.Location!.OriginalString;
+        Assert.StartsWith($"/Cases/{caseId:D}", landing, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(reopens, landing.Contains("open=", StringComparison.Ordinal));
+        Assert.Equal(reopens, landing.Contains("compose=reply", StringComparison.Ordinal));
+        Assert.Equal(reopens, landing.Contains("mailOperationId=", StringComparison.Ordinal));
+        Assert.Single(send.Commands);
+        var landed = await IntakeWebDriver.GetHtmlAsync(client, landing);
+        Assert.Equal(!reopens, landed.Contains("E-mail sent.", StringComparison.Ordinal));
+        if (!reopens)
+        {
+            var again = await IntakeWebDriver.GetHtmlAsync(
+                client, $"/Inbox/{instruction.MessageId:D}?handler=Dialog&returnCase={caseId:D}");
+            Assert.DoesNotContain("E-mail sent.", again, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// The same for a Case with no instruction e-mail: an accepted new message
+    /// returns to the Case with no dialogue, a refused one reopens it.
+    /// </summary>
+    [Theory]
+    [InlineData(StaffMailState.Sent, false)]
+    [InlineData(StaffMailState.Failed, true)]
+    public async Task ARejectionNewMessageReopensOnlyWhenNotAccepted(StaffMailState state, bool reopens)
+    {
+        var send = new RecordingStaffMailSend { NextState = state };
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory, new(false, true));
+        var mailboxId = await SeedSendableMailboxAsync(baseFactory);
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, emailPrincipal: true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        var dialogue = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}/NewMessage?handler=Dialog");
+        var form = ChaserForm(dialogue, mailboxId);
+        form["To"] = "claims@principal.example";
+
+        using var response = await client.PostAsync(FormAction(dialogue, "Send"), new FormUrlEncodedContent(form));
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var landing = response.Headers.Location!.OriginalString;
+        Assert.StartsWith($"/Cases/{caseId:D}", landing, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(reopens, landing.Contains("compose=new", StringComparison.Ordinal));
+        Assert.Equal(reopens, landing.Contains("mailOperationId=", StringComparison.Ordinal));
+        Assert.Single(send.Commands);
+        var landed = await IntakeWebDriver.GetHtmlAsync(client, landing);
+        Assert.Equal(!reopens, landed.Contains("E-mail sent.", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -1180,7 +1267,7 @@ public sealed class StaffCorrespondenceWebTests
     [Theory]
     [InlineData(StaffMailState.Failed, "files")]
     [InlineData(StaffMailState.Sent, "correspondence")]
-    public async Task AnIntakeReplyReopensTheOperationAndShowsItsResultOnce(StaffMailState state, string tab)
+    public async Task AnIntakeReplyShowsItsResultOnce(StaffMailState state, string tab)
     {
         var send = new RecordingStaffMailSend { NextState = state };
         using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
@@ -1203,8 +1290,18 @@ public sealed class StaffCorrespondenceWebTests
         using var response = await client.PostAsync($"{message}?handler=Reply", new FormUrlEncodedContent(form));
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         var location = response.Headers.Location!.OriginalString;
-        Assert.StartsWith($"/Unidentified/{item.Id:D}?", location, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith($"/Unidentified/{item.Id:D}", location, StringComparison.OrdinalIgnoreCase);
         Assert.EndsWith($"#record-{tab}", location, StringComparison.Ordinal);
+        if (state == StaffMailState.Sent)
+        {
+            // Accepted: the record, the message shut, its sentence once.
+            Assert.DoesNotContain("open=", location, StringComparison.Ordinal);
+            Assert.DoesNotContain("compose=", location, StringComparison.Ordinal);
+            Assert.DoesNotContain("mailOperationId=", location, StringComparison.Ordinal);
+            Assert.Contains("E-mail sent.", await IntakeWebDriver.GetHtmlAsync(client, location), StringComparison.Ordinal);
+            Assert.DoesNotContain("E-mail sent.", await IntakeWebDriver.GetHtmlAsync(client, location), StringComparison.Ordinal);
+            return;
+        }
         Assert.Contains($"open={seeded.MessageId:D}", location, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("compose=reply", location, StringComparison.Ordinal);
         var operation = Guid.Parse(Regex.Match(location, "mailOperationId=([0-9a-fA-F-]{36})").Groups[1].Value);
@@ -1216,18 +1313,75 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Contains($"data-mail-row=\"{seeded.MessageId:D}\"", record, StringComparison.OrdinalIgnoreCase);
         var result = await IntakeWebDriver.GetHtmlAsync(
             client, $"{message}?handler=Dialog&{origin}&compose=reply&mailOperationId={operation:D}");
-        if (state == StaffMailState.Failed)
-        {
-            Assert.Contains(OperatorLabels.StaffMail.Failure("graph_rejected_403"), result, StringComparison.Ordinal);
-            Assert.DoesNotContain("Correspondence sent.", result, StringComparison.Ordinal);
-        }
-        else
-        {
-            Assert.Contains("Correspondence sent.", result, StringComparison.Ordinal);
-        }
+        Assert.Contains(OperatorLabels.StaffMail.Failure("graph_rejected_403"), result, StringComparison.Ordinal);
+        Assert.DoesNotContain("E-mail sent.", result, StringComparison.Ordinal);
         var again = await IntakeWebDriver.GetHtmlAsync(client, $"{message}?handler=Dialog&{origin}");
-        Assert.DoesNotContain("Correspondence sent.", again, StringComparison.Ordinal);
+        Assert.DoesNotContain("E-mail sent.", again, StringComparison.Ordinal);
         Assert.Equal(1, send.SendCalls);
+    }
+
+    /// <summary>
+    /// An accepted Reply, Reply all or Forward leaves no dialogue on the Case
+    /// or the message's page and says it went, once; a failed one comes back
+    /// on its send status.
+    /// </summary>
+    [Theory]
+    [InlineData("reply", "Reply", StaffMailState.Submitted)]
+    [InlineData("reply", "Reply", StaffMailState.Sent)]
+    [InlineData("reply", "Reply", StaffMailState.Failed)]
+    [InlineData("reply-all", "ReplyAll", StaffMailState.Submitted)]
+    [InlineData("reply-all", "ReplyAll", StaffMailState.Sent)]
+    [InlineData("reply-all", "ReplyAll", StaffMailState.Failed)]
+    [InlineData("forward", "Forward", StaffMailState.Submitted)]
+    [InlineData("forward", "Forward", StaffMailState.Sent)]
+    [InlineData("forward", "Forward", StaffMailState.Failed)]
+    public async Task AnAcceptedSendClosesTheComposerAndSaysSoOnce(string mode, string handler, StaffMailState state)
+    {
+        var send = new RecordingStaffMailSend { NextState = state };
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var seedClient = IntakeWebDriver.CreateClient(baseFactory);
+        var caseId = await SeedSupportedCaseAsync(baseFactory, seedClient, "SC08 ACCEPTED", "SC08-MSG-ACCEPTED");
+        var seeded = await SeedRetainedCorrespondenceAsync(baseFactory, caseId);
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var accepted = state != StaffMailState.Failed;
+        var message = $"/Inbox/{seeded.MessageId:D}";
+
+        foreach (var fromCase in new[] { true, false })
+        {
+            var composer = await IntakeWebDriver.GetHtmlAsync(client, fromCase
+                ? $"{message}?handler=Dialog&compose={mode}&returnCase={caseId:D}&returnSection=files"
+                : $"{message}?compose={mode}");
+            var form = RetainedReplyForm(
+                composer, InputValue(composer, "CorrespondenceOperationKey"), "Reviewed response.");
+            if (handler == "Forward")
+            {
+                form["CorrespondenceTo"] = "forward-to@example.invalid";
+            }
+            if (fromCase)
+            {
+                form["returnCase"] = InputValue(composer, "returnCase");
+                form["returnSection"] = InputValue(composer, "returnSection");
+            }
+
+            using var response = await client.PostAsync(
+                $"{message}?handler={handler}", new FormUrlEncodedContent(form));
+
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            var landing = response.Headers.Location!.OriginalString;
+            Assert.StartsWith(fromCase ? $"/Cases/{caseId:D}" : message, landing, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(!accepted && fromCase, landing.Contains("open=", StringComparison.Ordinal));
+            Assert.Equal(!accepted, landing.Contains($"compose={mode}", StringComparison.Ordinal));
+            Assert.Equal(!accepted, landing.Contains("mailOperationId=", StringComparison.Ordinal));
+            var landed = await IntakeWebDriver.GetHtmlAsync(client, landing);
+            Assert.Equal(accepted, landed.Contains("E-mail sent.", StringComparison.Ordinal));
+            if (accepted)
+            {
+                Assert.DoesNotContain(
+                    "E-mail sent.", await IntakeWebDriver.GetHtmlAsync(client, landing), StringComparison.Ordinal);
+            }
+        }
+        Assert.Equal(2, send.SendCalls);
     }
 
     /// <summary>A failed retained reply names its reason in operator words.</summary>
@@ -1268,7 +1422,7 @@ public sealed class StaffCorrespondenceWebTests
         var statusHtml = await status.Content.ReadAsStringAsync();
         Assert.Contains(OperatorLabels.StaffMail.State(StaffMailState.Failed), statusHtml, StringComparison.Ordinal);
         Assert.Contains(OperatorLabels.StaffMail.Failure("graph_rejected_403"), statusHtml, StringComparison.Ordinal);
-        Assert.DoesNotContain("Correspondence sent.", statusHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("E-mail sent.", statusHtml, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -1646,14 +1800,10 @@ public sealed class StaffCorrespondenceWebTests
             command.To.Select(item => item.Address));
         Assert.Equal(["copy@example.invalid"], command.Cc.Select(item => item.Address));
 
+        Assert.DoesNotContain("mailOperationId=", post.Headers.Location!.OriginalString, StringComparison.Ordinal);
         using var landed = await client.GetAsync(post.Headers.Location);
         Assert.Equal(HttpStatusCode.OK, landed.StatusCode);
-        var landedHtml = await landed.Content.ReadAsStringAsync();
-        Assert.Contains("Send status", landedHtml, StringComparison.Ordinal);
-        Assert.Contains(
-            $"<dd>{OperatorLabels.StaffMail.State(StaffMailState.Sent)}</dd>",
-            landedHtml,
-            StringComparison.Ordinal);
+        Assert.Contains("E-mail sent.", await landed.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         Assert.Equal(1, send.SendCalls);
     }
 
@@ -1876,8 +2026,12 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Equal(HttpStatusCode.Redirect, sent.StatusCode);
         var location = sent.Headers.Location!.OriginalString;
         Assert.StartsWith("/Inbox?", location, StringComparison.Ordinal);
-        Assert.Contains($"open={seeded.MessageId:D}", location, StringComparison.Ordinal);
+        Assert.Contains($"selected={seeded.MessageId:D}", location, StringComparison.Ordinal);
+        Assert.DoesNotContain("open=", location, StringComparison.Ordinal);
+        Assert.DoesNotContain("mailOperationId=", location, StringComparison.Ordinal);
         Assert.Equal(selectedCaseId, Assert.Single(send.Commands).ContextId);
+        Assert.Contains("E-mail sent.", await IntakeWebDriver.GetHtmlAsync(client, location), StringComparison.Ordinal);
+        Assert.DoesNotContain("E-mail sent.", await IntakeWebDriver.GetHtmlAsync(client, location), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -2088,7 +2242,6 @@ public sealed class StaffCorrespondenceWebTests
     [InlineData(StaffMailState.DraftCreating)]
     [InlineData(StaffMailState.DraftReady)]
     [InlineData(StaffMailState.Sending)]
-    [InlineData(StaffMailState.Submitted)]
     [InlineData(StaffMailState.Unknown)]
     public async Task UnresolvedRetainedReplyShowsStatusAndAcceptsASecondReply(
         StaffMailState unresolvedState)
@@ -2149,7 +2302,7 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Equal(HttpStatusCode.Redirect, firstPost.StatusCode);
         Assert.Equal(1, send.SendCalls);
 
-        send.NextState = StaffMailState.Submitted;
+        send.NextState = StaffMailState.Sending;
         send.NextPreparedAtUtc = NowUtc.AddDays(-1);
         using var secondGet = await client.GetAsync($"/Inbox/{seeded.MessageId:D}?compose=reply");
         var secondHtml = await secondGet.Content.ReadAsStringAsync();
@@ -2162,7 +2315,7 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Equal(2, send.SendCalls);
         using var activeStatus = await client.GetAsync(secondPost.Headers.Location);
         var activeHtml = await activeStatus.Content.ReadAsStringAsync();
-        Assert.Contains(OperatorLabels.StaffMail.State(StaffMailState.Submitted), activeHtml, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.StaffMail.State(StaffMailState.Sending), activeHtml, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -3448,6 +3601,12 @@ public sealed class StaffCorrespondenceWebTests
         }
 
         public StaffMailState NextState { get; set; } = StaffMailState.Submitted;
+
+        /// <summary>The one operation recorded.</summary>
+        public Guid OperationId
+        {
+            get { lock (sync) return byOperationId.Keys.Single(); }
+        }
 
         /// <summary>The engine's failure code a Failed <see cref="NextState"/> carries.</summary>
         public string? NextFailureCode { get; set; } = "graph_rejected_403";

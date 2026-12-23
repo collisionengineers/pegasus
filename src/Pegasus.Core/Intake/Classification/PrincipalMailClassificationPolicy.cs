@@ -174,8 +174,8 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                 "body.triage-only-request",
                 hasTriagePhrase,
                 hasTriagePhrase
-                    ? $"An email body contains the operator-guaranteed phrase '{TriagePhrase}'."
-                    : $"No email body contains the phrase '{TriagePhrase}'."),
+                    ? $"An e-mail body contains the operator-guaranteed phrase '{TriagePhrase}'."
+                    : $"No e-mail body contains the phrase '{TriagePhrase}'."),
             new(
                 "subject.engineer-triage",
                 hasTriageSubject,
@@ -206,14 +206,14 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                 "body.pav-dispute-letter",
                 hasPavDispute,
                 hasPavDispute
-                    ? $"The email body contains the generated dispute sentence '{PavDisputeTell}'."
-                    : $"The email body does not contain '{PavDisputeTell}'."),
+                    ? $"The e-mail body contains the generated dispute sentence '{PavDisputeTell}'."
+                    : $"The e-mail body does not contain '{PavDisputeTell}'."),
             new(
                 "body.report-chase-notice",
                 hasReportChase,
                 hasReportChase
-                    ? $"The email body contains the generated chase sentence '{ReportChaseTell}'."
-                    : $"The email body does not contain '{ReportChaseTell}'.")
+                    ? $"The e-mail body contains the generated chase sentence '{ReportChaseTell}'."
+                    : $"The e-mail body does not contain '{ReportChaseTell}'.")
         ];
 
         // An automatic reply is correspondence: it is not given a category, even

@@ -39,7 +39,7 @@ public sealed class TerminalCaseStateTests
             CaseLifecycleRules.ValidateClose(CloseWith(CaseClosureOutcome.SourceEmailUnlinked)));
 
         Assert.Equal(
-            "Cancelling on unlink requires unlinking the email that created the case.",
+            "Cancelling on unlink requires unlinking the e-mail that created the case.",
             exception.Message);
     }
 

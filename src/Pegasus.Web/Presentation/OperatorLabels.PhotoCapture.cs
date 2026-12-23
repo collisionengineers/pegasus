@@ -204,7 +204,7 @@ public static partial class OperatorLabels
         public const string CustomerName = "Customer name";
         public const string AccidentDate = "Accident date";
         public const string Mobile = "Mobile";
-        public const string Email = "Email";
+        public const string Email = "E-mail";
         public const string LinkSettings = "Link settings";
         public const string PhotoGuidance = "Photo guidance";
 
@@ -236,7 +236,7 @@ public static partial class OperatorLabels
         public const string TextMessage = "Text message";
         public const string TextNotSent = "Text not sent";
         public const string CreateLinkToCopy = "Create link to copy";
-        public const string NeededToSendByEmail = "Needed to send by email";
+        public const string NeededToSendByEmail = "Needed to send by e-mail";
         public const string SendStatus = "Send status";
         public const string PhotoLinkPlaceholder = "{photo link}";
 

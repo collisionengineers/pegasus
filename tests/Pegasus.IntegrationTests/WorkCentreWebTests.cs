@@ -45,7 +45,7 @@ public sealed class WorkCentreWebTests
         var html = await GetOkAsync(client, "/?scope=mine&tab=scheduled-emails&q=Reviewed");
 
         Assert.Equal("Reviewed", store.Search);
-        Assert.Contains("Scheduled emails", html, StringComparison.Ordinal);
+        Assert.Contains("Scheduled e-mails", html, StringComparison.Ordinal);
         Assert.Contains("QDOS26123", html, StringComparison.Ordinal);
         Assert.Contains("Reviewed subject", html, StringComparison.Ordinal);
         Assert.Contains("booker", html, StringComparison.Ordinal);
@@ -752,7 +752,7 @@ public sealed class WorkCentreWebTests
         Assert.Contains("data-wc-refresh-section=\"new-cases\" data-wc-refresh-state=\"unavailable\"", html, StringComparison.Ordinal);
         Assert.Contains("data-wc-refresh-section=\"ai-actions\" data-wc-refresh-state=\"unavailable\"", html, StringComparison.Ordinal);
         // Every failed section keeps its tab, with a dash.
-        Assert.Contains("Scheduled emails are unavailable.", html, StringComparison.Ordinal);
+        Assert.Contains("Scheduled e-mails are unavailable.", html, StringComparison.Ordinal);
         Assert.Equal(5, Regex.Count(html, "<span class=\"tab-count\">&#x2014;</span>"));
     }
 

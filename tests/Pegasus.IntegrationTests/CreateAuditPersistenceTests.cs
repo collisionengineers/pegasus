@@ -1750,7 +1750,7 @@ public sealed class CreateAuditPersistenceTests
             await context.SaveChangesAsync();
         }
         var nonPch = await queries.GetSectionFrameAsync(harness.CaseId, default);
-        var nonPchPage = await queries.GetPageFrameAsync(harness.CaseId, CaseWorkSelector.Current, default);
+        var nonPchPage = await queries.GetPageFrameAsync(harness.CaseId, default);
         Assert.NotNull(nonPch);
         Assert.NotNull(nonPchPage);
         Assert.Null(nonPch.PrimaryOriginalReportOutcome);
@@ -1789,7 +1789,7 @@ public sealed class CreateAuditPersistenceTests
         await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31010-p");
 
         var sectionFrame = await queries.GetSectionFrameAsync(harness.CaseId, default);
-        var pageFrame = await queries.GetPageFrameAsync(harness.CaseId, CaseWorkSelector.Current, default);
+        var pageFrame = await queries.GetPageFrameAsync(harness.CaseId, default);
 
         Assert.NotNull(sectionFrame);
         Assert.NotNull(pageFrame);
@@ -2195,6 +2195,7 @@ public sealed class CreateAuditPersistenceTests
 
         var later = DateTimeOffset.UtcNow;
         var newer = await retain.ExecuteAsync(Evidence("newer", later, later), default);
+        await SeedReportSendAsync(harness, "newer", await harness.AuditWorkIdAsync());
         // The refusal left the lease held at the same version, so the second
         // link reuses it: a fresh take-over writes its event at the version
         // Create audit already occupies (#826).
@@ -2226,6 +2227,7 @@ public sealed class CreateAuditPersistenceTests
         await harness.ResetToReportPreparationAsync(now.AddHours(-3));
         var retain = harness.Services.GetRequiredService<IRetainApprovedMailboxReportSentEvidence>();
         var inspection = await retain.ExecuteAsync(Evidence("inspection-first", now.AddHours(-2), now.AddHours(-1)), default);
+        await SeedReportSendAsync(harness, "inspection-first", harness.CaseId);
 
         var link = await harness.LinkRequestAsync("link-inspection-first", inspection.EvidenceId);
         var linked = (await harness.Workflows.LinkReportEvidenceAsync(link, default)).Workflow;
@@ -2247,6 +2249,7 @@ public sealed class CreateAuditPersistenceTests
 
         var later = DateTimeOffset.UtcNow;
         var audit = await retain.ExecuteAsync(Evidence("audit-after", later, later), default);
+        await SeedReportSendAsync(harness, "audit-after", await harness.AuditWorkIdAsync());
         var auditLinked = (await harness.Workflows.LinkReportEvidenceAsync(
             await harness.LinkRequestAsync("link-audit-after", audit.EvidenceId),
             default)).Workflow;
@@ -2306,6 +2309,7 @@ public sealed class CreateAuditPersistenceTests
         var retain = harness.Services.GetRequiredService<IRetainApprovedMailboxReportSentEvidence>();
         var now = DateTimeOffset.UtcNow;
         var evidence = await retain.ExecuteAsync(Evidence("inspection", now.AddHours(-2), now.AddHours(-1)), default);
+        await SeedReportSendAsync(harness, "inspection", harness.CaseId);
 
         var link = await harness.LinkRequestAsync("link-inspection", evidence.EvidenceId);
         var linkedResult = await harness.Workflows.LinkReportEvidenceAsync(
@@ -2707,6 +2711,60 @@ public sealed class CreateAuditPersistenceTests
         var wording = await context.CaseReportWordings.AsNoTracking().SingleAsync(item => item.WorkId == auditWorkId);
         Assert.Equal("summary", wording.BlockKey);
         Assert.Equal("The Engineer's own summary.", wording.Text);
+    }
+
+    /// <summary>The report send of the work that <see cref="Evidence"/>'s Sent item of this suffix proves.</summary>
+    private static async Task SeedReportSendAsync(Harness harness, string suffix, Guid workId)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var generationId = Guid.NewGuid();
+        var operationId = Guid.NewGuid();
+        await using var context = await harness.ContextAsync();
+        context.Set<CaseReportGenerationEntity>().Add(new()
+        {
+            Id = generationId,
+            CaseId = harness.CaseId,
+            WorkId = workId,
+            CaseVersion = 1,
+            SnapshotHash = new string('d', 64),
+            SnapshotJson = ReportGenerationSnapshotFixture.Json(harness.CaseId, $"send-{generationId:N}"),
+            TemplateVersion = "test",
+            RendererVersion = "test",
+            State = nameof(CaseReportGenerationState.Confirmed),
+            GeneratedAtUtc = now,
+            Version = 1
+        });
+        context.Set<StaffMailSendOperationEntity>().Add(new()
+        {
+            Id = operationId,
+            ActorSubjectId = harness.Actor.SubjectId,
+            MailboxId = await context.ApprovedMailboxes
+                .Where(item => item.Address == Harness.ApprovedMailboxAddress)
+                .Select(item => item.Id)
+                .SingleAsync(),
+            MailboxGeneration = 1,
+            OperationKey = $"send-report-{operationId:N}",
+            PayloadHash = new string('d', 64),
+            Purpose = StaffMailPurpose.CaseReport,
+            ContextId = generationId,
+            ContextVersion = 1,
+            ComposeMode = StaffMailComposeMode.New,
+            RecipientsJson = """{"To":[],"Cc":[]}""",
+            Subject = "Report",
+            Body = "Please see attached.",
+            AttachmentsJson = "[]",
+            State = StaffMailState.Sent,
+            AttemptStage = StaffMailAttemptStage.ObserveSent,
+            CorrelationMarker = $"marker-{operationId:N}",
+            CreatedAtUtc = now,
+            RequestedAtUtc = now,
+            ObservedSentImmutableMessageId = $"immutable-item-{suffix}",
+            ProviderSentAtUtc = now,
+            ObservedSentAtUtc = now,
+            Version = 3,
+            ConcurrencyToken = Guid.NewGuid()
+        });
+        await context.SaveChangesAsync();
     }
 
     private static RetainApprovedMailboxReportSentEvidenceRequest Evidence(

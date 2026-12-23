@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Operations;
@@ -1135,6 +1136,31 @@ public sealed class PollSentEvidenceTests
             "InvalidDataException: second mailbox unreadable"
         ];
         Assert.Contains(result.FirstFailure, failures);
+    }
+
+    /// <summary>
+    /// A save failure swallowed by the batch names the wrapped SQL error's
+    /// number and message in the first failure, not only EF's generic message.
+    /// </summary>
+    [Fact]
+    public async Task ABatchFirstFailureNamesTheInnerSqlError()
+    {
+        var store = new RecordingPollStore(MailboxLease(1), MailboxLease(2));
+        var source = new SequencedSource(
+            new DbUpdateException(
+                "An error occurred while saving the entity changes.",
+                TestSqlException.Create(2627, "Cannot insert duplicate key row.")),
+            new ApprovedSentPage([], "second-cursor", HasMore: false));
+        var poll = CreateUseCase(
+            store, source, new ResponsePort(), new ReportPort(), policy: new MultiMailboxPolicy());
+
+        var result = await poll.ExecuteBatchAsync(2, 1, 10, WorkerActor)
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(1, result.MailboxesFailed);
+        Assert.Equal(
+            "DbUpdateException: An error occurred while saving the entity changes. (SQL error 2627: Cannot insert duplicate key row.)",
+            result.FirstFailure);
     }
 
     [Fact]

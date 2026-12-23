@@ -54,7 +54,6 @@ internal sealed class SendMcpTools(
     ICaseReportGenerationStore reportGenerations,
     CaseReportActs reportActs,
     IGetCaseHeader getCaseHeader,
-    ISearchCases searchCases,
     ICaseWorkflowQueries workflowQueries,
     IStaffMailSend staffMailSend,
     IStaffMailAttachmentResolver attachmentResolver,
@@ -607,9 +606,18 @@ internal sealed class SendMcpTools(
     }
 
     /// <summary>
-    /// The instruction Case correspondence is filed against, found as the
-    /// composer finds it: by its Case/PO reference, which a Triage Case's
-    /// t. reference never resolves. The version the caller saw must stand.
+    /// Why a caseId with no instruction Case is refused to a mail send. A
+    /// Triage Case has no Case workflow, so no Case header.
+    /// </summary>
+    internal static async Task<McpException> NoInstructionCaseAsync(
+        IGetTriage getTriage, ActionActor actor, Guid caseId, CancellationToken cancellationToken) =>
+        new(await getTriage.ExecuteAsync(new(caseId, actor), cancellationToken) is null
+            ? "The case was not found."
+            : "Correspondence is filed against an instruction Case; a Triage Case is answered with triage_reply.");
+
+    /// <summary>
+    /// The instruction Case correspondence is filed against, at the version the
+    /// caller saw.
     /// </summary>
     private async Task<CaseHeader> RequireCorrespondenceCaseAsync(
         ActionActor actor,
@@ -618,15 +626,7 @@ internal sealed class SendMcpTools(
         CancellationToken cancellationToken)
     {
         var header = await getCaseHeader.ExecuteAsync(new(caseId, actor), cancellationToken)
-            ?? throw new McpException("The case was not found.");
-        var matches = await searchCases.ExecuteAsync(
-            new(actor, new CaseSearchFilters(CaseReference: header.Summary.Reference), PageSize: 2),
-            cancellationToken);
-        if (!matches.Items.Any(item => item.CaseId == header.Summary.CaseId))
-        {
-            throw new McpException(
-                "Correspondence is filed against an instruction Case; a Triage Case is answered with triage_reply.");
-        }
+            ?? throw await NoInstructionCaseAsync(getTriage, actor, caseId, cancellationToken);
         if (header.Workflow.Version != expectedVersion)
         {
             throw new McpException(

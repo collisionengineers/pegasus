@@ -1,4 +1,4 @@
-/* WhatsApp workspace (/WhatsApp) and Case Files -> WhatsApp tab (v58 Stage 2).
+/* WhatsApp landing page (/WhatsApp/Overview), workspace (/WhatsApp) and Case Files -> WhatsApp tab (v58 Stage 2).
    Follows live site.css tokens and surface patterns; restrained desktop operational UI. */
 
 .wa-header-meta {
@@ -1363,4 +1363,38 @@ a.wa-media-row-name {
   .wa-msg-foot-row {
     align-items: flex-start;
   }
+}
+
+/* Landing page: the Work Centre's cards (work-centre.css), the chat view's rows and the shared gallery. */
+.wa-overview .wc-queues { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.wa-overview .wc-activity-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wa-overview-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); margin-bottom: var(--gap); }
+.wa-overview .panel { overflow: hidden; }
+.wa-overview .panel + .panel:not(.wc-stat-card):not(.wa-overview-list) { margin-top: var(--gap); }
+.wa-overview .wa-suggest-row { flex-wrap: nowrap; align-items: center; min-height: 80px; }
+.wa-overview .wa-suggest-main { flex: 1 1 auto; }
+.wa-overview .wa-chat-row { min-height: 80px; justify-content: center; }
+.wa-overview .wa-suggest-row:last-child, .wa-overview .wa-chat-row:last-child { border-bottom: 0; }
+.wa-overview .wa-empty { padding: 28px 20px; }
+.wa-overview .gallery { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.wa-overview .gallery-item { display: flex; flex-direction: column; min-width: 0; height: 100%; }
+.wa-overview .gallery-item .gallery-image { color: inherit; }
+.wa-overview .gallery-image .icon { color: var(--quiet); }
+.wa-overview .gallery-caption { display: grid; gap: 3px; font-size: 11px; min-width: 0; }
+.wa-overview .gallery-caption small { font-size: 11px; line-height: 1.35; }
+.wa-overview .gallery-caption .wa-chips { margin-top: 2px; }
+.wa-overview .gallery-caption a.gallery-chat { color: var(--ink); text-decoration: none; }
+.wa-overview .gallery-caption a.gallery-chat:hover { text-decoration: underline; }
+.wa-overview-linked { table-layout: fixed; }
+.wa-overview-linked th:nth-child(1) { width: 112px; }
+.wa-overview-linked th:nth-child(2) { width: 24%; }
+.wa-overview-linked th.wa-col-count { width: 92px; }
+.wa-overview-linked th.wa-col-case { width: 132px; }
+.wa-overview-linked td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 1100px) { .wa-overview-lists { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) {
+  .wa-overview .gallery { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .wa-overview-linked th:nth-child(1) { width: 106px; }
+  .wa-overview-linked th.wa-col-case { width: 112px; }
+  .wa-overview-linked th.wa-col-count { width: 90px; }
 }

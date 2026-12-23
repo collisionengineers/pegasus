@@ -241,17 +241,23 @@ public sealed class NewMessageModel(
         {
             Pegasus.Web.Pages.Mail.StaffMailSendLog.Refused(logger, Operation.Id, sender.Mailbox.Id, Operation.FailureCode);
         }
-        // Back on the Case, where the dialogue reopens on the send's status;
-        // the message itself joins the Case's Correspondence once its Sent
-        // item is observed.
+        // An accepted send is done: back on the Case with no dialogue. Any
+        // other outcome reopens the dialogue there on the send's status. The
+        // message joins the Case's Correspondence once its Sent item is
+        // observed.
+        var accepted = Pegasus.Web.Pages.Mail.StaffMailAccepted.Is(Operation.State);
+        if (accepted)
+        {
+            TempData["CaseStatus"] = Pegasus.Web.Pages.Mail.StaffMailAccepted.Sentence(Operation.State);
+        }
         return RedirectToPage(
             "/Cases/Details",
             new
             {
                 id = Id,
                 section = "files",
-                compose = ClosureModel.RejectionNewMessage,
-                mailOperationId = Operation.Id
+                compose = accepted ? null : ClosureModel.RejectionNewMessage,
+                mailOperationId = accepted ? (Guid?)null : Operation.Id
             });
     }
 

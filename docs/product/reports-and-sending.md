@@ -29,7 +29,7 @@ names and sending rules.
   and chasers remain immediate-only. Due chaser drafts never send themselves.
   With script, the date and time box appears for **At a specific time**;
   without script it remains visible and optional, so staff can clear it when
-  choosing **Immediately**. The dialogue and **Scheduled emails** show no
+  choosing **Immediately**. The dialogue and **Scheduled e-mails** show no
   timezone suffix. Times are entered and displayed as UK local minutes and
   stored in UTC. Invalid or past times are refused with **Choose a future time.**
 - Choose any future UK minute. A missing spring minute is refused and a
@@ -37,11 +37,11 @@ names and sending rules.
   during that minute in the original staff member's name. A missed minute
   requires review. Provider acceptance and Sent evidence can arrive later.
   A missed minute is shown as **The scheduled time has passed.** A booking
-  that cannot be read is shown as **The scheduled email could not be read.**
-  A definite failure is shown as **The email was not sent.**
-  A definite provider refusal is shown as **The email was refused.**
-- **Files → Correspondence → Scheduled emails** renders as an expandable
-  **Scheduled emails (n)** panel above the correspondence table: each row
+  that cannot be read is shown as **The scheduled e-mail could not be read.**
+  A definite failure is shown as **The e-mail was not sent.**
+  A definite provider refusal is shown as **The e-mail was refused.**
+- **Files → Correspondence → Scheduled e-mails** renders as an expandable
+  **Scheduled e-mails (n)** panel above the correspondence table: each row
   summarises the UK time, subject, recipient preview, attachment count and
   status chip (amber with a left rule when needing review or unknown), and
   expands to show any hold/failure warning notice (with inline **Check Sent
@@ -50,8 +50,8 @@ names and sending rules.
   dispatch using the **Send at** input and **Reschedule** when the original
   booking can still be sent; otherwise **Cancel and compose again.** is shown
   beside danger **Cancel**. To change content, cancel and compose again.
-- A Case with outstanding bookings has a **Scheduled emails** link and count
-  to Correspondence. The Work Centre's **Scheduled emails** tab shows all
+- A Case with outstanding bookings has a **Scheduled e-mails** link and count
+  to Correspondence. The Work Centre's **Scheduled e-mails** tab shows all
   outstanding bookings to casework staff, including the owner, due time,
   status and reason; the list has search and paging and is independent of Mine.
   A submitted send stays visible until matching Sent evidence arrives.
@@ -68,7 +68,7 @@ names and sending rules.
   is found, it stays **Send outcome unknown** with **The send result is not yet
   known.** and the report remains blocked. A send that stops before it is sent
   (while the draft or an attachment is being prepared) is not unknown: it is
-  **Review required** with **The email was not sent.**
+  **Review required** with **The e-mail was not sent.**
   Nothing is sent again automatically.
 - Booking freezes the reviewed send, including attachment versions and
   mailbox generation. A report uses the edit lease at booking. Dispatch
@@ -105,12 +105,12 @@ names and sending rules.
 - A second booking or immediate send of either exact generated report is
   refused while that report has an outstanding booking. A fresh generation is
   a different report. The refusals are **This report is already scheduled.
-  Cancel the scheduled email first.**, **This report is already being sent.**,
+  Cancel the scheduled e-mail first.**, **This report is already being sent.**,
   or **Send outcome unknown. Check Sent Items first.**, according to its state.
   A booking is also refused while an immediate send of that report is underway
   or accepted but not yet matched in Sent Items, with **This report is already
   being sent.** An unreadable booking blocks report sends on that Case with
-  **The scheduled email could not be read. Check Scheduled emails first.**
+  **The scheduled e-mail could not be read. Check Scheduled e-mails first.**
   Other Cases and ordinary correspondence are unaffected.
 - The send and the Case's Notes record whether staff or Automation sent it.
 
@@ -716,6 +716,18 @@ rejection e-mail.
   the close's. Principal cancelled sends nothing ([cases](cases.md)).
 - **Photo link e-mail**: see [photo-capture](photo-capture.md).
 
+## After a send
+
+An accepted send of Send chaser, Reply, Reply all, Forward or the rejection
+e-mail leaves the dialogue closed: staff are back where it was opened from, on
+the Case, the Inbox, the message's page or the record, and that page says
+"E-mail sent." once. A send is accepted as soon as the mailbox takes it
+(Submitted); it need not yet be seen in Sent Items (Sent). Any other outcome, and any
+refusal, keeps the composer or reopens it with the send's status. A reply on
+an AI draft whose send left the job as it was reopens too, to say so
+([automation](automation.md)). A Triage Case's reply has its own lines:
+"Chaser sent.", "Reply sent." or the send's status.
+
 ## Send operations
 
 The transition into Sending takes the Case workflow lock and rechecks each
@@ -777,7 +789,7 @@ Progress survives a restart without a second send.
     Pegasus guessing.
 - Unknown stays Unknown until the Sent Items check finds it. It is never
   resent automatically; its key replays it. An outstanding scheduled send
-  remains visible in Scheduled emails.
+  remains visible in Scheduled e-mails.
 - Staff stay on the page they sent from and see "The send result is not yet
   known." with the send's status; Automation tools return the operation.
 - An immediate Unknown send does not block a new key. An Unknown scheduled
@@ -803,9 +815,10 @@ draft or staff note never does.
   Case after sending by E-mail or WhatsApp; without a matching retained
   e-mail this is a report-sent mark, not Sent evidence. A Pegasus report send
   whose Sent item cannot auto-link waits unlinked for staff.
-- Staff link, unlink and relink with a reason; history keeps every link, and
-  a confirmed link survives Outlook moving the item. The Sent Items poll is
-  [mailbox](mailbox.md)'s.
+- Staff link, unlink and relink with a reason. A link by hand is refused
+  unless the e-mail carried a report of that Case and the selected work.
+  History keeps every link, and a confirmed link survives Outlook moving the
+  item. The Sent Items poll is [mailbox](mailbox.md)'s.
 - Each report send observed Sent writes one `management_event` on the Case
   (sender, report kinds, distinct recipients), read only in Action logs.
   A staff report-sent mark has no observed message identity, reply identity,

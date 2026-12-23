@@ -499,8 +499,10 @@ Case allows the act) and a Decided line. The menu holds no Case / PO field.
 Case, with everything it offers ([case-workspace](case-workspace.md) owns the
 Case page). An act taken there leaves the operator on the Case; Previous and
 Next walk that section's messages; Reply, Reply all and Forward open the
-composer in place with that Case chosen. While the Case is being edited on
-that page, the dialog offers no Link, Change or Unlink for it.
+composer in place with that Case chosen, and an accepted send closes the
+dialog ([reports-and-sending](reports-and-sending.md#after-a-send)). While the
+Case is being edited on that page, the dialog offers no Link, Change or Unlink
+for it.
 
 **On Vehicle images or Unidentified.** The subject under
 [Correspondence](image-intake.md#the-two-record-pages) opens this dialog
@@ -509,8 +511,9 @@ the record still opens the Inbox. That shortcut and Unidentified's
 Request again or Reply apply to mailbox mail only.
 
 A write from the dialog returns to the record's tab and reopens the
-message with its result, including a failed send. Dismiss returns to the
-tab with the message shut. Request again and Reply from Files return to
+message with its result, including a failed send. An accepted send
+([reports-and-sending](reports-and-sending.md#after-a-send)) and Dismiss return
+to the tab with the message shut. Request again and Reply from Files return to
 Files. Pegasus checks that the staff member can read the record and the
 message is its original before returning there. An unchecked destination
 falls back to the Inbox.
