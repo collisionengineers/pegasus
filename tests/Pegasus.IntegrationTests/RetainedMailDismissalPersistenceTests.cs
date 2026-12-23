@@ -122,6 +122,35 @@ public sealed class RetainedMailDismissalPersistenceTests
     }
 
     [Fact]
+    public async Task StaffAddTheTagAndAddItAgainAfterRemovingIt()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var messageId = await SeedMessageAsync(database);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var add = new MarkResponseNeededRequest(messageId, staff, null, "add-1");
+
+        var added = await MarkAsync(database, add);
+        Assert.True(added!.IsMarked);
+        Assert.False(added.IsRemoved);
+        Assert.True((await MarkAsync(database, add))!.IsReplay);
+        // Already showing: a second press writes nothing.
+        Assert.False((await MarkAsync(database, add with { OperationKey = "add-2" }))!.IsReplay);
+        await RemoveAsync(database, new(messageId, staff, "remove-1"));
+
+        var again = await MarkAsync(database, add with { OperationKey = "add-3" });
+        Assert.True(again!.IsMarked);
+        Assert.False(again.IsRemoved);
+
+        await using var context = await database.CreateContextAsync();
+        Assert.Equal(3, await context.ActionHistory.CountAsync(item => item.AggregateType == AggregateType));
+        var message = await context.Set<RetainedMailboxMessageEntity>().SingleAsync(item => item.Id == messageId);
+        Assert.NotNull(message.ResponseNeededAtUtc);
+        Assert.Equal(staff.SubjectId, message.ResponseNeededBySubjectId);
+        Assert.Null(message.ResponseNeededRemovedAtUtc);
+        Assert.Null(message.ResponseNeededRemovedBySubjectId);
+    }
+
+    [Fact]
     public async Task AResponseTagActNoPageOffersWritesNothing()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -140,6 +169,9 @@ public sealed class RetainedMailDismissalPersistenceTests
             () => MarkAsync(database, new(messageId, automation, "The sender chases.", "mcp:mark-sent")));
         await Assert.ThrowsAsync<RetainedMailResponseTagRefusedException>(
             () => RemoveAsync(database, remove with { OperationKey = "mcp:remove-sent" }));
+        await Assert.ThrowsAsync<RetainedMailResponseTagRefusedException>(
+            () => MarkAsync(database, new(
+                messageId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), null, "add-sent")));
 
         await using var after = await database.CreateContextAsync();
         Assert.Equal(0, await after.ActionHistory.CountAsync(item => item.AggregateType == AggregateType));

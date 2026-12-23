@@ -1792,8 +1792,8 @@ internal sealed class EfRetainedMailboxMessageStore(
             && !await retained.AnyAsync(cancellationToken);
     }
 
-    /// <summary>The tag one retained message shows now, read as the lists read it.</summary>
-    internal static async Task<RetainedMailResponseTag> ResponseTagAsync(
+    /// <summary>One retained message's tag and whether it is offered, read as the lists read them.</summary>
+    internal static async Task<RetainedMailSummary> ResponseSummaryAsync(
         PegasusDbContext context,
         Guid messageId,
         CancellationToken cancellationToken)
@@ -1803,7 +1803,7 @@ internal sealed class EfRetainedMailboxMessageStore(
             .Where(item => item.Id == messageId)
             .Select(SummaryProjection)
             .ToListAsync(cancellationToken);
-        return (await MapSummariesAsync(context, rows, cancellationToken))[0].ResponseTag;
+        return (await MapSummariesAsync(context, rows, cancellationToken))[0];
     }
 
     private static async Task<IReadOnlyList<RetainedMailSummary>> MapSummariesAsync(
@@ -2031,6 +2031,14 @@ internal sealed class EfRetainedMailboxMessageStore(
                 var isStaffForward = effectiveSenderAddress is { } effectiveSender
                     && !string.Equals(effectiveSender, row.SenderAddress, StringComparison.OrdinalIgnoreCase);
                 var cleanedExcerpt = CleanedExcerpt(receipt?.BodyHead, row.BodyExcerpt, isStaffForward);
+                var response = row.FolderScope == sentScope
+                    ? (Tag: RetainedMailResponseTag.None, Offered: false)
+                    : ResponseTagFor(
+                        row,
+                        effectiveSenderAddress,
+                        classification?.NeedsResponse == true,
+                        sentItems,
+                        sentReplies[row.Id]);
 
                 return new RetainedMailSummary(
                     row.Id,
@@ -2069,14 +2077,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                     ImageIntakeState = imageIntake is null
                         ? null
                         : EfImageIntakeStore.ParseState(imageIntake.LifecycleState),
-                    ResponseTag = row.FolderScope == sentScope
-                        ? RetainedMailResponseTag.None
-                        : ResponseTagFor(
-                            row,
-                            effectiveSenderAddress,
-                            classification?.NeedsResponse == true,
-                            sentItems,
-                            sentReplies[row.Id])
+                    ResponseTag = response.Tag,
+                    OffersResponseNeeded = response.Offered
                 };
             })
             .ToArray();
@@ -2167,7 +2169,7 @@ internal sealed class EfRetainedMailboxMessageStore(
             });
     }
 
-    private static RetainedMailResponseTag ResponseTagFor(
+    private static (RetainedMailResponseTag Tag, bool Offered) ResponseTagFor(
         SummaryRow row,
         string? effectiveSenderAddress,
         bool templateNeedsResponse,
@@ -2180,12 +2182,14 @@ internal sealed class EfRetainedMailboxMessageStore(
             row.SenderAddress,
             effectiveSenderAddress,
             row.ReplyToAddressesJson is null ? [] : Deserialize(row.ReplyToAddressesJson));
-        return RetainedMailResponseTagPolicy.Resolve(
-            RetainedMailResponseTagPolicy.IsReplied(target, sentItems, sentReplies),
+        var isReplied = RetainedMailResponseTagPolicy.IsReplied(target, sentItems, sentReplies);
+        var tag = RetainedMailResponseTagPolicy.Resolve(
+            isReplied,
             new(
                 templateNeedsResponse,
                 Marked: row.ResponseNeededAtUtc is not null,
                 Removed: row.ResponseNeededRemovedAtUtc is not null));
+        return (tag, RetainedMailResponseTagPolicy.CanAdd(ParseFolderScope(row.FolderScope), isReplied, tag));
     }
 
     private static IReadOnlyList<string> NamedIdentities(string? json) =>

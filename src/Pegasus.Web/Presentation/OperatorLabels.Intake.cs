@@ -430,10 +430,11 @@ public static partial class OperatorLabels
         public const string DismissedNotice = "Dismissed";
         public const string RestoredNotice = "Restored";
 
-        /// <summary>A received message's response tag, and the name of the x that removes it.</summary>
+        /// <summary>A received message's response tag, the control that adds it and the x that removes it.</summary>
         public const string ResponseNeeded = "Response Needed";
         public const string Replied = "Replied";
         public const string RemoveResponseNeeded = "Remove Response Needed";
+        public const string AddResponseNeeded = "Add Response Needed";
 
         /// <summary>The message dialog's head buttons (v41 I6), as drawn.</summary>
         public const string PreviousMessage = "Previous message";

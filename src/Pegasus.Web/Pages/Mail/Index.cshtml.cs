@@ -26,6 +26,7 @@ public sealed class IndexModel(
     GetRetainedMailFreshness getFreshness,
     DismissRetainedMail dismissRetainedMail,
     RestoreRetainedMail restoreRetainedMail,
+    MarkResponseNeeded markResponseNeeded,
     RemoveResponseNeeded removeResponseNeeded,
     IApprovedMailboxStore approvedMailboxes,
     IStaffMailSend? staffMailSend = null) : StaffPageModel
@@ -366,11 +367,27 @@ public sealed class IndexModel(
         return RedirectToList();
     }
 
-    /// <summary>The x on a row's Response Needed: the tag goes for everyone and the row stays.</summary>
-    public async Task<IActionResult> OnPostRemoveResponseNeededAsync(
+    /// <summary>Add Response Needed from the row: the tag shows for everyone and the row stays.</summary>
+    public Task<IActionResult> OnPostAddResponseNeededAsync(
         Guid id,
         string? operationKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        ChangeResponseTagAsync(
+            operationKey,
+            (actor, key) => markResponseNeeded.ExecuteAsync(new(id, actor, Reason: null, key), cancellationToken));
+
+    /// <summary>The x on a row's Response Needed: the tag goes for everyone and the row stays.</summary>
+    public Task<IActionResult> OnPostRemoveResponseNeededAsync(
+        Guid id,
+        string? operationKey,
+        CancellationToken cancellationToken) =>
+        ChangeResponseTagAsync(
+            operationKey,
+            (actor, key) => removeResponseNeeded.ExecuteAsync(new(id, actor, key), cancellationToken));
+
+    private async Task<IActionResult> ChangeResponseTagAsync(
+        string? operationKey,
+        Func<ActionActor, string, Task<RetainedMailResponseState?>> change)
     {
         if (!TryGetActor(out var actor))
         {
@@ -383,10 +400,7 @@ public sealed class IndexModel(
 
         try
         {
-            var result = await removeResponseNeeded.ExecuteAsync(
-                new(id, actor, string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey),
-                cancellationToken);
-            if (result is null)
+            if (await change(actor, string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey) is null)
             {
                 return NotFound();
             }
@@ -401,7 +415,7 @@ public sealed class IndexModel(
         }
         catch (RetainedMailResponseTagRefusedException)
         {
-            // A stale x: the reloaded page shows what stands now.
+            // A stale control: the reloaded page shows what stands now.
         }
 
         return RedirectToList();
