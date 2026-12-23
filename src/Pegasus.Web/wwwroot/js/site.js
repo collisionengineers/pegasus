@@ -3000,7 +3000,15 @@
         if (pane && target.closest('[data-mail-opened]') && pane.dataset.placedAt === String(pane.scrollTop)) { place(pane); }
     });
     // A composer the page opened as it loaded is open already.
-    document.querySelectorAll('[data-dialog]:not([hidden]) [data-compose-conversation]').forEach(place);
+    function placeOpen() {
+        document.querySelectorAll('[data-dialog]:not([hidden]) [data-compose-conversation]').forEach(place);
+    }
+    placeOpen();
+    // On a phone the pane does not scroll, the whole composer does, so placing
+    // it moves nothing; turned sideways the pane scrolls again and is placed.
+    window.matchMedia('(min-width: 600px)').addEventListener('change', function (event) {
+        if (event.matches) { placeOpen(); }
+    });
 })();
 
 // ===========================================================================

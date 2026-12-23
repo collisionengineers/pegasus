@@ -43,6 +43,42 @@ public sealed class PhoneShellContractTests
         Assert.Contains("(menu ? menu.querySelector('summary') : invoker).focus();", script, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// On a phone the send-e-mail dialogue is one scrolling page, so the
+    /// conversation in it has no scroll for site.js to place; it is placed when
+    /// the window is wide enough for it to scroll again.
+    /// </summary>
+    [Fact]
+    public void TheSendEmailDialogueScrollsAsOnePageOnAPhone()
+    {
+        var site = Read("src/Pegasus.Web/wwwroot/css/site.css");
+        var phone = site[site.IndexOf("/* The one send-e-mail dialogue on a phone", StringComparison.Ordinal)..];
+
+        Assert.Matches(@"^[^@]*@media\(max-width:599px\)\{", phone);
+        Assert.Matches(@"\.mail-compose-dialog \.dialog-body\.mail-compose-body\{[^}]*overflow:auto", phone);
+        Assert.Matches(@"\.mail-compose-conversation\{[^}]*overflow:visible", phone);
+        Assert.Matches(@"\.mail-compose-footer\{position:sticky;bottom:0", phone);
+        Assert.Contains(
+            "window.matchMedia('(min-width: 600px)').addEventListener('change'",
+            Read("src/Pegasus.Web/wwwroot/js/site.js"),
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The Response Needed tag's cross and its add button are pressed at 44px
+    /// on a phone like every other button, with no second press area around one.
+    /// </summary>
+    [Fact]
+    public void TheResponseNeededButtonsTakeTheSamePressAsEveryOtherOnAPhone()
+    {
+        var site = Read("src/Pegasus.Web/wwwroot/css/site.css");
+        var inbox = Read("src/Pegasus.Web/wwwroot/css/inbox.css");
+
+        Assert.DoesNotContain("response-tag", site, StringComparison.Ordinal);
+        Assert.Contains(".response-tag-remove { width: 44px;", inbox, StringComparison.Ordinal);
+        Assert.Contains(".inbox-subject-line .response-tag-add::after { content: none; }", inbox, StringComparison.Ordinal);
+    }
+
     private static string Read(string relativePath) =>
         File.ReadAllText(Path.Combine(RepositoryRoot.Find(), relativePath));
 }
