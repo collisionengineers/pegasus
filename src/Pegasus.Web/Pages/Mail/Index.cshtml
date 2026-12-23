@@ -291,6 +291,26 @@
                                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-reply")" /></svg>
                                     </a>
                                 }
+                                @if (item.OffersResponseNeeded)
+                                {
+                                    <form method="post" asp-page-handler="AddResponseNeeded" class="inbox-row-action"
+                                          asp-route-mailbox="@Model.MailboxFilter"
+                                          asp-route-folder="@Model.FolderRouteValue"
+                                          asp-route-principal="@Model.PrincipalFilter"
+                                          asp-route-search="@Model.SearchTerm"
+                                          asp-route-queue="@Model.QueueFilter"
+                                          asp-route-sort="@Model.SortRouteValue"
+                                          asp-route-dir="@Model.SortDirectionRouteValue"
+                                          asp-route-pageNumber="@(currentPage > 1 ? currentPage : (int?)null)">
+                                        <input type="hidden" name="id" value="@item.Id" />
+                                        <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                                        <button type="submit" class="icon-button" title="@OperatorLabels.Inbox.AddResponseNeeded"
+                                                aria-label="@OperatorLabels.Inbox.AddResponseNeeded @subject"
+                                                data-busy-label="@OperatorLabels.Busy.Adding">
+                                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-tag")" /></svg>
+                                        </button>
+                                    </form>
+                                }
                                 <form method="post" asp-page-handler="@rowHandler" class="inbox-row-action"
                                       asp-route-mailbox="@Model.MailboxFilter"
                                       asp-route-folder="@Model.FolderRouteValue"

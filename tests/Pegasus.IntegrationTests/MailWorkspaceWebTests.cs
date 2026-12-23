@@ -1437,13 +1437,14 @@ public sealed class MailWorkspaceWebTests
         var oldest = html.IndexOf("Message 0 from instructions", StringComparison.Ordinal);
         Assert.True(newest < oldest, "The list must default to newest received first.");
 
-        // Reading changes nothing. The only POST forms are the rows' Dismiss
-        // actions, one per row, and the one bulk form above the list; the
-        // shell's dialogs arrive when they open.
+        // Reading changes nothing. The only POST forms are the rows' Add
+        // Response Needed and Dismiss actions, one of each per row, and the one
+        // bulk form above the list; the shell's dialogs arrive when they open.
         Assert.Equal(3, CountOccurrences(html, "handler=Dismiss"));
+        Assert.Equal(3, CountOccurrences(html, "handler=AddResponseNeeded"));
         Assert.Equal(1, CountOccurrences(html, "id=\"mail-bulk\""));
-        // The bulk form and the three dismissals.
-        Assert.Equal(1 + 3, CountOccurrences(html, "method=\"post\""));
+        // The bulk form, the three adds and the three dismissals.
+        Assert.Equal(1 + 3 + 3, CountOccurrences(html, "method=\"post\""));
     }
 
     /// <summary>
@@ -2328,8 +2329,8 @@ public sealed class MailWorkspaceWebTests
         Assert.Contains($">{OperatorLabels.Inbox.NoCase}</strong>", message, StringComparison.Ordinal);
         // Back reconstructs the exact list position.
         Assert.Contains($"/Inbox?mailbox={FirstMailboxFilter}", message, StringComparison.Ordinal);
-        // The record's only POST is Dismiss (Inbox, 13 September); the shell's dialogs arrive when they open.
-        Assert.Equal(1, CountOccurrences(message, "method=\"post\""));
+        // The record's only POSTs are Add Response Needed and Dismiss; the shell's dialogs arrive when they open.
+        Assert.Equal(2, CountOccurrences(message, "method=\"post\""));
         Assert.Contains("data-message-dismissal=\"dismiss\"", message, StringComparison.Ordinal);
 
         // The conversation, oldest first, is in the one response: the earlier
@@ -2367,8 +2368,8 @@ public sealed class MailWorkspaceWebTests
         Assert.Contains($">{OperatorLabels.Inbox.NoCase}</strong>", html, StringComparison.Ordinal);
         Assert.DoesNotContain("id=\"mailTypeSelect\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain($">{OperatorLabels.Inbox.Decided}<", html, StringComparison.Ordinal);
-        // The record's Dismiss.
-        Assert.Equal(1, CountOccurrences(html, "method=\"post\""));
+        // The record's Add Response Needed and Dismiss.
+        Assert.Equal(2, CountOccurrences(html, "method=\"post\""));
         // The page draws the dialog's head: the context bar under the one
         // subject, the cog once, among the page's actions; no dark record head.
         Assert.DoesNotContain("record-head", html, StringComparison.Ordinal);
@@ -3097,11 +3098,72 @@ public sealed class MailWorkspaceWebTests
             "data-response-tag", await GetHtmlAsync(client, $"/Inbox/{ids[1]:D}"), StringComparison.Ordinal);
     }
 
-    private static string ResponseTagForm(string html)
+    /// <summary>
+    /// Staff add Response Needed on the row and in the message head, and can
+    /// add it again after the x.
+    /// </summary>
+    [Fact]
+    public async Task StaffAddResponseNeededFromTheRowAndTheMessageHead()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var ids = await SeedAsync(factory, FirstMailboxId, FirstMailboxAddress, count: 2);
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        var list = await GetHtmlAsync(client, "/Inbox");
+        var rowForm = ResponseTagForm(MailRow(list, ids[0]), "AddResponseNeeded");
+        Assert.Contains("title=\"Add Response Needed\"", rowForm, StringComparison.Ordinal);
+        using (var added = await client.PostAsync(
+            WebUtility.HtmlDecode(FormAction(rowForm)),
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = FormInput(list, "__RequestVerificationToken"),
+                ["id"] = ids[0].ToString("D"),
+                ["operationKey"] = FormInput(rowForm, "operationKey")
+            })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, added.StatusCode);
+            Assert.Equal("/Inbox", added.Headers.Location?.OriginalString);
+        }
+        var tagged = MailRow(await GetHtmlAsync(client, "/Inbox"), ids[0]);
+        Assert.Contains("data-response-tag", tagged, StringComparison.Ordinal);
+        Assert.DoesNotContain("handler=AddResponseNeeded", tagged, StringComparison.Ordinal);
+
+        // The x, then the head's control puts the tag back.
+        var page = await GetHtmlAsync(client, $"/Inbox/{ids[0]:D}");
+        var removeForm = ResponseTagForm(page);
+        using (var removed = await client.PostAsync(
+            WebUtility.HtmlDecode(FormAction(removeForm)),
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = FormInput(page, "__RequestVerificationToken"),
+                ["operationKey"] = FormInput(removeForm, "operationKey")
+            })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, removed.StatusCode);
+        }
+        page = await GetHtmlAsync(client, $"/Inbox/{ids[0]:D}");
+        var headForm = ResponseTagForm(page, "AddResponseNeeded");
+        Assert.Contains(">Add Response Needed</button>", headForm, StringComparison.Ordinal);
+        using (var added = await client.PostAsync(
+            WebUtility.HtmlDecode(FormAction(headForm)),
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = FormInput(page, "__RequestVerificationToken"),
+                ["operationKey"] = FormInput(headForm, "operationKey")
+            })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, added.StatusCode);
+            Assert.Contains(ids[0].ToString("D"), added.Headers.Location?.OriginalString, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.Contains(
+            "data-response-tag", await GetHtmlAsync(client, $"/Inbox/{ids[0]:D}"), StringComparison.Ordinal);
+    }
+
+    private static string ResponseTagForm(string html, string handler = "RemoveResponseNeeded")
     {
         var form = Regex.Match(
             html,
-            "<form\\b[^>]*\\bhandler=RemoveResponseNeeded\\b[^>]*>[\\s\\S]*?</form>",
+            $"<form\\b[^>]*\\bhandler={handler}\\b[^>]*>[\\s\\S]*?</form>",
             RegexOptions.IgnoreCase);
         Assert.True(form.Success, "The Response Needed tag was not rendered.");
         return form.Value;

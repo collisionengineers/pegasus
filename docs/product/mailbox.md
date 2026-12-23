@@ -386,17 +386,20 @@ these sets it:
   ([QDOS](../principal-profiles/qdos.md)). Pegasus marks these as it reads
   the message; an automatic reply is never marked.
 - The classifier agent, or the Automation Actor, judging that the sender is
-  waiting for an answer from us ([automation](automation.md)). Staff have no
-  control that adds it.
+  waiting for an answer from us ([automation](automation.md)).
+- A member of staff who works Cases, with **Add Response Needed** on the Inbox
+  row or in the message's context bar. No reason is asked. It is offered on a
+  received message that shows no tag and has not been answered.
 
-Its x removes it. Any member of staff who works Cases may use it, it goes for
-everyone, and it never returns on that message. A later e-mail in the same
-thread has its own tag.
+Its x removes it. Any member of staff who works Cases may use it, and it goes
+for everyone. The templates, the classifier agent and the Automation Actor
+never set it on that message again; a member of staff may add it again while
+the message is unanswered. A later e-mail in the same thread has its own tag.
 
 **Replied** takes its place once the message is answered. It shows only where
 Response Needed was: a message that never had it, or whose tag was removed with
-the x, shows neither. Replied has no x. A message is answered when either of
-these is true:
+the x and not added again, shows neither. Replied has no x. A message is
+answered when either of these is true:
 
 - A Sent item Pegasus retains from an approved mailbox names it in
   `In-Reply-To` or `References` and is addressed, To or Cc, to the person who

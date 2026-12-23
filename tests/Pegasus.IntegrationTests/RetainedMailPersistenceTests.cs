@@ -2644,6 +2644,12 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         await Assert.ThrowsAsync<RetainedMailResponseTagRefusedException>(
             () => tags.RemoveAsync(new(untaggedId, automation, "mcp:remove-none"), default));
         Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, received));
+        // Staff are not offered the tag on an answered e-mail.
+        var messages = scope.ServiceProvider.GetRequiredService<IRetainedMailQueries>();
+        Assert.False((await messages.GetAsync(untaggedId, CancellationToken.None))!.Summary.OffersResponseNeeded);
+        await Assert.ThrowsAsync<RetainedMailResponseTagRefusedException>(
+            () => tags.MarkAsync(
+                new(untaggedId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), null, "add-answered"), default));
         await tags.MarkAsync(new(untaggedId, automation, "The sender chases.", "mcp:mark-late"), default);
         Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, untagged));
     }

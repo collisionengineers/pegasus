@@ -57,6 +57,7 @@ public sealed class MessageModel(
     IMarkCaseQueryDone markCaseQueryDone,
     DismissRetainedMail dismissRetainedMail,
     RestoreRetainedMail restoreRetainedMail,
+    MarkResponseNeeded markResponseNeeded,
     RemoveResponseNeeded removeResponseNeeded,
     IGetRetainedMailOutcome messageOutcome,
     IRenderMailAsSent asSentRenderer,
@@ -741,9 +742,29 @@ public sealed class MessageModel(
             next,
             cancellationToken);
 
+    /// <summary>Add Response Needed from the head: the tag shows for everyone and the message stays open.</summary>
+    public Task<IActionResult> OnPostAddResponseNeededAsync(
+        Guid id, string? operationKey, CancellationToken cancellationToken) =>
+        ChangeResponseTagAsync(
+            id,
+            operationKey,
+            (actor, key) => markResponseNeeded.ExecuteAsync(new(id, actor, Reason: null, key), cancellationToken),
+            cancellationToken);
+
     /// <summary>The x on the head's Response Needed: the tag goes for everyone and the message stays open.</summary>
-    public async Task<IActionResult> OnPostRemoveResponseNeededAsync(
-        Guid id, string? operationKey, CancellationToken cancellationToken)
+    public Task<IActionResult> OnPostRemoveResponseNeededAsync(
+        Guid id, string? operationKey, CancellationToken cancellationToken) =>
+        ChangeResponseTagAsync(
+            id,
+            operationKey,
+            (actor, key) => removeResponseNeeded.ExecuteAsync(new(id, actor, key), cancellationToken),
+            cancellationToken);
+
+    private async Task<IActionResult> ChangeResponseTagAsync(
+        Guid id,
+        string? operationKey,
+        Func<ActionActor, string, Task<RetainedMailResponseState?>> change,
+        CancellationToken cancellationToken)
     {
         if (!TryGetActor(out var actor))
         {
@@ -757,10 +778,7 @@ public sealed class MessageModel(
 
         try
         {
-            var result = await removeResponseNeeded.ExecuteAsync(
-                new(id, actor, string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey),
-                cancellationToken);
-            if (result is null)
+            if (await change(actor, string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey) is null)
             {
                 return NotFound();
             }
@@ -775,7 +793,7 @@ public sealed class MessageModel(
         }
         catch (RetainedMailResponseTagRefusedException)
         {
-            // A stale x: the reloaded page shows what stands now.
+            // A stale control: the reloaded page shows what stands now.
         }
 
         return LandOn(id);

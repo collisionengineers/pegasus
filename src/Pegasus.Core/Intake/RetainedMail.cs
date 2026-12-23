@@ -116,6 +116,9 @@ public sealed record RetainedMailSummary(
     /// <summary>Whether a received e-mail waits for our answer or has had one; none on a sent one.</summary>
     public RetainedMailResponseTag ResponseTag { get; init; }
 
+    /// <summary>Whether staff are offered Add Response Needed on it.</summary>
+    public bool OffersResponseNeeded { get; init; }
+
     /// <summary>
     /// The version of the message's classification decision, the one a
     /// correction from the list must name; null while it has no decision.
