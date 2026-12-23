@@ -365,8 +365,23 @@ public sealed class CaseCursorQueryPersistenceTests
                 BaseUtcNow.AddDays(i)));
         }
 
+        var triageId = Guid.NewGuid();
+        var triageCreated = BaseUtcNow.AddDays(9);
         await using (var db = await database.CreateContextAsync())
         {
+            db.Cases.Add(new CaseEntity
+            {
+                Id = triageId, PrincipalId = principalId, SequenceLineageId = lineageId,
+                Year = 2031, Sequence = 8, Reference = "LUDT31007", Type = CaseTypeCodes.Triage,
+                InitialState = null, CustodyState = "pending", CreatedAtUtc = triageCreated,
+                Version = 0, ConcurrencyToken = Guid.NewGuid()
+            });
+            db.Triage.Add(new TriageEntity
+            {
+                CaseId = triageId, NormalizedVehicleRegistration = "AB12CDE", State = "open",
+                CreatedAtUtc = triageCreated, CreationOperationKey = "last-update-triage",
+                Version = 0, ConcurrencyToken = Guid.NewGuid()
+            });
             var workflows = await db.CaseWorkflows.Where(w => ids.Contains(w.CaseId)).ToArrayAsync();
             for (var i = 0; i < ids.Count; i++)
             {
@@ -395,13 +410,13 @@ public sealed class CaseCursorQueryPersistenceTests
         await using var scope = database.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<ICaseQueryStore>();
         var filters = new CaseSearchFilters(Principal: "LUDT");
-        async Task<List<CaseSearchItem>> Read(CaseSearchOrder order)
+        async Task<List<CaseSearchItem>> Read(CaseSearchOrder order, bool includeTriage = false)
         {
             var result = new List<CaseSearchItem>();
             for (var page = 1; page <= 4; page++)
             {
                 counter.Reset();
-                var part = await store.SearchAsync(new(actor, filters, page, 2, order), CancellationToken.None);
+                var part = await store.SearchAsync(new(actor, filters with { IncludeTriage = includeTriage }, page, 2, order), CancellationToken.None);
                 Assert.Equal(1, counter.Count);
                 result.AddRange(part.Items);
             }
@@ -414,6 +429,15 @@ public sealed class CaseCursorQueryPersistenceTests
         Assert.Equal(asc.Select(item => item.LastUpdateAtUtc).Order(), asc.Select(item => item.LastUpdateAtUtc));
         Assert.Equal(ids.ToHashSet(), asc.Select(item => item.CaseId).ToHashSet());
         var expectedDays = new[] { 0, 21, 22, 13, 14, 15, 26 };
+        var withTriage = await Read(CaseSearchOrder.LastUpdateAsc, includeTriage: true);
+        var withTriageDesc = await Read(CaseSearchOrder.LastUpdateDesc, includeTriage: true);
+        Assert.Equal(ids.Count + 1, withTriage.Count);
+        Assert.Equal(withTriage.Select(item => item.CaseId).Reverse(), withTriageDesc.Select(item => item.CaseId));
+        var triage = Assert.Single(withTriage, item => item.CaseId == triageId);
+        Assert.Equal(triageCreated, triage.LastUpdateAtUtc);
+        Assert.Null(triage.LastUpdateEvent);
+        Assert.Equal(withTriage.Select(item => item.LastUpdateAtUtc).Order(),
+            withTriage.Select(item => item.LastUpdateAtUtc));
         foreach (var item in asc)
         {
             Assert.Equal(BaseUtcNow.AddDays(expectedDays[ids.IndexOf(item.CaseId)]), item.LastUpdateAtUtc);
