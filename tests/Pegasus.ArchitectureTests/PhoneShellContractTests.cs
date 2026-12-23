@@ -162,6 +162,8 @@ public sealed class PhoneShellContractTests
         var (workWide, workPhone) = Split("work-centre.css");
         Assert.Contains(".wc-kinds { display: none; }", workWide, StringComparison.Ordinal);
         Assert.Contains(".wc-toolbar:has(> .wc-kinds:not([open])) + .wc-filters { display: none; }", workPhone, StringComparison.Ordinal);
+        // The WhatsApp page's cards share this wrapper and keep its spacing.
+        Assert.DoesNotMatch(@"(?m)^\s*\.wc-stats-grid \{", workPhone);
 
         static (string Wide, string Phone) Split(string file)
         {

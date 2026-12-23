@@ -155,7 +155,7 @@
 
 /* On a phone the queue totals take two short rows, Activity goes under the
    list, Kinds folds behind its button and a row of every tab is a card. The
-   cards' own rules hold for the WhatsApp page's figures too. */
+   WhatsApp page's figure cards share the first rule only. */
 @media (max-width: 599px) {
     .wc-queues, .wc-activity-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
@@ -168,7 +168,7 @@
     .work-centre .page-header .page-actions { flex: 0 1 auto; width: auto; min-width: 0; margin-left: auto; }
     .wc-refresh { min-width: 0; }
     .wc-refresh-outcome { min-width: 0; font-size: 12px; text-align: right; white-space: normal; }
-    .wc-stats-grid { display: contents; }
+    .work-centre .wc-stats-grid { display: contents; }
     .work-centre .wc-stat-card { gap: 6px; margin-bottom: 10px; padding: 10px; }
     .work-centre .wc-stat-card[data-wc-activity] { order: 1; margin: 12px 0 0; }
     .work-centre .wc-stat-link { display: inline-flex; align-items: center; min-height: 44px; margin-block: -6px; font-size: 13px; }
