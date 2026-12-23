@@ -40,4 +40,5 @@ public sealed record TriageCasePorts(
     IStaffMailSend? StaffMailSend = null,
     IApprovedMailboxStore? ApprovedMailboxes = null,
     IStaffMailAttachmentResolver? AttachmentResolver = null,
-    ICaseInstructionEmailQueries? CaseInstructions = null);
+    ICaseInstructionEmailQueries? CaseInstructions = null,
+    IRenderMailAsSent? AsSentRenderer = null);

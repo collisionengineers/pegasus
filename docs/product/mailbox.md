@@ -499,10 +499,10 @@ Case allows the act) and a Decided line. The menu holds no Case / PO field.
 Case, with everything it offers ([case-workspace](case-workspace.md) owns the
 Case page). An act taken there leaves the operator on the Case; Previous and
 Next walk that section's messages; Reply, Reply all and Forward open the
-composer in place with that Case chosen, and an accepted send closes the
-dialog ([reports-and-sending](reports-and-sending.md#after-a-send)). While the
-Case is being edited on that page, the dialog offers no Link, Change or Unlink
-for it.
+composer in place with that Case chosen and the conversation beside it, and
+an accepted send closes the dialog
+([reports-and-sending](reports-and-sending.md#after-a-send)). While the Case is
+being edited on that page, the dialog offers no Link, Change or Unlink for it.
 
 **On Vehicle images or Unidentified.** The subject under
 [Correspondence](image-intake.md#the-two-record-pages) opens this dialog

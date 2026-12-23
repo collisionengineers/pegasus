@@ -603,6 +603,21 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
 /* ---- The one send-e-mail dialogue: the Send report composer (v48), 880px, ----
    drawn by Pages/Shared/_MailComposer for every staff send, on any page. */
 .dialog.mail-compose-dialog.dialog--send{width:min(880px,calc(100vw - 32px));height:min(760px,calc(100vh - 40px))}
+/* A composer that answers a message (v72): the form at the left, the conversation beside it, the footer under both. The rows are inbox.css's. */
+.dialog.mail-compose-dialog.dialog--send.mail-compose-dialog--conversation{width:min(1320px,calc(100vw - 32px))}
+.mail-compose-dialog--conversation .mail-compose-form{grid-template:"fields conversation" minmax(0,1fr) "footer footer" auto/minmax(0,1fr) minmax(0,1fr);column-gap:16px}
+.mail-compose-dialog--conversation .mail-compose-form-fields{grid-area:fields;padding-bottom:15px}
+.mail-compose-dialog--conversation .mail-compose-footer{grid-area:footer;margin-top:0}
+.mail-compose-conversation{grid-area:conversation;min-width:0;min-height:0;margin:0 -16px 0 0;overflow:auto;overscroll-behavior:contain;border:solid var(--line);border-width:1px 0 0 1px;background:var(--surface)}
+.mail-compose-conversation:focus-visible{outline:2px solid var(--navy);outline-offset:-2px}
+/* With nothing above the form (a send's status, a notice, a refusal's reasons) it meets the head. */
+@media(min-width:1101px){.mail-compose-body:not(:has(>:not(.validation-summary-valid,.mail-compose-form))) .mail-compose-conversation{margin-top:-12px;border-top-width:0}}
+@media(max-width:1100px){
+.dialog.mail-compose-dialog.dialog--send.mail-compose-dialog--conversation{width:min(880px,calc(100vw - 32px));height:calc(100vh - 40px)}
+.mail-compose-dialog--conversation .mail-compose-form{grid-template:"fields" minmax(0,3fr) "conversation" minmax(160px,2fr) "footer" auto/minmax(0,1fr)}
+.mail-compose-conversation{margin:0 -16px;border-width:1px 0 0}
+}
+@media(max-width:540px){.mail-compose-conversation{margin:0 -12px}}
 .dialog--send .lg,.dialog--send .lbl{font-size:10.5px;color:var(--quiet);font-weight:650;text-transform:uppercase;letter-spacing:.06em}
 .dialog--send .stack{display:grid;gap:4px}
 .dialog--send .mail-compose-form-fields>.cluster{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12.5px}

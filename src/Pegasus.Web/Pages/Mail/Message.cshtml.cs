@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Pegasus.Core.Actors;
@@ -86,58 +85,14 @@ public sealed class MessageModel(
     /// <summary>The receipt's explanation beside Type when there is no Case.</summary>
     public string? NoCaseReason { get; private set; }
 
-    /// <summary>
-    /// One file of a conversation message: its Type word, its glyph, and what
-    /// its row offers (v54 D10). A file with a retained asset
-    /// has its download; an image or a PDF is also viewed inline, and a Word
-    /// file Box holds as its PDF rendering. A file with no asset is a plain row.
-    /// </summary>
-    /// <param name="DownloadHref">The retained file itself; null where the message's files were not retained as assets.</param>
-    /// <param name="ViewHref">The inline address the viewer draws; null where it draws nothing of the file's own.</param>
-    /// <param name="ViewMediaType">What the viewer draws <paramref name="ViewHref"/> as.</param>
-    /// <param name="PdfHref">The PDF rendering of a Word file Box holds.</param>
-    public sealed record ConversationFile(
-        RetainedMailAttachment Attachment,
-        string? TypeLabel,
-        string Glyph,
-        string? DownloadHref = null,
-        string? ViewHref = null,
-        string? ViewMediaType = null,
-        string? PdfHref = null);
-
-    /// <summary>
-    /// One message of the dialog's stack (v54 D1 to D4): who sent it, its
-    /// direction, its recipients line, its time, its text and its files.
-    /// </summary>
-    /// <param name="Key">The message's id, or <c>quoted-N</c> for a quoted message Pegasus does not keep.</param>
-    /// <param name="DirectionCode">received, sent or quoted.</param>
-    /// <param name="TimeAttribute">The <c>datetime</c> value of its time; null where the time is the header's own text or absent.</param>
-    /// <param name="Body">The presented text; null when it has none.</param>
-    /// <param name="AsSentId">The kept message whose view as sent the row offers (v54 D5, D6); null when it offers none.</param>
-    /// <param name="AsSentVersion">The kept original's version, which names the view's address; null when not known.</param>
-    public sealed record ConversationRow(
-        string Key,
-        string DirectionCode,
-        string DirectionLabel,
-        string Who,
-        string? Address,
-        IReadOnlyList<string> RouteParts,
-        string? TimeAttribute,
-        string? TimeText,
-        string Excerpt,
-        MailBodyPresentation.Presented? Body,
-        IReadOnlyList<ConversationFile> Files,
-        bool IsOpened,
-        Guid? AsSentId = null,
-        string? AsSentVersion = null);
-
-    private IReadOnlyList<ConversationRow>? conversationRows;
+    private IReadOnlyList<MailConversationRow>? conversationRows;
 
     /// <summary>
     /// The conversation, oldest first, as the dialog stacks it. A message read
     /// without its conversation is one row of its own.
     /// </summary>
-    public IReadOnlyList<ConversationRow> ConversationRows => conversationRows ??= BuildConversationRows();
+    public IReadOnlyList<MailConversationRow> ConversationRows =>
+        conversationRows ??= MailConversation.Rows(Detail, asSentRenderer.Version);
 
     /// <summary>The list this message was opened from was the Dismissed scope.</summary>
     public bool ListDismissed { get; private set; }
@@ -513,8 +468,8 @@ public sealed class MessageModel(
     public bool CanCorrespond => CanForward || CanReply;
 
     /// <summary>
-    /// The dialog draws only its composer: the subject alone in its head, and
-    /// neither the context bar nor the conversation.
+    /// The dialog draws its composer in place of the record: the subject alone
+    /// in its head, no context bar, and the conversation beside the form.
     /// </summary>
     public bool DialogComposing => InDialog && CanCorrespond && CorrespondenceMode is not null;
 
@@ -569,10 +524,10 @@ public sealed class MessageModel(
         RetainedMailDetail? detail;
         try
         {
-            // The dialog's composer stands alone, so only a read that draws
-            // the record reads the conversation it stacks.
+            // The record stacks the conversation, and the dialog's composer
+            // shows it beside the form.
             detail = await getRetainedMail.ExecuteAsync(
-                actor, id, SearchTerm, withConversation: !(inDialog && CorrespondenceMode is not null), cancellationToken);
+                actor, id, SearchTerm, withConversation: true, cancellationToken);
         }
         catch (StaffAuthorizationException)
         {
@@ -756,191 +711,6 @@ public sealed class MessageModel(
         {
             await AcceptReturnAsync(actor, detail.Summary, cancellationToken);
         }
-    }
-
-    /// <summary>A message's recipients line: its forwarder and its To and Cc recipients.</summary>
-    private static List<string> RouteParts(RetainedMailDetail detail) =>
-        RouteParts(IndexModel.ForwarderLine(detail.Summary), detail.ToAddresses, detail.CcAddresses);
-
-    private static List<string> RouteParts(
-        string? forwarder,
-        IReadOnlyList<string> toAddresses,
-        IReadOnlyList<string> ccAddresses)
-    {
-        var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(forwarder))
-        {
-            parts.Add($"Forwarded by {forwarder}");
-        }
-        if (toAddresses.Count > 0)
-        {
-            parts.Add($"To {string.Join(", ", toAddresses)}");
-        }
-        if (ccAddresses.Count > 0)
-        {
-            parts.Add($"Cc {string.Join(", ", ccAddresses)}");
-        }
-        return parts;
-    }
-
-    /// <summary>The longest a folded message's one line of text runs before it is cut.</summary>
-    private const int ExcerptLength = 120;
-
-    private const string SenderNotRecorded = "Sender not recorded";
-
-    private List<ConversationRow> BuildConversationRows()
-    {
-        var summary = Detail.Summary;
-        var openedId = summary.Id;
-        // The opened message names its sender as the record always has: the
-        // proven original sender of a staff forward, whose forwarder is on
-        // its recipients line.
-        var openedName = IndexModel.ForwarderLine(summary) is null ? summary.SenderDisplayName : null;
-        var openedAddress = summary.EffectiveSenderAddress ?? summary.SenderAddress;
-        if (Detail.Conversation is not { Count: > 0 } conversation)
-        {
-            return
-            [
-                Row(
-                    openedId.ToString("D"),
-                    Detail.Folder == MailFolderScope.Sent ? RetainedMailDirection.Sent : RetainedMailDirection.Received,
-                    openedName,
-                    openedAddress,
-                    RouteParts(Detail),
-                    summary.ReceivedAtUtc,
-                    quotedSentLocal: null,
-                    quotedSentText: null,
-                    Detail.BodyPlainText,
-                    Detail.Attachments,
-                    isOpened: true)
-            ];
-        }
-
-        var rows = new List<ConversationRow>(conversation.Count);
-        var quoted = 0;
-        foreach (var message in conversation)
-        {
-            var isOpened = message.Id == openedId;
-            rows.Add(Row(
-                message.Id is { } id ? id.ToString("D") : $"quoted-{++quoted}",
-                message.Direction,
-                // A staff forward's row names its original sender where the forwarded
-                // header gave a name: the record itself knows only the address.
-                isOpened ? openedName ?? message.SenderDisplayName : message.SenderDisplayName,
-                isOpened ? openedAddress : message.SenderAddress,
-                // The opened message's line is the record's own, as it always read.
-                isOpened
-                    ? RouteParts(Detail)
-                    : RouteParts(message.ForwardedByAddress, message.ToAddresses, message.CcAddresses),
-                message.ReceivedAtUtc,
-                message.QuotedSentLocal,
-                message.QuotedSentText,
-                message.Text,
-                // A quoted message has no files of its own.
-                message.Direction == RetainedMailDirection.Quoted ? [] : message.Attachments,
-                isOpened) with
-            {
-                // Only a kept message offers its view as sent (v54 D5, D6).
-                AsSentId = message.OffersAsSent ? message.Id : null,
-                // The address names the original and the rules it was rendered by, so a
-                // browser's kept copy is never one made under older rules.
-                AsSentVersion = message.OffersAsSent && !string.IsNullOrWhiteSpace(message.AsSentVersion)
-                    ? GetMailAsSent.VersionOf(message.AsSentVersion, asSentRenderer.Version)
-                    : null
-            });
-        }
-        return rows;
-    }
-
-    private static ConversationRow Row(
-        string key,
-        RetainedMailDirection direction,
-        string? senderDisplayName,
-        string? senderAddress,
-        IReadOnlyList<string> routeParts,
-        DateTimeOffset? receivedAtUtc,
-        DateTime? quotedSentLocal,
-        string? quotedSentText,
-        string? text,
-        IReadOnlyList<RetainedMailAttachment> attachments,
-        bool isOpened)
-    {
-        var name = string.IsNullOrWhiteSpace(senderDisplayName) ? null : senderDisplayName.Trim();
-        var address = string.IsNullOrWhiteSpace(senderAddress) ? null : senderAddress.Trim();
-        var (timeAttribute, timeText) = (receivedAtUtc, quotedSentLocal) switch
-        {
-            ({ } received, _) => (received.ToString("O", CultureInfo.InvariantCulture), OperatorLabels.OfficeTime(received)),
-            // A quoted header's time is the wall-clock time it wrote, in no zone.
-            (null, { } local) => (
-                local.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture),
-                local.ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture)),
-            _ => ((string?)null, string.IsNullOrWhiteSpace(quotedSentText) ? null : quotedSentText.Trim())
-        };
-        return new(
-            key,
-            direction switch
-            {
-                RetainedMailDirection.Sent => "sent",
-                RetainedMailDirection.Quoted => "quoted",
-                _ => "received"
-            },
-            OperatorLabels.Inbox.Direction(direction),
-            name ?? address ?? SenderNotRecorded,
-            address,
-            routeParts,
-            timeAttribute,
-            timeText,
-            Excerpt(text),
-            string.IsNullOrWhiteSpace(text) ? null : MailBodyPresentation.Present(text),
-            attachments.Select(ConversationFileOf).ToArray(),
-            isOpened);
-    }
-
-    private static ConversationFile ConversationFileOf(RetainedMailAttachment attachment)
-    {
-        var kind = Pegasus.Core.Documents.CaseDocumentPreviews.KindOf(attachment.MediaType, attachment.FileName);
-        var typeLabel = OperatorLabels.Inbox.FileType(kind);
-        var glyph = kind switch
-        {
-            Pegasus.Core.Documents.CaseDocumentPreviewKind.Pdf => "icon-file-text",
-            Pegasus.Core.Documents.CaseDocumentPreviewKind.Image => "icon-file-image",
-            _ => "icon-file"
-        };
-        if (attachment.IntakeReceiptId is not { } receiptId || attachment.IntakeAssetId is not { } assetId)
-        {
-            return new(attachment, typeLabel, glyph);
-        }
-        // The viewer draws a PDF or an admitted image itself, before a Case
-        // as after; a Word file only as the rendering Box makes of
-        // its copy. Another image type is the download the route answers.
-        var drawn = kind == Pegasus.Core.Documents.CaseDocumentPreviewKind.Pdf
-            || (kind == Pegasus.Core.Documents.CaseDocumentPreviewKind.Image
-                && Pegasus.Core.Documents.CaseDocumentPreviews.IsInlineIntakeImage(attachment.MediaType));
-        return new(
-            attachment,
-            typeLabel,
-            glyph,
-            DownloadHref: IntakeImageAddress.Asset(receiptId, assetId, contentHash: null),
-            ViewHref: drawn ? IntakeImageAddress.AssetView(receiptId, assetId) : null,
-            ViewMediaType: drawn
-                ? Pegasus.Core.Documents.CaseDocumentPreviews.ShownMediaType(attachment.MediaType, attachment.FileName)
-                : null,
-            PdfHref: kind == Pegasus.Core.Documents.CaseDocumentPreviewKind.WordAsPdf && attachment.IsHeldInBox
-                ? IntakeImageAddress.AssetPdf(receiptId, assetId)
-                : null);
-    }
-
-    /// <summary>A folded message's one line: its text with the whitespace collapsed, cut near <see cref="ExcerptLength"/>.</summary>
-    private static string Excerpt(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return string.Empty;
-        }
-        var collapsed = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        return collapsed.Length <= ExcerptLength
-            ? collapsed
-            : string.Concat(collapsed.AsSpan(0, ExcerptLength).TrimEnd(), "…");
     }
 
     /// <summary>

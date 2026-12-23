@@ -744,6 +744,7 @@
         Eyebrow = $"Triage · {reference}",
         Title = replyLabel,
         Status = composerReasons,
+        Conversation = view.ReplyConversation,
         Action = Url.Page("/Cases/Details", "TriageSendReply", new { id = record.CaseId })!,
         FormAttributes = new Dictionary<string, string?> { ["data-triage-reply-form"] = null },
         Hidden =

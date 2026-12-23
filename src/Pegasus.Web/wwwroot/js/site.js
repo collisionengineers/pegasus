@@ -2593,6 +2593,9 @@
     // then stays at its top.
     function reveal(dialog) {
         var opened = dialog.querySelector('[data-mail-opened]');
+        // Beside a composer's form the conversation scrolls on its own and is
+        // placed by its own module below.
+        if (opened && opened.closest('[data-compose-conversation]')) { return; }
         var body = opened ? opened.closest('.dialog-body') : null;
         if (!body || body.querySelector('.notice, .panel, .validation-summary-errors')) { return; }
         body.scrollTop += opened.getBoundingClientRect().top - body.getBoundingClientRect().top;
@@ -2938,6 +2941,13 @@
             holder.dataset.mailSentBound = 'true';
             var details = holder.closest('details');
             if (!details || details.open) {
+                // A page may carry a composer it has not opened (a Triage
+                // Case's reply): its view is asked for once it opens.
+                var dialog = holder.closest('[data-dialog]');
+                if (dialog && dialog.hidden) {
+                    dialog.addEventListener('pegasus:dialog-open', function () { start(holder); }, { once: true });
+                    return;
+                }
                 start(holder);
                 return;
             }
@@ -2951,6 +2961,35 @@
     }
     bindAsSent(document);
     (window.pegasusMountBinders = window.pegasusMountBinders || []).push(bindAsSent);
+})();
+
+// --- The conversation beside a composer's form -----------------------------
+// It scrolls on its own and starts at the message being answered, under the
+// row before it, so staff see there is more above. It is placed again when
+// that message's view as sent takes its height, unless staff have scrolled it.
+(function () {
+    'use strict';
+
+    function place(pane) {
+        var opened = pane.querySelector('[data-mail-opened]');
+        if (!opened) { return; }
+        var before = opened.previousElementSibling;
+        pane.scrollTop += opened.getBoundingClientRect().top - pane.getBoundingClientRect().top
+            - (before ? before.offsetHeight : 0);
+        pane.dataset.placedAt = String(pane.scrollTop);
+    }
+
+    document.addEventListener('pegasus:dialog-open', function (event) {
+        var pane = event.target instanceof Element ? event.target.querySelector('[data-compose-conversation]') : null;
+        if (pane) { place(pane); }
+    });
+    document.addEventListener('pegasus:mail-sent-shown', function (event) {
+        var target = event.target instanceof Element ? event.target : null;
+        var pane = target ? target.closest('[data-compose-conversation]') : null;
+        if (pane && target.closest('[data-mail-opened]') && pane.dataset.placedAt === String(pane.scrollTop)) { place(pane); }
+    });
+    // A composer the page opened as it loaded is open already.
+    document.querySelectorAll('[data-dialog]:not([hidden]) [data-compose-conversation]').forEach(place);
 })();
 
 // ===========================================================================
