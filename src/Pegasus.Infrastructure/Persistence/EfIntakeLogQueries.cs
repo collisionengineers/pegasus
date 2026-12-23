@@ -273,7 +273,7 @@ internal sealed class EfIntakeLogQueries(
                 // refuses both, so the drawer does not offer them. A picture
                 // split off an e-mail has no evaluation of its own to repeat.
                 CanReevaluate: receipt.AcceptedCaseId is null && !unidentifiedClosed
-                    && !SplitEmailPictures.IsToken(receipt.SourceIdentity.ExternalReceiptToken),
+                    && receipt.SourceReaderKey != SplitEmailPictures.ReaderKey,
                 CanRetryAllocation: IntakeAllocationRetryRule.IsAvailable(
                     attempts.LastOrDefault(), receipt.AcceptedCaseId, receipt.CurrentCaseId),
                 CanRetryOcr: IntakeOcrRetryPolicy.CanRetry(

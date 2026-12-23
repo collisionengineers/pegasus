@@ -362,7 +362,8 @@ public sealed partial class EfImageIntakeStore
             throw NotSplittable();
         }
 
-        var token = SplitEmailPictures.Token(email.Id, image.Id);
+        var receiptId = Guid.NewGuid();
+        var token = SplitEmailPictures.Token(email.Id, receiptId);
         var staged = new IntakeStagedReceiptEntity
         {
             Id = Guid.NewGuid(),
@@ -379,7 +380,7 @@ public sealed partial class EfImageIntakeStore
         };
         var receipt = new IntakeReceiptEntity
         {
-            Id = Guid.NewGuid(),
+            Id = receiptId,
             SourceFileName = image.FileName,
             MediaType = image.MediaType,
             SourceLength = image.ContentLength,
@@ -388,8 +389,8 @@ public sealed partial class EfImageIntakeStore
             ExternalReceiptToken = token,
             ReceivedAtUtc = email.ReceivedAtUtc,
             ProcessedAtUtc = email.ProcessedAtUtc,
-            SourceReaderKey = email.SourceReaderKey,
-            SourceReaderVersion = email.SourceReaderVersion,
+            SourceReaderKey = SplitEmailPictures.ReaderKey,
+            SourceReaderVersion = SplitEmailPictures.ReaderVersion,
             Decision = EfIntakeReceiptStore.ToCode(IntakeDecision.NeedsSorting),
             DecisionReason = email.DecisionReason,
             EvidenceJson = EfIntakeReceiptStore.SerializeEvidence([]),
@@ -412,7 +413,7 @@ public sealed partial class EfImageIntakeStore
             Id = Guid.NewGuid(),
             StagedReceiptId = staged.Id,
             StagedReceipt = staged,
-            OperationKey = $"email-image-split:{image.Id:N}",
+            OperationKey = $"email-image-split:{receiptId:N}",
             State = emailWork.State,
             AttemptCount = emailWork.AttemptCount,
             DueAtUtc = emailWork.DueAtUtc,

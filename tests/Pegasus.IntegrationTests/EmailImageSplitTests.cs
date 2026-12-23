@@ -185,6 +185,34 @@ public sealed class EmailImageSplitTests
             .ExecuteAsync(new(splitOff.Id, splitOff.Version, Staff(), "picture-reevaluate", "Read it again."), default));
     }
 
+    /// <summary>
+    /// A submitter chooses its own token. One shaped like a split picture's is
+    /// still a received file: listed, logged and open to Re-evaluate.
+    /// </summary>
+    [Fact]
+    public async Task ASubmittedTokenShapedLikeASplitPicturesIsStillAReceivedFile()
+    {
+        using var factory = Factory(registration: null);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var receiptId = await AllocationTestData.SubmitAndProcessAsync(
+            services,
+            new IntakeSource(
+                "front.jpg", "image/jpeg", Front, services.GetRequiredService<TimeProvider>().GetUtcNow(), "automation",
+                new(IntakeSourceChannel.Automation, $"email-image-split-{Guid.NewGuid():D}-{Guid.NewGuid():N}")),
+            "submit-prefixed-token");
+
+        var receipts = services.GetRequiredService<IIntakeReceiptQueries>();
+        Assert.Equal(receiptId, Assert.Single((await receipts.ListByCursorAsync(null, null, 50, default)).Items).Id);
+        var log = services.GetRequiredService<IIntakeLogQueries>();
+        Assert.Equal(receiptId, Assert.Single((await log.ListAsync(new(), 1, 50, default)).Items).ReceiptId);
+        Assert.True((await log.GetAsync(receiptId, default))!.Actions.CanReevaluate);
+        var receipt = await receipts.GetAsync(receiptId, default);
+        await services.GetRequiredService<IReevaluateIntake>().ExecuteAsync(
+            new(receiptId, receipt!.Version, Staff(), "prefixed-reevaluate", "Read it again."), default);
+        Assert.True((await receipts.GetAsync(receiptId, default))!.Version > receipt.Version);
+    }
+
     private static IntakeWebApplicationFactory Factory(string? registration) =>
         new("Development", true, recognitionEngine: new FakeVrmRecognitionEngine(registration));
 

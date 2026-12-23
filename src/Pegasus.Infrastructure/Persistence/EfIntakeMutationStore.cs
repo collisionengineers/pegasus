@@ -692,7 +692,7 @@ internal sealed class EfIntakeMutationStore(
             editLeaseToken: null,
             async (context, receipt, _, _, token) =>
             {
-                if (SplitEmailPictures.IsToken(receipt.ExternalReceiptToken))
+                if (receipt.SourceReaderKey == SplitEmailPictures.ReaderKey)
                 {
                     throw new IntakeNeverEvaluatedException();
                 }
