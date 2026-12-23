@@ -121,10 +121,22 @@
   .inbox-row.inbox-ledger-row .inbox-row-tick { grid-area: tick; }
   .inbox-cell-case { grid-area: case; }
   .inbox-cell-type { grid-area: type; flex-direction: row; align-items: center; gap: 8px; }
+  .inbox-cell-type:has(.inbox-type-work) { flex-wrap: wrap; }
   .inbox-cell-time { grid-area: time; flex-direction: row; gap: 6px; }
   .inbox-cell-message { grid-area: msg; }
   .inbox-cell-sender { display: none; }
   .inbox-row.inbox-ledger-row .inbox-row-actions { grid-area: act; opacity: 1; }
+}
+/* A phone: Type takes its own line, clear of the date. */
+@media (max-width: 599px) {
+  .inbox-row.inbox-ledger-row {
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "tick case time"
+      "tick type type"
+      "tick msg act";
+  }
+  .inbox-cell-type { flex-wrap: wrap; }
 }
 .inbox-bulk {
   display: flex;

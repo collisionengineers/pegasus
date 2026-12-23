@@ -523,6 +523,8 @@ span.blocker-name{cursor:default;text-decoration:none}
 #section-estimate .rseg-btn:has(input:checked) small,#section-estimate .rseg-btn.is-static[aria-current="true"] small{color:rgba(255,255,255,.7)}
 #section-estimate .rseg-btn:has(input:focus-visible){outline:3px solid rgba(219,8,22,.38);outline-offset:-3px}
 #section-estimate .rseg-btn.is-static{cursor:default}
+/* The uplift suggestion names every matching address: longer than the bar, it wraps. */
+#section-estimate .est-rate .src-tag{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 #section-estimate .est-rate .ratebox{margin-left:auto;gap:6px}
 #section-estimate .est-rate .ratebox input{width:104px;text-align:right;font-weight:600;padding-right:8px}
 #section-estimate .est-rate .ratebox input::-webkit-inner-spin-button,#section-estimate .est-rate .ratebox input::-webkit-outer-spin-button{-webkit-appearance:none;appearance:none;margin:0}
@@ -589,6 +591,14 @@ span.blocker-name{cursor:default;text-decoration:none}
 #section-estimate .bar .dsc{display:flex;align-items:center;gap:7px;font-size:12.5px}
 #section-estimate .bar .dsc label{font-size:12px;color:var(--muted)}
 #section-estimate .bar .dsc input{width:64px;min-height:30px;padding:3px 8px;font:600 12.5px var(--mono);text-align:right}
+/* Boxes are 16px on a phone (site.css): the grid keeps its column widths and
+   scrolls inside itself, so no figure is cut off. */
+@media(max-width:599px){
+  #section-estimate .grid table:has(td input){min-width:990px}
+  #section-estimate .grid table:has(td input) .col-type{width:150px}
+  #section-estimate .grid table:has(td input) .col-part{width:140px}
+  #section-estimate .bar .dsc input{min-width:98px}
+}
 #section-estimate .bar .choice{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;min-height:var(--control)}
 #section-estimate .bar .choice input{width:15px;height:15px;min-height:0;accent-color:var(--red)}
 #section-estimate .bar .vat-reset{margin-left:auto}
