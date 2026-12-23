@@ -9,13 +9,13 @@ namespace Pegasus.Core.ImageIntake;
 /// Splits chosen pictures off a Vehicle images record or an open Unidentified
 /// item into a new Vehicle images record under
 /// <paramref name="NormalizedVehicleRegistration"/>. Each picture is named by
-/// the receipt it arrived as. A record is guarded by
+/// the retained asset its record shows. A record is guarded by
 /// <see cref="ExpectedVersion"/> and its edit scope, as a corrected
 /// registration is; an Unidentified item has neither.
 /// </summary>
 public sealed record SplitImageIntakeRequest(
     IntakeRecord Source,
-    IReadOnlyList<Guid> ReceiptIds,
+    IReadOnlyList<Guid> AssetIds,
     string NormalizedVehicleRegistration,
     ActionActor Actor,
     string OperationKey,
@@ -73,6 +73,19 @@ public sealed class SplitImageIntake(
     }
 }
 
+/// <summary>How a picture reached the receipt that holds it.</summary>
+public enum ImageArrival
+{
+    /// <summary>Inside a PDF or a Word file.</summary>
+    InDocument,
+
+    /// <summary>The received file is itself the picture.</summary>
+    ReceivedFile,
+
+    /// <summary>Attached to an e-mail or placed in its text: a file of its own.</summary>
+    InEmail
+}
+
 /// <summary>What may be split, for the pages, the connector and the store alike.</summary>
 public static class ImageIntakeSplitRules
 {
@@ -90,10 +103,10 @@ public static class ImageIntakeSplitRules
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Source, nameof(request));
-        ArgumentNullException.ThrowIfNull(request.ReceiptIds, nameof(request));
+        ArgumentNullException.ThrowIfNull(request.AssetIds, nameof(request));
         ArgumentNullException.ThrowIfNull(request.Actor, nameof(request));
         StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
-        if (request.ReceiptIds.Count == 0 || request.ReceiptIds.Contains(Guid.Empty))
+        if (request.AssetIds.Count == 0 || request.AssetIds.Contains(Guid.Empty))
         {
             throw new ArgumentException(NothingSelected);
         }
@@ -113,54 +126,77 @@ public static class ImageIntakeSplitRules
     }
 
     /// <summary>
-    /// A received file that is itself one picture. The pictures inside one
-    /// e-mail or one PDF share their receipt and stay together.
+    /// How <paramref name="image"/> reached its receipt, judged over every copy
+    /// of it there: one that also came as a file of its own is that file.
     /// </summary>
-    public static bool IsOnePicture(IEnumerable<IntakeAssetRecord> receiptAssets) =>
-        InstructionEvidenceImages.Select(receiptAssets) is [{ Kind: IntakeAssetKind.Source }];
+    public static ImageArrival ArrivalOf(IEnumerable<IntakeAssetRecord> receiptAssets, IntakeAssetRecord image)
+    {
+        ArgumentNullException.ThrowIfNull(receiptAssets);
+        ArgumentNullException.ThrowIfNull(image);
+        var kinds = CopiesOf(receiptAssets, image.ContentHash).Select(asset => asset.Kind).ToHashSet();
+        return kinds.Contains(IntakeAssetKind.Source) ? ImageArrival.ReceivedFile
+            : kinds.Contains(IntakeAssetKind.Attachment) || kinds.Contains(IntakeAssetKind.InlineImage) ? ImageArrival.InEmail
+            : ImageArrival.InDocument;
+    }
+
+    /// <summary>Every copy of one picture on its receipt. They leave together.</summary>
+    public static IEnumerable<IntakeAssetRecord> CopiesOf(IEnumerable<IntakeAssetRecord> receiptAssets, string contentHash) =>
+        receiptAssets.Where(asset => InstructionEvidenceImages.IsImage(asset.MediaType)
+            && string.Equals(asset.ContentHash, contentHash, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
-    /// The receipts whose picture may leave a Vehicle images record: its own
-    /// single-picture files but the one it was registered from, while it awaits
-    /// its Case, none is linked and its folder is stored.
+    /// Whether one picture may leave. A picture inside a PDF or a Word file
+    /// stays with its document. A record keeps the file it was registered from,
+    /// so that file, when it is itself the picture, stays; an e-mail stays
+    /// whichever of its pictures leave.
     /// </summary>
-    public static IReadOnlySet<Guid> SplittableReceipts(
+    public static bool CanLeave(ImageArrival arrival, Guid receiptId, Guid? recordOriginReceiptId) =>
+        arrival switch
+        {
+            ImageArrival.InEmail => true,
+            ImageArrival.ReceivedFile => receiptId != recordOriginReceiptId,
+            _ => false
+        };
+
+    /// <summary>
+    /// The pictures, by asset, that may leave a Vehicle images record: while it
+    /// holds more than one, awaits its Case, none is linked and its folder is
+    /// stored.
+    /// </summary>
+    public static IReadOnlySet<Guid> SplittableImages(
         ImageIntakeDetail detail, IReadOnlyList<ImageIntakeImage> images)
     {
         ArgumentNullException.ThrowIfNull(detail);
         ArgumentNullException.ThrowIfNull(images);
-        return !ImageIntakeLifecycleRules.IsAwaitingInstruction(detail.State)
-            || detail.Record.SubmissionGroupId is null
+        return images.Count < 2
+            || !ImageIntakeLifecycleRules.IsAwaitingInstruction(detail.State)
             || detail.AssociatedCaseId is not null
             || !IntakeChannelPolicy.IsStaffSortable(detail.Record.Origin.SourceIdentity)
             || detail.Custody is not (null or ImageCustodyState.Confirmed)
                 ? new HashSet<Guid>()
-                : images.GroupBy(image => image.ReceiptId)
-                    .Where(receipt => receipt.Key != detail.Record.Origin.ReceiptId
-                        && receipt.ToArray() is [{ IsReceivedFile: true }])
-                    .Select(receipt => receipt.Key)
+                : images.Where(image => CanLeave(image.Arrival, image.ReceiptId, detail.Record.Origin.ReceiptId))
+                    .Select(image => image.AssetId)
+                    .OfType<Guid>()
                     .ToHashSet();
     }
 
     /// <summary>
-    /// The receipts whose picture may leave an Unidentified item: the
-    /// single-picture files of a set that offers Register images, while the
-    /// set holds more than one picture.
+    /// The pictures, by asset, that may leave an Unidentified item that offers
+    /// Register images, while it holds more than one.
     /// </summary>
-    public static IReadOnlySet<Guid> SplittableReceipts(UnidentifiedItemContext context)
+    public static IReadOnlySet<Guid> SplittableImages(UnidentifiedItemContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (!context.CanRegisterImages || context.SubmissionGroup is null
-            || context.MemberReceipts.Count(receipt =>
-                InstructionEvidenceImages.HasSelectedPhotographs(receipt)) < 2)
-        {
-            return new HashSet<Guid>();
-        }
-
-        return context.MemberReceipts
-            .Where(receipt => IsOnePicture(receipt.AssetRecords)
-                && ImageIntakeLifecycleRules.IsImageRegistrationEligible(receipt))
-            .Select(receipt => receipt.Id)
-            .ToHashSet();
+        IReadOnlyList<IntakeReceipt> receipts = context.Receipt is { } own ? [own] : context.MemberReceipts;
+        var pictures = receipts
+            .SelectMany(receipt => InstructionEvidenceImages.Select(receipt.AssetRecords)
+                .Select(image => (Receipt: receipt, Image: image)))
+            .ToArray();
+        return !context.CanRegisterImages || pictures.Length < 2
+            ? new HashSet<Guid>()
+            : pictures.Where(picture => ImageIntakeLifecycleRules.IsImageRegistrationEligible(picture.Receipt)
+                    && CanLeave(ArrivalOf(picture.Receipt.AssetRecords, picture.Image), picture.Receipt.Id, recordOriginReceiptId: null))
+                .Select(picture => picture.Image.Id)
+                .ToHashSet();
     }
 }

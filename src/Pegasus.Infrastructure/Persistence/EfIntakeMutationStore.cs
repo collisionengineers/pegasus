@@ -692,6 +692,11 @@ internal sealed class EfIntakeMutationStore(
             editLeaseToken: null,
             async (context, receipt, _, _, token) =>
             {
+                if (SplitEmailPictures.IsToken(receipt.ExternalReceiptToken))
+                {
+                    throw new IntakeNeverEvaluatedException();
+                }
+
                 // A first holding hand-over can fail after receipt persistence
                 // but before an evaluation is recorded. The immutable ingress
                 // identity owns the work in both that state and ordinary replay.

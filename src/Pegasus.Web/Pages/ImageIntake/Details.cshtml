@@ -211,7 +211,7 @@
                         <input type="hidden" name="editLeaseToken" value="@Model.EditLease!.Token" />
                     </form>
                     <p id="image-intake-edit-heartbeat-status" class="notice notice--danger" role="alert" hidden></p>
-                    @if (Model.SplittableReceipts.Count > 0)
+                    @if (Model.SplittableImages.Count > 0)
                     {
                         <button type="button" class="btn" data-dialog-open="split-images-dialog">@OperatorLabels.SplitImages.Action</button>
                     }
@@ -245,7 +245,7 @@
                         <div class="panel-section">
                             @if (Model.Images.Count > 0)
                             {
-                                var splittable = Model.IsEditing ? Model.SplittableReceipts : new HashSet<Guid>();
+                                var splittable = Model.IsEditing ? Model.SplittableImages : new HashSet<Guid>();
                                 var gallery = Model.Images
                                     .Select(item =>
                                     {
@@ -264,7 +264,7 @@
                                             CustodyState: item.CustodyState,
                                             ContentHash: item.ContentHash)
                                         {
-                                            SplitForm = splittable.Contains(item.ReceiptId) ? SplitImagesDialog.FormId : null
+                                            SplitForm = item.AssetId is { } tickedId && splittable.Contains(tickedId) ? SplitImagesDialog.FormId : null
                                         };
                                     })
                                     .ToArray();
@@ -436,7 +436,7 @@
             ["editLeaseToken"] = Model.EditLease!.Token
         }
     })" />
-    if (Model.SplittableReceipts.Count > 0)
+    if (Model.SplittableImages.Count > 0)
     {
         <partial name="Shared/_SplitImagesDialog" model="@(new SplitImagesDialog(Model.Detail.Record.Id, new Dictionary<string, string>
         {

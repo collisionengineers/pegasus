@@ -109,6 +109,7 @@ public sealed class ImageCaseCustodyIntegrationTests
         var split = services.GetRequiredService<SplitImageIntake>();
         var (record, receipts) = await RegisterPhotographsAsync(
             factory, client, services, ["one.png", "two.png", "three.png"]);
+        var ids = await PhotographIdsAsync(services, receipts);
 
         async Task<SplitImageIntakeRequest> RequestAsync(string key, params Guid[] chosen) => new(
             IntakeRecord.VehicleImages(record.Id), chosen, "XY34ZZZ", StaffActor(), key, "Another car.")
@@ -120,13 +121,13 @@ public sealed class ImageCaseCustodyIntegrationTests
         };
 
         // Not while its folder is still being stored, and never the picture it was registered from.
-        var early = await RequestAsync("split-early", receipts[2]);
+        var early = await RequestAsync("split-early", ids[2]);
         Assert.Equal(ImageIntakeSplitRules.NotOffered,
             (await Assert.ThrowsAsync<InvalidOperationException>(() => split.ExecuteAsync(early, default))).Message);
         await processor.ExecuteAsync(
             await WorkIdAsync(services, record.Id, ExternalWorkKinds.CreateImageCaseCustody), CancellationToken.None);
         await Assert.ThrowsAsync<InvalidOperationException>(() => split.ExecuteAsync(
-            early with { OperationKey = "split-origin", ReceiptIds = [receipts[0]] }, default));
+            early with { OperationKey = "split-origin", AssetIds = [ids[0]] }, default));
         await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => split.ExecuteAsync(
             early with { OperationKey = "split-stale", ExpectedVersion = record.LifecycleVersion + 1 }, default));
 
@@ -137,7 +138,7 @@ public sealed class ImageCaseCustodyIntegrationTests
         Assert.True(again.IsReplay);
         Assert.Equal(made.Record.Id, again.Record.Id);
         await Assert.ThrowsAsync<ImageIntakeOperationConflictException>(() => split.ExecuteAsync(
-            request with { ReceiptIds = [receipts[1]] }, default));
+            request with { AssetIds = [ids[1]] }, default));
 
         Assert.Equal("XY34ZZZ-01", made.Record.ImageIntakeReference);
         Assert.Equal(receipts[2], made.Record.Origin.ReceiptId);
@@ -155,7 +156,6 @@ public sealed class ImageCaseCustodyIntegrationTests
         var create = await WorkIdAsync(services, made.Record.Id, ExternalWorkKinds.CreateImageCaseCustody);
         await processor.ExecuteAsync(create, default);
         var cases = Path.Combine(factory.ArtifactDirectory, "custody", "cases");
-        var ids = await PhotographIdsAsync(services, receipts);
         var name = $"003-{ids[2]:N}";
         Assert.True(File.Exists(Path.Combine(cases, made.Record.Id.ToString("N"), "images", name, "content")));
         Assert.Equal(2, Directory.GetDirectories(Path.Combine(cases, record.Id.ToString("N"), "images")).Length);

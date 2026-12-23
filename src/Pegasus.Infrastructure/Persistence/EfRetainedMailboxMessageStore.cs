@@ -823,13 +823,35 @@ internal sealed class EfRetainedMailboxMessageStore(
                     item.SourceLabel,
                     item.AttachmentFileName != null && item.Text != null))
                 .ToListAsync(cancellationToken);
+        // An attachment split off to another record is still the e-mail's: its
+        // asset is read from the receipt that holds it now.
         var attachmentAssets = receiptIds.Length == 0
             ? []
             : await context.Set<IntakeAssetEntity>().AsNoTracking()
                 .Where(item => receiptIds.Contains(item.IntakeReceiptId)
                     && item.Kind == "attachment")
+                .Select(item => new
+                {
+                    MessageReceiptId = item.IntakeReceiptId,
+                    HoldingReceiptId = item.IntakeReceiptId,
+                    item.Id, item.SourceLabel, item.CustodyStatus,
+                    item.BoxFileId, item.BoxVersionId, item.BoxParentFolderId
+                })
+                .Concat(SplitEmailPictures.Of(context, receiptIds)
+                    .Join(
+                        context.Set<IntakeAssetEntity>(),
+                        split => split.ReceiptId,
+                        item => item.IntakeReceiptId,
+                        (split, item) => new
+                        {
+                            MessageReceiptId = split.EmailReceiptId,
+                            HoldingReceiptId = item.IntakeReceiptId,
+                            item.Id, item.SourceLabel, item.CustodyStatus,
+                            item.BoxFileId, item.BoxVersionId, item.BoxParentFolderId
+                        }))
                 .Select(item => new AttachmentAssetRow(
-                    item.IntakeReceiptId,
+                    item.MessageReceiptId,
+                    item.HoldingReceiptId,
                     item.Id,
                     item.SourceLabel,
                     item.CustodyStatus == ConfirmedCustody
@@ -838,7 +860,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                         && item.BoxParentFolderId != null))
                 .ToListAsync(cancellationToken);
         var documentsByReceipt = attachmentDocuments.ToLookup(item => item.IntakeReceiptId);
-        var assetsByReceipt = attachmentAssets.ToLookup(item => item.IntakeReceiptId);
+        var assetsByReceipt = attachmentAssets.ToLookup(item => item.MessageReceiptId);
 
         return new(
             summary,
@@ -1019,7 +1041,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                     item.ContentLength,
                     searchableOrdinals.Contains(item.Ordinal),
                     asset?.Id,
-                    asset?.IsHeldInBox ?? false);
+                    asset?.IsHeldInBox ?? false,
+                    asset?.HoldingReceiptId);
             })
             .ToArray();
     }
@@ -2491,9 +2514,11 @@ internal sealed class EfRetainedMailboxMessageStore(
         string SourceLabel,
         bool IsSearchable);
 
+    /// <param name="HoldingReceiptId">The receipt the asset is on: the message's own, or a split picture's.</param>
     /// <param name="IsHeldInBox">Custody confirmed the file in Box, as the durable read requires it.</param>
     private sealed record AttachmentAssetRow(
-        Guid IntakeReceiptId,
+        Guid MessageReceiptId,
+        Guid HoldingReceiptId,
         Guid Id,
         string SourceLabel,
         bool IsHeldInBox);

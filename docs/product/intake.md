@@ -805,7 +805,8 @@ The **Intake log** (Administration › Logs, Administrators only; the page is
 [administration](administration.md)'s) lists one row per received file with
 its outcome: Case created, Added to Case, Triage, Vehicle images, Unidentified,
 No Case Found, Could not be read, Closed, Processing failed, Allocation failed
-or OCR failed. Failed files counts the last three. Three technical actions,
+or OCR failed. A picture [split off](image-intake.md#image-intake-records) an
+e-mail has no row: the e-mail has. Failed files counts the last three. Three technical actions,
 each with a reason and offered only where it applies:
 
 - **Retry allocation** when the last allocation attempt failed and can be

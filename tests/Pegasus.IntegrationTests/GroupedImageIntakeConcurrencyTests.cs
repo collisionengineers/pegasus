@@ -1750,6 +1750,8 @@ public sealed class GroupedImageIntakeConcurrencyTests
             orderby member.Ordinal
             select new { receipt.Id, receipt.Version }).ToArrayAsync();
         Assert.Equal(2, receipts.Length);
+        var secondId = receipts[1].Id;
+        var ticked = await db.IntakeAssets.Where(asset => asset.IntakeReceiptId == secondId).Select(asset => asset.Id).SingleAsync();
         var lease = await ClaimLeaseAsync(factory, caseId, staffActor, "split-link-lease");
 
         IDbContextFactory<PegasusDbContext> With(DbCommandInterceptor interceptor) =>
@@ -1772,7 +1774,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
 
         var rowLock = new LockStatementGate(expected: 1);
         var split = Task.Run(() => new EfImageIntakeStore(With(rowLock)).SplitAsync(
-            new(IntakeRecord.Unidentified(item.Id), [receipts[1].Id], "XY34ZZZ", staffActor, "split-during-link", "Another car."),
+            new(IntakeRecord.Unidentified(item.Id), [ticked], "XY34ZZZ", staffActor, "split-during-link", "Another car."),
             CancellationToken.None));
         await Task.Delay(TimeSpan.FromMilliseconds(500));
         Assert.False(split.IsCompleted, "The split must wait for the link.");

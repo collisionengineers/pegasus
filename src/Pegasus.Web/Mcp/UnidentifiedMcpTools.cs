@@ -55,7 +55,8 @@ internal sealed record UnidentifiedToolDetail(
     bool CanLinkCase = false,
     long? ReceiptVersion = null,
     IReadOnlyList<UnidentifiedLinkDestinationToolItem>? LinkDestinations = null,
-    Guid? SourceMessageId = null);
+    Guid? SourceMessageId = null,
+    [property: Description("The images the record shows.")] IReadOnlyList<UnidentifiedImageToolItem>? Images = null);
 
 /// <summary>
 /// A Case or Triage Case the item's received file may be linked to, with the
@@ -153,8 +154,15 @@ internal sealed record UnidentifiedSourceToolItem(
     long ContentLength,
     string Sha256,
     string SourceChannel,
-    string SourceIdentity,
-    [property: Description("Whether split_images of pegasus_unidentified_action takes this receiptId.")] bool CanSplit = false);
+    string SourceIdentity);
+
+/// <summary>One image of the item as its record shows it, with the file it came in.</summary>
+internal sealed record UnidentifiedImageToolItem(
+    Guid ReceiptId,
+    Guid AssetId,
+    string FileName,
+    string MediaType,
+    [property: Description("Whether split_images of pegasus_unidentified_action takes this image's assetId.")] bool CanSplit);
 
 [McpServerToolType]
 internal sealed class UnidentifiedMcpTools(
@@ -297,11 +305,10 @@ internal sealed class UnidentifiedMcpTools(
                 var offers = canLinkCase && itemContext.Receipt is { } offeredReceipt
                     ? await LinkOffersAsync(offeredReceipt, context.Actor, caseQuery, cancellationToken)
                     : [];
-                var splittable = ImageIntakeSplitRules.SplittableReceipts(itemContext);
+                var splittable = ImageIntakeSplitRules.SplittableImages(itemContext);
                 return new UnidentifiedToolDetail(
                     Map(item),
-                    [.. (await GetSourcesAsync(item, context.Actor, cancellationToken))
-                        .Select(file => file with { CanSplit = splittable.Contains(file.ReceiptId) })],
+                    await GetSourcesAsync(item, context.Actor, cancellationToken),
                     await store.HistoryAsync(item.Id, cancellationToken),
                     ShownReadings(itemContext)
                         .Select(reading => UnidentifiedReadingToolItem.From(reading, itemContext))
@@ -317,7 +324,11 @@ internal sealed class UnidentifiedMcpTools(
                     canLinkCase,
                     itemContext.Receipt?.Version,
                     offers,
-                    await SourceMessageIdAsync(context.Actor, item.Id, itemContext, cancellationToken));
+                    await SourceMessageIdAsync(context.Actor, item.Id, itemContext, cancellationToken),
+                    [.. (itemContext.Receipt is { } own ? [own] : itemContext.MemberReceipts)
+                        .SelectMany(member => InstructionEvidenceImages.Select(member.AssetRecords)
+                            .Select(image => new UnidentifiedImageToolItem(
+                                member.Id, image.Id, image.FileName, image.MediaType, splittable.Contains(image.Id))))]);
             },
             cancellationToken);
     }
@@ -556,14 +567,14 @@ internal sealed class UnidentifiedMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One staff act on an open Unidentified item's material, as on the Unidentified record. register_images is Register images: the item's images become an Image Intake record (staff label Vehicle images) under vehicleRegistration, with a reason; an upload group item registers its whole group as one record. It is refused where the record does not offer Register images (pegasus_unidentified_get canRegisterImages). split_images registers only the images named by receiptIds, under vehicleRegistration with a reason, for an upload group whose images show two vehicles: they become an Image Intake record of their own and the item stays open with the rest. It takes the receipts pegasus_unidentified_get sources marks canSplit, and at least one image must stay. dismiss_reading is Dismiss on a registration reading: readingId, from pegasus_unidentified_get readings, with a reason; a reading already decided is refused. link_case is Link to Case: the item's received file is linked to the Case or Triage Case caseId, which resolves the item; filing continues in the Worker. It is refused where the record does not offer Link to Case (pegasus_unidentified_get canLinkCase), and takes caseId and expectedCaseVersion from linkDestinations, expectedReceiptVersion from receiptVersion, and the edit authority of the destination: a Case's edit lease token or a Triage Case's edit scope token from pegasus_edit_begin, or, when none is given, the tool runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or else holds that authority for this one command. A repeat of the same operation key and request returns the recorded link with isReplay true, without a token. Requires a mcp:-prefixed operation key; replaying it returns what it recorded.")]
+    [Description("One staff act on an open Unidentified item's material, as on the Unidentified record. register_images is Register images: the item's images become an Image Intake record (staff label Vehicle images) under vehicleRegistration, with a reason; an upload group item registers its whole group as one record. It is refused where the record does not offer Register images (pegasus_unidentified_get canRegisterImages). split_images registers only the images named by assetIds, under vehicleRegistration with a reason, for an item whose images show two vehicles: they become an Image Intake record of their own and the item stays open with the rest. It takes the images pegasus_unidentified_get images marks canSplit (never one inside a PDF or a Word file), and at least one image must stay. dismiss_reading is Dismiss on a registration reading: readingId, from pegasus_unidentified_get readings, with a reason; a reading already decided is refused. link_case is Link to Case: the item's received file is linked to the Case or Triage Case caseId, which resolves the item; filing continues in the Worker. It is refused where the record does not offer Link to Case (pegasus_unidentified_get canLinkCase), and takes caseId and expectedCaseVersion from linkDestinations, expectedReceiptVersion from receiptVersion, and the edit authority of the destination: a Case's edit lease token or a Triage Case's edit scope token from pegasus_edit_begin, or, when none is given, the tool runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or else holds that authority for this one command. A repeat of the same operation key and request returns the recorded link with isReplay true, without a token. Requires a mcp:-prefixed operation key; replaying it returns what it recorded.")]
     public async Task<UnidentifiedActionToolResult> ActAsync(
         [Description(ReferenceDescription)] string reference,
         [Description("register_images, split_images, dismiss_reading or link_case.")] string action,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("register_images, split_images and dismiss_reading: why, for the record's history, at most 500 characters (440 for split_images). link_case takes none: the link records \"Linked from\" and the item's reference, as the record does.")] string? reason = null,
         [Description("register_images and split_images: the vehicle registration the images are registered under.")] string? vehicleRegistration = null,
-        [Description("split_images only: receiptId of each image to split off, from pegasus_unidentified_get sources.")] IReadOnlyList<Guid>? receiptIds = null,
+        [Description("split_images only: assetId of each image to split off, from pegasus_unidentified_get images.")] IReadOnlyList<Guid>? assetIds = null,
         [Description("dismiss_reading only: the reading identifier from pegasus_unidentified_get readings.")] Guid? readingId = null,
         [Description("link_case only: the Case or Triage Case identifier from pegasus_unidentified_get linkDestinations.")] Guid? caseId = null,
         [Description("link_case only: the item's received file version, from pegasus_unidentified_get receiptVersion.")] long? expectedReceiptVersion = null,
@@ -582,9 +593,9 @@ internal sealed class UnidentifiedMcpTools(
                     ?? throw new McpException("The Unidentified reference was not found.");
                 var itemContext = await getContext.ExecuteAsync(context.Actor, item.Id, cancellationToken)
                     ?? throw new McpException("The Unidentified reference was not found.");
-                if (receiptIds is not null && action?.Trim() is not "split_images")
+                if (assetIds is not null && action?.Trim() is not "split_images")
                 {
-                    throw new McpException("Only split_images takes receiptIds.");
+                    throw new McpException("Only split_images takes assetIds.");
                 }
 
                 switch (action?.Trim())
@@ -593,11 +604,11 @@ internal sealed class UnidentifiedMcpTools(
                     {
                         if (readingId is not null || HasLinkCaseArguments(caseId, expectedReceiptVersion, expectedCaseVersion, editLeaseToken))
                         {
-                            throw new McpException("split_images takes receiptIds, vehicleRegistration and reason.");
+                            throw new McpException("split_images takes assetIds, vehicleRegistration and reason.");
                         }
 
                         var split = await intakeActions.SplitItemImagesAsync(
-                            context.Actor, itemContext, receiptIds ?? [], vehicleRegistration,
+                            context.Actor, itemContext, assetIds ?? [], vehicleRegistration,
                             reason ?? throw new McpException("split_images needs reason."),
                             AutomationMcpErrors.DeriveOperationGuid("split-images", context.Actor, key).ToString("N"),
                             cancellationToken);

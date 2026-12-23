@@ -564,18 +564,28 @@ Instruction-initiated Case".
   registration, with its own next Image reference, and pairing runs on it. The
   original keeps its reference, its registration, its known Principal and the
   rest of its pictures; the new record starts with no known Principal.
-  - Only a picture that arrived as a file of its own can be ticked: one of a
-    WhatsApp set, a multi-file upload or a photo link. The pictures inside one
-    e-mail or one PDF stay together, and a record made of them offers no
-    Split images.
-  - The picture the record was registered from has no tick, because it
-    carries the record's identity. To keep the other vehicle there, split the
-    rest off and correct the original's registration.
+  - A picture that is a file of its own can be ticked: one of a WhatsApp set,
+    a multi-file upload or a photo link, and one attached to an e-mail or
+    placed in its text. A picture inside a PDF or a Word file stays with its
+    document and has no tick. At least one picture must stay.
+  - When the file the record was registered from is itself a picture, that
+    picture has no tick, because it carries the record's identity. To keep the
+    other vehicle there, split the rest off and correct the original's
+    registration. A record registered from an e-mail has no such picture.
+  - An e-mail that holds the same picture more than once shows it once. Its
+    tick moves every copy together, and the new record shows it once too.
+  - The e-mail stays whole with the original record. A picture split off it
+    gets a received file of its own, dated as the e-mail, and the new record
+    has no link to the e-mail: its History names the original record. The
+    Inbox message still lists and opens every attachment. The picture is not a
+    received e-mail: the Intake log and the count of e-mails received leave it
+    out. Re-evaluating the e-mail does not bring it back, and the picture
+    itself cannot be re-evaluated.
   - It is not offered once a picture is linked to a Case, once the record is
     merged or closed, or while the record's Box folder is not stored.
   - Each record's History names the other: "Images split to {reference}." or
     "Images split from {reference}.", then the reason. A reason has at most
-    440 characters. Each picture keeps its receipt, crop, tags and readings.
+    440 characters. Each picture keeps its file, crop, tags and readings.
     The pictures move to the new record's Box folder
     ([documents](documents.md#vehicle-images-folders)).
 - Editing the record takes a record-scoped edit lease
@@ -799,11 +809,12 @@ There is no separate "blocked" outcome.
   back to the chat's single registration only when the photographs offered no
   pending reading. Staff always confirm; nothing registers by itself from chat
   text.
-- **Split images** on an upload group's item registers only the ticked
-  pictures, as a new Vehicle images record under the registration staff
-  enter, with a reason. It is offered with Register images, for the same
-  kinds of picture as on a [Vehicle images record](#image-intake-records),
-  while the item holds more than one. At least one picture must stay. The
+- **Split images** on an item registers only the ticked pictures, as a new
+  Vehicle images record under the registration staff enter, with a reason. It
+  is offered with Register images, on an upload group's item and on one
+  e-mail's alike, for the same kinds of picture as on a
+  [Vehicle images record](#image-intake-records), while the item holds more
+  than one. At least one picture must stay. The
   item stays open with the rest, and its History and the new record's name
   each other. A pending reading of a ticked picture that agrees with the
   registration is confirmed.

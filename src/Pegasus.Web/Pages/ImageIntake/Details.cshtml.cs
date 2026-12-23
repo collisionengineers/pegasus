@@ -136,8 +136,8 @@ public sealed class DetailsModel(
 
     public IReadOnlyList<ImageIntakeImage> Images { get; private set; } = [];
 
-    /// <summary>The receipts whose picture Split images offers.</summary>
-    public IReadOnlySet<Guid> SplittableReceipts => ImageIntakeSplitRules.SplittableReceipts(Detail, Images);
+    /// <summary>The pictures, by asset, Split images offers.</summary>
+    public IReadOnlySet<Guid> SplittableImages => ImageIntakeSplitRules.SplittableImages(Detail, Images);
 
     public IReadOnlyList<ImageIntakeCaseCandidate> AssociationCandidates { get; private set; } = [];
 
@@ -491,7 +491,7 @@ public sealed class DetailsModel(
     public async Task<IActionResult> OnPostSplitImagesAsync(
         Guid id,
         long expectedVersion,
-        Guid[] receiptIds,
+        Guid[] assetIds,
         string? vehicleRegistration,
         string? reason,
         string editLeaseToken,
@@ -506,7 +506,7 @@ public sealed class DetailsModel(
         try
         {
             var split = await splitImages.ExecuteAsync(
-                new(IntakeRecord.VehicleImages(id), receiptIds,
+                new(IntakeRecord.VehicleImages(id), assetIds,
                     ImageIntakeLifecycleRules.NormalizeRegistrationInput(vehicleRegistration), actor,
                     $"image-intake-split:{id:N}:{expectedVersion}", reason ?? string.Empty)
                 {

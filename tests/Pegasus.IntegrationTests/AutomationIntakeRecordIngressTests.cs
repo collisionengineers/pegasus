@@ -614,18 +614,18 @@ public sealed class AutomationIntakeRecordIngressTests
                 .GetByOriginAsync(UnidentifiedOrigin.SubmissionGroup(groupId), CancellationToken.None)).Reference;
         }
 
-        Guid[] receiptIds;
+        Guid[] assetIds;
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_unidentified_get", new { reference })))
         {
-            var sources = (await ReadStructuredContentAsync(response)).GetProperty("sources").EnumerateArray().ToArray();
-            Assert.All(sources, source => Assert.True(source.GetProperty("canSplit").GetBoolean()));
-            receiptIds = [.. sources.Select(source => source.GetProperty("receiptId").GetGuid())];
+            var images = (await ReadStructuredContentAsync(response)).GetProperty("images").EnumerateArray().ToArray();
+            Assert.All(images, image => Assert.True(image.GetProperty("canSplit").GetBoolean()));
+            assetIds = [.. images.Select(image => image.GetProperty("assetId").GetGuid())];
         }
-        Assert.Equal(3, receiptIds.Length);
+        Assert.Equal(3, assetIds.Length);
 
         var itemSplit = new
         {
-            reference, action = "split_images", receiptIds = new[] { receiptIds[2] }, vehicleRegistration = "xy34 zzz",
+            reference, action = "split_images", assetIds = new[] { assetIds[2] }, vehicleRegistration = "xy34 zzz",
             reason = "Another car.", operationKey = "mcp:split-item"
         };
         Guid firstSplit = default;
@@ -658,23 +658,23 @@ public sealed class AutomationIntakeRecordIngressTests
             version = detail.GetProperty("version").GetInt64();
             // The picture the record was registered from stays with it.
             Assert.Equal(
-                [(receiptIds[0], false), (receiptIds[1], true)],
+                [(assetIds[0], false), (assetIds[1], true)],
                 detail.GetProperty("images").EnumerateArray()
-                    .Select(image => (image.GetProperty("receiptId").GetGuid(), image.GetProperty("canSplit").GetBoolean())).ToArray());
+                    .Select(image => (image.GetProperty("assetId").GetGuid(), image.GetProperty("canSplit").GetBoolean())).ToArray());
         }
 
         using (var refused = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_image_intake_action", new
         {
-            imageIntakeId, action = "close", expectedVersion = version, reason = "Done.", receiptIds = new[] { receiptIds[1] },
+            imageIntakeId, action = "close", expectedVersion = version, reason = "Done.", assetIds = new[] { assetIds[1] },
             operationKey = "mcp:split-stray"
         })))
         {
-            Assert.Contains("Only split_images takes receiptIds.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            Assert.Contains("Only split_images takes assetIds.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
         var recordSplit = new
         {
-            imageIntakeId, action = "split_images", expectedVersion = version, receiptIds = new[] { receiptIds[1] },
+            imageIntakeId, action = "split_images", expectedVersion = version, assetIds = new[] { assetIds[1] },
             vehicleRegistration = "xy34 zzz", reason = "Another car.", operationKey = "mcp:split-record"
         };
         foreach (var rpcId in new[] { 7, 8 })
@@ -683,7 +683,7 @@ public sealed class AutomationIntakeRecordIngressTests
             var detail = await ReadStructuredContentAsync(response);
             Assert.Equal(version + 1, detail.GetProperty("version").GetInt64());
             Assert.Equal("XY34ZZZ-02", detail.GetProperty("splitImageIntakeReference").GetString());
-            Assert.Equal(receiptIds[0], Assert.Single(detail.GetProperty("images").EnumerateArray()).GetProperty("receiptId").GetGuid());
+            Assert.Equal(assetIds[0], Assert.Single(detail.GetProperty("images").EnumerateArray()).GetProperty("assetId").GetGuid());
             Assert.Equal("Images split to XY34ZZZ-02. Another car.",
                 Assert.Single(detail.GetProperty("history").EnumerateArray()).GetProperty("reason").GetString());
         }

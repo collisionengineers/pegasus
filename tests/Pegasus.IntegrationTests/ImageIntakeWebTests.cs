@@ -408,7 +408,7 @@ public sealed class ImageIntakeWebTests
         Assert.Equal(2, ticks.Count);
         Assert.Contains("data-dialog-open=\"split-images-dialog\"", edit.Html, StringComparison.Ordinal);
 
-        async Task<HttpResponseMessage> SplitAsync(params string[] receiptIds) => await client.PostAsync(
+        async Task<HttpResponseMessage> SplitAsync(params string[] assetIds) => await client.PostAsync(
             $"/VehicleImages/{recordId:D}?handler=SplitImages",
             new FormUrlEncodedContent([
                 new("__RequestVerificationToken", await IntakeWebDriver.GetAntiforgeryTokenAsync(client)),
@@ -416,7 +416,7 @@ public sealed class ImageIntakeWebTests
                 new("editLeaseToken", edit.EditLeaseToken),
                 new("vehicleRegistration", "xy34 zzz"),
                 new("reason", "Another car."),
-                .. receiptIds.Select(id => new KeyValuePair<string, string>("receiptIds", id))
+                .. assetIds.Select(id => new KeyValuePair<string, string>("assetIds", id))
             ]));
 
         using (var refused = await SplitAsync())
@@ -456,7 +456,7 @@ public sealed class ImageIntakeWebTests
         Assert.Contains("data-dialog-open=\"split-images-dialog\"", before, StringComparison.Ordinal);
         Assert.Contains("id=\"split-images-form\"", before, StringComparison.Ordinal);
 
-        async Task SplitAsync(string operationKey, params string[] receiptIds)
+        async Task SplitAsync(string operationKey, params string[] assetIds)
         {
             using var response = await client.PostAsync(
                 $"{path}?handler=SplitImages",
@@ -465,7 +465,7 @@ public sealed class ImageIntakeWebTests
                     new("operationKey", operationKey),
                     new("vehicleRegistration", "xy34 zzz"),
                     new("reason", "Another car."),
-                    .. receiptIds.Select(id => new KeyValuePair<string, string>("receiptIds", id))
+                    .. assetIds.Select(id => new KeyValuePair<string, string>("assetIds", id))
                 ]));
             Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         }

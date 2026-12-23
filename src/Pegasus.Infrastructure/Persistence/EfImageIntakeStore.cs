@@ -2409,7 +2409,11 @@ public sealed partial class EfImageIntakeStore(
                         .Where(assetsByReceipt.ContainsKey)
                         .SelectMany(receiptId => InstructionEvidenceImages
                             .Select(assetsByReceipt[receiptId])
-                            .Select(asset => ToImage(receiptId, asset, preparations.GetValueOrDefault(asset.Id))))
+                            .Select(asset => ToImage(
+                                receiptId,
+                                asset,
+                                ImageIntakeSplitRules.ArrivalOf(assetsByReceipt[receiptId], asset),
+                                preparations.GetValueOrDefault(asset.Id))))
                         .ToArray());
             }
         }
@@ -2475,12 +2479,13 @@ public sealed partial class EfImageIntakeStore(
     private static ImageIntakeImage ToImage(
         Guid receiptId,
         IntakeAssetRecord asset,
+        ImageArrival arrival = default,
         PreCaseImagePreparation? preparation = null) =>
         new(receiptId, asset.FileName, asset.MediaType, asset.CustodyState)
         {
             AssetId = asset.Id,
             ContentHash = asset.ContentHash,
-            IsReceivedFile = asset.Kind == IntakeAssetKind.Source,
+            Arrival = arrival,
             Preparation = preparation
         };
 

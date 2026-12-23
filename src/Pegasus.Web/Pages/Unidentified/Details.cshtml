@@ -208,7 +208,7 @@
 
                 @if (Model.EvidenceImages.Count > 0)
                 {
-                    var splittable = Model.SplittableReceipts;
+                    var splittable = Model.SplittableImages;
                     var gallery = Model.EvidenceImages
                         .Select(image =>
                         {
@@ -225,7 +225,7 @@
                                 CustodyState: image.Asset.CustodyState,
                                 ContentHash: image.Asset.ContentHash)
                             {
-                                SplitForm = splittable.Contains(image.ReceiptId) ? SplitImagesDialog.FormId : null
+                                SplitForm = splittable.Contains(image.Asset.Id) ? SplitImagesDialog.FormId : null
                             };
                         })
                         .ToArray();
@@ -279,7 +279,7 @@
                                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-image")" /></svg><span>Register images</span>
                                 </a>
                             }
-                            @if (Model.SplittableReceipts.Count > 0)
+                            @if (Model.SplittableImages.Count > 0)
                             {
                                 <button type="button" class="btn" data-dialog-open="split-images-dialog" data-unidentified-action="split">
                                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-images")" /></svg><span>@OperatorLabels.SplitImages.Action</span>
@@ -411,7 +411,7 @@
     </div>
 }
 
-@if (Model.SplittableReceipts.Count > 0)
+@if (Model.SplittableImages.Count > 0)
 {
     <partial name="Shared/_SplitImagesDialog" model="@(new SplitImagesDialog(Model.Item.Id, new Dictionary<string, string>
     {

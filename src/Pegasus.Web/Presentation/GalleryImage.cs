@@ -45,7 +45,7 @@ public sealed record GalleryImage(
     string? ContentHash = null)
 {
     /// <summary>
-    /// The form a tick on the tile posts its receipt to, where the image may be
+    /// The form a tick on the tile posts its asset to, where the image may be
     /// split off its record; null draws no tick.
     /// </summary>
     public string? SplitForm { get; init; }

@@ -179,6 +179,9 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Equal(nameof(UnidentifiedState.Open), await db.UnidentifiedItems.Select(row => row.State).SingleAsync());
     }
 
+    private static Task<Guid> PictureIdAsync(PegasusDbContext db, Guid receiptId) =>
+        db.IntakeAssets.Where(asset => asset.IntakeReceiptId == receiptId).Select(asset => asset.Id).SingleAsync();
+
     /// <summary>
     /// A set with two cars, its first picture split off: that picture's message
     /// neither chooses the Case of the set it was sent in nor is linked to it.
@@ -198,8 +201,9 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var messages = await db.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
             .ToDictionaryAsync(row => row.ProviderMessageId);
         var item = await db.UnidentifiedItems.AsNoTracking().SingleAsync();
+        var ticked = await PictureIdAsync(db, messages["shot-0"].IntakeReceiptId!.Value);
         var made = await services.GetRequiredService<SplitImageIntake>().ExecuteAsync(new(
-            IntakeRecord.Unidentified(item.Id), [messages["shot-0"].IntakeReceiptId!.Value], "XY34ZZZ",
+            IntakeRecord.Unidentified(item.Id), [ticked], "XY34ZZZ",
             LinkActor(), "split-first", "Another car."), default);
 
         await LinkAsync(database, first, "shot-0");
@@ -236,6 +240,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var receiptIds = await rival.Set<RetainedWhatsAppMessageEntity>()
             .ToDictionaryAsync(row => row.ProviderMessageId, row => row.IntakeReceiptId!.Value);
         var itemId = await rival.UnidentifiedItems.Select(row => row.Id).SingleAsync();
+        var ticked = await PictureIdAsync(rival, receiptIds["shot-0"]);
 
         await using var changing = await rival.Database.BeginTransactionAsync();
         if (change == "close")
@@ -254,7 +259,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
                 .AddInterceptors(gate)
                 .Options));
         var split = Task.Run(() => store.SplitAsync(new(
-            IntakeRecord.Unidentified(itemId), [receiptIds["shot-0"]], "XY34ZZZ", LinkActor(), "split-waiting", "Another car."), default));
+            IntakeRecord.Unidentified(itemId), [ticked], "XY34ZZZ", LinkActor(), "split-waiting", "Another car."), default));
         if (await Task.WhenAny(gate.Reached.Task, split, Task.Delay(TimeSpan.FromMinutes(2))) == split)
         {
             // A split that ended before it reached the lock reports its own failure.

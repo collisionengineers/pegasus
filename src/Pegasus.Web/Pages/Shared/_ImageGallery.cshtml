@@ -30,7 +30,7 @@
             <li>
                 @if (image.SplitForm is { } splitForm)
                 {
-                    <input type="checkbox" class="gallery-tick" name="receiptIds" value="@image.IntakeReceiptId" form="@splitForm" aria-label="@OperatorLabels.SplitImages.Select(image.FileName)" data-gallery-tick />
+                    <input type="checkbox" class="gallery-tick" name="assetIds" value="@image.IntakeAssetId" form="@splitForm" aria-label="@OperatorLabels.SplitImages.Select(image.FileName)" data-gallery-tick />
                 }
                 @if (!image.IsStored)
                 {
