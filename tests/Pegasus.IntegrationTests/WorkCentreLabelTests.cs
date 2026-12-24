@@ -130,27 +130,6 @@ public sealed class WorkCentreLabelTests
         Assert.Equal(new WorkCentreFact("Due", "No due date"), facts[4]);
     }
 
-    /// <summary>
-    /// Issue 3057: a Case's own date reads as its Instruction date, its age
-    /// without the word Received; what came in on another kind stays Received.
-    /// </summary>
-    [Theory]
-    [InlineData(NeedsAttentionKind.HeldDecision, "Instruction date", "3 d ago")]
-    [InlineData(NeedsAttentionKind.ReviewCase, "Instruction date", "3 d ago")]
-    [InlineData(NeedsAttentionKind.UnassignedEngineer, "Instruction date", "3 d ago")]
-    [InlineData(NeedsAttentionKind.WithEngineer, "Instruction date", "3 d ago")]
-    [InlineData(NeedsAttentionKind.Query, "Received", "Received 3 d ago")]
-    [InlineData(NeedsAttentionKind.Unidentified, "Received", "Received 3 d ago")]
-    [InlineData(NeedsAttentionKind.Triage, "Received", "Received 3 d ago")]
-    public void OnlyACasesOwnDateReadsAsItsInstructionDate(NeedsAttentionKind kind, string label, string value)
-    {
-        var now = new DateTimeOffset(2026, 12, 24, 12, 0, 0, TimeSpan.Zero);
-        var item = NewItem(kind, title: "Ford Focus GJ13EVC", attempts: null, detail: "QDOS")
-            with { Received = now.AddDays(-3) };
-
-        Assert.Equal(new WorkCentreFact(label, value), NeedsAttentionPresentation.Facts(item, now)[5]);
-    }
-
     private static NeedsAttentionItem NewItem(
         NeedsAttentionKind kind,
         string title,

@@ -75,24 +75,26 @@
 
 /* Case queues include Last Update and a second date; other queues keep their
    widths. The columns whose words cannot wrap have the width they need: the
-   reference its longest form (an Audit reference with the temporary -p suffix),
-   which would otherwise run under the registration, and beside it, from 1580px,
-   the Urgent chip. Claimant, Last Update and the last column share the rest,
-   measured at 1440px against the longest approved line for each tab; each
-   tab's shares come to 100%. */
+   reference its longest form (a standalone Audit of an eight-letter Principal,
+   with the temporary -p suffix), which would otherwise run under the
+   registration, and beside a shorter one, from 1580px, the Urgent chip.
+   Claimant, Last Update and the last column share the rest, measured from
+   1366px up against the longest approved line for each tab; each tab's shares
+   come to 100%. */
 .cases-queue--cases col.c-ref { width: 200px; }
 .cases-queue--cases col.c-reg { width: 84px; }
-.cases-queue--cases col.c-prin { width: 76px; }
+.cases-queue--cases col.c-prin { width: 90px; }
 .cases-queue--cases col.c-date { width: 100px; }
-.cases-queue--cases col.c-cl { width: 25%; }
-.cases-queue--cases col.c-update { width: 49%; }
-.cases-queue--cases col.c-last { width: 26%; }
+.cases-queue--cases col.c-cl { width: 22.5%; }
+.cases-queue--cases col.c-update { width: 51%; }
+.cases-queue--cases col.c-last { width: 26.5%; }
+.cases-queue--cases[data-cases-queue="not_ready"] col.c-cl { width: 25%; }
 .cases-queue--cases[data-cases-queue="not_ready"] col.c-update { width: 45%; }
 .cases-queue--cases[data-cases-queue="not_ready"] col.c-last { width: 30%; }
 .cases-queue--cases[data-cases-queue="review"] col.c-cl { width: 40%; }
 .cases-queue--cases[data-cases-queue="review"] col.c-update { width: 60%; }
-.cases-queue--cases[data-cases-queue="held"] col.c-update { width: 31%; }
-.cases-queue--cases[data-cases-queue="held"] col.c-last-held { width: 44%; }
+.cases-queue--cases[data-cases-queue="held"] col.c-update { width: 37.5%; }
+.cases-queue--cases[data-cases-queue="held"] col.c-last-held { width: 40%; }
 /* A heading of two words takes two lines rather than running under the next
    one. Below 1580px the cells and the dates are tighter, and Last Update's date
    drops to a second line where the first has no room for it. */
@@ -105,10 +107,12 @@
     .cases-queue--cases .cases-table .table td:not(.cases-open, [colspan]) { padding-inline: 6px; }
     .cases-queue--cases .cases-table .table td.nowrap:not(.mono) { font-size: 12px; }
     .cases-queue--cases .cases-update-content { flex-wrap: wrap; }
-    .cases-queue--cases col.c-ref { width: 136px; }
+    .cases-queue--cases col.c-ref { width: 160px; }
     .cases-queue--cases col.c-reg { width: 76px; }
-    .cases-queue--cases col.c-prin { width: 70px; }
+    .cases-queue--cases col.c-prin { width: 68px; }
     .cases-queue--cases col.c-date { width: 84px; }
+    .cases-queue--cases[data-cases-queue="held"] col.c-update { width: 32%; }
+    .cases-queue--cases[data-cases-queue="held"] col.c-last-held { width: 46%; }
 }
 .cases-update-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding-block: 3px; }
 .cases-scheduled-tag { min-height: 20px; padding: 1px 7px; font-size: 10.5px; font-weight: 700; gap: 4px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }

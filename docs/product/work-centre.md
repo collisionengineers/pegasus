@@ -323,10 +323,10 @@ next action as a button, and an icon-only **Dismiss** named "Dismiss
   empty group is not drawn. Order is due instant (earliest first, undated
   last), then received, then reference.
 - Due reads in words ("2 days overdue", "Due today", "Due tomorrow", "Due
-  Fri", "Due 24 Sep"); Received is the age ("3 d ago"). A Case's own runs from
-  its Instruction date, which is what the open row's facts call it. An urgent
-  Case shows **Urgent** on its Work Centre rows. The marker does not reorder
-  rows, so due dates still decide the order.
+  Fri", "Due 24 Sep"); Received is the age ("3 d ago"), which
+  for a Case runs from its Instruction date. An urgent Case shows **Urgent** on
+  its Work Centre rows. The marker does not reorder rows, so due dates still
+  decide the order.
 - The list is paged at 50: "Page {n} of {N} · earliest due first", with
   Previous and Next. An item leaves only when it no longer qualifies or is
   dismissed.
