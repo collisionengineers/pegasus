@@ -190,6 +190,11 @@ Its Repairer is, in order:
    instruction's text names, ignoring capitals and spaces; an e-mail or web
    address in the text names nothing here either.
 
+A repairer the instruction names always wins, for every Principal, even when
+it is not in Contacts: steps 2 and 3 then only link a contact whose name key
+is that repairer's own, and never put another garage on the Case. The name
+the instruction gives stays the Case's repairer name.
+
 - Two or more matches, or none, fill nothing. A name that is not a contact
   never creates one.
 - The fill is recorded as a choice on the Case, so staff change or clear it.
