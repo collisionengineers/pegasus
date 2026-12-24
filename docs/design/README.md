@@ -199,10 +199,10 @@ design instruction.
 
 The **Unidentified record** uses the same frame with the ribbon alone:
 the reference under "Unidentified", Received, Kind, Source, Needs attention,
-the state chip, Back to Cases and Refresh. The column holds panels for the
+the state chip, Edit, Back to Cases and Refresh. The column holds panels for the
 retained e-mail or files, Extracted photographs, Registration readings and
-History. The aside's one card is Resolve while the item is open (Link to
-Case first, Close with reason set apart at the bottom) or the outcome with
+History. The aside's one card is Resolve while the item is open (while it is
+edited, Link to Case first, Close with reason set apart at the bottom) or the outcome with
 Reopen; below 1441px it folds above the column and its actions run in a
 row.
 

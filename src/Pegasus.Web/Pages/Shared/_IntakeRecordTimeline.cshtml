@@ -160,13 +160,14 @@
                                         <div class="nb">
                                             <span class="note-actor"><b>Registration reading</b></span> —
                                             <span class="@(reading.Outcome == VrmRecognitionOutcomeKind.Suggested ? "mono" : null)">@ItemPage.ReadingLabel(reading)</span> · @ItemPage.DispositionLabel(reading.Disposition)
-                                            @if (Model is ItemPage item && item.Context.OffersDismiss(reading))
+                                            @if (Model is ItemPage { IsEditing: true } item && item.Context.OffersDismiss(reading))
                                             {
                                                 <details class="unidentified-dismiss">
                                                     <summary class="btn btn--small">Dismiss</summary>
                                                     <form method="post" asp-page-handler="DismissReading" asp-route-id="@Model.RecordId" asp-fragment="record-history" class="stack">
                                                         <input type="hidden" name="suggestionId" value="@reading.Id" />
                                                         <input type="hidden" name="operationKey" value="@ItemPage.NewOperationKey()" />
+                                                        <input type="hidden" name="editLeaseToken" value="@item.EditLeaseToken" />
                                                         <input type="hidden" name="historyPage" value="@history.Page" />
                                                         <input type="hidden" name="notesPage" value="@notes.Page" />
                                                         <label class="req" for="dismiss-reason-@reading.Id">Reason</label>

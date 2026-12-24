@@ -202,9 +202,13 @@ public sealed partial class WhatsAppBurstPersistenceTests
             .ToDictionaryAsync(row => row.ProviderMessageId);
         var item = await db.UnidentifiedItems.AsNoTracking().SingleAsync();
         var ticked = await PictureIdAsync(db, messages["shot-0"].IntakeReceiptId!.Value);
+        var edit = await RecordEditTestDriver.ClaimAsAsync(host, EditScopeKind.Unidentified, item.Id, LinkActor());
         var made = await services.GetRequiredService<SplitImageIntake>().ExecuteAsync(new(
             IntakeRecord.Unidentified(item.Id), [ticked], "XY34ZZZ",
-            LinkActor(), "split-first", "Another car."), default);
+            LinkActor(), "split-first", "Another car.")
+        {
+            EditLeaseToken = edit.Token
+        }, default);
 
         await LinkAsync(database, first, "shot-0");
         await LinkAsync(database, second, "shot-1");
@@ -241,6 +245,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
             .ToDictionaryAsync(row => row.ProviderMessageId, row => row.IntakeReceiptId!.Value);
         var itemId = await rival.UnidentifiedItems.Select(row => row.Id).SingleAsync();
         var ticked = await PictureIdAsync(rival, receiptIds["shot-0"]);
+        var edit = await RecordEditTestDriver.ClaimAsAsync(host, EditScopeKind.Unidentified, itemId, LinkActor());
 
         await using var changing = await rival.Database.BeginTransactionAsync();
         if (change == "close")
@@ -251,15 +256,18 @@ public sealed partial class WhatsAppBurstPersistenceTests
         {
             await EfIntakeReceiptStore.LockAsync(rival, receiptIds["shot-1"], default);
         }
-        // The split locks the group, then the item, then the receipts.
-        var gate = new LockStatementGate(expected: change == "close" ? 2 : 3);
+        // The split locks the group, then the item, then its edit scope, then the receipts.
+        var gate = new LockStatementGate(expected: change == "close" ? 2 : 4);
         var store = new EfImageIntakeStore(new PooledDbContextFactory<PegasusDbContext>(
             new DbContextOptionsBuilder<PegasusDbContext>()
                 .UseSqlServer(database.ConnectionString)
                 .AddInterceptors(gate)
                 .Options));
         var split = Task.Run(() => store.SplitAsync(new(
-            IntakeRecord.Unidentified(itemId), [ticked], "XY34ZZZ", LinkActor(), "split-waiting", "Another car."), default));
+            IntakeRecord.Unidentified(itemId), [ticked], "XY34ZZZ", LinkActor(), "split-waiting", "Another car.")
+        {
+            EditLeaseToken = edit.Token
+        }, default));
         if (await Task.WhenAny(gate.Reached.Task, split, Task.Delay(TimeSpan.FromMinutes(2))) == split)
         {
             // A split that ended before it reached the lock reports its own failure.

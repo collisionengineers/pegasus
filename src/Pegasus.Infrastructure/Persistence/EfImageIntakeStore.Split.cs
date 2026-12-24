@@ -107,6 +107,8 @@ public sealed partial class EfImageIntakeStore
             {
                 throw NotSplittable();
             }
+            await EfEditScopeStore.RequireUnversionedAsync(
+                context, request.Source, request.Actor, request.EditLeaseToken, now, cancellationToken);
         }
 
         var group = sourceGroupId is null

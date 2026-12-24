@@ -21,11 +21,11 @@ internal static class AutomationToolText
 
     public const string EditLeaseToken = "Edit lease token from pegasus_edit_begin. " + LeaseAcrossWrites + " Omit it and the tool runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or else claims the Case for that one command and releases it.";
 
-    // A begin can resume the person's own Triage or Image Intake scope.
-    // A write without a token claims the scope for its one command.
-    public const string TriageLeaseToken = "Edit lease token from pegasus_edit_begin. " + LeaseAcrossWrites + " Omit it and the tool claims the Triage lease for that one command and releases it.";
+    // A begin, and a write without a token, resume the person's own Triage or Image Intake scope;
+    // any other write without one claims the scope for its one command.
+    public const string TriageLeaseToken = "Edit lease token from pegasus_edit_begin. " + LeaseAcrossWrites + " Omit it and the tool runs under the Triage lease the member of staff you act as already holds (a colleague's lease refuses the call), or else claims it for that one command and releases it.";
 
-    public const string ImageIntakeLeaseToken = "Edit lease token from pegasus_edit_begin (recordKind ImageIntake). " + LeaseAcrossWrites + " Omit it and the tool claims the record's edit scope for that one command and releases it.";
+    public const string ImageIntakeLeaseToken = "Edit lease token from pegasus_edit_begin (recordKind ImageIntake). " + LeaseAcrossWrites + " Omit it and the tool runs under the record's edit scope the member of staff you act as already holds (a colleague's refuses the call), or else claims it for that one command and releases it.";
 
     // Intake discovery (#2866): where a caller looking for Triage Cases, Unidentified items or
     // Vehicle images finds them. The three lists sit under the Received files grant

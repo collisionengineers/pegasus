@@ -1,0 +1,84 @@
+@* The edit controls of a record other than a Case (a Triage Case, a Vehicle images record, an
+   Unidentified item): Edit, Ask to edit, the waiting and declined lines and Take over while it is
+   read only, and Cancel while the viewer edits. The page's own controls that need the session
+   stand beside it. The Case ribbon draws the same choices over the Case's lease. *@
+@model Pegasus.Web.Presentation.RecordEditState
+@using Pegasus.Core.Workflow
+@using Pegasus.Web.Pages
+@using Pegasus.Web.Presentation
+@using Frame = Pegasus.Web.Presentation.CaseWorkspaceLabels.Frame
+@{
+    var plain = Model.Kind == EditScopeKind.ImageIntake;
+}
+@if (Model.IsEditing)
+{
+    <form method="post" asp-page-handler="@Model.Handler("CancelEdit")" asp-route-id="@Model.RecordId" data-record-edit-cancel>
+        <input type="hidden" name="editLeaseToken" value="@Model.Token" />
+        <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Closing">Cancel</button>
+    </form>
+    <form method="post" asp-page-handler="@Model.Handler("HeartbeatEdit")" asp-route-id="@Model.RecordId" data-edit-heartbeat data-edit-heartbeat-status="record-edit-heartbeat-status" hidden>
+        <input type="hidden" name="editLeaseToken" value="@Model.Token" />
+    </form>
+    <form method="post" asp-page-handler="@Model.Handler("ReleaseScopeBeacon")" asp-route-id="@Model.RecordId" data-edit-scope-release data-record-id="@Model.RecordId" hidden>
+        <input type="hidden" name="editLeaseToken" value="@Model.Token" />
+    </form>
+    <p id="record-edit-heartbeat-status" class="notice notice--danger" role="alert" hidden></p>
+}
+else if (Model.ViewerRequestIsPending && Model.Holder is { } askedHolder)
+{
+    @* The viewer asked the member of staff holding the scope and the answer window is open: the
+       bar says so and offers nothing until the holder answers or the window closes. *@
+    <span class="status status--amber status--plain" data-edit-request-waiting>@Frame.WaitingFor(EditModeDisplay.HolderName(askedHolder))</span>
+}
+else if (Model.ViewerMayAsk)
+{
+    @* A member of staff holds the scope: the second editor asks instead of seizing it. A denial
+       says so beside the offer to ask again. *@
+    @if (Model.ViewerRequest is { Answer: CaseEditRequestAnswer.Declined } && Model.Holder is { } declinedBy)
+    {
+        <span class="status status--neutral status--plain" data-edit-request-declined>@Frame.Declined(EditModeDisplay.HolderName(declinedBy))</span>
+    }
+    <form method="post" asp-page-handler="@Model.Handler("RequestEdit")" asp-route-id="@Model.RecordId" data-record-request-edit>
+        <input type="hidden" name="expectedVersion" value="@Model.Version" />
+        <input type="hidden" name="operationKey" value="@StaffPageModel.NewOperationKey()" />
+        <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Sending" data-record-ask-to-edit>@Frame.AskToEdit</button>
+    </form>
+}
+else if (!Model.ColleagueIsEditing || Model.CanTakeOver)
+{
+    @* Edit on a free record, drawn as the Case ribbon's; Vehicle images keeps its plain button.
+       The Automation Actor's scope is taken over at once, since nobody can be asked; a member of
+       staff's only by the one who asked and was not answered in time. While another editor's
+       request is being answered, a third editor is offered nothing. *@
+    <form method="post" asp-page-handler="@Model.Handler("Edit")" asp-route-id="@Model.RecordId" data-record-edit-form>
+        <input type="hidden" name="expectedVersion" value="@Model.Version" />
+        @if (Model.CanTakeOver)
+        {
+            <input type="hidden" name="takeOver" value="true" />
+        }
+        <button type="submit" class="@(plain ? "btn" : "btn btn--dark")" data-busy-label="@OperatorLabels.Busy.Opening" data-record-edit>
+            @if (!plain)
+            {
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-pencil")" /></svg>
+            }
+            <span>@(!Model.CanTakeOver ? Model.EditLabel : Model.ViewerRequest is not null ? Frame.TakeOverAnyway : Frame.TakeOver)</span>
+        </button>
+    </form>
+}
+@if (Model.ViewerRequestIsPending && Model.ViewerRequest is { } waitingRequest)
+{
+    @* Script beacons this as the asking page goes, so a request nobody is waiting on is withdrawn. *@
+    <form method="post" asp-page-handler="@Model.Handler("AnswerEditRequest")" asp-route-id="@Model.RecordId" data-record-edit-withdraw hidden>
+        <input type="hidden" name="requestId" value="@waitingRequest.Id" />
+        <input type="hidden" name="answer" value="withdraw" />
+    </form>
+}
+@if (Model.Watches)
+{
+    @* The long poll on the record's scope and request: the holder's page learns of a request
+       within a second, the asking page of its answer. *@
+    <form method="post" asp-page-handler="@Model.Handler("WatchEditRequest")" asp-route-id="@Model.RecordId" data-record-edit-watch
+          data-edit-request-drawn="@Model.DrawnRequest"
+          data-edit-request-declined-text="@(Model.Holder is { } watchedHolder ? Frame.Declined(EditModeDisplay.HolderName(watchedHolder)) : null)" hidden>
+    </form>
+}

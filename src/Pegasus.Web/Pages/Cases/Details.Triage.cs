@@ -16,9 +16,9 @@ namespace Pegasus.Web.Pages.Cases;
 /// What a Triage Case's record renders on <c>/Cases/{id}</c> (v31 C, Contact
 /// sheet): the ribbon with its Actions menu, the finding, and the Images,
 /// Files (Documents and Correspondence) and Notes tabs, with the Record
-/// finding dialog and the reply composer. There is no Edit step: every action
-/// claims and releases the Triage edit scope for its own save
-/// (<see cref="OneCommandEdit"/>).
+/// finding dialog and the reply composer. It opens read only; Edit holds the
+/// Triage edit scope for the changes (<see cref="RecordEditSession"/>), as
+/// Edit on any other Case holds its lease.
 /// </summary>
 public sealed class TriageCaseView(TriageDetail triage)
 {
@@ -125,6 +125,17 @@ public sealed class TriageCaseView(TriageDetail triage)
         : null;
 
     public string? AssigneeName { get; set; }
+
+    /// <summary>
+    /// The record's edit controls; null while it takes no change (Cancelled,
+    /// or Completed with no one finding to correct).
+    /// </summary>
+    public RecordEditState? Editing { get; set; }
+
+    public bool IsEditing => Editing?.IsEditing == true;
+
+    /// <summary>The token every save the page draws presents.</summary>
+    public string EditLeaseToken => Editing?.Token ?? string.Empty;
 
     /// <summary>The linked instruction Case's Case/PO, when it can be read.</summary>
     public string? LinkedCaseReference { get; set; }
@@ -325,9 +336,169 @@ public sealed partial class DetailsModel
     }
 
     /// <summary>
-    /// One staff action on the Triage. Each posts once: the action claims the
-    /// Triage edit scope for this save, runs, and the store ends the scope as
-    /// the save commits. Complete carries no reason. Record finding may also
+    /// Edit, and Take over: the page then draws the Triage Case in edit mode,
+    /// or why it was refused.
+    /// </summary>
+    public async Task<IActionResult> OnPostTriageEditAsync(
+        Guid id,
+        long expectedVersion,
+        bool takeOver,
+        [FromServices] TriageCasePorts ports,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ports);
+        if (!TryGetTriageActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        EditScopeLease? claimed = null;
+        try
+        {
+            claimed = await ports.Editing.ClaimAsync(
+                EditScopeKind.Triage, id, expectedVersion, takeOver, actor, cancellationToken);
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound();
+        }
+        catch (InvalidOperationException exception)
+        {
+            ModelState.AddModelError(
+                string.Empty,
+                await ports.Editing.RefusalAsync(EditScopeKind.Triage, id, actor, exception, cancellationToken)
+                    ?? exception.Message);
+        }
+
+        var page = await GetTriageCaseAsync(id, actor, ports, cancellationToken);
+        if (claimed is not null && TriageCase is { Editing: null })
+        {
+            // The record stopped taking changes as Edit was pressed.
+            await ports.Editing.ReleaseAsync(
+                EditScopeKind.Triage, id, claimed.Token, actor, CancellationToken.None);
+        }
+        return page;
+    }
+
+    public async Task<IActionResult> OnPostTriageCancelEditAsync(
+        Guid id, string? editLeaseToken, [FromServices] RecordEditSession editing, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(editing);
+        if (!TryGetTriageActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        await editing.ReleaseAsync(EditScopeKind.Triage, id, editLeaseToken, actor, cancellationToken);
+        return RedirectToPage(new { id });
+    }
+
+    /// <summary>The release a leaving page beacons: 204 whether or not a scope was still there.</summary>
+    public async Task<IActionResult> OnPostTriageReleaseScopeBeaconAsync(
+        Guid id, string? editLeaseToken, [FromServices] RecordEditSession editing, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(editing);
+        if (!TryGetTriageActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        await editing.ReleaseAsync(EditScopeKind.Triage, id, editLeaseToken, actor, cancellationToken);
+        return new NoContentResult();
+    }
+
+    public async Task<IActionResult> OnPostTriageHeartbeatEditAsync(
+        Guid id, string? editLeaseToken, [FromServices] RecordEditSession editing, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(editing);
+        return TryGetTriageActor(out var actor)
+            ? await editing.HeartbeatAsync(EditScopeKind.Triage, id, editLeaseToken, actor, cancellationToken)
+            : Forbid();
+    }
+
+    /// <summary>Ask to edit: a script post answers the state as JSON; a plain post redraws the page.</summary>
+    public async Task<IActionResult> OnPostTriageRequestEditAsync(
+        Guid id,
+        long expectedVersion,
+        string? operationKey,
+        [FromServices] RecordEditSession editing,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(editing);
+        if (!TryGetTriageActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        try
+        {
+            var state = await editing.AskAsync(
+                EditScopeKind.Triage, id, expectedVersion, operationKey, actor, cancellationToken);
+            return state is null
+                ? NotFound()
+                : IsScriptRequest ? new JsonResult(new { state }) : RedirectToPage(new { id });
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+    }
+
+    public async Task<IActionResult> OnPostTriageAnswerEditRequestAsync(
+        Guid id,
+        Guid requestId,
+        string? answer,
+        string? editLeaseToken,
+        [FromServices] RecordEditSession editing,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(editing);
+        if (!TryGetTriageActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        try
+        {
+            return await editing.AnswerAsync(
+                EditScopeKind.Triage, id, requestId, answer, editLeaseToken, IsScriptRequest, actor, cancellationToken)
+                ?? RedirectToPage(new { id });
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+    }
+
+    public async Task<IActionResult> OnPostTriageWatchEditRequestAsync(
+        Guid id, string? stamp, [FromServices] RecordEditSession editing, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(editing);
+        if (!TryGetTriageActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        try
+        {
+            return await editing.WatchAsync(EditScopeKind.Triage, id, stamp, actor, cancellationToken);
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+    }
+
+    /// <summary>
+    /// One staff action on the Triage, made under the edit scope the page
+    /// holds and keeping it, unless the action closes the record. A note needs
+    /// no scope, as a Case note needs none; Reopen, offered on a closed record
+    /// without Edit, holds the scope for that one command, as a closed Case's
+    /// reopen holds its lease. Complete carries no reason. Record finding may also
     /// complete the Triage (its Complete Triage tickbox), as a second save on
     /// the version the first left, and may open the reply composer (Reply
     /// with finding).
@@ -347,6 +518,7 @@ public sealed partial class DetailsModel
         string? caseReference,
         Guid? assigneeId,
         string? note,
+        string? editLeaseToken,
         [FromServices] TriageCasePorts ports,
         CancellationToken cancellationToken,
         bool completeTriage = false,
@@ -373,6 +545,7 @@ public sealed partial class DetailsModel
                 actionActor,
                 operationKey,
                 reason ?? string.Empty,
+                editLeaseToken,
                 ports,
                 cancellationToken);
         }
@@ -394,13 +567,13 @@ public sealed partial class DetailsModel
 
         async Task<(string Message, bool Applied, bool Forbidden)> ApplyAsync(string name, long version, string key)
         {
-            Task<string> RunAsync(string editLeaseToken) => ExecuteTriageActionAsync(
+            Task<string> RunAsync(string token) => ExecuteTriageActionAsync(
                 name,
                 id,
                 version,
                 actionActor,
                 key,
-                editLeaseToken,
+                token,
                 reason ?? string.Empty,
                 roadworthiness,
                 assessment,
@@ -412,67 +585,33 @@ public sealed partial class DetailsModel
                 ports,
                 cancellationToken);
             string message;
-            var stale = false;
             var applied = false;
             try
             {
-                try
-                {
-                    message = await ports.OneCommandEdit.RunTriageSaveAsync(
-                        id,
-                        version,
-                        actionActor,
-                        TriageWriteOperationKey(key),
-                        token => RunAsync(token),
-                        cancellationToken);
-                }
-                catch (EditScopeVersionConflictException)
-                {
-                    // The record has moved past the posted version. A repeat of a
-                    // committed post (a double click, a reload that re-posts) is
-                    // answered from its operation key before Core checks the hold,
-                    // so it gets the first result and its notice. Anything else is
-                    // a stale post, whatever Core names as its reason (the state
-                    // no longer permits it, or the key was used for another
-                    // action): the operator is told the record changed, never
-                    // Core's own sentence about a state they did not see.
-                    try
-                    {
-                        message = await RunAsync(string.Empty);
-                    }
-                    catch (Exception exception) when (IsExpectedTriageRefusal(exception))
-                    {
-                        message = Labels.Changed;
-                        stale = true;
-                    }
-                }
-
-                applied = !stale;
+                message = name == "reopen"
+                    ? await ports.OneCommandEdit.RunScopeAsync(
+                        EditScopeKind.Triage, id, version, editLeaseToken, actionActor, key, RunAsync, cancellationToken)
+                    : await RunAsync(editLeaseToken ?? string.Empty);
+                applied = true;
             }
             catch (StaffAuthorizationException)
             {
                 return (string.Empty, false, true);
             }
-            catch (EditScopeConflictException)
+            catch (TriageVersionConflictException)
             {
-                message = await DescribeTriageHeldAsync(
-                    ports,
-                    id,
-                    actionActor,
-                    cancellationToken);
-            }
-            catch (EditScopeExpiredException)
-            {
-                message = Labels.Expired;
-            }
-            catch (Exception exception)
-                when (exception is EditScopeVersionConflictException or TriageVersionConflictException)
-            {
-                message = Labels.Changed;
+                message = RecordEditSession.Changed(EditScopeKind.Triage);
             }
             catch (Exception exception) when (IsExpectedTriageRefusal(exception))
             {
-                message = exception.Message;
+                // A stale post is told the record changed, never Core's own
+                // sentence about a state the operator did not see.
+                message = await ports.Editing.RefusalAsync(
+                        EditScopeKind.Triage, id, actionActor, exception, cancellationToken)
+                    ?? ((await ports.GetTriage.ExecuteAsync(new(id, actionActor), cancellationToken))
+                            is { } current && current.Record.Version != version
+                        ? RecordEditSession.Changed(EditScopeKind.Triage)
+                        : exception.Message);
             }
 
             return (message, applied, false);
@@ -563,10 +702,7 @@ public sealed partial class DetailsModel
                 return Labels.Unassigned;
             case "note":
                 await ports.AddNote.ExecuteAsync(
-                    new(id, expectedVersion, actor, operationKey, note ?? string.Empty)
-                    {
-                        EditLeaseToken = editLeaseToken
-                    },
+                    new(id, expectedVersion, actor, operationKey, note ?? string.Empty),
                     cancellationToken);
                 return Labels.NoteAdded;
             case "record_finding":
@@ -919,6 +1055,19 @@ public sealed partial class DetailsModel
 
         var view = new TriageCaseView(triage);
         TriageCase = view;
+        view.ActiveFindings = TriageOutcomeReply.ActiveFindings(triage.Findings);
+        // A Completed record takes one change, the correction of its finding.
+        if (TriageLifecycleRules.ActiveStates.Contains(triage.Record.State)
+            || (triage.Record.State == TriageState.Completed && view.CurrentFinding is not null))
+        {
+            view.Editing = await ports.Editing.DescribeAsync(
+                EditScopeKind.Triage,
+                id,
+                triage.Record.Version,
+                await ports.Editing.ReadAsync(EditScopeKind.Triage, id, actor, cancellationToken),
+                actor,
+                cancellationToken);
+        }
         _triageDeclaredUploads = await ReadDeclaredUploadsAsync(id, cancellationToken);
         if (WhatsAppConfigured)
         {
@@ -953,7 +1102,6 @@ public sealed partial class DetailsModel
             ? roster.FirstOrDefault(choice => choice.StaffId == assigneeId)?.DisplayName ?? "Assigned"
             : null;
 
-        view.ActiveFindings = TriageOutcomeReply.ActiveFindings(triage.Findings);
         if (triage.Record.LinkedInstructionCaseId is { } linkedCaseId)
         {
             var linkedCase = await ports.GetCaseHeader.ExecuteAsync(
@@ -1100,9 +1248,9 @@ public sealed partial class DetailsModel
     }
 
     /// <summary>
-    /// Link case and Unlink case: the Triage edit scope for this save and the
-    /// instruction Case's edit lease, both claimed here and both checked by
-    /// Core; neither stands in for the other.
+    /// Link case and Unlink case: the Triage edit scope the page holds and the
+    /// instruction Case's edit lease, claimed here for this one command, both
+    /// checked by Core; neither stands in for the other.
     /// </summary>
     private async Task<IActionResult> ExecuteTriageCaseAssociationAsync(
         bool linking,
@@ -1112,6 +1260,7 @@ public sealed partial class DetailsModel
         ActionActor actor,
         string operationKey,
         string reason,
+        string? editLeaseToken,
         TriageCasePorts ports,
         CancellationToken cancellationToken)
     {
@@ -1123,8 +1272,13 @@ public sealed partial class DetailsModel
             return RedirectToPage(new { id = triageCaseId });
         }
 
+        CaseEditLease? lease = null;
+        var linked = false;
         try
         {
+            // Proved before the instruction Case is claimed for it.
+            await ports.Editing.RequireAsync(
+                EditScopeKind.Triage, triageCaseId, editLeaseToken, actor, cancellationToken);
             var targetCase = await ports.GetCaseHeader.ExecuteAsync(
                 new(caseId, actor),
                 cancellationToken)
@@ -1142,91 +1296,50 @@ public sealed partial class DetailsModel
                 return RedirectToPage(new { id = triageCaseId });
             }
 
-            await ports.OneCommandEdit.RunTriageSaveAsync(
-                triageCaseId,
-                expectedTriageVersion,
-                actor,
-                TriageWriteOperationKey(operationKey),
-                async token =>
-                {
-                    CaseEditLease? lease = null;
-                    var leaseConsumed = false;
-                    try
-                    {
-                        lease = await ports.CaseLeases.ClaimAsync(
-                            new(
-                                caseId,
-                                targetCase.Workflow.Version,
-                                actor,
-                                $"triage-association-claim:{operationId:N}"),
-                            cancellationToken);
-                        var request = new TriageCaseLinkRequest(
-                            triageCaseId,
-                            caseId,
-                            expectedTriageVersion,
-                            lease.Version,
-                            actor,
-                            operationId.ToString("N"),
-                            reason,
-                            lease.Token)
-                        {
-                            EditLeaseToken = token
-                        };
-                        if (linking)
-                        {
-                            await ports.LinkCase.ExecuteAsync(request, cancellationToken);
-                        }
-                        else
-                        {
-                            await ports.UnlinkCase.ExecuteAsync(request, cancellationToken);
-                        }
-
-                        leaseConsumed = true;
-                    }
-                    finally
-                    {
-                        if (lease is not null && !leaseConsumed)
-                        {
-                            try
-                            {
-                                await ports.CaseLeases.ReleaseAsync(
-                                    new(
-                                        lease.CaseId,
-                                        actor,
-                                        $"triage-association-release:{operationId:N}",
-                                        lease.Token),
-                                    CancellationToken.None);
-                            }
-                            catch (Exception exception) when (IsExpectedTriageRefusal(exception))
-                            {
-                                TempData["TriageStatus"] =
-                                    "The case association was not changed and its temporary edit authority could not be released immediately.";
-                            }
-                        }
-                    }
-                },
+            lease = await ports.CaseLeases.ClaimAsync(
+                new(
+                    caseId,
+                    targetCase.Workflow.Version,
+                    actor,
+                    $"triage-association-claim:{operationId:N}"),
                 cancellationToken);
+            var request = new TriageCaseLinkRequest(
+                triageCaseId,
+                caseId,
+                expectedTriageVersion,
+                lease.Version,
+                actor,
+                operationId.ToString("N"),
+                reason,
+                lease.Token)
+            {
+                EditLeaseToken = editLeaseToken!
+            };
+            if (linking)
+            {
+                await ports.LinkCase.ExecuteAsync(request, cancellationToken);
+            }
+            else
+            {
+                await ports.UnlinkCase.ExecuteAsync(request, cancellationToken);
+            }
+
+            linked = true;
             TempData["TriageStatus"] = linking ? Labels.CaseLinked : Labels.CaseUnlinked;
         }
         catch (StaffAuthorizationException)
         {
             return Forbid();
         }
-        catch (EditScopeConflictException)
+        catch (Exception exception)
+            when (exception is EditScopeConflictException or EditScopeExpiredException)
         {
-            TempData["TriageStatus"] = await DescribeTriageHeldAsync(
-                ports,
-                triageCaseId,
-                actor,
-                cancellationToken);
+            TempData["TriageStatus"] = await ports.Editing.RefusalAsync(
+                EditScopeKind.Triage, triageCaseId, actor, exception, cancellationToken);
         }
-        catch (EditScopeExpiredException)
+        catch (TriageVersionConflictException)
         {
-            TempData["TriageStatus"] = Labels.Expired;
-        }
-        catch (EditScopeVersionConflictException)
-        {
-            TempData["TriageStatus"] = Labels.Changed;
+            TempData["TriageStatus"] = RecordEditSession.Changed(EditScopeKind.Triage);
         }
         catch (Exception exception) when (IsExpectedTriageRefusal(exception))
         {
@@ -1236,6 +1349,23 @@ public sealed partial class DetailsModel
             {
                 TempData["TriageUnavailableCase"] =
                     $"{caseId:D}|{unavailableReason}";
+            }
+        }
+        finally
+        {
+            if (lease is not null && !linked)
+            {
+                try
+                {
+                    await ports.CaseLeases.ReleaseAsync(
+                        new(lease.CaseId, actor, $"triage-association-release:{operationId:N}", lease.Token),
+                        CancellationToken.None);
+                }
+                catch (Exception exception) when (IsExpectedTriageRefusal(exception))
+                {
+                    TempData["TriageStatus"] =
+                        "The case association was not changed and its temporary edit authority could not be released immediately.";
+                }
             }
         }
 
@@ -1297,40 +1427,6 @@ public sealed partial class DetailsModel
                 actor,
                 cancellationToken);
         return EditModeDisplay.CaseHeldBy(holder, isSelf);
-    }
-
-    /// <summary>The Triage record as the operator reading an ownership sentence names it.</summary>
-    private const string TriageRecordName = "Triage record";
-
-    /// <summary>The Triage edit scope claim one staff Triage save makes, keyed from the save's own key.</summary>
-    private static string TriageWriteOperationKey(string operationKey) => $"triage-write-claim:{operationKey}";
-
-    /// <summary>
-    /// Who holds the Triage record while a save could not claim it: an Automation session, or a
-    /// colleague's save in flight. One wording for every surface that posts a Triage write.
-    /// </summary>
-    private static async Task<string> DescribeTriageHeldAsync(
-        TriageCasePorts ports,
-        Guid triageCaseId,
-        ActionActor actor,
-        CancellationToken cancellationToken)
-    {
-        var active = await ports.EditScopes.GetActiveAsync(
-            EditScopeKind.Triage, triageCaseId, actor, cancellationToken);
-        if (active is null)
-        {
-            return $"Another member of staff is editing this {TriageRecordName}. Reload to try again.";
-        }
-
-        var isSelf = EditScopeAuthority.IsHolder(active.HolderKind, active.Holder, actor);
-        var holder = isSelf
-            ? CaseEditAuthorityHolder.Unnamed
-            : await ports.DescribeEditAuthorityHolder.ExecuteAsync(
-                active.HolderKind,
-                active.Holder,
-                actor,
-                cancellationToken);
-        return EditModeDisplay.HeldBy(TriageRecordName, holder, isSelf);
     }
 
     /// <summary>

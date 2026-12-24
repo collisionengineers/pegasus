@@ -34,7 +34,7 @@ public sealed partial class QdosTriageIntegrationTests
 
         async Task<string> ClaimEditAsync(long expectedVersion, string operationKey) =>
             (await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
-                new(EditScopeKind.Triage, triageId, expectedVersion, staffActor, operationKey),
+                new(EditScopeKind.Triage, triageId, expectedVersion, staffActor, operationKey) { TakeOver = true },
                 CancellationToken.None)).Token;
 
         var recordRequest = new RecordTriageFindingRequest(

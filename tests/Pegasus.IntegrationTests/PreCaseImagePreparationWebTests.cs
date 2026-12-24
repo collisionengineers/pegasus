@@ -7,6 +7,7 @@ using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Web.Presentation;
 
 namespace Pegasus.IntegrationTests;
 
@@ -32,14 +33,18 @@ public sealed class PreCaseImagePreparationWebTests
         var receiptId = IntakeWebDriver.ReceiptId(upload);
         var (itemId, assetId) = await ResolveAsync(factory, receiptId);
         var address = $"/Unidentified/{itemId:D}";
-        var before = await IntakeWebDriver.GetHtmlAsync(client, address);
+        Assert.DoesNotContain(
+            "data-precase-tag-select", await IntakeWebDriver.GetHtmlAsync(client, address), StringComparison.Ordinal);
+        var before = (await RecordEditTestDriver.PressEditAsync(client, address)).Html;
         Assert.Contains("data-precase-tag-select", before, StringComparison.Ordinal);
         if (resolved)
         {
             await using var scope = factory.Services.CreateAsyncScope();
             var store = scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>();
             var item = await store.GetAsync(itemId, CancellationToken.None);
-            await store.ResolveAsync(new(itemId, item!.Version, ActionActor.Automation("test-worker"),
+            // System work gives the item its destination while it is being edited.
+            await store.ResolveAsync(new(itemId, item!.Version,
+                ActionActor.Automation(ReconcileUnidentifiedDestinations.AutomationActorId),
                 "resolve-image", "Resolved", UnidentifiedResolutionTargetKind.ExternalReference,
                 "target-1", null, IntakeWebApplicationFactory.FixedUtcNow));
         }
@@ -97,7 +102,7 @@ public sealed class PreCaseImagePreparationWebTests
         var (itemId, assetId) = await ResolveAsync(factory, receiptId);
         var record = $"/Unidentified/{itemId:D}";
 
-        var before = await IntakeWebDriver.GetHtmlAsync(client, record);
+        var (editToken, before) = await RecordEditTestDriver.PressEditAsync(client, record);
         Assert.Contains($"data-precase-asset=\"{assetId:D}\"", before, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("data-precase-version=\"0\"", before, StringComparison.Ordinal);
         Assert.Contains("data-precase-tools", before, StringComparison.Ordinal);
@@ -162,6 +167,7 @@ public sealed class PreCaseImagePreparationWebTests
             ["cropWidth"] = "0.5",
             ["cropHeight"] = "0.6",
             ["clear"] = "false",
+            ["editLeaseToken"] = editToken,
             ["operationKey"] = applyKey
         });
         // A resubmitted Apply is the same action, not a second one.
@@ -175,6 +181,7 @@ public sealed class PreCaseImagePreparationWebTests
             ["cropWidth"] = "0.5",
             ["cropHeight"] = "0.6",
             ["clear"] = "false",
+            ["editLeaseToken"] = editToken,
             ["operationKey"] = applyKey
         });
 
@@ -218,6 +225,7 @@ public sealed class PreCaseImagePreparationWebTests
             ["expectedVersion"] = "0",
             ["rotation"] = "0",
             ["clear"] = "true",
+            ["editLeaseToken"] = editToken,
             ["operationKey"] = Guid.NewGuid().ToString("N")
         });
         var refused = await IntakeWebDriver.GetHtmlAsync(client, record);
@@ -225,11 +233,32 @@ public sealed class PreCaseImagePreparationWebTests
         Assert.Contains("changed while you were working", refused, StringComparison.Ordinal);
         Assert.Equal(1, (await ReadAsync(factory, assetId)).Version);
 
+        // Neither is taken without the edit the page holds.
         await PostAsync(client, "Tag", token, record, new()
         {
             ["intakeAssetId"] = assetId.ToString("D"),
             ["tagId"] = ImageTagVocabulary.OverviewId.ToString("D"),
             ["applied"] = "true",
+            ["operationKey"] = Guid.NewGuid().ToString("N")
+        });
+        await PostAsync(client, "Crop", token, record, new()
+        {
+            ["intakeAssetId"] = assetId.ToString("D"),
+            ["expectedVersion"] = "1",
+            ["rotation"] = "0",
+            ["operationKey"] = Guid.NewGuid().ToString("N")
+        });
+        Assert.Contains(
+            RecordEditSession.Expired, await IntakeWebDriver.GetHtmlAsync(client, record), StringComparison.Ordinal);
+        Assert.Equal(1, (await ReadAsync(factory, assetId)).Version);
+        Assert.Empty((await ReadAsync(factory, assetId)).Tags);
+
+        await PostAsync(client, "Tag", token, record, new()
+        {
+            ["intakeAssetId"] = assetId.ToString("D"),
+            ["tagId"] = ImageTagVocabulary.OverviewId.ToString("D"),
+            ["applied"] = "true",
+            ["editLeaseToken"] = editToken,
             ["operationKey"] = Guid.NewGuid().ToString("N")
         });
         var tagged = await IntakeWebDriver.GetHtmlAsync(client, record);
@@ -259,6 +288,7 @@ public sealed class PreCaseImagePreparationWebTests
             ["intakeAssetId"] = assetId.ToString("D"),
             ["tagId"] = ImageTagVocabulary.OverviewId.ToString("D"),
             ["applied"] = "false",
+            ["editLeaseToken"] = editToken,
             ["operationKey"] = Guid.NewGuid().ToString("N")
         });
         await PostAsync(client, "Crop", token, record, new()
@@ -267,6 +297,7 @@ public sealed class PreCaseImagePreparationWebTests
             ["expectedVersion"] = "1",
             ["rotation"] = "90",
             ["clear"] = "true",
+            ["editLeaseToken"] = editToken,
             ["operationKey"] = Guid.NewGuid().ToString("N")
         });
 
@@ -342,6 +373,7 @@ public sealed class PreCaseImagePreparationWebTests
         await PostAsync(client, "Tag", token, $"/Unidentified/{itemId:D}", new()
         {
             ["intakeAssetId"] = assetId.ToString("D"),
+            ["editLeaseToken"] = (await RecordEditTestDriver.PressEditAsync(client, $"/Unidentified/{itemId:D}")).Token,
             ["tagId"] = tag,
             ["applied"] = "true",
             ["operationKey"] = Guid.NewGuid().ToString("N")

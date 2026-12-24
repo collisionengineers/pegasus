@@ -7,6 +7,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Workflow;
 using Pegasus.Web.Presentation;
 
 namespace Pegasus.Web.Pages.Cases;
@@ -65,6 +66,7 @@ public sealed partial class CreateModel(
     IGroupedIntakeSubmission groupedSubmission,
     TimeProvider timeProvider,
     ILogger<CreateModel> logger,
+    RecordEditSession editSession,
     GetRetainedMail? getRetainedMail = null) : StaffPageModel
 {
     /// <summary>The Inbox message the file came in, when it came by e-mail (Open message).</summary>
@@ -408,6 +410,8 @@ public sealed partial class CreateModel(
         var receiptReloaded = false;
         try
         {
+            await editSession.RequireMaterialFreeAsync(Receipt.Id, actor, cancellationToken);
+
             // 1. The corrected draft. Always run, never skipped on a
             //    "nothing changed" test: one code path, a decision normalised
             //    by Core's own completeness rule, and an honest record that a
@@ -501,6 +505,12 @@ public sealed partial class CreateModel(
         catch (PrincipalSubmissionNotSortableException exception)
         {
             ModelState.AddModelError(string.Empty, exception.Message);
+        }
+        catch (EditScopeConflictException held)
+        {
+            ModelState.AddModelError(
+                string.Empty,
+                await editSession.HeldMessageAsync(held.ScopeKind, held.RecordId, actor, cancellationToken));
         }
         catch (InspectionAddressResolutionConcurrencyException)
         {

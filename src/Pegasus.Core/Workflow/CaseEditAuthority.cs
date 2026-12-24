@@ -65,21 +65,6 @@ public static class CaseEditAuthority
     }
 
     /// <summary>
-    /// The takeover of a record edit scope (an Image Intake record or a Triage Case), which keeps
-    /// the immediate takeover: a staff-held scope may be taken over by a
-    /// colleague or by the Automation Actor (operator, 7 October 2026); a scope the Automation
-    /// Actor holds, by a member of staff only (operator, 15 and 16 October 2026). A Case lease
-    /// is taken over as a request makes it (<see cref="CanTakeOver"/>).
-    /// </summary>
-    public static bool CanTakeOverRecordScope(ActorKind? retainedLeaseHolderKind, ActionActor actor)
-    {
-        ArgumentNullException.ThrowIfNull(actor);
-        return StaffAuthorization.IsAuthorized(actor, StaffAccessRight.PerformCasework)
-            && (retainedLeaseHolderKind == ActorKind.Staff
-                || (retainedLeaseHolderKind == ActorKind.Automation && actor.Kind == ActorKind.Staff));
-    }
-
-    /// <summary>
     /// How long the holder of a Case lease is given to answer a request to edit before the
     /// requester may take the lease anyway. Short enough that one
     /// Automation tool call, waiting inside the call, outlasts it under the MCP clients' default

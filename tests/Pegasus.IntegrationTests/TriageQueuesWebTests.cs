@@ -461,15 +461,23 @@ public sealed class TriageQueuesWebTests
                 $"closed-unidentified:{Guid.NewGuid():N}",
                 now),
             CancellationToken.None);
-        await services.GetRequiredService<ICloseUnidentified>().ExecuteAsync(
-            new(
-                closed.Item.Id,
-                closed.Item.Version,
-                StaffActor(),
-                $"close-unidentified:{Guid.NewGuid():N}",
-                "No further action is required.",
-                now),
-            CancellationToken.None);
+        await RecordEditTestDriver.EditOnceAsync(
+            services,
+            EditScopeKind.Unidentified,
+            closed.Item.Id,
+            StaffActor(),
+            token => services.GetRequiredService<ICloseUnidentified>().ExecuteAsync(
+                new(
+                    closed.Item.Id,
+                    closed.Item.Version,
+                    StaffActor(),
+                    $"close-unidentified:{Guid.NewGuid():N}",
+                    "No further action is required.",
+                    now)
+                {
+                    EditLeaseToken = token
+                },
+                CancellationToken.None));
 
         var unidentified = services.GetRequiredService<IUnidentifiedStore>();
         Assert.Equal(1, await services.GetRequiredService<IListTriage>().CountAsync(
@@ -757,14 +765,22 @@ public sealed class TriageQueuesWebTests
                 ActionActor.SystemWorker("test-intake"),
                 Guid.NewGuid().ToString("N"),
                 receivedAt));
-        var closed = await services.GetRequiredService<ICloseUnidentified>().ExecuteAsync(
-            new CloseUnidentifiedRequest(
-                registered.Item.Id,
-                registered.Item.Version,
-                StaffActor(),
-                Guid.NewGuid().ToString("N"),
-                "The material is not an instruction for this office.",
-                receivedAt));
+        var closed = await RecordEditTestDriver.EditOnceAsync(
+            services,
+            EditScopeKind.Unidentified,
+            registered.Item.Id,
+            StaffActor(),
+            token => services.GetRequiredService<ICloseUnidentified>().ExecuteAsync(
+                new CloseUnidentifiedRequest(
+                    registered.Item.Id,
+                    registered.Item.Version,
+                    StaffActor(),
+                    Guid.NewGuid().ToString("N"),
+                    "The material is not an instruction for this office.",
+                    receivedAt)
+                {
+                    EditLeaseToken = token
+                }));
         Assert.True(closed.Item.IsClosed);
         Assert.Equal(registered.Item.Reference, closed.Item.Reference);
 

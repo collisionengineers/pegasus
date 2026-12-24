@@ -294,8 +294,6 @@ public static partial class OperatorLabels
         public const string NoteAdded = "Note added.";
         public const string ResponseLinked = "Response evidence linked.";
         public const string ResponseUnlinked = "Response evidence unlinked.";
-        public const string Changed = "This Triage record changed while you were working. Reload and try again.";
-        public const string Expired = "Editing expired before this change was saved. Reload and try again.";
         public const string ChooseAssignee = "Choose who to assign.";
 
         public const string Assignee = "Assignee";

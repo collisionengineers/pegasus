@@ -756,9 +756,8 @@ public sealed partial class QdosTriageIntegrationTests
         });
 
         var fixture = await SeedMailboxTriageAsync(factory);
-        using (var pageResponse = await client.GetAsync($"/Cases/{fixture.TriageCaseId}"))
         {
-            var page = await pageResponse.Content.ReadAsStringAsync();
+            var (_, page) = await RecordEditTestDriver.PressEditAsync(client, $"/Cases/{fixture.TriageCaseId}");
             Assert.Contains("name=\"replyWithFinding\" value=\"true\"", page, StringComparison.Ordinal);
         }
 

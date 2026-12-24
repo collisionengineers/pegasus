@@ -1635,9 +1635,12 @@ public sealed class MessageModel(
         {
             ModelState.AddModelError(
                 string.Empty,
-                exception is ArgumentException argument
-                    ? argument.Message
-                    : OperatorLabels.ActionNotApplied);
+                exception switch
+                {
+                    ArgumentException argument => argument.Message,
+                    EditScopeConflictException held => RecordEditSession.HeldBySomeone(held.ScopeKind),
+                    _ => OperatorLabels.ActionNotApplied
+                });
             return await ReloadAsync(actor, id, cancellationToken);
         }
     }
@@ -2470,8 +2473,7 @@ public sealed class MessageModel(
     /// One association step (v41 I13): claims the destination's edit authority
     /// through <see cref="OneCommandEditAuthority.ClaimAsync"/> (a Triage Case's Triage
     /// edit scope, a Case's edit lease), runs <paramref name="command"/> under
-    /// it, and gives the authority back when the command did not complete. The
-    /// command consumes the authority itself when it commits. Null on success.
+    /// it, and gives the authority back. Null on success.
     /// </summary>
     private async Task<AssociationFailure?> TryAssociateAsync(
         ActionActor actor,
@@ -2514,7 +2516,10 @@ public sealed class MessageModel(
         }
     }
 
-    /// <summary>Runs <paramref name="command"/> under a claimed authority and gives it back when the command did not complete.</summary>
+    /// <summary>
+    /// Runs <paramref name="command"/> under a claimed authority and gives it back: a Case lease
+    /// ends with the write itself, a Triage edit scope stands until it is released.
+    /// </summary>
     private async Task<AssociationFailure?> RunClaimedAsync(
         ActionActor actor,
         OneCommandEditClaim claim,
@@ -2524,6 +2529,10 @@ public sealed class MessageModel(
         try
         {
             await command(claim);
+            if (claim.IsTriageCase)
+            {
+                _ = await ReleaseClaimAsync(actor, claim);
+            }
             return null;
         }
         catch (StaffAuthorizationException)
@@ -2598,6 +2607,8 @@ public sealed class MessageModel(
     {
         IntakeOperationConflictException =>
             "This confirmation identity was already used with different details. Reload and review the action again.",
+        // The record the message's own material stands on, not the destination.
+        EditScopeConflictException held => RecordEditSession.HeldBySomeone(held.ScopeKind),
         _ when IsDefinitiveAssociationFailure(exception) =>
             "The message or case changed. Reload it, review the current target, and try again.",
         _ => OperatorLabels.AssociationResultUnconfirmed

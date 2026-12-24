@@ -3,10 +3,11 @@ using Pegasus.Core.Identity;
 namespace Pegasus.Core.Workflow;
 
 /// <summary>
-/// The edit authority one command claims, runs under and gives back: a Triage Case's
-/// Triage edit scope, held for that one save, and any other Case's edit lease. A Triage Case has
-/// no Case edit lease, so its scope is its edit authority wherever a Case needs one. This is the
-/// one owner of that choice; Web runs a command under it and releases it afterwards.
+/// The edit authority one command claims, runs under and gives back when it is made from
+/// anywhere but the record's own page: a Triage Case's Triage edit scope, and any other Case's
+/// edit lease. A Triage Case has no Case edit lease, so its scope is its edit authority wherever
+/// a Case needs one; its page holds that same scope across its saves (<see cref="EditScopeAuthority"/>).
+/// This is the one owner of that choice; Web runs a command under it and releases it afterwards.
 /// </summary>
 public sealed class OneCommandEditAuthority(CaseEditLeases caseLeases, IEditScopeLeases editScopes)
 {
@@ -65,7 +66,7 @@ public sealed class OneCommandEditAuthority(CaseEditLeases caseLeases, IEditScop
 
     /// <summary>
     /// Whether a refused release after a command that completed is only the write having ended
-    /// the authority itself: the writer's write ends its lease or scope
+    /// the authority itself: a staff write ends its lease, and one that closes a record its scope
     /// (<see cref="CaseEditAuthority.WriteEndsLease"/>), so the port then answers that this holder
     /// and token hold nothing (expired), or that the record has moved to another claim since
     /// (conflict). That is the expected outcome of a successful write, not a release that was due
@@ -80,21 +81,6 @@ public sealed class OneCommandEditAuthority(CaseEditLeases caseLeases, IEditScop
                 or CaseEditLeaseConflictException
                 or EditScopeExpiredException
                 or EditScopeConflictException;
-    }
-
-    /// <summary>
-    /// The scope is claimed at the record's current version, but a Triage save has no
-    /// Edit step that draws the record again at it: a record that moved past the posted version
-    /// makes the save a stale post, refused as changed before the command runs.
-    /// </summary>
-    public static void RequireTriageSaveAtPostedVersion(OneCommandEditClaim claim, long postedVersion)
-    {
-        ArgumentNullException.ThrowIfNull(claim);
-        if (claim.IsTriageCase && claim.Version != postedVersion)
-        {
-            throw new EditScopeVersionConflictException(
-                EditScopeKind.Triage, claim.CaseId, postedVersion, claim.Version);
-        }
     }
 
     /// <summary>

@@ -540,14 +540,8 @@ public sealed class SentEvidencePollPersistenceTests
 
         var pollOutcomeId = await (await factory.DatabaseAsync).ScalarAsync<Guid>(
             $"SELECT PollOutcomeId FROM EmailResponseEvidence WHERE SentEvidenceId = '{sentEvidence.Id:D}'");
-        var unlinkLease = await scopedServices.GetRequiredService<IEditScopeLeases>().ClaimAsync(
-            new(
-                EditScopeKind.Triage,
-                triageId,
-                2,
-                staffActor,
-                "sent-poll-response-unlink-edit"),
-            default);
+        // The edit the finding was recorded in is still held. The poll moved the version under it,
+        // and each save below carries on in it with the same token.
         var unlinkRequest = new TriageResponseEvidenceUnlinkRequest(
             triageId,
             sentEvidence.Id,
@@ -556,7 +550,7 @@ public sealed class SentEvidencePollPersistenceTests
             "sent-poll-response-unlink",
             "Temporarily remove the current response association")
         {
-            EditLeaseToken = unlinkLease.Token
+            EditLeaseToken = findingLease.Token
         };
         var unlinkResponse = scopedServices.GetRequiredService<IUnlinkTriageResponseEvidence>();
         await unlinkResponse.ExecuteAsync(unlinkRequest, default);
@@ -579,14 +573,6 @@ public sealed class SentEvidencePollPersistenceTests
             await (await factory.DatabaseAsync).ScalarAsync<int>(
                 $"SELECT COUNT(*) FROM TriageResponseEvidenceLinks WHERE TriageCaseId = '{triageId:D}'"));
 
-        var relinkLease = await scopedServices.GetRequiredService<IEditScopeLeases>().ClaimAsync(
-            new(
-                EditScopeKind.Triage,
-                triageId,
-                3,
-                staffActor,
-                "sent-poll-response-relink-edit"),
-            default);
         var relinkRequest = new TriageResponseEvidenceLinkRequest(
             triageId,
             pollOutcomeId,
@@ -596,7 +582,7 @@ public sealed class SentEvidencePollPersistenceTests
             "sent-poll-response-relink",
             "Restore the retained exact response association")
         {
-            EditLeaseToken = relinkLease.Token
+            EditLeaseToken = findingLease.Token
         };
         var linkResponse = scopedServices.GetRequiredService<ILinkTriageResponseEvidence>();
         await linkResponse.ExecuteAsync(relinkRequest, default);
@@ -629,16 +615,13 @@ public sealed class SentEvidencePollPersistenceTests
             await (await factory.DatabaseAsync).ScalarAsync<int>(
                 $"SELECT COUNT(*) FROM TriageHistory WHERE TriageCaseId = '{triageId:D}' AND EventType = 'triage_response_unlinked'"));
 
-        var completionLease = await scopedServices.GetRequiredService<IEditScopeLeases>().ClaimAsync(
-            new(EditScopeKind.Triage, triageId, 4, staffActor, "sent-poll-completion-edit"),
-            default);
         var completed = await scopedServices.GetRequiredService<ICompleteTriage>().ExecuteAsync(
             new(
                 triageId,
                 4,
                 staffActor,
                 "sent-poll-auto-link-complete")
-            { EditLeaseToken = completionLease.Token },
+            { EditLeaseToken = findingLease.Token },
             default);
         Assert.Equal(TriageState.Completed, completed.State);
         Assert.Equal(5, completed.Version);

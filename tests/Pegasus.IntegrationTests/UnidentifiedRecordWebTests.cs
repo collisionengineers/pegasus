@@ -10,6 +10,7 @@ using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.WhatsApp;
+using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
 using Pegasus.Web.Presentation;
@@ -36,7 +37,9 @@ public sealed class UnidentifiedRecordWebTests
 
         Assert.DoesNotContain("data-record-kind", html, StringComparison.Ordinal);
         Assert.Contains("data-unidentified-state=\"open\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-unidentified-action=\"close\"", html, StringComparison.Ordinal);
+        // The changes themselves wait for Edit.
+        Assert.DoesNotContain("data-unidentified-action=\"close\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-record-edit-form", html, StringComparison.Ordinal);
         // Back to Cases opens Unassigned Images on its open Unidentified items.
         Assert.Contains("href=\"/Cases?tab=unassigned&amp;show=unidentified\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain($"href=\"/Received/{receiptId:D}/Source\"", html, StringComparison.Ordinal);
@@ -154,6 +157,7 @@ public sealed class UnidentifiedRecordWebTests
 
         using var closed = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=Close", new()
         {
+            ["editLeaseToken"] = await EditTokenAsync(client, itemId),
             ["expectedVersion"] = (await VersionAsync(factory, itemId)).ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["operationKey"] = Guid.NewGuid().ToString("N"),
             ["reason"] = reason
@@ -214,6 +218,7 @@ public sealed class UnidentifiedRecordWebTests
 
         using var refused = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=Close", new()
         {
+            ["editLeaseToken"] = await EditTokenAsync(client, itemId),
             ["expectedVersion"] = (await VersionAsync(factory, itemId)).ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["operationKey"] = Guid.NewGuid().ToString("N"),
             ["reason"] = " "
@@ -237,6 +242,7 @@ public sealed class UnidentifiedRecordWebTests
 
         using var refused = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=LinkCase", new()
         {
+            ["editLeaseToken"] = await EditTokenAsync(client, itemId),
             ["caseId"] = Guid.NewGuid().ToString("D"),
             ["operationKey"] = Guid.NewGuid().ToString("N"),
             ["caseQuery"] = "AB12"
@@ -270,6 +276,7 @@ public sealed class UnidentifiedRecordWebTests
 
         using var refused = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=RegisterImages", new()
         {
+            ["editLeaseToken"] = await EditTokenAsync(client, itemId),
             ["vehicleRegistration"] = " ",
             ["reason"] = "Checked the plate.",
             ["operationKey"] = Guid.NewGuid().ToString("N")
@@ -313,6 +320,7 @@ public sealed class UnidentifiedRecordWebTests
 
         using var refused = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=OpenTriage", new()
         {
+            ["editLeaseToken"] = await EditTokenAsync(client, itemId),
             ["vehicleRegistration"] = " ",
             ["operationKey"] = Guid.NewGuid().ToString("N")
         });
@@ -689,7 +697,8 @@ public sealed class UnidentifiedRecordWebTests
         }
 
         // 0. Zero marks, no plate reading -> window still measured from the last received image (10:00:25 -> includes 10:15:10, excludes 10:15:26).
-        var zeroMarksHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        // The registration is prefilled in Register images, which the page offers while it is being edited.
+        var (_, zeroMarksHtml) = await RecordEditTestDriver.PressEditAsync(client, $"/Unidentified/{itemId:D}");
         Assert.Contains("data-unidentified-state=\"open\"", zeroMarksHtml, StringComparison.Ordinal);
         Assert.Contains("data-unidentified-chat-registrations=\"AB12CDE\"", zeroMarksHtml, StringComparison.Ordinal);
         Assert.Contains("data-unidentified-chat-messages>", zeroMarksHtml, StringComparison.Ordinal);
@@ -1041,6 +1050,7 @@ public sealed class UnidentifiedRecordWebTests
         var (_, itemId, _) = await SeedOpenItemAsync(factory, UnidentifiedReasonCode.NoUsableIdentification);
         using var closed = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=Close", new()
         {
+            ["editLeaseToken"] = await EditTokenAsync(client, itemId),
             ["expectedVersion"] = (await VersionAsync(factory, itemId)).ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["operationKey"] = Guid.NewGuid().ToString("N"),
             ["reason"] = "Not one of ours."
@@ -1077,11 +1087,16 @@ public sealed class UnidentifiedRecordWebTests
         var (itemId, reading) = await UploadUnidentifiedImageAsync(factory, client);
         Assert.Equal(VrmRecognitionOutcomeKind.Suggested, reading.Outcome);
 
-        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        Assert.DoesNotContain(
+            $"id=\"dismiss-reason-{reading.Id:D}\"",
+            await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}"),
+            StringComparison.Ordinal);
+        var (_, html) = await RecordEditTestDriver.PressEditAsync(client, $"/Unidentified/{itemId:D}");
         Assert.Contains($"id=\"dismiss-reason-{reading.Id:D}\"", html, StringComparison.Ordinal);
 
         using var dismissed = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=DismissReading", new()
         {
+            ["editLeaseToken"] = await EditTokenAsync(client, itemId),
             ["suggestionId"] = reading.Id.ToString("D"),
             ["operationKey"] = Guid.NewGuid().ToString("N"),
             ["reason"] = "Not this vehicle."
@@ -1104,12 +1119,13 @@ public sealed class UnidentifiedRecordWebTests
         var (itemId, reading) = await UploadUnidentifiedImageAsync(factory, client);
         Assert.Equal(VrmRecognitionOutcomeKind.NoReadableResult, reading.Outcome);
 
-        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        var (_, html) = await RecordEditTestDriver.PressEditAsync(client, $"/Unidentified/{itemId:D}");
         Assert.Contains($"data-reading=\"{reading.Id:D}\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain($"id=\"dismiss-reason-{reading.Id:D}\"", html, StringComparison.Ordinal);
 
         using var refused = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=DismissReading", new()
         {
+            ["editLeaseToken"] = await EditTokenAsync(client, itemId),
             ["suggestionId"] = reading.Id.ToString("D"),
             ["operationKey"] = Guid.NewGuid().ToString("N"),
             ["reason"] = "No plate is visible."
@@ -1387,18 +1403,27 @@ public sealed class UnidentifiedRecordWebTests
         await using var scope = factory.Services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>();
         var item = await store.GetAsync(itemId, CancellationToken.None);
-        await store.ResolveAsync(
-            new(
-                itemId,
-                item!.Version,
-                ActionActor.Automation("test-worker"),
-                $"unidentified-close-source:{Guid.NewGuid():N}",
-                "Closed for source display test.",
-                UnidentifiedResolutionTargetKind.Closed,
-                CloseUnidentified.ClosedTargetId,
-                null,
-                IntakeWebApplicationFactory.FixedUtcNow),
-            CancellationToken.None);
+        var actor = ActionActor.Automation("test-worker");
+        await RecordEditTestDriver.EditOnceAsync(
+            scope.ServiceProvider,
+            EditScopeKind.Unidentified,
+            itemId,
+            actor,
+            token => store.ResolveAsync(
+                new(
+                    itemId,
+                    item!.Version,
+                    actor,
+                    $"unidentified-close-source:{Guid.NewGuid():N}",
+                    "Closed for source display test.",
+                    UnidentifiedResolutionTargetKind.Closed,
+                    CloseUnidentified.ClosedTargetId,
+                    null,
+                    IntakeWebApplicationFactory.FixedUtcNow)
+                {
+                    EditLeaseToken = token
+                },
+                CancellationToken.None));
     }
 
     private static void AssertSourceCell(string html, Guid rowId, string expectedSource)
@@ -1468,6 +1493,7 @@ public sealed class UnidentifiedRecordWebTests
     {
         using var closed = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=Close", new()
         {
+            ["editLeaseToken"] = await EditTokenAsync(client, itemId),
             ["expectedVersion"] = (await VersionAsync(factory, itemId)).ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["operationKey"] = Guid.NewGuid().ToString("N"),
             ["reason"] = "Not our instruction"
@@ -1531,6 +1557,10 @@ public sealed class UnidentifiedRecordWebTests
             .Select(item => item.Id)
             .SingleAsync();
     }
+
+    /// <summary>Edit, pressed on the item's page; an edit already standing is carried on.</summary>
+    private static async Task<string> EditTokenAsync(HttpClient client, Guid itemId) =>
+        (await RecordEditTestDriver.PressEditAsync(client, $"/Unidentified/{itemId:D}")).Token;
 
     private static async Task<long> VersionAsync(IntakeWebApplicationFactory factory, Guid itemId)
     {

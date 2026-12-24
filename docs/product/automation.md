@@ -144,8 +144,8 @@ the Automation client's kill switch and the emergency control.
   client is recorded as `automation_token_rejected`.
 - Stop refuses every connector and leaves alone the leases its person holds,
   which are theirs.
-- Stop releases every Case lease and Triage or Vehicle images scope
-  Automation holds. Stop's own history entry records what it released; no
+- Stop releases every Case lease and Triage, Vehicle images or Unidentified
+  scope Automation holds. Stop's own history entry records what it released; no
   record gains history of its own. Switch, release and history commit
   together or not at all.
 - A send in flight when the client stops fails as
@@ -362,7 +362,8 @@ and other Case work.
   version (`receiptVersion`) and the destinations with the version each is
   checked against (`linkDestinations`: the matched Cases, or those a
   `caseQuery` of two characters or more finds). The call takes the Case's edit
-  lease token or holds the lease for that one command; the same key repeating a
+  lease token or holds the lease for that one command, and like every change to
+  the item is refused while somebody else is editing the item; the same key repeating a
   recorded link answers it again without a lease, and its filing steps stay with
   the Worker. `pegasus_unidentified_resolve` is **Close with reason** and
   nothing else (`targetKind` `Closed`): the destinations that only recorded an
@@ -520,7 +521,7 @@ cause.
   the call), or else claims the record's lease through the same Core port as
   staff, runs its one command and releases it. `pegasus_case_note_add` and
   `pegasus_case_query` take no lease and no version (`pegasus_triage_note_add`
-  takes the Triage version and scope). Report generation needs a lease but
+  takes the Triage version and no scope). Report generation needs a lease but
   does not consume a token it is given. A one-command write is refused while
   another editor holds the record, and when the expected version is not the
   record's own, older or newer: nothing is written and the claim is released.
@@ -553,9 +554,11 @@ cause.
 - On a Case a member of staff holds, `pegasus_edit_begin` with `takeOver`
   asks them to hand it over and waits inside the call for the lease or a
   refusal (declined, no answer, already asked). Neither the Automation Actor
-  nor a connector can force a take-over. A Vehicle images record a member of staff holds is asked
-  for the same way ([case-workspace](case-workspace.md)). On a Triage Case,
-  `takeOver` takes a staff scope at once, recorded in its history. Staff take over an
+  nor a connector can force a take-over. A Triage Case or a Vehicle images record a member of
+  staff holds is asked for the same way ([case-workspace](case-workspace.md)). An
+  Unidentified item has no begin: each act on it holds the item's scope for that one
+  command, or runs under the scope the member of staff the call acts as holds, and is
+  refused, with no way to ask, while anybody else holds it. Staff take over an
   Automation lease at once; the Automation Actor never takes over another
   Automation session's lease.
 - Permanent history records casework, lease claims and releases,
