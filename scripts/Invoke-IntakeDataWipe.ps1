@@ -23,7 +23,7 @@ $preserve = @(
     'ApprovedOutlookCategories', 'ApprovedSentPollStates',
     'Organizations', 'OrganizationRoles', 'OrganizationAdministrationOperations',
     'ContactRoles', 'ContactPrincipalLinks',
-    'Principals', 'PrincipalSequenceLineages', 'PrincipalApiCredentials',
+    'Principals', 'PrincipalSequenceLineages', 'PrincipalApiCredentials', 'PrincipalApiCalls',
     'PrincipalDomainEvidence', 'PrincipalDomainPackages', 'PrincipalReferences',
     'WorkflowConfigurations', 'LabourRateCards', 'ImageTags', 'SendToAiControl', 'SecurityEvents',
     'CaseSequences', 'ImageIntakeSequences', 'TriageSequences', 'UnidentifiedSequences',
@@ -72,12 +72,13 @@ $wipeTables = @(
 # PrincipalDomain reference tables went on 13 October; ApprovedOutlookCategories
 # went on 14 October; InspectionLocations and InspectionLocationPrincipalLinks
 # arrived on 17 October; IntegrationLogins, the integrations' logins an
-# Administrator replaces, arrived on 26 November.
+# Administrator replaces, arrived on 26 November; PrincipalApiCalls, the record of
+# answered Principal API calls, arrived on 23 December.
 $optionalPreserve = @(
     'TriageSequences', 'EmailTemplates', 'ContactRoles', 'OrganizationRoles',
     'PrincipalDomainEvidence', 'PrincipalDomainPackages', 'PrincipalReferences',
     'ApprovedOutlookCategories', 'InspectionLocations', 'InspectionLocationPrincipalLinks',
-    'IntegrationLogins'
+    'IntegrationLogins', 'PrincipalApiCalls'
 )
 
 Write-Output "=== Blob inventory: $storageAccount/$container ==="

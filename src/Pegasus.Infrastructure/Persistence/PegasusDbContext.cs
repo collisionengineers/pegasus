@@ -102,6 +102,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<MarketResearchSubmissionEntity> MarketResearchSubmissions => Set<MarketResearchSubmissionEntity>();
     internal DbSet<MarketResearchSubmissionFileEntity> MarketResearchSubmissionFiles => Set<MarketResearchSubmissionFileEntity>();
     internal DbSet<PrincipalApiCredentialEntity> PrincipalApiCredentials => Set<PrincipalApiCredentialEntity>();
+    internal DbSet<PrincipalApiCallEntity> PrincipalApiCalls => Set<PrincipalApiCallEntity>();
     internal DbSet<PrincipalSubmissionEntity> PrincipalSubmissions => Set<PrincipalSubmissionEntity>();
     internal DbSet<LabourRateCardEntity> LabourRateCards => Set<LabourRateCardEntity>();
 
@@ -272,6 +273,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
         CaseWorkModelConfiguration.Configure(builder);
         AssessmentModelConfiguration.Configure(builder);
         PrincipalCredentialModelConfiguration.Configure(builder);
+        PrincipalApiCallModelConfiguration.Configure(builder);
         PrincipalSubmissionModelConfiguration.Configure(builder);
         IntakeAllocationModelConfiguration.Configure(builder);
 
