@@ -93,26 +93,30 @@
 .cases-queue--cases[data-cases-queue="not_ready"] col.c-last { width: 30%; }
 .cases-queue--cases[data-cases-queue="review"] col.c-cl { width: 40%; }
 .cases-queue--cases[data-cases-queue="review"] col.c-update { width: 60%; }
+.cases-queue--cases[data-cases-queue="query"] col.c-cl { width: 22.3%; }
+.cases-queue--cases[data-cases-queue="query"] col.c-update { width: 50.2%; }
+.cases-queue--cases[data-cases-queue="query"] col.c-last { width: 27.5%; }
 .cases-queue--cases[data-cases-queue="held"] col.c-update { width: 37.5%; }
 .cases-queue--cases[data-cases-queue="held"] col.c-last-held { width: 40%; }
 /* A heading of two words takes two lines rather than running under the next
-   one. Below 1580px the cells and the dates are tighter, and Last Update's date
-   drops to a second line where the first has no room for it. */
+   one, and Last Update's date drops to a second line where the first has no
+   room for it. Below 1580px the cells and the dates are tighter. */
 @media (min-width: 761px) {
     .cases-queue--cases .cases-table .table th > :is(a, span) { padding-inline: 8px; line-height: 1.2; white-space: normal; }
     .cases-queue--cases .cases-table .table td:not(.cases-open, [colspan]) { padding-inline: 8px; }
+    .cases-queue--cases .cases-update-content { flex-wrap: wrap; }
 }
 @media (min-width: 761px) and (max-width: 1579px) {
     .cases-queue--cases .cases-table .table th > :is(a, span) { padding-inline: 6px; gap: 2px; }
     .cases-queue--cases .cases-table .table td:not(.cases-open, [colspan]) { padding-inline: 6px; }
     .cases-queue--cases .cases-table .table td.nowrap:not(.mono) { font-size: 12px; }
-    .cases-queue--cases .cases-update-content { flex-wrap: wrap; }
+    .cases-queue--cases .cases-update-time { max-width: 100%; white-space: normal; }
     .cases-queue--cases col.c-ref { width: 160px; }
     .cases-queue--cases col.c-reg { width: 76px; }
-    .cases-queue--cases col.c-prin { width: 68px; }
+    .cases-queue--cases col.c-prin { width: 70px; }
     .cases-queue--cases col.c-date { width: 84px; }
-    .cases-queue--cases[data-cases-queue="held"] col.c-update { width: 32%; }
-    .cases-queue--cases[data-cases-queue="held"] col.c-last-held { width: 46%; }
+    .cases-queue--cases[data-cases-queue="held"] col.c-update { width: 31.4%; }
+    .cases-queue--cases[data-cases-queue="held"] col.c-last-held { width: 46.6%; }
 }
 .cases-update-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding-block: 3px; }
 .cases-scheduled-tag { min-height: 20px; padding: 1px 7px; font-size: 10.5px; font-weight: 700; gap: 4px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
