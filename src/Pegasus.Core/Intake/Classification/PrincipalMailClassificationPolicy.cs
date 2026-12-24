@@ -523,7 +523,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
     {
         // An Authority Note is not the report whose outcome the Audit reads;
         // its terms can mention a total loss without stating one.
-        if (fragments.Any(fragment => AuthorityNoteTitleRegex().IsMatch(fragment.Text)))
+        if (fragments.Any(fragment => PrintsAuthorityNoteTitle(fragment.Text)))
         {
             return null;
         }
@@ -684,6 +684,9 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
     // Audit identity. The report is accepted only on an unnegated literal.
     [GeneratedRegex(@"\brepairable\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RepairableLiteralRegex();
+
+    /// <summary>Whether the text prints "Authority Note" as a line of its own, the document's title.</summary>
+    internal static bool PrintsAuthorityNoteTitle(string text) => AuthorityNoteTitleRegex().IsMatch(text);
 
     [GeneratedRegex(@"^[ \t]*Authority[ \t]+Note[ \t]*\r?$", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant, 100)]
     private static partial Regex AuthorityNoteTitleRegex();
