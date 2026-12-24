@@ -252,11 +252,11 @@ and other Case work.
 - `pegasus_case_get` returns the current saved Case-detail values accepted by
   `pegasus_case_update_details` in its `details` object, including vehicle
   year, mileage, inspection dates, and the Case-local contact and note values.
-  It reads the Received date and In hire the same way, and, to the holder of
+  It reads the Instruction date (`receivedDate`) and In hire the same way, and, to the holder of
   the Case's edit lease only, `mileageSources`: the figures kept for the car, as
   the Case page's Mileage source list offers them, each with the identifier
   `pegasus_case_update_details` `mileageSourceId` takes. That tool also sets the
-  Received date (which a Case always keeps, and which the earlier report's work
+  Instruction date (which a Case always keeps, and which the earlier report's work
   only reads once the Case has its Audit) and In hire (Yes or No; empty is Not
   told), and clears the mileage with `clearMileage` (a call also naming
   `vehicleMileage` is refused). A picked figure keeps its source unless

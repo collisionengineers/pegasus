@@ -408,7 +408,7 @@ internal sealed class IntakeMcpTools(
         [Description("accept only: vehicle mileage.")] long? vehicleMileage = null,
         [Description("accept only: accident circumstances.")] string? accidentCircumstances = null,
         [Description("accept only: date of incident, yyyy-MM-dd.")] string? incidentDate = null,
-        [Description("accept only: the instruction's inspection date, yyyy-MM-dd; it is the Case's inspection deadline. The Case's Inspection date is the received date unless this differs from the date the item gave; a standalone Audit's is its original report's date where that is read.")] string? inspectionDate = null,
+        [Description("accept only: the instruction's inspection date, yyyy-MM-dd; it is the Case's inspection deadline. The Case's Inspection date is its Instruction date unless this differs from the date the item gave; a standalone Audit's is its original report's date where that is read.")] string? inspectionDate = null,
         [Description("allocate only: the allocation attemptId from pegasus_intake_get that failed and is being retried.")] Guid? expectedAttemptId = null,
         [Description("allocate: why the allocation is retried; register_images: why the images are registered under this registration; 1 to 500 characters.")] string? reason = null,
         [Description("resolve_inspection_address only: the address that corrects the suggestion, or is supplied where nothing was suggested, at most 1000 characters; omit to accept the suggestion.")] string? inspectionAddress = null,

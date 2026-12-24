@@ -121,7 +121,7 @@ internal sealed record CaseGetDetailsToolItem(
     DateOnly? InspectionDate,
     DateOnly? InspectionDeadline,
     Guid? SignOffEngineerId,
-    [property: Description("The day the Case was received, Europe/London; pegasus_case_update_details receivedDate changes it, but not on the earlier report's work once the Case has its Audit.")] DateOnly ReceivedDate,
+    [property: Description("The Case's Instruction date: the day it was received, Europe/London, unless staff set another; pegasus_case_update_details receivedDate changes it, but not on the earlier report's work once the Case has its Audit.")] DateOnly ReceivedDate,
     [property: Description("Whether the claimant's vehicle is in hire: Yes, No or NotTold when it was never set or was cleared; pegasus_case_update_details inHire sets it.")] string InHire);
 
 internal sealed record CaseMileageSourceToolItem(
@@ -247,7 +247,7 @@ internal sealed class CaseMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Searches Cases as the Cases page and Search do: by text, reference, registration, claimant, claim number and Principal, and by the page's filters: Case stage (Not ready, Review, With Engineer, Report sent, Query, Held or Closed), urgent only, Engineer or Unassigned, Received date or Received from and to, Origin, and the order of the list. Triage Cases, in any Triage state, are listed only with includeTriage and the Received files grant: a t. reference finds one, and its caseId opens it with pegasus_triage_get. A Triage Case has no Case stage, so a state filter leaves Triage Cases out. Returns a bounded page and an opaque continuation cursor. " + AutomationToolText.ReceivedFilesDiscovery)]
+    [Description("Searches Cases as the Cases page and Search do: by text, reference, registration, claimant, claim number and Principal, and by the page's filters: Case stage (Not ready, Review, With Engineer, Report sent, Query, Held or Closed), urgent only, Engineer or Unassigned, Instruction date, or Instruction date from and to, Origin, and the order of the list. Triage Cases, in any Triage state, are listed only with includeTriage and the Received files grant: a t. reference finds one, and its caseId opens it with pegasus_triage_get. A Triage Case has no Case stage, so a state filter leaves Triage Cases out. Returns a bounded page and an opaque continuation cursor. " + AutomationToolText.ReceivedFilesDiscovery)]
     public async Task<CaseSearchToolResult> SearchAsync(
         [Description("Free text, as the Search page's Case or reference box takes it: part of a Case reference, Audit reference, registration (ignoring spaces and hyphens), claimant or claim number, a whole Principal code or an Engineer's account id. It does not match a Case's state or where it came from.")] string? query = null,
         [Description("Exact or partial case reference filter.")] string? caseReference = null,
@@ -261,11 +261,11 @@ internal sealed class CaseMcpTools(
         [Description("Only the Cases marked urgent.")] bool urgentOnly = false,
         [Description("Only the Cases assigned to this Engineer, from pegasus_vocabulary_get staff; with unassigned, those and the Cases with none.")] Guid? engineerId = null,
         [Description("Only the Cases with no Engineer assigned; with engineerId, that Engineer's too.")] bool unassigned = false,
-        [Description("Only the Cases received on this day, yyyy-MM-dd (UK time).")] string? receivedDate = null,
-        [Description("Only the Cases received on or after this day, yyyy-MM-dd (UK time).")] string? fromDate = null,
-        [Description("Only the Cases received on or before this day, yyyy-MM-dd (UK time).")] string? toDate = null,
+        [Description("Only the Cases whose Instruction date is this day, yyyy-MM-dd (UK time).")] string? receivedDate = null,
+        [Description("Only the Cases whose Instruction date is on or after this day, yyyy-MM-dd (UK time).")] string? fromDate = null,
+        [Description("Only the Cases whose Instruction date is on or before this day, yyyy-MM-dd (UK time).")] string? toDate = null,
         [Description("The Search page's Origin box: the Case's origin, written exactly as items[].origin shows it.")] string? origin = null,
-        [Description("The order: ReceivedDesc (the default), ReceivedAsc, ReferenceAsc, ReferenceDesc, RegistrationAsc, RegistrationDesc, ClaimantAsc, ClaimantDesc, PrincipalAsc or PrincipalDesc. A cursor belongs to the order it was returned for.")] string? sort = null,
+        [Description("The order: ReceivedDesc (the default; newest Instruction date first), ReceivedAsc, ReferenceAsc, ReferenceDesc, RegistrationAsc, RegistrationDesc, ClaimantAsc, ClaimantDesc, PrincipalAsc or PrincipalDesc. A cursor belongs to the order it was returned for.")] string? sort = null,
         [Description(AutomationToolText.Cursor)] string? cursor = null,
         [Description(AutomationToolText.PageSize)] int? limit = null,
         CancellationToken cancellationToken = default)
@@ -355,7 +355,7 @@ internal sealed class CaseMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Returns one case as a bounded projection: its summary and version, its Claim source and Repairer, the third party's insurer, what still holds it from being ready, its current details (Received date and In hire among them), mileageSources (to the holder of the Case's edit lease only: the figures pegasus_case_update_details mileageSourceId can pick), and independently paged document inventory and history. Document content is retrieved with pegasus_document_download, or with pegasus_document_download_batch for 1 to 25 documents in one call. " + AutomationToolText.ReceivedFilesDiscovery)]
+    [Description("Returns one case as a bounded projection: its summary and version, its Claim source and Repairer, the third party's insurer, what still holds it from being ready, its current details (receivedDate, which is its Instruction date, and In hire among them), mileageSources (to the holder of the Case's edit lease only: the figures pegasus_case_update_details mileageSourceId can pick), and independently paged document inventory and history. Document content is retrieved with pegasus_document_download, or with pegasus_document_download_batch for 1 to 25 documents in one call. " + AutomationToolText.ReceivedFilesDiscovery)]
     public async Task<CaseGetToolResult> GetAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("Opaque document cursor returned by the previous response.")] string? documentCursor = null,

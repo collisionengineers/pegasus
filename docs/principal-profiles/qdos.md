@@ -242,7 +242,7 @@ QDOS grammar (policy):
 - **Letter date**: the letter's own `Date:`, `Instruction Date:` or
   `Date of Instruction:` row is a label boundary only. It still ends the value
   before it on a flattened row and is skipped inside a party block, but it
-  never becomes a field: the Case's Received date is its instruction date
+  never becomes a field: the Case's Instruction date is the day it was received
   ([Intake](../product/intake.md)).
 
 Corpus tests: `tests/Pegasus.IntegrationTests/QdosMappingExtractionTests.cs`

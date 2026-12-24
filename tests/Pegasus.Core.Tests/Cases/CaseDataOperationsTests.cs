@@ -390,6 +390,31 @@ public sealed class CaseDataOperationsTests
         Assert.Equal(new DateOnly(2026, 7, 3), CaseDataPolicy.ReceivedDate(null, created));
     }
 
+    /// <summary>Issue 3057: the Created date is the day the Case arrived, whatever Instruction date staff set since.</summary>
+    [Fact]
+    public void TheCreatedDateStaysWhenStaffSetAnotherInstructionDate()
+    {
+        var created = new DateTimeOffset(2026, 7, 3, 9, 0, 0, TimeSpan.Zero);
+        // 23:30 UTC on 1 July is 00:30 on 2 July in London (BST).
+        var arrived = new DateTimeOffset(2026, 7, 1, 23, 30, 0, TimeSpan.Zero);
+        Assert.Equal(new DateOnly(2026, 7, 2), CaseDataPolicy.CreatedDate(arrived, created));
+        Assert.Equal(new DateOnly(2026, 7, 3), CaseDataPolicy.CreatedDate(null, created));
+
+        var item = new CaseSearchItem(
+            Guid.NewGuid(), "QDOS26001", null, CaseType.Inspection, "QDOS",
+            CaseLifecycleState.NotReady, null, null, null, null,
+            arrived, "Email", created);
+        Assert.Equal(new DateOnly(2026, 7, 2), item.CreatedDate);
+
+        var changed = item with
+        {
+            ReceivedAtUtc = CaseDataPolicy.CorrectedReceivedAt(new DateOnly(2026, 6, 20), arrived, created)!.Value,
+            ReceivedBeforeChangeAtUtc = arrived
+        };
+        Assert.Equal(new DateOnly(2026, 6, 20), LondonCalendar.DateAt(changed.ReceivedAtUtc));
+        Assert.Equal(new DateOnly(2026, 7, 2), changed.CreatedDate);
+    }
+
     [Fact]
     public void AnInstructionsOwnInspectionDateDoesNotStandOnANewCase()
     {

@@ -178,9 +178,19 @@ public static class NeedsAttentionPresentation
             second,
             new WorkCentreFact("Owner", OwnerLabel(item)),
             new WorkCentreFact("Due", Labels.DueText(item.Due, now)),
-            new WorkCentreFact("Received", Labels.ReceivedText(item.Received, now))
+            CarriesInstructionDate(item.Kind)
+                ? new WorkCentreFact(CaseWorkspaceLabels.Frame.InstructionDate, Labels.ReceivedAge(item.Received, now))
+                : new WorkCentreFact(Labels.Received, Labels.ReceivedText(item.Received, now))
         ];
     }
+
+    /// <summary>
+    /// The kinds whose Received is the Case's own Instruction date; the others'
+    /// is when their task, query, images, draft or item came in.
+    /// </summary>
+    private static bool CarriesInstructionDate(NeedsAttentionKind kind) =>
+        kind is NeedsAttentionKind.HeldDecision or NeedsAttentionKind.ReviewCase
+            or NeedsAttentionKind.UnassignedEngineer or NeedsAttentionKind.WithEngineer;
 }
 
 /// <summary>One fact on the expanded row; an empty value reads "Not recorded".</summary>

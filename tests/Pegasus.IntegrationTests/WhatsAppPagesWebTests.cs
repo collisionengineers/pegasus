@@ -229,7 +229,7 @@ public sealed class WhatsAppPagesWebTests
                 .Select(item => item.Reference)
                 .SingleAsync();
 
-            // A Received date staff changed does not move where the contact's
+            // An Instruction date staff changed does not move where the contact's
             // messages start: they still show from the day it was received.
             var inspectionCase = await context.Cases.SingleAsync(item => item.Id == inspectionId);
             inspectionCase.CorrectedReceivedAtUtc = At.AddYears(1);

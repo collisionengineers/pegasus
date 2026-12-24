@@ -90,9 +90,9 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
                 row.AuditReference,
                 row.PrincipalCode,
                 type,
-                // Received remains the staff correction when present; Created is the original receipt or manual creation.
+                // The Instruction date is the staff correction when present; Created is the original receipt or manual creation.
                 CaseDataPolicy.ReceivedDate(row.CorrectedReceivedAtUtc ?? row.OriginReceivedAtUtc, row.CreatedAtUtc),
-                CaseDataPolicy.ReceivedDate(row.OriginReceivedAtUtc, row.CreatedAtUtc),
+                CaseDataPolicy.CreatedDate(row.OriginReceivedAtUtc, row.CreatedAtUtc),
                 row.WorkflowState is null ? null : Enum.Parse<CaseLifecycleState>(row.WorkflowState),
                 row.TriageState is null ? null : EfTriageStore.ParseState(row.TriageState),
                 row.AssignedEngineerId,

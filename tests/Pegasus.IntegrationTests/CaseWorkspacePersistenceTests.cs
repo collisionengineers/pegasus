@@ -731,13 +731,14 @@ public sealed partial class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase 
         var frame = Assert.IsType<CasePageFrameData>(
             await store.GetPageFrameAsync(harness.CaseId, CancellationToken.None));
         Assert.Equal(Pegasus.Core.LondonCalendar.StartOfDay(corrected), frame.Frame.Summary.ReceivedAtUtc);
+        Assert.Equal(received, frame.Frame.Summary.CreatedDate);
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
             var line = await context.CaseHistory.AsNoTracking()
                 .Where(item => item.CaseId == harness.CaseId && item.OperationKey == "received-save")
                 .Select(item => item.Reason)
                 .SingleAsync();
-            Assert.Contains("Received date", line, StringComparison.Ordinal);
+            Assert.Contains("Instruction date", line, StringComparison.Ordinal);
         }
         await AssertGenerationStateAsync(
             harness,

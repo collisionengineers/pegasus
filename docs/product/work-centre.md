@@ -323,9 +323,10 @@ next action as a button, and an icon-only **Dismiss** named "Dismiss
   empty group is not drawn. Order is due instant (earliest first, undated
   last), then received, then reference.
 - Due reads in words ("2 days overdue", "Due today", "Due tomorrow", "Due
-  Fri", "Due 24 Sep"); Received is the age ("3 d ago"). An urgent Case shows
-  **Urgent** on its Work Centre rows. The marker does not reorder rows, so due
-  dates still decide the order.
+  Fri", "Due 24 Sep"); Received is the age ("3 d ago"). A Case's own runs from
+  its Instruction date, which is what the open row's facts call it. An urgent
+  Case shows **Urgent** on its Work Centre rows. The marker does not reorder
+  rows, so due dates still decide the order.
 - The list is paged at 50: "Page {n} of {N} · earliest due first", with
   Previous and Next. An item leaves only when it no longer qualifies or is
   dismissed.
@@ -459,10 +460,10 @@ whose choices are Search's and Unassigned. A filter in use is highlighted, and
 **Clear** removes all of them. Results update in place and keep the Find field
 mounted, preserving its current text and selection while staff type.
 
-**Order.** Every list starts newest received first. In the Case queues each
+**Order.** Every list starts newest received first, a Case queue by Instruction date. In the Case queues each
 heading sorts its column (`sort=`, `dir=`), both ways; only the sorted heading
 shows a direction. A first press sorts text A to Z and Due soonest first;
-Received and Last Update start newest first. Engineer sorts by the words the row shows, so an
+Instruction date, Created date and Last Update start newest first. Engineer sorts by the words the row shows, so an
 account that no longer resolves sorts as "Former staff". A Case without a value
 for the sorted column comes last either way. Held sorts State by review date; Queries puts the Held
 Cases with a review date before those reading Query, and the other way round.
@@ -475,7 +476,7 @@ An unknown `sort`, `dir` or `engineer` value answers Not found.
 others. A row is a card with its headings as captions, so a list beside the
 filters, spoken as "Sort", offers the same columns: choosing one gives that
 column's first direction, and the arrow turns it round. The arrow is spoken with
-the column and the order the list is in ("Sort Received, descending"). Both keep
+the column and the order the list is in ("Sort Instruction date, descending"). Both keep
 the queue and its filters and, like a heading, start at page 1. A press on a card
 opens the row and its reference opens the Case, as in the table.
 
@@ -515,7 +516,8 @@ the open row.
 
 **Rows.** Each queue keeps its own row shape:
 
-- a Case row: Case/PO, registration, claimant, Principal, received, due,
+- a Case row: Case/PO, registration, claimant, Principal, Instruction date,
+  Created date, due,
   Last Update, the latest stage move, assignment or staff note ([cases](cases.md#last-update)), then Missing (Not ready), the Engineer (With Engineer, "Unassigned" when
   none) or the state (Queries and Held; Review has no State column).
   "Editing · name" stands under the Case/PO while a staff edit lease is
@@ -563,7 +565,7 @@ full Case**.
 
 `/Search` is the advanced search. Its filters are Case or reference,
 Registration, Claimant, Claim reference, Principal (a select), Case stage,
-Engineer (a select), Received from and to, and Origin, with Search and
+Engineer (a select), Instruction date from and to, and Origin, with Search and
 Clear.
 
 - **Case or reference**, which also takes the utility bar search box's and

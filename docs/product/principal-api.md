@@ -169,7 +169,7 @@ declared value as stated.
   Principal's name once the Case exists, whichever route creates it
   (automatic allocation or a reasoned retry), under the receipt's operation
   key so it is written once. A Triage's note is not written.
-- **No instruction date.** The Case's Received date is the day Pegasus
+- **No instruction date.** The Case's Instruction date is the day Pegasus
   received the submission. The body has no `instructionDate`.
 - **Files** (optional, zero or more): each a `fileName` and base64
   `contentBase64`. The extension is the file type, as on every intake

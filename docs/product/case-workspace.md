@@ -342,13 +342,16 @@ report's own, a Held Case included; otherwise the first that applies:
 ### Case details
 
 - Case card: Claim reference (the Principal's claim number; Our ref is the
-  immutable Case reference on the ribbon), Incident date, Received, Due by,
+  immutable Case reference on the ribbon), Incident date, Instruction date,
+  Created date, Due by,
   Sign-off Engineer, the mailbox and time a report was sent, and the derived
   Matter line (nature of incident, claimant, incident date).
-- Received is a date, with no time ([Received date](cases.md#received-date)).
+- Instruction date is a date, with no time
+  ([Instruction date](cases.md#instruction-date)).
   Staff change it in the Case form; a Case always has one, so an emptied box
   changes nothing. In the primary view of a Case that has its Audit it only
   reads.
+- [Created date](cases.md#created-date) stands beside it and only ever reads.
 - Due by shows staff's date, else the instruction's deadline. Overdue shows
   beside it only on an open Case (Not ready, Review, With Engineer, Held),
   from the persisted due instant under the Work Centre's rule, so it can

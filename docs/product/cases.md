@@ -135,7 +135,7 @@ keep what they recorded.
 - Identity (Principal, Case/PO, type, Audit reference), fixed at
   allocation.
 - Source links, origin and, per work, typed Case data (Principal, claimant,
-  claim, vehicle, accident, instruction with received date and VAT status,
+  claim, vehicle, accident, instruction with Instruction date and VAT status,
   inspection) with provenance ([intake](intake.md)).
 - Its own copy of its accepted parties and inspection address, never
   rewritten by directory edits ([contacts-and-access](contacts-and-access.md)).
@@ -146,7 +146,7 @@ A Case is never deleted; its identity and history survive every outcome.
 Pegasus imports no predecessor Cases or application data (reference register
 data may be loaded) and invents no historical Cases from old mail.
 
-### Received date
+### Instruction date
 
 The day the Case was received, Europe/London: its instruction's receipt, or its
 creation when staff create it directly.
@@ -154,13 +154,11 @@ creation when staff create it directly.
 - Staff may change it on the Case
   ([case-workspace](case-workspace.md#case-details)), and History records the
   change as for other Case data.
-- Everything that gives a Case's Received date takes the changed one: the Case
-  record, the lists with their received filters and order, Work Centre, a
-  Contact's latest Case, the Case list report's Instructed date, the Case export's
+- Everything that gives a Case's Instruction date takes the changed one: the Case
+  record, the lists with their Instruction date filters and order, Work Centre, a
+  Contact's latest Case, the Case list spreadsheet, the Case export's
   `Instruction Date`, the date the report says instructions were received, and
   the Automation tools' Case search and reads.
-- The Case list spreadsheet shows Received as Instructed date beside a Created
-  date no edit changes, and filters by Created date.
 - The Case's WhatsApp tab still starts a contact's messages from when the Case
   was in fact received: a changed date is for display and the report only.
 - A change marks stale every generated report of the Case that prints it, the
@@ -169,14 +167,24 @@ creation when staff create it directly.
   ([administration](administration.md)).
 - Changing it moves neither the Inspection date nor Due by.
 
+### Created date
+
+The day the Case's instruction arrived, Europe/London, or the Case's creation day
+when staff create it directly.
+
+- No edit changes it: it is the Instruction date until staff set another, and
+  stays when they do.
+- The Case page shows it read-only, the Case queues in a column that sorts, and
+  the Case list spreadsheet beside the Instruction date and as its date filter.
+
 ### Inspection date
 
 The date the report says the damage was assessed, held per work.
 
 - A new Inspection or Inspection + Audit Case's Inspection date is the date it
-  was received (its Received date, Europe/London), for every Principal and by
+  was received (its Instruction date, Europe/London), for every Principal and by
   every route, in place of any date its instruction gives.
-- A standalone Audit's is the date of its original report, never the Received
+- A standalone Audit's is the date of its original report, never the Instruction
   date. Where that report is read
   ([Original report](case-workspace.md#original-report)) its date replaces the
   instruction's; until then it is the date the instruction states, or blank

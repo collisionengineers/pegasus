@@ -42,12 +42,18 @@ organisation. A one-off Case belongs to it and is referenced by its
 registration.
 _Avoid_: one-off Principal, no Principal
 
-**Received date**:
+**Instruction date**:
 The Europe/London date a Case was received: its instruction's receipt, or
 its creation when staff create it directly, unless staff set another on the
 Case. It is the Case's only instruction date: the Case export's
 `Instruction Date` and the date the report says instructions were received.
-_Avoid_: Instruction date (as a separate fact), processed date
+_Avoid_: Received date, Instructed date, processed date
+
+**Created date**:
+The Europe/London date a Case's instruction arrived, or the Case's creation
+when staff create it directly. No edit changes it; it is the Case's
+Instruction date until staff set another.
+_Avoid_: Received date
 
 **Image intake**:
 A durable Image-initiated Case record for image-only material with a usable

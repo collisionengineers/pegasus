@@ -1229,6 +1229,36 @@ public sealed class CaseDetailsWebTests
     }
 
     /// <summary>
+    /// Issue 3057: the Created date is read-only while the Case edits, and a
+    /// post that names one changes nothing.
+    /// </summary>
+    [Fact]
+    public async Task TheCreatedDateTakesNoInputAndAPostedOneIsIgnored()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            AcceptWorkspaceSaves = true,
+            State = CaseLifecycleState.ReportPreparation
+        };
+        using var workspace = await EnterEngineerEditModeAsync(
+            store, services => Substitute<ISaveCaseWorkspace>(services, store));
+        var before = CreatedDateCell(await workspace.GetWorkspaceAsync());
+        Assert.DoesNotContain("<input", before, StringComparison.Ordinal);
+
+        using var response = await PostFetchCommitAsync(
+            workspace, ("claimantName", "Case claimant"), ("createdDate", "2001-01-01"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.NotEqual(new DateOnly(2001, 1, 1), Assert.Single(store.Saves).Overview?.ReceivedDate);
+        var after = await workspace.GetWorkspaceAsync();
+        Assert.Equal(before, CreatedDateCell(after));
+        Assert.DoesNotContain("name=\"createdDate\"", after, StringComparison.Ordinal);
+
+        static string CreatedDateCell(string html) =>
+            Assert.Single(Regex.Matches(html, "<div class=\"fc ro\" data-created-date>.*?</div></div>", RegexOptions.Singleline)).Value;
+    }
+
+    /// <summary>
     /// A commit without the script's header is a plain form post: it keeps its redirect,
     /// and the page it lands on carries the notice and the commit it confirms.
     /// </summary>
