@@ -248,7 +248,7 @@ internal sealed class TriageMcpTools(
         [Description("The instruction Case identifier.")] Guid instructionCaseId,
         [Description("Link or Unlink.")] string action,
         [Description(VersionDescription)] long expectedTriageVersion,
-        [Description("The instruction Case version the caller observed; a stale value fails closed.")] long expectedCaseVersion,
+        [Description("The instruction Case version the caller observed; a stale value fails closed unless the write runs under an edit lease already held.")] long expectedCaseVersion,
         [Description(ReasonDescription)] string reason,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description(HeldLeaseDescription)] string? editLeaseToken = null,

@@ -1129,6 +1129,63 @@ public sealed class AutomationConnectorAuthorizationTests
     }
 
     /// <summary>
+    /// A connector's write with no token resumes the lease its person holds, so system work that
+    /// moved the Case past the version it expects does not refuse it. Once that lease is ended the
+    /// same version is a fresh claim's, and is refused.
+    /// </summary>
+    [Fact]
+    public async Task AConnectorsWriteUnderItsPersonsLeaseIsNotRefusedForAnOlderVersion()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = DesktopSignInTestSupport.WithDesktopSignIn(factory);
+        var caseId = await SeedAcceptedCaseAsync(host);
+        using var client = CreateConnector(host);
+        var staffId = await DesktopSignInTestSupport.CreateStaffAsync(host, "connector-resumer", StaffRole.User);
+        using var browser = CreateBrowser(host);
+        await DesktopSignInTestSupport.SignInAsync(browser, "connector-resumer");
+        var (connectorToken, _) = await ConnectorTokensAsync(
+            browser, client, $"{AutomationMcp.CasesScope} {AutomationMcp.DocumentsScope}");
+        var person = ActionActor.Staff(staffId, [StaffRole.User]);
+        string AddDocument(int id, string name, long version) => ToolCallPayload(id, "pegasus_document_add", new
+        {
+            caseId,
+            fileName = name + ".txt",
+            mediaType = "text/plain",
+            contentBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(name)),
+            semanticRole = "Other",
+            expectedCaseVersion = version,
+            operationKey = "mcp:" + name
+        });
+
+        var read = await GetWorkflowVersionAsync(host, caseId);
+        string pageToken;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            pageToken = (await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, read, person, "browser-resumed-edit"), CancellationToken.None)).Token;
+        }
+        await (await factory.DatabaseAsync).ExecuteAsync(
+            $"UPDATE CaseWorkflows SET Version = Version + 1 WHERE CaseId = '{caseId:D}'");
+
+        using (var resumed = await PostMcpAsync(client, connectorToken, AddDocument(1, "resumed-lease", read)))
+        {
+            Assert.False((await ReadStructuredContentAsync(resumed)).GetProperty("isReplay").GetBoolean());
+        }
+
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ReleaseAsync(
+                new(caseId, person, "browser-resumed-end", pageToken), CancellationToken.None);
+        }
+        using (var fresh = await PostMcpAsync(client, connectorToken, AddDocument(2, "fresh-claim", read)))
+        {
+            Assert.Contains("the case changed since it was read", await ReadErrorTextAsync(fresh), StringComparison.Ordinal);
+        }
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseWorkflows WHERE CaseId = '{caseId:D}' AND EditLeaseHolder IS NULL"));
+    }
+
+    /// <summary>
     /// A Triage Case's scope is its person's the same way: the connector is
     /// handed the scope they hold, which is nobody's takeover, its writes
     /// leave the scope standing, and a write of theirs at the version they

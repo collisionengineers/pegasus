@@ -96,7 +96,7 @@ internal sealed class DocumentMcpTools(
         [Description("The leaf file name; path components are rejected.")] string fileName,
         [Description("The document media type.")] string mediaType,
         [Description("The document semantic role name: OriginalSource, Instruction, Image, Correspondence, EngineerReport, AuditReport, CeEstimate, ExternalEstimate, RepairInvoice, ValuationEvidence, or Other. AuditReport is the original report an Audit audits, shown to staff as Original report.")] string semanticRole,
-        [Description("The case version observed by the caller; a stale value fails closed.")] long expectedCaseVersion,
+        [Description(AutomationToolText.ExpectedCaseVersion)] long expectedCaseVersion,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("The complete document content encoded as base64; omit it when using uploadId or the intake asset identifiers.")] string? contentBase64 = null,
         [Description("A staged upload from pegasus_upload_begin whose parts are all sent; omit it when using contentBase64 or the intake asset identifiers.")] Guid? uploadId = null,

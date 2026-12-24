@@ -159,7 +159,9 @@ public sealed partial class OneCommandEdit(
     /// <c>pegasus_edit_begin</c> presents its token and the command runs under it unchanged; the
     /// Automation Actor's lease stands until the caller ends it (operator, 8 October 2026). A
     /// caller that presents none gets the lease for that one command, claimed with a key derived
-    /// from the command's so a replay replays the claim (operator, 1 October 2026). A member of
+    /// from the command's so a replay replays the claim (operator, 1 October 2026), and a Case
+    /// that moved past <paramref name="expectedVersion"/> refuses the command as changed before it
+    /// runs (<see cref="OneCommandEditAuthority.RequireCaseWriteAtExpectedVersion"/>). A member of
     /// staff who already holds the Case's lease runs the command under that lease
     /// (<see cref="ResumeOwnCaseLeaseAsync"/>): a write from Pegasus Desktop or through their
     /// connector leaves it standing (<see cref="CaseEditAuthority.WriteEndsLease"/>), and
@@ -292,7 +294,11 @@ public sealed partial class OneCommandEdit(
                 expectedVersion,
                 actor,
                 OneCommandEditAuthority.DeriveOperationKey(operationKey, ":lease"),
-                claim => action(claim.Token),
+                claim =>
+                {
+                    OneCommandEditAuthority.RequireCaseWriteAtExpectedVersion(claim, expectedVersion);
+                    return action(claim.Token);
+                },
                 cancellationToken);
     }
 

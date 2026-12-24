@@ -982,6 +982,51 @@ public sealed class AutomationWhatsAppIngressTests
         Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageCaseLinks"));
     }
 
+    /// <summary>
+    /// Filing a message's file holds the Case before the message is linked: an older Case version
+    /// and an unknown Case are refused with nothing linked, and the current version links and files.
+    /// </summary>
+    [Fact]
+    public async Task FilingAtAnOlderCaseVersionIsRefusedWithNothingLinked()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        await SeedMessagesAsync(mcpFactory);
+        await StageFileAsync(mcpFactory, "m-file", "A repairer's note."u8.ToArray());
+        var message = await MessageIdAsync(factory, "m-file");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+        var read = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        await (await factory.DatabaseAsync).ExecuteAsync(
+            $"UPDATE CaseWorkflows SET Version = Version + 1 WHERE CaseId = '{caseId:D}'");
+        string File(int id, Guid target, long version, string operationKey) =>
+            ToolCallPayload(id, "pegasus_whatsapp_link_case", new
+            {
+                caseId = target, messageIds = new[] { message }, operationKey, fileAs = "document", expectedVersion = version
+            });
+
+        using (var stale = await PostMcpAsync(client, token, File(1, caseId, read, "mcp:wa-file-older")))
+        {
+            Assert.Contains("the case changed since it was read", await RefusalAsync(stale), StringComparison.Ordinal);
+        }
+        using (var unknown = await PostMcpAsync(client, token, File(2, Guid.NewGuid(), 0, "mcp:wa-file-unknown")))
+        {
+            Assert.Contains("The case was not found.", await RefusalAsync(unknown), StringComparison.Ordinal);
+        }
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageCaseLinks"));
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseWorkflows WHERE CaseId = '{caseId:D}' AND EditLeaseHolderKind IS NULL"));
+
+        using (var filed = await PostMcpAsync(client, token, File(3, caseId, read + 1, "mcp:wa-file-current")))
+        {
+            var structured = await ReadStructuredContentAsync(filed);
+            Assert.Equal(1, structured.GetProperty("linked").GetInt32());
+            Assert.Equal("file_document", structured.GetProperty("followOn").GetString());
+            Assert.False(structured.GetProperty("alreadyDone").GetBoolean());
+        }
+    }
+
     private static async Task SeedMessagesAsync(WebApplicationFactory<Program> factory)
     {
         await using var scope = factory.Services.CreateAsyncScope();
