@@ -39,7 +39,8 @@ public sealed class UnidentifiedPersistenceTests
         var request = new AddIntakeRecordNoteRequest(record, ActionActor.Automation("test-worker"), "first", "First");
         var token = CancellationToken.None;
         await add.ExecuteAsync(request, token);
-        var (resolved, _) = await TransitionAsync(store, "resolve", item, "resolve-item");
+        var edit = await ClaimAsync(services, item);
+        var (resolved, _) = await TransitionAsync(store, "resolve", item, "resolve-item", edit);
         await add.ExecuteAsync(request, token);
         var next = request with { OperationKey = "next", Note = "Next" };
         await Assert.ThrowsAsync<UnidentifiedVersionConflictException>(() => add.ExecuteAsync(next, token));
@@ -47,7 +48,7 @@ public sealed class UnidentifiedPersistenceTests
         Assert.Equal(nameof(ActorKind.Automation), first.ActorKind);
         Assert.Equal("test-worker", first.Actor);
 
-        await TransitionAsync(store, "reopen", resolved, "reopen-item");
+        await TransitionAsync(store, "reopen", resolved, "reopen-item", edit);
         await add.ExecuteAsync(next, token);
         await using var context = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
             .CreateDbContextAsync(token);
