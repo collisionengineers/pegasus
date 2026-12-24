@@ -549,23 +549,23 @@ internal static partial class CaseWebTestSupport
                 null,
                 null));
 
-        Task<VehicleLookupObservation?> IVehicleLookupPressStore.PreflightPressAsync(
+        Task<RecordedVehicleLookupPress?> IVehicleLookupPressStore.PreflightPressAsync(
             PressVehicleLookupCommand command,
             CancellationToken cancellationToken)
         {
             ThrowNextFailure();
-            return Task.FromResult<VehicleLookupObservation?>(null);
+            return Task.FromResult<RecordedVehicleLookupPress?>(null);
         }
 
-        /// <summary>A press changes nothing on the Case, so no lease is spent.</summary>
-        Task<VehicleLookupObservation> IVehicleLookupPressStore.RecordPressAsync(
+        /// <summary>This Case has no kept mileage to check, so no lease is spent.</summary>
+        Task<RecordedVehicleLookupPress> IVehicleLookupPressStore.RecordPressAsync(
             PressVehicleLookupCommand command,
             VehicleLookupProcessedOutcome outcome,
             VehicleLookupWorkState state,
             CancellationToken cancellationToken)
         {
             LookupPresses.Add(command);
-            return Task.FromResult(new VehicleLookupObservation(
+            return Task.FromResult(new RecordedVehicleLookupPress(new VehicleLookupObservation(
                 Guid.NewGuid(),
                 Guid.NewGuid(),
                 CaseId,
@@ -579,7 +579,9 @@ internal static partial class CaseWebTestSupport
                 null,
                 null,
                 null,
-                IntakeWebApplicationFactory.FixedUtcNow));
+                IntakeWebApplicationFactory.FixedUtcNow),
+                command.ExpectedCaseVersion,
+                new(command.EditLeaseToken, IntakeWebApplicationFactory.FixedUtcNow.AddMinutes(5))));
         }
 
         Task<AppliedVehicleLookupPicks> IVehicleLookupPressStore.ApplyPicksAsync(

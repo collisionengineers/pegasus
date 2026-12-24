@@ -11,8 +11,9 @@ namespace Pegasus.Web.Pages.Cases;
 /// and answered in a dialog; Use selected, which writes the ticked values of
 /// that answer; and Run Experian check, whose answer replaces the Vehicle
 /// history text. Each redirects back to the Vehicle section.
-/// The lookup is an immediate post inside the edit session (v25 decision F)
-/// and changes nothing on the Case, so the session's lease stands.
+/// The lookup is an immediate post inside the edit session (v25 decision F):
+/// it checks the kept mileage figures again, and the session goes on with the
+/// lease the press hands back.
 /// </summary>
 [Authorize(
     Roles = StaffRoleNames.Administrator + "," + StaffRoleNames.Engineer + "," + StaffRoleNames.User)]
@@ -44,12 +45,19 @@ public sealed class VehicleModel(
             "press_vehicle_lookup",
             async actor =>
             {
-                var observation = await pressVehicleLookup.ExecuteAsync(
+                var press = await pressVehicleLookup.ExecuteAsync(
                     new(id, expectedVersion, registration, actor, operationKey, editLeaseToken),
                     cancellationToken);
-                observationId = observation.Id;
-                // Nothing on the Case changed: the session keeps its lease.
-                ContinueSession(editLeaseToken);
+                observationId = press.Observation.Id;
+                if (press.SessionLease is { } lease)
+                {
+                    ContinueSession(lease.Token);
+                }
+                else
+                {
+                    // A repeated press by someone no longer editing.
+                    SkipLeaseReclaim();
+                }
                 return null;
             },
             _ => CaseCommandRefused,

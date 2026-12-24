@@ -453,9 +453,12 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
   mileage saves nothing but stays chosen; a typed mileage saves both, and a
   reload before then returns to Miles.
 - Lookup-only facts are read-only. **Look up DVLA & MOT** opens a dialog
-  comparing the Case with DVLA and DVSA, row by row, and changes nothing until
-  **Use selected**. A press looks up the registration typed in the box and waits
-  for that box's save; the dialog is answered in place, and without script by
+  comparing the Case with DVLA and DVSA, row by row, and puts none of their
+  values on the Case until **Use selected**. The press also checks the Case's
+  mileage against the MOT history it brought
+  ([mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage)).
+  A press looks up the registration typed in the box and waits for that box's
+  save; the dialog is answered in place, and without script by
   `?dialog=vehicle-lookup`.
 - Leaving the registration cell with a changed value asks "Change the
   registration?" before the save is sent: Change registration saves it and

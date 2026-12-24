@@ -60,10 +60,10 @@ suggestion).
 - When staff press **Look up DVLA & MOT** while editing the Case. This needs
   casework rights and the Case's edit lease. The press asks DVLA and DVSA at
   once, for the registration typed in the box, records the answer and opens
-  [the lookup dialog](#the-lookup-dialog). It changes nothing on the Case. A
-  provider that does not answer is recorded as a failed lookup and is not
-  retried. Once the press is recorded the sweep skips that Case and
-  registration; while it is still in flight the sweep runs as it would.
+  [the lookup dialog](#the-lookup-dialog). It puts none of the answer on the
+  Case, and checks the Case's mileage again as any answer does. A provider
+  that does not answer is recorded as a failed lookup and is not retried. Once
+  the press is recorded the sweep skips that Case and registration; while it is still in flight the sweep runs as it would.
 - When the Automation Actor asks for a lookup, which is queued and answered as
   an automatic one.
 - A retryable failure or throttling is retried up to five attempts in all,
@@ -73,7 +73,9 @@ suggestion).
 **What an answer fills.** This is what an automatic answer does: the one at
 Case creation, the Worker sweep's and the Automation Actor's. The answer to
 the button fills nothing; a person takes what they tick
-([the lookup dialog](#the-lookup-dialog)).
+([the lookup dialog](#the-lookup-dialog)). Every answer, the button's included,
+checks the figures already kept for the mileage again
+([what fills the Case mileage](#what-fills-the-case-mileage)).
 
 - Make and Model fill where empty and also replace an extracted value read from
   the instruction; a value a person recorded or cleared, a value filled from a
@@ -115,6 +117,15 @@ as on the Case. The press records its answer, its request and its action
 history, and the automatic lookup then treats that registration as asked, so it
 does not fill what the person left unticked.
 
+The press also checks the figures already kept for the Case's mileage against
+the MOT history it brought, under the
+[mileage ladder](#what-fills-the-case-mileage): one that fails leaves the box,
+and a kept one that now passes can fill it. Only when that changes the mileage
+does the Case's version advance, a report that printed it go stale and the
+history record the lookup. The edit session goes on either way, and the page and
+the dialog show the mileage as it then stands. Pressing the button is one check:
+a repeated submit of the same press checks nothing again.
+
 - **What is looked up.** The registration typed in the box. The press waits for
   the box's own save, which asks first when the registration changed
   ([Registration changes](#registration-changes)); when that is cancelled the
@@ -137,17 +148,18 @@ does not fill what the person left unticked.
 - **Select all and Use selected.** **Select all** ticks every row that differs.
   **Use selected** writes only the ticked rows and nothing else, in one save of
   the edit session, which keeps its lease. With nothing ticked it changes
-  nothing. **Cancel** closes the dialog: the answer stays recorded and the Case is
-  untouched. When nothing is pickable, and when the lookup failed or found no
-  vehicle, the foot is Cancel alone.
+  nothing. **Cancel** closes the dialog: the answer stays recorded, with the
+  mileage as the press's check left it, and nothing else is written. When
+  nothing is pickable, and when the lookup failed or found no vehicle, the foot
+  is Cancel alone.
 - **What a tick writes.** A picked Make, Model or Year replaces what the Case
   held, a typed value included, and is the person's value under Lookup
   provenance; the history names them. A picked Vehicle type is the person's
   value. Engine, Fuel, Colour, Tax expiry and MOT expiry stay the lookup's own
   record. A picked Mileage records the MOT figure as a candidate and picks it, so
   the Mileage source names the source picked and the report's sentence follows
-  it. The button offers no figure to the mileage ladder itself: nothing is
-  offered until the row is ticked. A generated report goes stale only when the
+  it. The button offers no MOT figure of its own to the mileage ladder: nothing
+  is offered until the row is ticked. A generated report goes stale only when the
   tick changed something it prints.
 - It is the dialog of the answer just recorded: a registration the Case no
   longer holds, or another Case's answer, is refused.
@@ -375,7 +387,8 @@ for its registration. With none, the check records “lookup unavailable”, nev
   its rung; a dashboard reading stays alongside the box until its check
   passes.
 
-The work is checked again when an MOT answer arrives and when the registration
+The work is checked again when an MOT answer arrives, whether an automatic
+lookup or **Look up DVLA & MOT** brought it, and when the registration
 changes or is cleared; a staff value, an active staff clear and the
 report-sent boundary stay protected. A mileage already in the box before the
 work kept candidate records stays even when it fails the check: “the result is

@@ -1002,11 +1002,7 @@ public sealed class EfCaseWorkspaceStore(
             wasReplay);
     }
 
-    /// <summary>
-    /// The lease a replayed session save hands back: the caller's own live
-    /// lease as it stands, token and expiry, while they still hold it; null
-    /// when they do not, and the page then reads. Nothing is written.
-    /// </summary>
+    /// <summary>The lease a replayed session save hands back (<see cref="CaseMutationGuard.RetainedSessionLease"/>).</summary>
     private async Task<CaseSessionLease?> RetainedSessionLeaseAsync(
         PegasusDbContext context,
         SaveCaseWorkspaceRequest request,
@@ -1014,17 +1010,9 @@ public sealed class EfCaseWorkspaceStore(
     {
         var workflow = await context.CaseWorkflows.AsNoTracking()
             .SingleOrDefaultAsync(item => item.CaseId == request.CaseId, cancellationToken);
-        return workflow is not null
-            && CaseEditAuthority.CanResume(
-                CaseMutationGuard.RetainedHolderKind(workflow.EditLeaseHolderKind),
-                workflow.EditLeaseHolder,
-                workflow.EditLeaseExpiresAtUtc,
-                request.Actor,
-                UtcNow())
-            && CaseMutationGuard.RetainedLeaseToken(workflow) is { } token
-            && workflow.EditLeaseExpiresAtUtc is { } expiresAtUtc
-                ? new CaseSessionLease(token, expiresAtUtc)
-                : null;
+        return workflow is null
+            ? null
+            : CaseMutationGuard.RetainedSessionLease(workflow, request.Actor, UtcNow());
     }
 
     /// <summary>
