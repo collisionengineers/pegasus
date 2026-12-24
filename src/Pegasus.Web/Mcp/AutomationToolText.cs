@@ -10,7 +10,7 @@ internal static class AutomationToolText
 {
     public const string CaseId = "The durable Pegasus case identifier.";
 
-    public const string ExpectedCaseVersion = "The case version the caller observed; a stale value fails closed.";
+    public const string ExpectedCaseVersion = "The case version the caller observed; a stale value fails closed unless the write runs under an edit lease already held.";
 
     public const string OperationKey = "Caller idempotency key prefixed 'mcp:'.";
 

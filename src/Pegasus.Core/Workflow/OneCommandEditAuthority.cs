@@ -98,6 +98,23 @@ public sealed class OneCommandEditAuthority(CaseEditLeases caseLeases, IEditScop
     }
 
     /// <summary>
+    /// A Case's lease is claimed at its current version whatever older version the claim expects,
+    /// which is what a staff page needs. A connector's one-command write has no such page: the
+    /// version it sends is the Case its caller read, so a Case that moved past it refuses the
+    /// write as changed before the command runs (operator, 24 December 2026). A claim replayed
+    /// by its key answers the version it was first claimed at, so a repeated write is not
+    /// refused for the version its own first attempt moved.
+    /// </summary>
+    public static void RequireCaseWriteAtExpectedVersion(OneCommandEditClaim claim, long expectedVersion)
+    {
+        ArgumentNullException.ThrowIfNull(claim);
+        if (!claim.IsTriageCase)
+        {
+            CaseEditAuthority.RequireVersion(claim.CaseId, claim.Version, expectedVersion);
+        }
+    }
+
+    /// <summary>
     /// An operation key derived from another, so a replay of the command replays its claim and
     /// release, within <see cref="MaximumOperationKeyLength"/>.
     /// </summary>
