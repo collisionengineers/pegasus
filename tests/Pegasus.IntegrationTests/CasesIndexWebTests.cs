@@ -1114,8 +1114,8 @@ public sealed class CasesIndexWebTests
         Assert.Contains("sort=created&amp;dir=desc", byInstruction, StringComparison.Ordinal);
 
         var page = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{first:D}");
-        Assert.Matches("<span class=\"lbl\">Instruction date</span><div class=\"fv\">5 Mar 2026</div>", page);
-        Assert.Matches("data-created-date><span class=\"lbl\">Created date</span><div class=\"fv\">1 Mar 2026</div></div>", page);
+        Assert.Matches("<span class=\"lbl\">Instruction date</span>\\s*<div class=\"fv\">5 Mar 2026</div>", page);
+        Assert.Matches("data-created-date><span class=\"lbl\">Created date</span>\\s*<div class=\"fv\">1 Mar 2026</div></div>", page);
 
         static int RowAt(string html, Guid caseId) =>
             html.IndexOf($"data-cases-row=\"{caseId:D}\"", StringComparison.Ordinal);
