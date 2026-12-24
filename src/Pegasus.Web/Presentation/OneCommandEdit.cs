@@ -111,16 +111,6 @@ public sealed partial class OneCommandEdit(
     }
 
     /// <summary>
-    /// Gives back an authority whose command completed, for a caller that keeps it when the
-    /// command did not, so the same confirmation retried replays the claim.
-    /// </summary>
-    public Task ReleaseCompletedAsync(OneCommandEditClaim claim, ActionActor actor)
-    {
-        ArgumentNullException.ThrowIfNull(claim);
-        return ReleaseAsync(claim, actor, commandCompleted: true);
-    }
-
-    /// <summary>
     /// A connector write tool's Case lease. A caller that holds a lease from
     /// <c>pegasus_edit_begin</c> presents its token and the command runs under it unchanged; the
     /// Automation Actor's lease stands until the caller ends it (operator, 8 October 2026). A

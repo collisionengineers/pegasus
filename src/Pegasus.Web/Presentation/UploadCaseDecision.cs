@@ -362,27 +362,27 @@ public sealed class UploadCaseDecision(
         try
         {
             // A Triage Case destination is claimed through its Triage edit scope.
-            // The claim is keyed from the decision and is not released when the
-            // link fails, so the same confirmation retried replays this claim.
-            var lease = await oneCommandEdit.ClaimAsync(
+            // The claim is released even when the link fails, so the uploader is
+            // never left editing the destination. A retry takes a fresh claim
+            // and keeps the decision's own key.
+            await oneCommandEdit.RunAsync(
                 destination.CaseId,
                 destination.IsTriageCase,
                 input.ExpectedCaseVersion,
                 actor,
-                $"upload-attach-lease:{operationKey}",
+                $"upload-attach-lease:{Guid.NewGuid():N}",
+                claim => linkIntake.ExecuteAsync(
+                    new(
+                        receiptId,
+                        targetCaseId,
+                        receipt.Version,
+                        claim.Version,
+                        claim.Token,
+                        actor,
+                        operationKey,
+                        Reason: null),
+                    cancellationToken),
                 cancellationToken);
-            await linkIntake.ExecuteAsync(
-                new(
-                    receiptId,
-                    targetCaseId,
-                    receipt.Version,
-                    lease.Version,
-                    lease.Token,
-                    actor,
-                    operationKey,
-                    Reason: null),
-                cancellationToken);
-            await oneCommandEdit.ReleaseCompletedAsync(lease, actor);
         }
         catch (EditScopeConflictException held)
         {

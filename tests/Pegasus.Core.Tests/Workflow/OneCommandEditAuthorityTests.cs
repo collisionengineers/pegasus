@@ -125,7 +125,7 @@ public sealed class OneCommandEditAuthorityTests
         public Task<EditScopeLease> HeartbeatAsync(HeartbeatEditScopeRequest request, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task RequireMaterialFreeAsync(Guid receiptId, ActionActor actor, CancellationToken cancellationToken) =>
+        public Task RequireMaterialFreeAsync(IReadOnlyCollection<Guid> receiptIds, ActionActor actor, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task ReleaseAsync(ReleaseEditScopeRequest request, CancellationToken cancellationToken)

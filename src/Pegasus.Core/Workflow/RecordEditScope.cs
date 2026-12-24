@@ -158,7 +158,7 @@ public static class EditScopeAuthority
     /// <summary>
     /// The Case rule: a scope is claimed at the record's current
     /// version, and a claim or a write under the scope is refused only when it expects a version
-    /// newer than the one the record or the scope stands at
+    /// newer than the one the record stands at
     /// (<see cref="CaseEditAuthority.RequireVersionUnderLease"/>). An older expectation is not the
     /// scope's refusal; a record store's own version check on its write is its own.
     /// </summary>
@@ -480,11 +480,12 @@ public interface IEditScopeLeases
     /// Refuses, with <see cref="EditScopeConflictException"/>, a staff or connector change to
     /// received material from elsewhere in Pegasus (the Inbox, an upload, a Case's own page, a
     /// connector tool) while somebody else is editing the open Unidentified item or Vehicle images
-    /// record the material stands on. Material no open record holds, and a record the actor is
-    /// editing, pass.
+    /// record any of the material stands on. Material no open record holds, and a record the actor
+    /// is editing, pass. This is read before the change and not in its transaction: an edit begun
+    /// in between does not stop the change, and that editor's next save is refused as changed.
     /// </summary>
     Task RequireMaterialFreeAsync(
-        Guid receiptId,
+        IReadOnlyCollection<Guid> receiptIds,
         ActionActor actor,
         CancellationToken cancellationToken);
 }

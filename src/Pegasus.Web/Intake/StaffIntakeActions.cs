@@ -47,7 +47,7 @@ public sealed partial class StaffIntakeActions(
         var normalized = ImageIntakeLifecycleRules.NormalizeRegistrationInput(vehicleRegistration);
         var origin = await originResolver.ResolveOriginAsync(receipt.Id, cancellationToken)
             ?? throw new InvalidOperationException("The material has no completed evaluation to register from.");
-        await editScopes.RequireMaterialFreeAsync(receipt.Id, actor, cancellationToken);
+        await editScopes.RequireMaterialFreeAsync([receipt.Id], actor, cancellationToken);
         var record = await registerImageIntake.ExecuteAsync(
             new(origin, normalized, actor, operationKey, reason),
             cancellationToken);
@@ -80,7 +80,7 @@ public sealed partial class StaffIntakeActions(
         var normalized = ImageIntakeLifecycleRules.NormalizeRegistrationInput(vehicleRegistration);
         var origin = await originResolver.ResolveOriginAsync(primary.Id, cancellationToken)
             ?? throw new InvalidOperationException("The material has no completed evaluation to register from.");
-        await editScopes.RequireMaterialFreeAsync(primary.Id, actor, cancellationToken);
+        await editScopes.RequireMaterialFreeAsync([primary.Id], actor, cancellationToken);
         var record = await registerImageIntake.ExecuteAsync(
             new(origin, normalized, actor, operationKey, reason, SubmissionGroupId: group.Id),
             cancellationToken);
@@ -192,7 +192,7 @@ public sealed partial class StaffIntakeActions(
             evidence => evidence.Finding == IntakeEvidenceFinding.AcceptedTriageMatch);
         var origin = await originResolver.ResolveOriginAsync(receipt.Id, cancellationToken)
             ?? throw new InvalidOperationException("The material has no completed evaluation to open a Triage from.");
-        await editScopes.RequireMaterialFreeAsync(receipt.Id, actor, cancellationToken);
+        await editScopes.RequireMaterialFreeAsync([receipt.Id], actor, cancellationToken);
         var triage = await createTriage.ExecuteAsync(
             new(
                 new TriageOrigin(origin.ReceiptId, origin.SourceIdentity, origin.SourceHash, origin.EvaluationRevisionId),

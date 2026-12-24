@@ -472,10 +472,11 @@ public sealed class EfEditScopeStore(
     }
 
     public async Task RequireMaterialFreeAsync(
-        Guid receiptId,
+        IReadOnlyCollection<Guid> receiptIds,
         ActionActor actor,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(receiptIds);
         ArgumentNullException.ThrowIfNull(actor);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var now = timeProvider.GetUtcNow();
@@ -489,7 +490,7 @@ public sealed class EfEditScopeStore(
         var groups =
             from work in context.IntakeWorkItems
             join member in context.IntakeSubmissionGroupMembers on work.StagedReceiptId equals member.StagedReceiptId
-            where work.ProcessedReceiptId == (Guid?)receiptId
+            where work.ProcessedReceiptId != null && receiptIds.Contains(work.ProcessedReceiptId.Value)
             select member.GroupId;
         var held = await context.Set<EditScopeEntity>().AsNoTracking()
             .Where(scope => scope.ExpiresAtUtc > now
@@ -497,12 +498,14 @@ public sealed class EfEditScopeStore(
                 && ((scope.ScopeKind == itemKind
                         && context.UnidentifiedItems.Any(item => item.Id == scope.RecordId
                             && item.State == open
-                            && ((item.OriginKind == receiptOrigin && item.OriginId == receiptId)
+                            && ((item.OriginKind == receiptOrigin && receiptIds.Contains(item.OriginId))
                                 || (item.OriginKind == groupOrigin && groups.Contains(item.OriginId)))))
                     || (scope.ScopeKind == imagesKind
                         && context.ImageIntakes.Any(images => images.Id == scope.RecordId
                             && images.LifecycleState == awaiting
-                            && images.OriginReceiptId == receiptId))))
+                            && (receiptIds.Contains(images.OriginReceiptId)
+                                || (images.SubmissionGroupId != null
+                                    && groups.Contains(images.SubmissionGroupId.Value)))))))
             .Select(scope => new { scope.ScopeKind, scope.RecordId })
             .FirstOrDefaultAsync(cancellationToken);
         if (held is not null)
@@ -545,9 +548,11 @@ public sealed class EfEditScopeStore(
 
     /// <summary>
     /// The scope a write is made under, proven inside the write's transaction: a version newer
-    /// than the record's or the scope's is refused, and the presented token must be the
-    /// holder's, live or lapsed with nobody having claimed the record since. The write renews a
-    /// member of staff's scope as a heartbeat does, so the edit carries on past it.
+    /// than the record's is refused, and the presented token must be the holder's, live or
+    /// lapsed with nobody having claimed the record since. The version the scope was claimed at
+    /// refuses nothing: system work moves the record's version and leaves the scope standing, as
+    /// it does a Case lease, and the caller has already refused any version but the record's own.
+    /// The write renews a member of staff's scope as a heartbeat does, so the edit carries on past it.
     /// </summary>
     internal static async Task RequireAsync(
         PegasusDbContext context,
@@ -565,8 +570,7 @@ public sealed class EfEditScopeStore(
         EditScopeAuthority.RequireVersion(scopeKind, recordId, currentVersion, expectedVersion);
         var scope = await FindForUpdateAsync(context, scopeKind, recordId, cancellationToken);
         Require(scope, scopeKind, recordId, actor, leaseToken, now);
-        EditScopeAuthority.RequireVersion(scopeKind, recordId, scope!.ExpectedVersion, expectedVersion);
-        scope.ProvenThroughAssistant = actor.ThroughAssistant;
+        scope!.ProvenThroughAssistant = actor.ThroughAssistant;
         if (actor.Kind == ActorKind.Staff)
         {
             scope.ExpiresAtUtc = now.Add(EditScopeAuthority.Duration);
@@ -651,7 +655,7 @@ public sealed class EfEditScopeStore(
     /// release and a write made under the scope each read it this way and
     /// queue on it; an absent scope locks its key.
     /// </summary>
-    private static async Task<EditScopeEntity?> FindForUpdateAsync(
+    internal static async Task<EditScopeEntity?> FindForUpdateAsync(
         PegasusDbContext context,
         EditScopeKind scopeKind,
         Guid recordId,
@@ -677,6 +681,13 @@ public sealed class EfEditScopeStore(
             var open = nameof(UnidentifiedState.Open);
             scopes = scopes.Where(scope => context.UnidentifiedItems.Any(item =>
                 item.Id == scope.RecordId && item.State == open));
+        }
+        else if (renewing && scopeKind == EditScopeKind.Triage)
+        {
+            // A Completed Triage still takes the correction of its finding; a Cancelled one no change.
+            var cancelled = EfTriageStore.ToCode(TriageState.Cancelled);
+            scopes = scopes.Where(scope => context.Triage.Any(triage =>
+                triage.CaseId == scope.RecordId && triage.State != cancelled));
         }
 
         return await scopes.SingleOrDefaultAsync(cancellationToken);

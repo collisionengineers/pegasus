@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -307,7 +308,11 @@ public sealed class RecordEditSessionWebTests
 
         await using (var scope = factory.Services.CreateAsyncScope())
         {
-            await scope.ServiceProvider.GetRequiredService<IEditScopeLeases>().ReleaseAsync(
+            // A closed record's scope is never kept alive; it lapses unless it is released.
+            var scopes = scope.ServiceProvider.GetRequiredService<IEditScopeLeases>();
+            await Assert.ThrowsAsync<EditScopeExpiredException>(() =>
+                scopes.HeartbeatAsync(new(kind, id, colleague, held.Token), CancellationToken.None));
+            await scopes.ReleaseAsync(
                 new(kind, id, colleague, "colleague-release", held.Token), CancellationToken.None);
         }
         var reopened = await ReopenAsync();
@@ -362,7 +367,97 @@ public sealed class RecordEditSessionWebTests
 
         // The one editing the item is not refused by their own edit.
         await services.GetRequiredService<IEditScopeLeases>()
-            .RequireMaterialFreeAsync(receiptId, colleague, CancellationToken.None);
+            .RequireMaterialFreeAsync([receiptId], colleague, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// An upload's Add to an existing case holds the Triage Case for that one command: a link that
+    /// is refused gives it back, so the uploader is not left editing it, and the same confirmation
+    /// goes through once the refusal's cause is gone.
+    /// </summary>
+    [Fact]
+    public async Task ARefusedUploadLinkGivesTheTriageCaseBack()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var triageId = await SeedAsync(factory, EditScopeKind.Triage);
+        var (receiptId, itemId, _) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
+            factory, UnidentifiedReasonCode.UnreadableOrCorruptContent);
+        var colleague = await ColleagueAsync(factory);
+        var held = await RecordEditTestDriver.ClaimAsAsync(factory, EditScopeKind.Unidentified, itemId, colleague);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>().GetAsync(receiptId, CancellationToken.None);
+        var confirmation = new UploadCaseAttachmentInput(Guid.NewGuid(), receipt!.Version, 0);
+        var decision = services.GetRequiredService<IUploadCaseDecision>();
+
+        var refused = await decision.AttachAsync(
+            receiptId, triageId, reference: null, confirmation, Viewer, CancellationToken.None);
+        Assert.False(refused.Succeeded);
+        Assert.Equal(RecordEditSession.HeldBySomeone(EditScopeKind.Unidentified), refused.Message);
+        Assert.Null(await RecordEditTestDriver.HolderAsync(factory, EditScopeKind.Triage, triageId));
+
+        await services.GetRequiredService<IEditScopeLeases>().ReleaseAsync(
+            new(EditScopeKind.Unidentified, itemId, colleague, "colleague-done", held.Token), CancellationToken.None);
+        var linked = await decision.AttachAsync(
+            receiptId, triageId, reference: null, confirmation, Viewer, CancellationToken.None);
+        Assert.True(linked.Succeeded, linked.Message);
+        Assert.Null(await RecordEditTestDriver.HolderAsync(factory, EditScopeKind.Triage, triageId));
+    }
+
+    /// <summary>
+    /// System work moves a record's version and leaves an edit of it standing, as it does a Case's:
+    /// the page drawn before it is refused once as changed, and the page opened again carries the
+    /// same edit on and saves. The poll that records a reply on a Triage Case is driven for real in
+    /// <see cref="SentEvidencePollPersistenceTests"/>.
+    /// </summary>
+    [Theory]
+    [InlineData(EditScopeKind.Triage)]
+    [InlineData(EditScopeKind.Unidentified)]
+    public async Task AnEditCarriesOnPastSystemWorkThatMovesTheVersion(EditScopeKind kind)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var id = await SeedAsync(factory, kind);
+        var address = RecordEditTestDriver.Address(kind, id);
+        var edit = await RecordEditTestDriver.PressEditAsync(client, address);
+
+        await MoveVersionAsync();
+        var moved = await VersionAsync(factory, kind, id);
+        Assert.True(moved > 0);
+
+        Assert.DoesNotContain(
+            RecordEditSession.Expired,
+            await PostChangeAsync(client, kind, id, version: 0, edit.Token, closes: false),
+            StringComparison.Ordinal);
+        Assert.Equal(moved, await VersionAsync(factory, kind, id));
+
+        Assert.Equal(edit.Token, RecordEditTestDriver.EditToken(await IntakeWebDriver.GetHtmlAsync(client, address)));
+        await PostChangeAsync(client, kind, id, moved, edit.Token, closes: false);
+        Assert.Equal(moved + 1, await VersionAsync(factory, kind, id));
+
+        async Task MoveVersionAsync()
+        {
+            if (kind == EditScopeKind.Triage)
+            {
+                await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
+                await context.Triage.Where(triage => triage.CaseId == id).ExecuteUpdateAsync(update =>
+                    update.SetProperty(triage => triage.Version, triage => triage.Version + 1));
+                return;
+            }
+
+            await using var scope = factory.Services.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>();
+            var system = ActionActor.Automation(ReconcileUnidentifiedDestinations.AutomationActorId);
+            await store.ResolveAsync(new(
+                id, 0, system, "system-resolve", "Resolved by the system.",
+                UnidentifiedResolutionTargetKind.ExternalReference, "target-1", null,
+                IntakeWebApplicationFactory.FixedUtcNow));
+            await store.ReopenAsync(new(
+                id, 1, system, "system-reopen", "The destination was withdrawn.",
+                IntakeWebApplicationFactory.FixedUtcNow));
+        }
     }
 
     private static readonly string MadeUpToken = new('a', CaseEditAuthority.LeaseTokenLength);

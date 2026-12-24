@@ -136,7 +136,7 @@ public sealed class RecordEditSession(
     /// record it stands on (<see cref="IEditScopeLeases.RequireMaterialFreeAsync"/>).
     /// </summary>
     public Task RequireMaterialFreeAsync(Guid receiptId, ActionActor actor, CancellationToken cancellationToken) =>
-        scopes.RequireMaterialFreeAsync(receiptId, actor, cancellationToken);
+        scopes.RequireMaterialFreeAsync([receiptId], actor, cancellationToken);
 
     /// <summary>
     /// Proves the page's session before a change made of several commands, and renews it: the

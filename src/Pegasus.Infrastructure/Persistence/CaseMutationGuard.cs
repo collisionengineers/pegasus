@@ -205,8 +205,8 @@ internal sealed class CaseMutationGuard
             return;
         }
 
-        // No system completion moves a Triage version, so one the caller has not seen is a staff
-        // or connector write made under the same scope.
+        // The Triage's own version check, exact as every Triage write's is: whatever moved the
+        // version, a write under the same scope or system work, the caller reads it first.
         if (Triage!.Version != expectedVersion)
         {
             throw new EditScopeVersionConflictException(

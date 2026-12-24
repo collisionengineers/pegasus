@@ -887,6 +887,9 @@ scope, and the page then offers the record's changes.
 - A save checks holder, token and version in its own transaction, renews the
   scope and leaves it, its token and any request against it standing. A save
   that closes the record ends it.
+- The version a save presents is the record's own, exactly. A page drawn
+  before system work moved it is refused once as changed, where a Case accepts
+  the save; the record opened again carries the same edit on and saves.
 - A record in a state that takes no change offers no Edit:
 
 | Record | Edit is offered | Changes that need it | Need none |
@@ -897,16 +900,21 @@ scope, and the page then offers the record's changes.
 
 - Reopen is offered on the closed record without Edit and holds the scope for
   that one command, as a closed Case's reopen holds its lease.
+- Send to AI starts a job that proposes a destination and changes nothing on
+  the item, so it runs whoever is editing.
 - A one-off change from elsewhere (a link from the Inbox or an upload, Create
   case, a connector write) claims the scope for that command and releases it,
-  so it is refused while somebody holds it.
-  A change to the received material behind an Unidentified item or a Vehicle
+  whether or not the change went through, so it is refused while somebody
+  holds it.
+  A change to any of the received material behind an Unidentified item or a Vehicle
   images record (linking it, registering it, creating a Case or a Triage from
   it) is refused while somebody else edits that record. A connector or Desktop
   write by the person holding the scope runs under it.
-- System work never yields to a scope and leaves the record's version alone
-  where it did before: merging, pairing, filing and automatic resolution go
-  on, and an edit left on a record they closed ends.
+- System work never yields to a scope: merging, pairing, filing, a recorded
+  reply and automatic resolution go on, and where they move the record's
+  version the edit stands. The automatic link that closes a Triage Case ends
+  the edit left on it. An edit left on a Vehicle images record or an
+  Unidentified item the system closed is no longer renewed, and lapses.
 - A scope covers its record only; a command touching a Triage Case and an
   instruction Case checks both. The page's Link case and Unlink case claim the
   instruction Case's lease for that one command.

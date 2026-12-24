@@ -3,10 +3,11 @@ using Pegasus.Core.Identity;
 namespace Pegasus.Core.Workflow;
 
 /// <summary>
-/// The edit authority one command claims, runs under and gives back: a Triage Case's
-/// Triage edit scope, held for that one save, and any other Case's edit lease. A Triage Case has
-/// no Case edit lease, so its scope is its edit authority wherever a Case needs one. This is the
-/// one owner of that choice; Web runs a command under it and releases it afterwards.
+/// The edit authority one command claims, runs under and gives back when it is made from
+/// anywhere but the record's own page: a Triage Case's Triage edit scope, and any other Case's
+/// edit lease. A Triage Case has no Case edit lease, so its scope is its edit authority wherever
+/// a Case needs one; its page holds that same scope across its saves (<see cref="EditScopeAuthority"/>).
+/// This is the one owner of that choice; Web runs a command under it and releases it afterwards.
 /// </summary>
 public sealed class OneCommandEditAuthority(CaseEditLeases caseLeases, IEditScopeLeases editScopes)
 {

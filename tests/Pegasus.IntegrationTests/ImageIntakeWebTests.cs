@@ -1129,6 +1129,66 @@ public sealed class ImageIntakeWebTests
     }
 
     /// <summary>
+    /// The pairing records the chat's Principal while a member of staff edits the record: the
+    /// edit stands, and the page opened again saves in it at the version the pairing left.
+    /// </summary>
+    [Fact]
+    public async Task AnEditCarriesOnPastThePrincipalTheSystemRecords()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var alpha = await ImageIntakeTestData.SeedPrincipalAsync(factory.Services, "ALPHA");
+        var beta = await ImageIntakeTestData.SeedPrincipalAsync(factory.Services, "BETA");
+        var imageIntakeId = await RegisterImageIntakeForPrincipalAsync(factory, client);
+        var edit = await ClaimEditAsync(factory, client, imageIntakeId);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IImageIntakeStore>().SetPrincipalAsync(
+                new(imageIntakeId, alpha, ActionActor.SystemWorker("image-pairing"), edit.ExpectedVersion),
+                CancellationToken.None);
+        }
+
+        var reloaded = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{imageIntakeId:D}");
+        Assert.Equal(edit.EditLeaseToken, RecordEditTestDriver.EditToken(reloaded));
+        await PostPrincipalAsync(
+            factory, client, imageIntakeId, beta, (edit.ExpectedVersion + 1, edit.EditLeaseToken, reloaded));
+        AssertPrincipalFact(
+            await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{imageIntakeId:D}"),
+            "BETA");
+    }
+
+    /// <summary>
+    /// Every picture of a Vehicle images record holds it, not only the one it was registered from:
+    /// a link of any of them from elsewhere is refused while a colleague edits the record.
+    /// </summary>
+    [Fact]
+    public async Task EveryPictureOfARecordBeingEditedIsRefusedALinkFromElsewhere()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var recordId = await RegisterGroupAsync(factory, client, 2, "AB12 CDE");
+        await ClaimScopeAsync(factory, recordId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]));
+
+        await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
+        var receiptIds = await context.IntakeReceipts.Select(receipt => receipt.Id).ToListAsync();
+        Assert.Equal(2, receiptIds.Count);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var scopes = scope.ServiceProvider.GetRequiredService<IEditScopeLeases>();
+        var linker = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        foreach (var receiptId in receiptIds)
+        {
+            var refused = await Assert.ThrowsAsync<EditScopeConflictException>(() =>
+                scopes.RequireMaterialFreeAsync([receiptId], linker, CancellationToken.None));
+            Assert.Equal((EditScopeKind.ImageIntake, recordId), (refused.ScopeKind, refused.RecordId));
+        }
+    }
+
+    /// <summary>
     /// Staff correct the as-read registration in edit mode: the ribbon shows
     /// the new registration under the same Image reference and the history
     /// names the correction; an unusable value is refused on the page.

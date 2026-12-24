@@ -551,7 +551,8 @@ cause.
   nor a connector can force a take-over. A Triage Case or a Vehicle images record a member of
   staff holds is asked for the same way ([case-workspace](case-workspace.md)). An
   Unidentified item has no begin: each act on it holds the item's scope for that one
-  command, or runs under the scope the member of staff the call acts as holds. Staff take over an
+  command, or runs under the scope the member of staff the call acts as holds, and is
+  refused, with no way to ask, while anybody else holds it. Staff take over an
   Automation lease at once; the Automation Actor never takes over another
   Automation session's lease.
 - Permanent history records casework, lease claims and releases,

@@ -219,7 +219,11 @@ public sealed class EfTriageStore(
             return false;
         }
 
+        // The scope is locked before the Triage is written, the order a staff write takes the two in.
+        var editScope = await EfEditScopeStore.FindForUpdateAsync(
+            context, EditScopeKind.Triage, candidate.CaseId, cancellationToken);
         var triage = await LoadForMutationAsync(context, candidate.CaseId, candidate.TriageVersion, cancellationToken);
+        var stateBefore = triage.State;
         // Every origin, principal, competing candidate and replacement lookup
         // below uses this transaction's context, not a preflight connection.
         var current = await FindAutomaticLinkCandidateAsync(context, triage, cancellationToken);
@@ -249,6 +253,11 @@ public sealed class EfTriageStore(
         await FillFromCurrentFindingAsync(
             context, workflow, triage.CaseId, operationKey, UtcNow(), cancellationToken);
         await CombineWithInstructionCaseAsync(context, triage, workflow.CaseId, actor, requestHash, cancellationToken);
+        if (editScope is not null && triage.State != stateBefore)
+        {
+            // The link closed the record, which ends the edit left on it, as a staff closure does.
+            context.Remove(editScope);
+        }
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return true;

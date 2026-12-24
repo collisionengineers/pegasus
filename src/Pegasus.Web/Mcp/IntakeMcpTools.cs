@@ -838,7 +838,7 @@ internal sealed class IntakeMcpTools(
                 $"{string.Join(", ", missing)} is needed before this item can become a case.");
         }
 
-        await editScopes.RequireMaterialFreeAsync(receipt.Id, actor, cancellationToken);
+        await editScopes.RequireMaterialFreeAsync([receipt.Id], actor, cancellationToken);
         _ = await resolveIntake.ExecuteAsync(
             new(
                 receipt.Id,
