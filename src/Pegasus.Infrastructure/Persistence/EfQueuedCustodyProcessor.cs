@@ -377,7 +377,8 @@ internal sealed partial class EfQueuedCustodyProcessor(
     /// await one, so its role is given here with every other attachment's.
     /// Every other attachment is an Instruction unless what it prints gives
     /// it another type (<see cref="IntakeAttachmentTypePolicy"/>), read from
-    /// the text intake kept for it when it read the e-mail; a video or an
+    /// the text intake kept for it when it read the e-mail, or for vMobility's
+    /// scanned Collection note from its file name; a video or an
     /// archive prints nothing and is Other. On an Audit of an original
     /// engineer's report, a recognised third-party report is Other, never an
     /// Instruction (<see cref="RecognisedReportsAsync"/>): the
@@ -418,11 +419,20 @@ internal sealed partial class EfQueuedCustodyProcessor(
             .Where(document => document.IntakeReceiptId == receiptId && document.AttachmentOrdinal != null)
             .Select(document => new { document.SourceLabel, document.Text })
             .ToListAsync(cancellationToken);
-        var filingTypes = attachmentTexts
+        var textBySource = attachmentTexts
             .GroupBy(document => document.SourceLabel, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First().Text, StringComparer.Ordinal);
+        var filingTypes = attachments
+            .GroupBy(attachment => attachment.SourceLabel, StringComparer.Ordinal)
             .ToDictionary(
                 group => group.Key,
-                group => IntakeAttachmentTypePolicy.FilingType(group.First().Text),
+                group =>
+                {
+                    var text = textBySource.GetValueOrDefault(group.Key);
+                    return IntakeAttachmentTypePolicy.FilingType(text)
+                        ?? IntakeAttachmentTypePolicy.ScannedFilingType(
+                            text, group.First().FileName, textBySource.Values);
+                },
                 StringComparer.Ordinal);
         retained.AddRange(await RetainTogetherAsync(
             attachments,

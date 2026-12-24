@@ -483,8 +483,9 @@ or completion evidence.
 - **Files**: standard Case custody and a Box folder with the request and its
   attachments; a failed custody job retries as any Case's does. A Triage
   made by Create case has no source.
-- **Editing**: each change is one action under the Triage edit scope
-  ([case-workspace](case-workspace.md)).
+- **Editing**: read-only until Edit, which holds the Triage edit scope
+  ([case-workspace](case-workspace.md#triage-vehicle-images-and-unidentified-scopes)).
+  A note needs none and leaves the Triage's version alone.
 - **Due**: a Triage with no finding is due the Triage target (Workflow
   configuration, whole days, default 1) after opening
   ([work-centre](work-centre.md)).
@@ -496,8 +497,9 @@ or completion evidence.
 ### The Triage Case page
 
 A Triage Case's page is its Case address, `/Cases/{id}`, headed by its `t.`
-Case/PO. It shows none of a Case's sections and has no Edit step: each
-action posts once.
+Case/PO. It shows none of a Case's sections. It opens read-only, and Edit,
+held as on any other Case, offers the changes below. Send chaser, Reply with
+finding, Open file, Add evidence, a note and Reopen need no Edit.
 
 | State | Next step | Other actions |
 | --- | --- | --- |
@@ -511,7 +513,8 @@ action posts once.
   send leaves them offered); Open file when the request did not come by
   e-mail; Assign while staff can be chosen; Link case, or Unlink case once
   linked, while the Triage is open and its linked Case can be read and is
-  not held under an edit lease. On the page a closed Triage is reopened
+  not held under an edit lease. A colleague who is editing is named in the
+  ribbon, with Ask to edit. On the page a closed Triage is reopened
   before it is unlinked.
 - **Record finding** takes Roadworthiness, Repair outcome and a reason. Its
   Complete Triage tick completes the Triage in the same post; its Reply with
@@ -519,7 +522,10 @@ action posts once.
   and opens the composer once the Triage completes. A repeated post replays
   both saves. With more than one active finding Record finding is withheld
   and the page names the reconciliation needed.
-- **Record correction** on a `Completed` Triage supersedes its finding.
+- **Record correction** on a `Completed` Triage supersedes its finding. It is
+  the one change Edit offers there. Saving it returns the Triage to
+  `FindingRecorded` and the edit carries on. A `Completed` Triage without one
+  finding to correct, and a `Cancelled` one, offer no Edit.
 - Complete asks no reason; Cancel Triage, Reopen, Link case and Unlink case
   each ask one.
 - **Assign** lists the staff who may be chosen, the signed-in person first
@@ -768,7 +774,7 @@ disagree on a field.
 | Claimant name, circumstances, date of incident | From the instruction |
 | Inspection address | [contacts-and-access](contacts-and-access.md) |
 
-- The instruction date is the Received date: the Europe/London date the
+- The Instruction date is the Europe/London date the
   instruction was received, or the date staff created the Case. It is never
   read, typed or stated over the API; the export and the report print it.
 - A one-token QDOS vehicle description is read as the registration in any UK

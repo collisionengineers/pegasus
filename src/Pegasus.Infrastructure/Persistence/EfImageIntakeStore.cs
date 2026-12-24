@@ -1559,7 +1559,8 @@ public sealed partial class EfImageIntakeStore(
         entity.ClosedAtUtc = targetState == ImageInitiatedCaseState.StaffClosed ? now : null;
         if (actor.Kind == ActorKind.Staff)
         {
-            EfEditScopeStore.Complete(context, EditScopeKind.ImageIntake, entity.Id, entity.LifecycleVersion);
+            EfEditScopeStore.Complete(
+                context, EditScopeKind.ImageIntake, entity.Id, entity.LifecycleVersion, closesRecord: true);
         }
         context.ImageIntakeLifecycleEvents.Add(new ImageIntakeLifecycleEventEntity
         {

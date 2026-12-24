@@ -301,7 +301,7 @@ public sealed record PrincipalInstructionInspectionBody(
 
 /// <summary>
 /// The Principal API's request body. It has no instruction date: the time Pegasus received
-/// the submission is the Case's Received date, which is its instruction date
+/// the submission is the Case's Instruction date
 /// (operator, 24 September 2026). A member this contract does not name is
 /// ignored rather than refused (System.Text.Json's default unmapped-member
 /// handling).

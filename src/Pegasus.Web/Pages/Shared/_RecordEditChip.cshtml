@@ -1,0 +1,15 @@
+@* Who is editing the record, in the ribbon's chips as the Case ribbon names them; null and a free
+   record draw nothing. *@
+@model Pegasus.Web.Presentation.RecordEditState?
+@using Pegasus.Web.Pages
+@if (Model?.IsEditing == true)
+{
+    <span class="status status--navy status--plain case-edit-badge">@Pegasus.Web.Presentation.CaseWorkspaceLabels.Frame.Editing</span>
+}
+else if (Model?.Holder is { } holder)
+{
+    <span class="status status--navy status--plain" data-edit-authority>
+        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-lock")" /></svg>
+        @EditModeDisplay.HolderName(holder) is editing
+    </span>
+}

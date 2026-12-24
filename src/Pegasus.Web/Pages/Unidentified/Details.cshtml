@@ -28,8 +28,10 @@
     {
         <script src="~/js/whatsapp.js" asp-append-version="true"></script>
     }
+    <script src="~/js/record-edit.js" asp-append-version="true"></script>
 }
 
+<div asp-validation-summary="All" class="validation-summary" role="alert"></div>
 @if (Model.StatusMessage is { } status)
 {
     <div class="notice notice--success" role="status">
@@ -73,8 +75,13 @@
                 {
                     <span class="status status--neutral">Resolved</span>
                 }
+                <partial name="Shared/_RecordEditChip" model="Model.Editing" />
             </div>
             <div class="ribbon-actions">
+                @if (Model.Editing is { } editing)
+                {
+                    <partial name="Shared/_RecordEditBar" model="editing" />
+                }
                 <a class="btn btn--small" asp-page="/Cases/Index" asp-route-tab="unassigned" asp-route-show="@(Model.IsOpen ? "unidentified" : "closed")">
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-arrow-right")" /></svg>
                     <span>Back to Cases</span>
@@ -208,7 +215,7 @@
 
                 @if (Model.EvidenceImages.Count > 0)
                 {
-                    var splittable = Model.SplittableImages;
+                    IReadOnlySet<Guid> splittable = Model.IsEditing ? Model.SplittableImages : new HashSet<Guid>();
                     var gallery = Model.EvidenceImages
                         .Select(image =>
                         {
@@ -229,9 +236,10 @@
                             };
                         })
                         .ToArray();
-                    if (Model.IsOpen)
+                    if (Model.IsEditing)
                     {
                         ViewData["PreCaseImageTags"] = Model.ImageTags;
+                        ViewData["PreCaseImageEditToken"] = Model.EditLeaseToken;
                     }
                     <section class="panel" aria-labelledby="unidentified-photographs-title" data-unidentified-photographs>
                         <div class="panel-head">
@@ -255,37 +263,37 @@
                     <div class="panel-head"><h2 id="unidentified-resolve-title">Resolve</h2></div>
                     <div class="panel-body">
                         <div class="unidentified-resolve">
-                            @if (Model.CanLinkCase)
+                            @if (Model.IsEditing && Model.CanLinkCase)
                             {
                                 <a class="btn btn--primary" href="?dialog=@Record.LinkDialog" data-dialog-open="unidentified-link-dialog" data-unidentified-action="link">
                                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-link")" /></svg><span>Link to Case</span>
                                 </a>
                             }
-                            else if (Model.IsUploadGroup && Model.SubmissionGroup is { } linkGroup)
+                            else if (Model.IsEditing && Model.IsUploadGroup && Model.SubmissionGroup is { } linkGroup)
                             {
                                 <a class="btn btn--primary" asp-page="/UploadGroupStatus" asp-route-id="@linkGroup.Id" data-unidentified-action="link">
                                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-link")" /></svg><span>Link to Case</span>
                                 </a>
                             }
-                            @if (Model.CanCreateCase && Model.Receipt is { } createReceipt)
+                            @if (Model.IsEditing && Model.CanCreateCase && Model.Receipt is { } createReceipt)
                             {
                                 <a class="btn" asp-page="/Cases/Create" asp-route-receiptId="@createReceipt.Id" data-unidentified-action="create">
                                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-plus")" /></svg><span>Create case</span>
                                 </a>
                             }
-                            @if (Model.CanRegisterImages)
+                            @if (Model.IsEditing && Model.CanRegisterImages)
                             {
                                 <a class="btn" href="?dialog=@Record.RegisterDialog" data-dialog-open="unidentified-register-dialog" data-unidentified-action="register">
                                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-image")" /></svg><span>Register images</span>
                                 </a>
                             }
-                            @if (Model.SplittableImages.Count > 0)
+                            @if (Model.IsEditing && Model.SplittableImages.Count > 0)
                             {
                                 <button type="button" class="btn" data-dialog-open="split-images-dialog" data-unidentified-action="split">
                                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-images")" /></svg><span>@OperatorLabels.SplitImages.Action</span>
                                 </button>
                             }
-                            @if (Model.CanOpenTriage)
+                            @if (Model.IsEditing && Model.CanOpenTriage)
                             {
                                 <a class="btn" href="?dialog=@Record.TriageDialog" data-dialog-open="unidentified-triage-dialog" data-unidentified-action="triage">
                                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-clipboard-list")" /></svg><span>Open the Triage</span>
@@ -297,9 +305,12 @@
                                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-sparkles")" /></svg><span>@OperatorLabels.AiJobs.SendUnidentified</span>
                                 </button>
                             </form>
-                            <div class="unidentified-resolve-end">
-                                <a class="btn btn--danger" href="?dialog=@Record.CloseDialog" data-dialog-open="unidentified-close-dialog" data-unidentified-action="close">Close with reason</a>
-                            </div>
+                            @if (Model.IsEditing)
+                            {
+                                <div class="unidentified-resolve-end">
+                                    <a class="btn btn--danger" href="?dialog=@Record.CloseDialog" data-dialog-open="unidentified-close-dialog" data-unidentified-action="close">Close with reason</a>
+                                </div>
+                            }
                         </div>
                     </div>
                 </section>
@@ -332,7 +343,7 @@
     </div>
 </article>
 
-@if (Model.CanLinkCase)
+@if (Model.IsEditing && Model.CanLinkCase)
 {
     <div id="unidentified-link-dialog" class="dialog-backdrop" data-dialog="unidentified-link-dialog" data-dialog-open-on-load="@OnLoad(Record.LinkDialog)" hidden>
         <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="unidentified-link-title">
@@ -370,6 +381,7 @@
                                         <form method="post" asp-page-handler="LinkCase" asp-route-id="@Model.Item.Id">
                                             <input type="hidden" name="caseId" value="@candidate.CaseId" />
                                             <input type="hidden" name="operationKey" value="@Record.NewOperationKey()" />
+                                            <input type="hidden" name="editLeaseToken" value="@Model.EditLeaseToken" />
                                             <button type="submit" class="btn btn--small btn--dark" data-busy-label="@OperatorLabels.Busy.Linking">Link</button>
                                         </form>
                                     </td>
@@ -384,7 +396,7 @@
     </div>
 }
 
-@if (Model.CanRegisterImages)
+@if (Model.IsEditing && Model.CanRegisterImages)
 {
     <div id="unidentified-register-dialog" class="dialog-backdrop" data-dialog="unidentified-register-dialog" data-dialog-open-on-load="@OnLoad(Record.RegisterDialog)" hidden>
         <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="unidentified-register-title">
@@ -394,6 +406,7 @@
             </div>
             <form method="post" asp-page-handler="RegisterImages" asp-route-id="@Model.Item.Id" id="unidentified-register-form" class="dialog-body stack">
                 <input type="hidden" name="operationKey" value="@Record.NewOperationKey()" />
+                <input type="hidden" name="editLeaseToken" value="@Model.EditLeaseToken" />
                 <div class="field">
                     <label class="req" for="unidentified-register-vrm">Vehicle registration</label>
                     <input id="unidentified-register-vrm" class="mono" name="vehicleRegistration" value="@Model.RegisterImagesRegistration" maxlength="20" required data-dialog-initial-focus />
@@ -411,15 +424,16 @@
     </div>
 }
 
-@if (Model.SplittableImages.Count > 0)
+@if (Model.IsEditing && Model.SplittableImages.Count > 0)
 {
     <partial name="Shared/_SplitImagesDialog" model="@(new SplitImagesDialog(Model.Item.Id, new Dictionary<string, string>
     {
-        ["operationKey"] = Record.NewOperationKey()
+        ["operationKey"] = Record.NewOperationKey(),
+        ["editLeaseToken"] = Model.EditLeaseToken
     }))" />
 }
 
-@if (Model.CanOpenTriage)
+@if (Model.IsEditing && Model.CanOpenTriage)
 {
     <div id="unidentified-triage-dialog" class="dialog-backdrop" data-dialog="unidentified-triage-dialog" data-dialog-open-on-load="@OnLoad(Record.TriageDialog)" hidden>
         <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="unidentified-triage-title">
@@ -429,6 +443,7 @@
             </div>
             <form method="post" asp-page-handler="OpenTriage" asp-route-id="@Model.Item.Id" id="unidentified-triage-form" class="dialog-body stack">
                 <input type="hidden" name="operationKey" value="@Record.NewOperationKey()" />
+                <input type="hidden" name="editLeaseToken" value="@Model.EditLeaseToken" />
                 <div class="field">
                     <label class="req" for="unidentified-triage-vrm">Vehicle registration</label>
                     <input id="unidentified-triage-vrm" class="mono" name="vehicleRegistration" value="@Model.Context.SuggestedRegistration" maxlength="20" required data-dialog-initial-focus />
@@ -442,7 +457,7 @@
     </div>
 }
 
-@if (Model.IsOpen)
+@if (Model.IsEditing)
 {
     <div id="unidentified-close-dialog" class="dialog-backdrop" data-dialog="unidentified-close-dialog" data-dialog-open-on-load="@OnLoad(Record.CloseDialog)" hidden>
         <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="unidentified-close-title">
@@ -453,6 +468,7 @@
             <form method="post" asp-page-handler="Close" asp-route-id="@Model.Item.Id" id="unidentified-close-form" class="dialog-body stack">
                 <input type="hidden" name="expectedVersion" value="@Model.Item.Version" />
                 <input type="hidden" name="operationKey" value="@Record.NewOperationKey()" />
+                <input type="hidden" name="editLeaseToken" value="@Model.EditLeaseToken" />
                 <div class="field">
                     <label class="req" for="unidentified-close-reason">Reason</label>
                     <textarea id="unidentified-close-reason" name="reason" maxlength="500" rows="3" required data-dialog-initial-focus></textarea>
@@ -465,7 +481,7 @@
         </section>
     </div>
 }
-else
+else if (!Model.IsOpen)
 {
     <div id="unidentified-reopen-dialog" class="dialog-backdrop" data-dialog="unidentified-reopen-dialog" data-dialog-open-on-load="@OnLoad(Record.ReopenDialog)" hidden>
         <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="unidentified-reopen-title">
@@ -490,3 +506,4 @@ else
 }
 <div data-mail-dialog-root></div>
 <partial name="Shared/_EvidenceViewer" />
+<partial name="Shared/_RecordEditRequestDialog" model="Model.Editing" />

@@ -17,6 +17,7 @@ public sealed class WorkspaceRequestTimingFilterTests
     [InlineData("/Cases/Details", null, "section", "web.case.section.resource", "web.case.section.result")]
     [InlineData("/Cases/Details", null, "WatchEditRequest", null, null)]
     [InlineData("/Cases/Details", null, "HeartbeatLease", null, null)]
+    [InlineData("/Cases/Details", null, "TriageWatchEditRequest", null, null)]
     [InlineData("/Cases/Details", null, "heartbeatlease", null, null)]
     [InlineData("/Cases/Details", null, "Save", "web.case.resource", "web.case.result")]
     [InlineData("/Index", null, null, "web.workcentre.resource", "web.workcentre.result")]

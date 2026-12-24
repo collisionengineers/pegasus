@@ -58,18 +58,44 @@ internal static class VmgPack
         """;
 
     internal const string Invoice = """
-        INVOICE
+        Tax Invoice
+        Bill to
         EXAMPLE WORK PROVIDER LTD
-        Invoice INV-100001
-        Total Due £2,244.99
+        vMobility Group Limited
+        Amount due
+        £2,244.99
+        Invoice number
+        INV-100001
+        Reference
+        MEM600001
+        Description Quantity Price Tax Amount
+        VMG-100001 MEM600001 Example Driver Labour 1 971.00 20% 971.00
+        VMG-100001 MEM600001 Example Driver Parts 1 176.04 20% 176.04
+        VMG-100001 MEM600001 Example Driver Paint & Materials 1 592.73 20% 592.73
+        VMG-100001 MEM600001 Example Driver Additional charges 1 131.05 20% 131.05
+        Subtotal 1,870.82
+        Total VAT 20% 374.17
+        Total 2,244.99
+        Amount due £2,244.99
         """;
 
     internal const string FeeInvoice = """
-        INVOICE
+        Tax Invoice
+        Bill to
         EXAMPLE WORK PROVIDER LTD
-        Invoice INV-100002
-        Engineering fee
-        Amount Due £48.00
+        vMobility Group Limited
+        Amount due
+        £48.00
+        Invoice number
+        INV-100002
+        Reference
+        MEM600001 Eng Fees
+        Description Quantity Price Tax Amount
+        VMG-100001 MEM600001 Example Driver Engineering Fees 1 40.00 20% 40.00
+        Subtotal 40.00
+        Total VAT 20% 8.00
+        Total 48.00
+        Amount due £48.00
         """;
 
     internal const string PhotoReport = """

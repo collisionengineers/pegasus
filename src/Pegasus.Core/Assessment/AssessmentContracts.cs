@@ -544,9 +544,8 @@ public sealed record AssessmentCaseOwnedData(
     // came from. Never absent: a case with no mileage reads "tbc".
     string MileageSource,
     DateOnly? IncidentDate,
-    // The London calendar date the Case was received, as its Received cell
-    // shows it: its receipt's received time, or its creation for a manual
-    // Case. The report prints it as the date instructions were received
+    // The Case's Instruction date (CaseDataPolicy.ReceivedDate), as its cell
+    // on the Case shows it. The report prints it as the date instructions were received
     // (operator, 24 September 2026); every Case has one.
     DateOnly ReceivedDate,
     // What Inspect at holds: a place, or the words Image Based Assessment.

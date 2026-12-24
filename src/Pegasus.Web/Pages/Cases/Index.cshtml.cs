@@ -77,7 +77,9 @@ public sealed class IndexModel(
     private const string RegistrationSort = "registration";
     private const string ClaimantSort = "claimant";
     private const string PrincipalSort = "principal";
+    /// <summary>The Instruction date column; the address keeps the name saved links use.</summary>
     private const string ReceivedSort = "received";
+    private const string CreatedSort = "created";
     private const string DueSort = "due";
     private const string LastUpdateSort = "last-update";
     private const string MissingSort = "missing";
@@ -89,7 +91,7 @@ public sealed class IndexModel(
     /// <summary>Every <c>sort</c> value some Case queue has a column for.</summary>
     private static readonly string[] SortKeys =
     [
-        ReferenceSort, RegistrationSort, ClaimantSort, PrincipalSort, ReceivedSort, DueSort,
+        ReferenceSort, RegistrationSort, ClaimantSort, PrincipalSort, ReceivedSort, CreatedSort, DueSort,
         MissingSort, EngineerSort, StateSort, LastUpdateSort
     ];
 
@@ -204,7 +206,7 @@ public sealed class IndexModel(
     [BindProperty(SupportsGet = true, Name = "urgent")]
     public bool UrgentOnly { get; set; }
 
-    /// <summary>The sorted column of a Case queue; unset is newest received first.</summary>
+    /// <summary>The sorted column of a Case queue; unset is newest Instruction date first.</summary>
     [BindProperty(SupportsGet = true, Name = "sort")]
     public string? SortColumn { get; set; }
 
@@ -330,10 +332,14 @@ public sealed class IndexModel(
         new("Registration", "c-reg", RegistrationSort),
         new("Claimant", "c-cl", ClaimantSort),
         new("Principal", "c-prin", PrincipalSort),
-        new("Received", "c-date", ReceivedSort),
+        new(CaseWorkspaceLabels.Frame.InstructionDate, "c-date", ReceivedSort),
+        new(CaseWorkspaceLabels.Frame.CreatedDate, "c-date", CreatedSort),
         new("Due", "c-date", DueSort),
         new("Last Update", "c-update", LastUpdateSort)
     ];
+
+    /// <summary>Where Last Update, read after the rows, goes into a Case row's cells.</summary>
+    private static readonly int LastUpdateColumn = Array.FindIndex(CaseColumns, column => column.Sort == LastUpdateSort);
 
     /// <summary>The open scope's columns. Review has no State column: every row there is in Review.</summary>
     public IReadOnlyList<Column> Columns => Queue switch
@@ -353,7 +359,7 @@ public sealed class IndexModel(
     public string? ActiveSort => ListsCases(Queue) ? SortColumn ?? ReceivedSort : null;
 
     /// <summary>Whether a heading first sorts newest first.</summary>
-    public static bool StartsNewestFirst(string? sort) => sort is ReceivedSort or LastUpdateSort;
+    public static bool StartsNewestFirst(string? sort) => sort is ReceivedSort or CreatedSort or LastUpdateSort;
 
     /// <summary>The direction of the active heading.</summary>
     public bool SortsDescending => SortDirection is null ? StartsNewestFirst(ActiveSort) : SortDirection == Descending;
@@ -364,7 +370,7 @@ public sealed class IndexModel(
 
     /// <summary>
     /// A heading's address: the sorted column turns round; another column takes
-    /// its first press, Received and Last Update newest first and the rest ascending. The
+    /// its first press, the dates but Due newest first and the rest ascending. The
     /// fragment names the heading, or the control given, so the keyboard returns to it.
     /// </summary>
     public string SortHref(Column column, string? returnTo = null)
@@ -633,7 +639,7 @@ public sealed class IndexModel(
                 {
                     cell = cell with { ReportTag = ScheduledReport(booking, _timeProvider.GetUtcNow()) };
                 }
-                return row with { Cells = [.. row.Cells.Take(6), cell, .. row.Cells.Skip(6)] };
+                return row with { Cells = [.. row.Cells.Take(LastUpdateColumn), cell, .. row.Cells.Skip(LastUpdateColumn)] };
             }).ToArray();
         }
 
@@ -791,6 +797,8 @@ public sealed class IndexModel(
         (PrincipalSort, false) => CaseSearchOrder.PrincipalAsc,
         (PrincipalSort, true) => CaseSearchOrder.PrincipalDesc,
         (ReceivedSort, false) => CaseSearchOrder.ReceivedAsc,
+        (CreatedSort, false) => CaseSearchOrder.CreatedAsc,
+        (CreatedSort, true) => CaseSearchOrder.CreatedDesc,
         (LastUpdateSort, false) => CaseSearchOrder.LastUpdateAsc,
         (LastUpdateSort, true) => CaseSearchOrder.LastUpdateDesc,
         (DueSort, false) => CaseSearchOrder.DueAsc,
@@ -799,7 +807,7 @@ public sealed class IndexModel(
         (EngineerSort, true) => CaseSearchOrder.EngineerDesc,
         (StateSort, false) => Queue == "held" ? CaseSearchOrder.HoldReviewAsc : CaseSearchOrder.StageAsc,
         (StateSort, true) => Queue == "held" ? CaseSearchOrder.HoldReviewDesc : CaseSearchOrder.StageDesc,
-        // Received newest first, and Missing, which is ordered after the read.
+        // Instruction date newest first, and Missing, which is ordered after the read.
         _ => CaseSearchOrder.ReceivedDesc
     };
 
@@ -1191,6 +1199,7 @@ public sealed class IndexModel(
             Cell.Of(item.Claimant),
             Cell.Of(item.Principal),
             new Cell(OperatorLabels.OfficeDate(item.ReceivedAtUtc), CellKind.Received),
+            new Cell(OperatorLabels.OfficeDate(item.CreatedDate), CellKind.Received),
             item.DueAtUtc is { } due
                 ? new Cell(OperatorLabels.DueDate(due), due <= now ? CellKind.Late : CellKind.Date)
                 : Cell.Empty

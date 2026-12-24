@@ -1486,7 +1486,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The lookup button answers in a dialog and changes nothing; only what is
+    /// The lookup button answers in a dialog; of the answer only what is
     /// ticked is written, and the edit session carries on (operator, 21
     /// December 2026).
     /// </summary>
@@ -1521,6 +1521,53 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         Assert.Contains("data-case-editing=\"true\"", after, StringComparison.Ordinal);
         Assert.Equal("RENAULT", InputValue(after, "vehicleMake"));
         Assert.Equal(modelBefore, InputValue(after, "vehicleModel"));
+    }
+
+    /// <summary>
+    /// A press whose MOT history rules the Case's mileage out empties the box:
+    /// the page and the dialog it opens show that, and the next save from that
+    /// page is taken and does not write the old figure back.
+    /// </summary>
+    [Fact]
+    public async Task APressThatEmptiesTheMileageShowsItAndTheNextSaveIsTaken()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(
+            useIntegrationTestAuthentication: true);
+        using var factory = WithLookup(baseFactory, new DialogLookup { LatestMotMiles = 60_000 });
+        var caseId = await AcceptCaseAsync(
+            factory, "accept-case-vehicle-lookup-emptied", withMileage: true);
+        await using (var db = await factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync())
+        {
+            // The instruction's figure is read after the last MOT test.
+            var figure = await db.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && !item.PickOnly);
+            figure.ObservedAtUtc = IntakeWebApplicationFactory.FixedUtcNow;
+            await db.SaveChangesAsync();
+        }
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var before = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        Assert.Equal("42000", InputValue(before, "vehicleMileage"));
+
+        var (page, dialog) = await PressLookupAsync(client, caseId, "emptied-press");
+
+        Assert.Contains("data-case-editing=\"true\"", page, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, InputValue(page, "vehicleMileage"));
+        Assert.DoesNotContain("42,000", dialog, StringComparison.Ordinal);
+        Assert.NotEqual(InputValue(before, "expectedVersion"), InputValue(page, "expectedVersion"));
+        Assert.Equal(InputValue(page, "expectedVersion"), InputValue(dialog, "expectedVersion"));
+        Assert.Equal(InputValue(page, "editLeaseToken"), InputValue(dialog, "editLeaseToken"));
+
+        using (var save = await client.PostAsync(
+            $"/Cases/{caseId:D}?handler=Save",
+            Form(AntiforgeryValue(page), CurrentCaseSaveValues(page, caseId, vehicleMake: "Ford"))))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, save.StatusCode);
+        }
+        var after = await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=vehicle");
+        Assert.Contains("data-case-editing=\"true\"", after, StringComparison.Ordinal);
+        Assert.Equal("Ford", InputValue(after, "vehicleMake"));
+        Assert.Equal(string.Empty, InputValue(after, "vehicleMileage"));
     }
 
     /// <summary>
@@ -1664,6 +1711,8 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
 
         public bool WithMot { get; init; } = true;
 
+        public long LatestMotMiles { get; init; } = 38_000;
+
         public Task<VehicleLookupResult> LookupAsync(
             VehicleLookupRequest request, CancellationToken cancellationToken)
         {
@@ -1674,7 +1723,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
                 [
                     new(new(2029, 3, 20), "PASSED", new(2030, 3, 19), 22_000, VehicleMileageUnit.Miles),
                     new(new(2030, 3, 20), "PASSED", new(2031, 3, 19), 30_000, VehicleMileageUnit.Miles),
-                    new(new(2031, 3, 18), "PASSED", new(2032, 3, 17), 38_000, VehicleMileageUnit.Miles),
+                    new(new(2031, 3, 18), "PASSED", new(2032, 3, 17), LatestMotMiles, VehicleMileageUnit.Miles),
                 ]
                 : [];
             return Task.FromResult(new VehicleLookupResult(
@@ -1779,6 +1828,76 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         Assert.True(start >= 0, "The ribbon has a Registration cell.");
         return html[start..html.IndexOf("<div class=\"ribbon-item\">", start, StringComparison.Ordinal)];
     }
+
+    /// <summary>
+    /// Issue 3057, through the real store: neither a posted Created date nor a
+    /// new Instruction date moves the day the Case arrived, on the page or in
+    /// any row it is read from.
+    /// </summary>
+    [Fact]
+    public async Task NoSaveMovesTheCreatedDateInTheStore()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, useIntegrationTestAuthentication: true);
+        var caseId = await AcceptCaseAsync(factory, "accept-case-created-date", withMileage: false);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        var shown = CreatedDateCell(editing);
+        Assert.DoesNotContain("<input", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"createdDate\"", editing, StringComparison.Ordinal);
+        var before = await ReadDatesAsync();
+        var arrived = Pegasus.Core.LondonCalendar.DateAt(before.Receipt);
+        Assert.Contains(arrived.ToString("d MMM yyyy", CultureInfo.InvariantCulture), shown, StringComparison.Ordinal);
+        Assert.Null(before.Corrected);
+
+        // A post that names a Created date changes no date at all.
+        await SaveAsync(editing, ("createdDate", "2001-01-01"));
+        Assert.Equal(before, await ReadDatesAsync());
+
+        // A new Instruction date is stored beside the arrival, never over it.
+        var instructed = arrived.AddDays(-3);
+        await SaveAsync(
+            await GetHtmlAsync(client, $"/Cases/{caseId:D}"),
+            ("receivedDate", instructed.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+            ("createdDate", "2001-01-01"));
+        Assert.Equal(
+            before with { Corrected = Pegasus.Core.LondonCalendar.StartOfDay(instructed) },
+            await ReadDatesAsync());
+        var saved = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        Assert.Equal(instructed.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), InputValue(saved, "receivedDate"));
+        Assert.Equal(shown, CreatedDateCell(saved));
+
+        async Task SaveAsync(string html, params (string Name, string Value)[] fields)
+        {
+            using var save = await client.PostAsync(
+                $"/Cases/{caseId:D}?handler=Save",
+                Form(AntiforgeryValue(html), [.. CurrentCaseSaveValues(html, caseId), .. fields]));
+            Assert.Equal(HttpStatusCode.Redirect, save.StatusCode);
+        }
+
+        async Task<StoredDates> ReadDatesAsync()
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+            var row = await context.Cases.AsNoTracking().SingleAsync(item => item.Id == caseId);
+            var receipt = await context.IntakeReceipts.AsNoTracking()
+                .Where(item => item.Id == row.OriginIntakeReceiptId)
+                .Select(item => item.ReceivedAtUtc)
+                .SingleAsync();
+            var snapshot = await context.CaseDataSnapshots.AsNoTracking()
+                .Where(item => item.WorkId == caseId)
+                .Select(item => item.OriginReceivedAtUtc)
+                .SingleAsync();
+            return new(row.CreatedAtUtc, receipt, snapshot, row.CorrectedReceivedAtUtc);
+        }
+
+        static string CreatedDateCell(string html) =>
+            Assert.Single(Regex.Matches(html, "<div class=\"fc ro\" data-created-date>.*?</div></div>", RegexOptions.Singleline)).Value;
+    }
+
+    private sealed record StoredDates(
+        DateTimeOffset Created, DateTimeOffset Receipt, DateTimeOffset? Snapshot, DateTimeOffset? Corrected);
 
     private static async Task<Guid> AcceptCaseAsync(
         WebApplicationFactory<Program> factory,

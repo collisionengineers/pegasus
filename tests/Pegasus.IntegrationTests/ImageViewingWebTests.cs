@@ -157,14 +157,20 @@ public sealed class ImageViewingWebTests
 
         // Prepare the photograph while the record is still open. Its tile
         // keeps the crop on the Case while the fold is waiting for custody.
-        var cropped = await scope.ServiceProvider.GetRequiredService<ISavePreCaseImageCrop>().ExecuteAsync(
-            new SavePreCaseImageCropRequest(
-                imageAssetId,
-                ExpectedVersion: 0,
-                CaseAssetRotation.Clockwise90,
-                new CaseAssetCrop(0.1m, 0.2m, 0.5m, 0.6m),
-                ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
-                Guid.NewGuid().ToString("N")));
+        var preparer = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var cropped = await RecordEditTestDriver.EditOnceAsync(
+            scope.ServiceProvider, EditScopeKind.ImageIntake, detail.Record.Id, preparer,
+            token => scope.ServiceProvider.GetRequiredService<ISavePreCaseImageCrop>().ExecuteAsync(
+                new SavePreCaseImageCropRequest(
+                    imageAssetId,
+                    ExpectedVersion: 0,
+                    CaseAssetRotation.Clockwise90,
+                    new CaseAssetCrop(0.1m, 0.2m, 0.5m, 0.6m),
+                    preparer,
+                    Guid.NewGuid().ToString("N"))
+                {
+                    EditLeaseToken = token
+                }));
         var croppedTile = $"{expectedSource}?size=thumb&amp;v={contentHash}&amp;prep={cropped.Version}&amp;renderer={CaseDocumentThumbnails.RendererIdentity}";
         Assert.NotEqual(0, cropped.Version);
         var prepared = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{detail.Record.Id:D}");

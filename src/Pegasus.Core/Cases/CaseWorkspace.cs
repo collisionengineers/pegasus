@@ -750,9 +750,12 @@ public static class CaseWorkspaceChangeSummary
                 continue;
             }
 
-            parts.Add(property.Name == nameof(CaseEditableData.VatStatus)
-                ? "Claimant VAT registered"
-                : Humanise(property.Name));
+            parts.Add(property.Name switch
+            {
+                nameof(CaseEditableData.VatStatus) => "Claimant VAT registered",
+                nameof(CaseEditableData.ReceivedDate) => "Instruction date",
+                _ => Humanise(property.Name)
+            });
         }
 
         foreach (var name in beforeFields.Keys.Union(afterFields.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal))

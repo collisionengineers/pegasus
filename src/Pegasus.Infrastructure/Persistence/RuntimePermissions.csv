@@ -684,6 +684,7 @@ pegasus_worker_runtime_role,D,UPDATE,WorkMileageDecisions
 pegasus_worker_runtime_role,D,UPDATE,WorkMileageEmptyStates
 pegasus_worker_runtime_role,G,DELETE,CaseAssessmentFields
 pegasus_worker_runtime_role,G,DELETE,DocumentContentCacheEntries
+pegasus_worker_runtime_role,G,DELETE,EditScopes
 pegasus_worker_runtime_role,G,DELETE,IntakeAllocationAttempts
 pegasus_worker_runtime_role,G,DELETE,IntakeCaseMatchDecisions
 pegasus_worker_runtime_role,G,DELETE,IntakeMailClassificationDecisions
@@ -820,6 +821,7 @@ pegasus_worker_runtime_role,G,SELECT,DocumentContentCacheEntries
 pegasus_worker_runtime_role,G,SELECT,DocumentOccurrenceTags
 pegasus_worker_runtime_role,G,SELECT,DocumentOccurrences
 pegasus_worker_runtime_role,G,SELECT,DocumentVersions
+pegasus_worker_runtime_role,G,SELECT,EditScopes
 pegasus_worker_runtime_role,G,SELECT,EmailResponseEvidence
 pegasus_worker_runtime_role,G,SELECT,ExternalWorkItems
 pegasus_worker_runtime_role,G,SELECT,GeneratedCaseArtifacts

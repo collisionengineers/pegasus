@@ -588,11 +588,10 @@ Instruction-initiated Case".
     440 characters. Each picture keeps its file, crop, tags and readings.
     The pictures move to the new record's Box folder
     ([documents](documents.md#vehicle-images-folders)).
-- Editing the record takes a record-scoped edit lease
-  ([case-workspace](case-workspace.md)). A second editor asks the holder to
-  hand it over, exactly as for a Case, and the page offers Ask to edit, the
-  holder's Accept and Deny, and Take over anyway after an unanswered request;
-  the Automation Actor's lease is taken at once.
+- The record opens read-only, and Edit record holds its edit scope for every
+  change to it, a photograph's crop, rotation and tags included, exactly as
+  Edit does on a Case
+  ([case-workspace](case-workspace.md#triage-vehicle-images-and-unidentified-scopes)).
 - Chase-due is derived, never stored: a record Awaiting instruction is due
   once its registration time has stood for the configured chase interval,
   the same whole-day value a Not ready Case's first chase uses
@@ -798,6 +797,13 @@ There is no separate "blocked" outcome.
   looks items up by exact U-reference, and resolves, closes, reopens,
   registers images, splits images and dismisses readings through the same
   Core commands.
+- **Editing.** The item opens read-only. Edit holds its edit scope and offers
+  the changes, as on a Case; which actions need it is
+  [case-workspace](case-workspace.md#triage-vehicle-images-and-unidentified-scopes)'s.
+  Sending it to AI, a note, opening what was received and answering it need
+  none. Reopen holds the scope for that one command. The Automation Actor's
+  acts, and any from another page, are refused while a member of staff is
+  editing the item.
 - **Register images** on an upload group's item registers the whole group as
   one Image intake under the registration staff enter, while no member has
   reached a Case or an Image intake. The item resolves to that record. For an
@@ -853,8 +859,9 @@ aside card.
 - The record shows the U-reference, reason, bounded safe detail, source or
   group, custody and the next permitted actions. It never shows the positive
   rationale for some other category.
-- Resolve lists Link to Case first, with Close with reason set apart at the
-  end.
+- Edit stands in the ribbon. While the viewer edits, Resolve lists Link to
+  Case first, with Close with reason set apart at the end; read-only it offers
+  Send to AI alone.
 - "Original file unavailable" shows only when the original is not stored.
   The Source row in Summary shows only when it differs from Kind.
 - A post from a stale page (an act on an item closed meanwhile, for
@@ -866,8 +873,9 @@ aside card.
 
 Photographs on an Image intake record or an Unidentified item carry the
 same stored crop, rotation and tags as Case images. Staff with the casework
-right can prepare them on a record awaiting instruction or an open item.
-A save checks the owner's state and the crop checks the image's version.
+right can prepare them on a record awaiting instruction or an open item,
+while they are editing it. A save checks the owner's state and edit scope,
+and the crop checks the image's version.
 When Register images resolves the item, the Vehicle images record owns
 preparation. A pre-Case tile shows the image as cropped and rotated. The
 viewer and Open file still read the original. When the image becomes a Case

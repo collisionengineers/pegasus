@@ -200,8 +200,10 @@ staff-added custom types.
   rejected calculation sheet PDF.
 - **External estimate**: a repairer's or another provider's estimate,
   including the file the estimate import stores.
-- **Repair invoice**: the repairer's invoice for the repair. Pegasus never
-  sets it; only staff (on upload or Change type) and the Automation Actor do.
+- **Repair invoice**: the repairer's invoice for the repair. Pegasus sets it
+  for vMobility's repair invoice alone ([type at filing](#type-at-filing));
+  any other is set by staff (on upload or Change type) or the Automation
+  Actor.
 - **Valuation Evidence**: every valuation document, such as a guide
   valuation report and market research findings and files. Market research
   is not a type of its own. Valuation Evidence the Automation Actor filed is
@@ -225,7 +227,8 @@ staff-added custom types.
 | `pegasus_document_add` | The type it names; it takes every type, and Image needs JPEG or PNG bytes |
 
 What a new Case's mailed attachment prints is read from the text intake kept
-for it, never from its file name:
+for it, never from its file name, with vMobility's Collection note the one
+exception (below):
 
 - A video or an archive prints nothing and is Other, as a photo sheet is.
 
@@ -234,6 +237,20 @@ for it, never from its file name:
   invoice.
 - A photo sheet, a PDF whose pages carry only photographs, is Other. Its
   photographs are checked individually for filing as Images.
+- The documents that come with a vMobility repair each have their own type:
+
+  | Document | Type | Known by |
+  | --- | --- | --- |
+  | GT Estimate's estimate | External estimate | Its title "Estimate Report w/o images", with "GtEstimate Web" |
+  | vMobility's repair invoice | Repair invoice | An invoice from vMobility Group Limited that charges a Labour row |
+  | vMobility's engineer's fee invoice | Other | An invoice from vMobility Group Limited that charges an Engineering Fee row |
+  | Authority Note | Other | Its title, with "Authority Details" and a VMG claim number |
+  | Collection note | Other | A PDF with no text named "Collection" or "Collection note", beside a document of the same message that prints a VMG claim number, the same one where the file name carries it |
+
+  A file that matches more than one row, or also carries an engineer's
+  report, takes no type from this table. None of their figures is read. The
+  engineer's report and the photo report that come with them follow the
+  rules for reports and photo sheets here.
 - On an Audit of an original engineer's report, a third-party engineer's
   report Pegasus recognises (any known report signature, Audaglass included,
   in the reading intake recorded from the file's text or its OCR) is the
@@ -870,7 +887,7 @@ The JSON is deterministic UTF-8 with these keys in this order:
 4. `Claimant Name`
 5. `Reference` (the Principal's reference, not the Case reference)
 6. `Incident Date`
-7. `Instruction Date` (the Case's Received date, `dd/MM/yyyy`)
+7. `Instruction Date` (the Case's Instruction date, `dd/MM/yyyy`)
 8. `Inspection Date` (the export date when blank, as a named system default)
 9. `Inspection Address`
 10. `Accident Circumstances`

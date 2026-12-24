@@ -372,7 +372,7 @@ public sealed class EfCaseWorkspaceStore(
                 data = data with { VehicleMileage = pickedValue, VehicleMileageUnit = pickedUnit };
             }
         }
-        // The Received date is the Case's, not a work's: either work's own save
+        // The Instruction date is the Case's, not a work's: either work's own save
         // sets it, except the Inspection's once the Audit exists, whose view
         // only reads it.
         if (workId != currentWorkId)
@@ -846,7 +846,7 @@ public sealed class EfCaseWorkspaceStore(
         // finds it stale: the workspace's own, then the specification's (an
         // edit of the current one changes the breakdown a report pinned),
         // then the valuation's. Only the edited work's report moves, never
-        // the other work's (operator, 2 October 2026); the Received date
+        // the other work's (operator, 2 October 2026); the Instruction date
         // below is the one value that is the Case's.
         if (freshness.IsStale)
         {
@@ -881,7 +881,7 @@ public sealed class EfCaseWorkspaceStore(
                 cancellationToken);
         }
 
-        // Every work's report prints the Case's Received date, so once the
+        // Every work's report prints the Case's Instruction date, so once the
         // Audit exists a change moves the Inspection's report too.
         if (data.ReceivedDate != beforeData.ReceivedDate && workId != request.CaseId)
         {
@@ -1002,11 +1002,7 @@ public sealed class EfCaseWorkspaceStore(
             wasReplay);
     }
 
-    /// <summary>
-    /// The lease a replayed session save hands back: the caller's own live
-    /// lease as it stands, token and expiry, while they still hold it; null
-    /// when they do not, and the page then reads. Nothing is written.
-    /// </summary>
+    /// <summary>The lease a replayed session save hands back (<see cref="CaseMutationGuard.RetainedSessionLease"/>).</summary>
     private async Task<CaseSessionLease?> RetainedSessionLeaseAsync(
         PegasusDbContext context,
         SaveCaseWorkspaceRequest request,
@@ -1014,17 +1010,9 @@ public sealed class EfCaseWorkspaceStore(
     {
         var workflow = await context.CaseWorkflows.AsNoTracking()
             .SingleOrDefaultAsync(item => item.CaseId == request.CaseId, cancellationToken);
-        return workflow is not null
-            && CaseEditAuthority.CanResume(
-                CaseMutationGuard.RetainedHolderKind(workflow.EditLeaseHolderKind),
-                workflow.EditLeaseHolder,
-                workflow.EditLeaseExpiresAtUtc,
-                request.Actor,
-                UtcNow())
-            && CaseMutationGuard.RetainedLeaseToken(workflow) is { } token
-            && workflow.EditLeaseExpiresAtUtc is { } expiresAtUtc
-                ? new CaseSessionLease(token, expiresAtUtc)
-                : null;
+        return workflow is null
+            ? null
+            : CaseMutationGuard.RetainedSessionLease(workflow, request.Actor, UtcNow());
     }
 
     /// <summary>

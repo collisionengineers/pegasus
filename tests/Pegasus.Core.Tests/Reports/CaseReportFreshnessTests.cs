@@ -290,7 +290,7 @@ public sealed class CaseReportFreshnessTests
         Assert.Null(decision.ReasonCode);
     }
 
-    /// <summary>The report prints the Received date as the date instructions were received.</summary>
+    /// <summary>The report prints the Instruction date as the date instructions were received.</summary>
     [Fact]
     public void AChangedReceivedDateStales()
     {

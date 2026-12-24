@@ -144,8 +144,8 @@ the Automation client's kill switch and the emergency control.
   client is recorded as `automation_token_rejected`.
 - Stop refuses every connector and leaves alone the leases its person holds,
   which are theirs.
-- Stop releases every Case lease and Triage or Vehicle images scope
-  Automation holds. Stop's own history entry records what it released; no
+- Stop releases every Case lease and Triage, Vehicle images or Unidentified
+  scope Automation holds. Stop's own history entry records what it released; no
   record gains history of its own. Switch, release and history commit
   together or not at all.
 - A send in flight when the client stops fails as
@@ -252,11 +252,11 @@ and other Case work.
 - `pegasus_case_get` returns the current saved Case-detail values accepted by
   `pegasus_case_update_details` in its `details` object, including vehicle
   year, mileage, inspection dates, and the Case-local contact and note values.
-  It reads the Received date and In hire the same way, and, to the holder of
+  It reads the Instruction date (`receivedDate`) and In hire the same way, and, to the holder of
   the Case's edit lease only, `mileageSources`: the figures kept for the car, as
   the Case page's Mileage source list offers them, each with the identifier
   `pegasus_case_update_details` `mileageSourceId` takes. That tool also sets the
-  Received date (which a Case always keeps, and which the earlier report's work
+  Instruction date (which a Case always keeps, and which the earlier report's work
   only reads once the Case has its Audit) and In hire (Yes or No; empty is Not
   told), and clears the mileage with `clearMileage` (a call also naming
   `vehicleMileage` is refused). A picked figure keeps its source unless
@@ -362,7 +362,8 @@ and other Case work.
   version (`receiptVersion`) and the destinations with the version each is
   checked against (`linkDestinations`: the matched Cases, or those a
   `caseQuery` of two characters or more finds). The call takes the Case's edit
-  lease token or holds the lease for that one command; the same key repeating a
+  lease token or holds the lease for that one command, and like every change to
+  the item is refused while somebody else is editing the item; the same key repeating a
   recorded link answers it again without a lease, and its filing steps stay with
   the Worker. `pegasus_unidentified_resolve` is **Close with reason** and
   nothing else (`targetKind` `Closed`): the destinations that only recorded an
@@ -520,11 +521,17 @@ cause.
   the call), or else claims the record's lease through the same Core port as
   staff, runs its one command and releases it. `pegasus_case_note_add` and
   `pegasus_case_query` take no lease and no version (`pegasus_triage_note_add`
-  takes the Triage version and scope). Report generation needs a lease but
-  does not consume a token it is given. While
-  another editor holds the record, or the expected version is newer than the
-  record's, a fresh claim is refused; a Case lease the person the call acts as
-  already holds is resumed before that version check. When a Case is held by a named member of
+  takes the Triage version and no scope). Report generation needs a lease but
+  does not consume a token it is given. A one-command write is refused while
+  another editor holds the record, and when the expected version is not the
+  record's own, older or newer: nothing is written and the claim is released.
+  A Case lease the person the call acts as already holds is resumed before
+  that version check, and a write that presents a token from
+  `pegasus_edit_begin` runs under it: neither is refused because system work
+  moved the Case past the version it expects. A tool that writes more than
+  once in one call checks each Case's version once, when it claims it. After a
+  refusal for the version, read the record again and send the write with a new
+  operation key: the refused claim can have used the first. When a Case is held by a named member of
   staff, the refusal names the Case and editor; if the holder is Automation
   or cannot be named, it keeps the general refusal. An act missing an input
   is refused before any lease is claimed.
@@ -547,9 +554,11 @@ cause.
 - On a Case a member of staff holds, `pegasus_edit_begin` with `takeOver`
   asks them to hand it over and waits inside the call for the lease or a
   refusal (declined, no answer, already asked). Neither the Automation Actor
-  nor a connector can force a take-over. A Vehicle images record a member of staff holds is asked
-  for the same way ([case-workspace](case-workspace.md)). On a Triage Case,
-  `takeOver` takes a staff scope at once, recorded in its history. Staff take over an
+  nor a connector can force a take-over. A Triage Case or a Vehicle images record a member of
+  staff holds is asked for the same way ([case-workspace](case-workspace.md)). An
+  Unidentified item has no begin: each act on it holds the item's scope for that one
+  command, or runs under the scope the member of staff the call acts as holds, and is
+  refused, with no way to ask, while anybody else holds it. Staff take over an
   Automation lease at once; the Automation Actor never takes over another
   Automation session's lease.
 - Permanent history records casework, lease claims and releases,
@@ -830,7 +839,7 @@ registration; never automatic registration without confirmation).
 | `pegasus_whatsapp_message_window` | Read-only: one message and up to 20 messages before and after it in its chat, oldest first (5 each by default), with `plateReads` per message: what Pegasus's plate reader read in its photographs. |
 | `pegasus_whatsapp_search` | Read-only: messages whose text, caption or file name holds the text, newest first, paged as the list. |
 | `pegasus_whatsapp_media_download` | Read-only: the kept file as native content, as the other download tools deliver one (an image as a JPEG block within `maxInlineBytes`, a PDF as page text, a small text file as text; any other file as metadata only), with its name, type, size and SHA-256. There is no URL for the original bytes, and no note in the result names one: a PDF cut short to fit says to raise `maxInlineBytes`, and a file that cannot be handed over says Pegasus has no other way to hand a WhatsApp file over. |
-| `pegasus_whatsapp_link_case` | Links 1 to 100 messages to any Case with an unarchived workflow (including an ended Case until it is archived) or a Triage Case, with an operation key of at most 50 characters, as staff do; a message already on the Case is left alone, so replaying the key changes nothing, and each message's outcome is returned. With `eligibleOnly` and `expectedVersions` (one per message) — as the WhatsApp classifier calls it — the destination must be an open, unarchived Case workflow at a non-terminal stage (never an ended or Triage Case), and a message is linked only while it still reads as it did: undecided, not revoked, with no Case link in any state, in a chat the chat list shows, of a type a Case can be about, not a photograph whose burst or intake record is still settling, and not one the automatic association is about to link to another Case; every other message is left and reported (`decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`, `hidden_chat`, `rule_points_elsewhere`, `burst_pending`, `ineligible_type`, `not_found`), and no follow-on may be asked. Without it, for a single message it may also, with the Case's expected version and edit lease, file its file (`fileAs` image or document) or record a chase (`recordChase`, with `chaseRecipient` and `chaseOutcome`), or open a query (`openQuery`, with required `queryCategoryType` and `queryCategory` unless `Miscellaneous`, and optional `queryDetails`); at most one of the three, each recorded once on the message's link. |
+| `pegasus_whatsapp_link_case` | Links 1 to 100 messages to any Case with an unarchived workflow (including an ended Case until it is archived) or a Triage Case, with an operation key of at most 50 characters, as staff do; a message already on the Case is left alone, so replaying the key changes nothing, and each message's outcome is returned. With `eligibleOnly` and `expectedVersions` (one per message) — as the WhatsApp classifier calls it — the destination must be an open, unarchived Case workflow at a non-terminal stage (never an ended or Triage Case), and a message is linked only while it still reads as it did: undecided, not revoked, with no Case link in any state, in a chat the chat list shows, of a type a Case can be about, not a photograph whose burst or intake record is still settling, and not one the automatic association is about to link to another Case; every other message is left and reported (`decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`, `hidden_chat`, `rule_points_elsewhere`, `burst_pending`, `ineligible_type`, `not_found`), and no follow-on may be asked. Without it, for a single message it may also, with the Case's expected version and edit lease, file its file (`fileAs` image or document) or record a chase (`recordChase`, with `chaseRecipient` and `chaseOutcome`), or open a query (`openQuery`, with required `queryCategoryType` and `queryCategory` unless `Miscellaneous`, and optional `queryDetails`); at most one of the three, each recorded once on the message's link. A `fileAs` or `recordChase` call that cannot hold the Case at the expected version is refused with nothing linked. |
 | `pegasus_whatsapp_unlink_case` | Ends one message's link to a Case with a reason; replaying the key reports `replayed`. |
 | `pegasus_whatsapp_mark_no_case` | Marks 1 to 100 undecided messages `NoCaseNeeded` or `PrePegasusCase`. A message already decided, or linked to a Case, is reported (`already_marked`, `already_decided`, `stands_linked`) and left as it is. With `eligibleOnly` and `expectedVersions` a message is also left and reported when a link of it was ended (`was_unlinked`), it is revoked, it is not at the version read (`changed`), its chat is hidden (`hidden_chat`), the automatic association is about to link it (`rule_points_elsewhere`), its burst or intake record is still settling (`burst_pending`) or its type carries nothing a Case can be about (`ineligible_type`). |
 

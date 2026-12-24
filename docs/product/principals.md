@@ -360,7 +360,7 @@ are absent.
 - **Davison Flynn Duke (DFD).** The form is read by its field names: the
   incident date is Text16 (Text7 on the earlier template); Additional
   information is Text15 alone; Text17 is the date instructed and only ends
-  the field before it (the Case's Received date is its instruction date);
+  the field before it (the Case's Instruction date is the day it was received);
   "(Below is optional)" is a boundary, not a value. Its "Claim source" field
   names the Claim Source. Its "Vehicle location" is the inspection address;
   a location that is only a contact's name takes that contact's address
@@ -614,7 +614,7 @@ the operative report-sending SOP; the supplied SOP files are evidence. These
 facts are fixed for particular Principals:
 
 - **AX.** Send to engineersreports@ax-uk.com and
-  engineersinspections@ax-uk.com. If the Repairer is Easdons Bodyshop and the
+  engineersinspections@ax-uk.com. If the Repairer is Easdons Bodyshop, or the
   Claim Source is Guardian Accident Claims or James Claims, Paul Mandy is taken
   off the Cc.
 - **OAK, ALS and AX.** Paul Mandy (p.mandy@oakwoodscotland.co.uk) is copied on

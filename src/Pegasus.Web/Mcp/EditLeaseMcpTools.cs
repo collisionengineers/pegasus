@@ -40,9 +40,8 @@ internal sealed record EditLeaseReleaseToolResult(
 /// claimed since carries on. With <c>takeOver</c> on a Case,
 /// <c>pegasus_edit_begin</c> asks the member of staff holding the lease to hand
 /// it over and waits inside the call for the answer; the Automation Actor never
-/// forces a hand-over; an Image Intake record asks and waits the same way. With
-/// <c>takeOver</c> on a Triage Case it takes over a staff scope at once. Never over another Automation
-/// session's lease; nothing here merges another holder's edit. A Case lease
+/// forces a hand-over; a Triage Case and an Image Intake record ask and wait the same way. Never
+/// over another Automation session's lease; nothing here merges another holder's edit. A Case lease
 /// needs <c>automation.cases</c>, a Triage or Image Intake lease
 /// <c>automation.intake</c>, as the records' own tools do. For every caller the lease stands
 /// through every write made under it until <c>pegasus_edit_end</c> releases it (operator,
@@ -82,13 +81,13 @@ internal sealed class EditLeaseMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Claims the server-owned five-minute edit lease on one Case, Triage Case or Image Intake record for multi-step work, using the same guard as staff editing. The lease is issued at the record's current version, which the result returns. A write under the lease keeps it (archive always ends it), so the token carries the whole piece of work until pegasus_edit_end releases it or it lapses. When a member of staff is editing the Case (a write or a claim is refused because another person holds edit authority), call this again with takeOver true: the member of staff is shown the request and can hand the Case over, and the call waits up to 45 seconds for their answer and returns the lease if they accept. That request is how this connection gets a Case someone else holds; it is a request they can decline, not a force. A refusal names declined, no answer or already asked; ask again later. A lease the Automation Actor holds is not requested: takeOver then claims as a plain claim would. A lease the person you act as already holds, in their own window or from another connection, is resumed and its token returned; ending it ends their edit too. An Image Intake record a member of staff holds is requested the same way. With takeOver on a Triage Case it takes over a staff scope at once, and the takeover is recorded in the record's history. A fresh claim fails closed when the expected version is newer than the record's; a lease the person you act as already holds on a Case is resumed before that check, so it is returned whatever expectedVersion says. A single ordinary edit needs no lease call: a write that takes an editLeaseToken runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or takes the lease itself for that one command, when editLeaseToken is omitted. pegasus_case_note_add and pegasus_case_query need no lease; report generation needs one but does not consume a token it is given.")]
+    [Description("Claims the server-owned five-minute edit lease on one Case, Triage Case or Image Intake record for multi-step work, using the same guard as staff editing. The lease is issued at the record's current version, which the result returns. A write under the lease keeps it (archive always ends it), so the token carries the whole piece of work until pegasus_edit_end releases it or it lapses. When a member of staff is editing the Case (a write or a claim is refused because another person holds edit authority), call this again with takeOver true: the member of staff is shown the request and can hand the Case over, and the call waits up to 45 seconds for their answer and returns the lease if they accept. That request is how this connection gets a Case someone else holds; it is a request they can decline, not a force. A refusal names declined, no answer or already asked; ask again later. A lease the Automation Actor holds is not requested: takeOver then claims as a plain claim would. A lease the person you act as already holds, in their own window or from another connection, is resumed and its token returned; ending it ends their edit too. A Triage Case or an Image Intake record a member of staff holds is requested the same way, and the hand-over is recorded in the record's history. A fresh claim fails closed when the expected version is newer than the record's; a lease the person you act as already holds on a Case is resumed before that check, so it is returned whatever expectedVersion says. A single ordinary edit needs no lease call: a write that takes an editLeaseToken runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or takes the lease itself for that one command, when editLeaseToken is omitted. pegasus_case_note_add and pegasus_case_query need no lease; report generation needs one but does not consume a token it is given.")]
     public async Task<EditLeaseToolResult> BeginAsync(
         [Description(RecordKindDescription)] string recordKind,
         [Description(RecordIdDescription)] Guid recordId,
         [Description("The record version the caller observed; a version newer than the record's fails a fresh claim (a Case lease the person you act as already holds is resumed whatever the version).")] long expectedVersion,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key with the same inputs returns the same lease token while that lease is live.")] string operationKey,
-        [Description("Set true when a member of staff holds the Case or the Image Intake record: asks them to hand it over and waits up to 45 seconds for their answer (a request they can decline, not a force). On a Triage Case: takes over a staff scope at once. Leave false to claim only a free record; a Case lease the person you act as already holds is resumed either way.")] bool takeOver = false,
+        [Description("Set true when a member of staff holds the record: asks them to hand it over and waits up to 45 seconds for their answer (a request they can decline, not a force). Leave false to claim only a free record; a Case lease the person you act as already holds is resumed either way.")] bool takeOver = false,
         CancellationToken cancellationToken = default)
     {
         var kind = ParseKind(recordKind);
@@ -117,16 +116,15 @@ internal sealed class EditLeaseMcpTools(
                         lease.ExpiresAtUtc, normalizedKey);
                 }
 
-                var scopeLease = kind == EditLeaseRecordKind.ImageIntake && takeOver
+                var scopeLease = takeOver
                     ? await AskForScopeLeaseAsync(
-                        recordId, expectedVersion, context.Actor, normalizedKey, cancellationToken)
+                        ScopeKind(kind), recordId, expectedVersion, context.Actor, normalizedKey, cancellationToken)
                     : await editScopes.ClaimAsync(
                         new(ScopeKind(kind), recordId, expectedVersion, context.Actor, normalizedKey)
                         {
                             // The caller's own choice, never widened: a connector or Pegasus Desktop is
                             // handed the scope its person already holds, as for a Case lease, inside the
                             // locked claim, so a colleague's takeover in between is never undone.
-                            TakeOver = takeOver,
                             ResumeOwn = context.Actor.ThroughAssistant
                         },
                         cancellationToken);
@@ -295,10 +293,11 @@ internal sealed class EditLeaseMcpTools(
     }
 
     /// <summary>
-    /// <see cref="AskForCaseLeaseAsync"/> for an Image Intake record's scope: the same request,
+    /// <see cref="AskForCaseLeaseAsync"/> for a Triage Case's or an Image Intake record's scope: the same request,
     /// the same wait and the same refusals, over the record.
     /// </summary>
     private async Task<EditScopeLease> AskForScopeLeaseAsync(
+        EditScopeKind scopeKind,
         Guid recordId,
         long expectedVersion,
         ActionActor actor,
@@ -309,7 +308,7 @@ internal sealed class EditLeaseMcpTools(
         while (true)
         {
             var raised = await scopeRequests.RaiseRequestAsync(
-                new(EditScopeKind.ImageIntake, recordId, expectedVersion, actor, operationKey),
+                new(scopeKind, recordId, expectedVersion, actor, operationKey),
                 cancellationToken);
             if (raised.Outcome == CaseEditRequestOutcome.Accepted && raised.Lease is { } accepted)
             {
@@ -321,27 +320,28 @@ internal sealed class EditLeaseMcpTools(
                 // to take over, so a member of staff takes the Actor's scope at once and resumes
                 // their own, while the Actor is still refused another Actor's and never resumes.
                 return await editScopes.ClaimAsync(
-                    new(EditScopeKind.ImageIntake, recordId, expectedVersion, actor, operationKey)
+                    new(scopeKind, recordId, expectedVersion, actor, operationKey)
                     {
                         TakeOver = raised.Outcome is CaseEditRequestOutcome.AutomationHeld or CaseEditRequestOutcome.Held
                     },
                     cancellationToken);
             }
 
-            var handed = await AwaitScopeAnswerAsync(recordId, actor, request, cancellationToken);
+            var handed = await AwaitScopeAnswerAsync(scopeKind, recordId, actor, request, cancellationToken);
             if (handed is not null)
             {
                 return handed;
             }
             if (askedAgain)
             {
-                throw new EditScopeConflictException(EditScopeKind.ImageIntake, recordId);
+                throw new EditScopeConflictException(scopeKind, recordId);
             }
             askedAgain = true;
         }
     }
 
     private async Task<EditScopeLease?> AwaitScopeAnswerAsync(
+        EditScopeKind scopeKind,
         Guid recordId,
         ActionActor actor,
         CaseEditRequestSnapshot request,
@@ -353,7 +353,7 @@ internal sealed class EditLeaseMcpTools(
             while (true)
             {
                 var view = await scopeRequestWatch.WaitAsync(
-                    EditScopeKind.ImageIntake, recordId, actor, stamp, CaseEditRequestWatch.MaximumHold,
+                    scopeKind, recordId, actor, stamp, CaseEditRequestWatch.MaximumHold,
                     cancellationToken);
                 stamp = view.Stamp;
                 if (view.OwnLease is { } lease
@@ -371,12 +371,12 @@ internal sealed class EditLeaseMcpTools(
                 if (current.Answer == CaseEditRequestAnswer.Declined)
                 {
                     throw new EditScopeRequestRefusedException(
-                        EditScopeKind.ImageIntake, recordId, CaseEditRequestRefusal.Declined);
+                        scopeKind, recordId, CaseEditRequestRefusal.Declined);
                 }
                 if (!view.RequestIsPending)
                 {
                     throw new EditScopeRequestRefusedException(
-                        EditScopeKind.ImageIntake, recordId, CaseEditRequestRefusal.NoAnswer);
+                        scopeKind, recordId, CaseEditRequestRefusal.NoAnswer);
                 }
             }
         }
@@ -385,7 +385,7 @@ internal sealed class EditLeaseMcpTools(
             try
             {
                 await scopeRequests.AnswerRequestAsync(
-                    new(EditScopeKind.ImageIntake, recordId, actor, request.Id,
+                    new(scopeKind, recordId, actor, request.Id,
                         CaseEditRequestAnswer.Withdrawn, LeaseToken: null),
                     CancellationToken.None);
             }
@@ -465,7 +465,7 @@ internal sealed class EditLeaseMcpTools(
     private static string Scope(EditLeaseRecordKind kind) =>
         kind == EditLeaseRecordKind.Case ? AutomationMcp.CasesScope : AutomationMcp.IntakeScope;
 
-    /// <summary>The record edit scope a Triage or Image Intake lease is (docs/product/case-workspace.md, Triage and Image Intake scopes).</summary>
+    /// <summary>The record edit scope a Triage or Image Intake lease is (docs/product/case-workspace.md, Triage, Vehicle images and Unidentified scopes).</summary>
     private static EditScopeKind ScopeKind(EditLeaseRecordKind kind) =>
         kind == EditLeaseRecordKind.ImageIntake ? EditScopeKind.ImageIntake : EditScopeKind.Triage;
 

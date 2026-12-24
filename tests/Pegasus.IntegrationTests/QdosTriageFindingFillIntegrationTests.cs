@@ -51,7 +51,7 @@ public sealed partial class QdosTriageIntegrationTests
 
         async Task<string> ClaimEditAsync(long expectedVersion, string operationKey) =>
             (await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
-                new(EditScopeKind.Triage, triage.CaseId, expectedVersion, staff, operationKey),
+                new(EditScopeKind.Triage, triage.CaseId, expectedVersion, staff, operationKey) { TakeOver = true },
                 CancellationToken.None)).Token;
 
         // The link closed the Triage, which had no finding; staff reopen it,

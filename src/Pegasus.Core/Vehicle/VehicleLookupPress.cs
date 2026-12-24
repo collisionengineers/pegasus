@@ -45,6 +45,16 @@ public sealed record ApplyVehicleLookupPicksCommand(
 /// </summary>
 public sealed record AppliedVehicleLookupPicks(long Version, CaseSessionLease? SessionLease);
 
+/// <summary>
+/// A recorded press: its answer, the Case's version once it was recorded, and
+/// the lease the edit session carries on with. Null when a repeated press finds
+/// the person no longer holding one.
+/// </summary>
+public sealed record RecordedVehicleLookupPress(
+    VehicleLookupObservation Observation,
+    long Version,
+    CaseSessionLease? SessionLease);
+
 public interface IVehicleLookupPressStore
 {
     /// <summary>
@@ -52,15 +62,19 @@ public interface IVehicleLookupPressStore
     /// and answers a repeated press with what it recorded. Null when the press
     /// is new and may go on.
     /// </summary>
-    Task<VehicleLookupObservation?> PreflightPressAsync(
+    Task<RecordedVehicleLookupPress?> PreflightPressAsync(
         PressVehicleLookupCommand command,
         CancellationToken cancellationToken);
 
     /// <summary>
     /// Records a pressed lookup as a settled lookup: its work item, its request
-    /// and its observation. It changes nothing on the Case.
+    /// and its observation. The figures already kept for the Case's mileage are
+    /// checked again against the MOT history it brought, as an automatic answer
+    /// checks them; its own MOT figure is not offered, and no other value on the
+    /// Case changes. Only when the mileage changes does the Case's version
+    /// advance and the edit session go on with its next lease.
     /// </summary>
-    Task<VehicleLookupObservation> RecordPressAsync(
+    Task<RecordedVehicleLookupPress> RecordPressAsync(
         PressVehicleLookupCommand command,
         VehicleLookupProcessedOutcome outcome,
         VehicleLookupWorkState state,
@@ -151,7 +165,8 @@ public static class VehicleLookupPicks
 
 /// <summary>
 /// The Case page's lookup button: asks DVLA and DVSA now, for the registration
-/// the Case holds, and records the answer for the person to pick from.
+/// the Case holds, records the answer for the person to pick from, and checks
+/// the Case's kept mileage figures against its MOT history.
 /// A recorded press stops the automatic lookup for that Case and registration
 /// from filling what the person left. While a press is still in flight the
 /// automatic lookup runs as it would and fills under its own rules.
@@ -162,7 +177,7 @@ public sealed class PressVehicleLookup(
     VehicleLookupAvailability availability,
     TimeProvider timeProvider)
 {
-    public async Task<VehicleLookupObservation> ExecuteAsync(
+    public async Task<RecordedVehicleLookupPress> ExecuteAsync(
         PressVehicleLookupCommand command,
         CancellationToken cancellationToken)
     {

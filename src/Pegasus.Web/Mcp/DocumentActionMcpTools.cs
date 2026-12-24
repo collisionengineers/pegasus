@@ -60,7 +60,7 @@ internal sealed class DocumentActionMcpTools(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key with the same inputs records the act once.")] string operationKey,
         [Description("The act: tag, untag, set_in_report, mark_original_report, set_type, remove, retry_custody or create_image_tag.")] string action,
-        [Description("The case version the caller observed; required for every act except create_image_tag. A stale value fails closed.")] long? expectedVersion = null,
+        [Description("Required for every act except create_image_tag. " + AutomationToolText.ExpectedCaseVersion)] long? expectedVersion = null,
         [Description("The case-scoped document occurrence acted on (tag, untag, set_in_report, mark_original_report, set_type, remove).")] Guid? occurrenceId = null,
         [Description("mark_original_report and set_type: the occurrence's current document version.")] Guid? versionId = null,
         [Description("tag and untag: the image tag's identifier.")] Guid? tagId = null,
@@ -197,8 +197,8 @@ internal sealed class DocumentActionMcpTools(
                 // edit scope, at the Triage version; it has no Case lease.
                 var retry = verb == "retry_custody"
                     && await getCaseKind.ExecuteAsync(caseId, cancellationToken) == CaseType.Triage
-                        ? await leases.RunTriageAsync(
-                            caseId, version, editLeaseToken, actor, key, run, cancellationToken)
+                        ? await leases.RunScopeAsync(
+                            EditScopeKind.Triage, caseId, version, editLeaseToken, actor, key, run, cancellationToken)
                         : await leases.RunCaseAsync(
                             caseId, version, editLeaseToken, actor, key, run, cancellationToken);
                 var workflow = await workflowQueries.GetAsync(caseId, cancellationToken);

@@ -176,7 +176,7 @@ names and sending rules.
   [contacts-and-access](contacts-and-access.md).
 - The report date is the Case's Report date (for MP, filled at intake from
   the instruction), else the generation day, never written back. Instructions
-  received is the Received date. Dates are London.
+  received is the Instruction date. Dates are London.
 
 ## Report wording
 
@@ -467,7 +467,7 @@ The primary report of a Case with its Audit follows the Principal's
 - Each report belongs to one work and is generated, staled and sent on its
   own, with its own fee note (both embedded and separate, named from its
   reference such as `AP_PCH26012_P_fee_note.pdf`) and fee; image choices are
-  shared. Both print the Case's [Received date](cases.md#received-date), so
+  shared. Both print the Case's [Instruction date](cases.md#instruction-date), so
   changing it stales both.
 - Once a created Audit work exists, the primary work's report (the
   Inspection report on an Inspection + Audit Case, or the first Audit on a

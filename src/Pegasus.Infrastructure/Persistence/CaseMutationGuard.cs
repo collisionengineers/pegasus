@@ -205,8 +205,8 @@ internal sealed class CaseMutationGuard
             return;
         }
 
-        // No system completion moves a Triage version, so one the caller has not seen is a staff
-        // or connector write made under the same scope.
+        // The Triage's own version check, exact as every Triage write's is: whatever moved the
+        // version, a write under the same scope or system work, the caller reads it first.
         if (Triage!.Version != expectedVersion)
         {
             throw new EditScopeVersionConflictException(
@@ -227,7 +227,7 @@ internal sealed class CaseMutationGuard
 
     /// <summary>
     /// Completes a write: the workflow version advances and its lease ends, or
-    /// the Triage version advances and its edit scope ends — the same
+    /// the Triage version advances and its edit scope stands at it — the same
     /// completion every Triage mutation makes. A lease or scope a connector's
     /// or the Automation actor's write is made under stands until it is released.
     /// </summary>
@@ -241,7 +241,7 @@ internal sealed class CaseMutationGuard
             return;
         }
 
-        EfEditScopeStore.Complete(context, EditScopeKind.Triage, Triage!.CaseId, Triage.Version);
+        EfTriageStore.CompleteEditScope(context, Triage!);
     }
 
     /// <summary>Advance an intermediate event of one staff command without ending its authority.</summary>
@@ -557,6 +557,29 @@ internal sealed class CaseMutationGuard
         return workflow.EditLeaseToken is { Length: CaseEditAuthority.LeaseTokenLength } token
             && MatchesRetainedHash(workflow.EditLeaseTokenHash, token)
                 ? token
+                : null;
+    }
+
+    /// <summary>
+    /// The lease a repeated session write hands back: the caller's own live
+    /// lease as it stands, token and expiry, while they still hold it; null
+    /// when they do not, and the page then reads. Nothing is written.
+    /// </summary>
+    public static CaseSessionLease? RetainedSessionLease(
+        CaseWorkflowEntity workflow,
+        ActionActor actor,
+        DateTimeOffset nowUtc)
+    {
+        ArgumentNullException.ThrowIfNull(workflow);
+        return CaseEditAuthority.CanResume(
+                RetainedHolderKind(workflow.EditLeaseHolderKind),
+                workflow.EditLeaseHolder,
+                workflow.EditLeaseExpiresAtUtc,
+                actor,
+                nowUtc)
+            && RetainedLeaseToken(workflow) is { } token
+            && workflow.EditLeaseExpiresAtUtc is { } expiresAtUtc
+                ? new CaseSessionLease(token, expiresAtUtc)
                 : null;
     }
 

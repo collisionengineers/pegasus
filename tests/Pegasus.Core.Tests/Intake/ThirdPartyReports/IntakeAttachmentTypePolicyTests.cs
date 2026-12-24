@@ -6,7 +6,8 @@ namespace Pegasus.Core.Tests.Intake.ThirdPartyReports;
 /// <summary>
 /// A new Case's mailed attachment is an Instruction unless what it prints
 /// says otherwise: an Audatex costing with no assessment number is an
-/// External estimate, a photo sheet is Other. The texts are the retained text of the files a.PCH26168-p
+/// External estimate, a photo sheet is Other, and each document that comes with
+/// a vMobility repair has its own type. The texts are the retained text of the files a.PCH26168-p
 /// and its neighbours carried, cut to what the rule reads.
 /// </summary>
 [Collection(ParserRegexBudgetSerialTests.Name)]
@@ -147,12 +148,12 @@ public sealed class IntakeAttachmentTypePolicyTests
 
     [Theory]
     [InlineData("engineer", null)]
-    [InlineData("estimate", null)]
-    [InlineData("authority", null)]
-    [InlineData("invoice", null)]
-    [InlineData("fee-invoice", null)]
+    [InlineData("estimate", DocumentSemanticRole.ExternalEstimate)]
+    [InlineData("authority", DocumentSemanticRole.Other)]
+    [InlineData("invoice", DocumentSemanticRole.RepairInvoice)]
+    [InlineData("fee-invoice", DocumentSemanticRole.Other)]
     [InlineData("photos", DocumentSemanticRole.Other)]
-    public void VmgPackFilesAsBefore(string kind, DocumentSemanticRole? expected)
+    public void EachVmgPackDocumentIsFiledWithItsOwnType(string kind, DocumentSemanticRole? expected)
     {
         var text = kind switch
         {
@@ -165,6 +166,77 @@ public sealed class IntakeAttachmentTypePolicyTests
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
         Assert.Equal(expected, IntakeAttachmentTypePolicy.FilingType(text));
+    }
+
+    /// <summary>One engineer's fee is charged as "Engineering Fee" on some invoices.</summary>
+    [Fact]
+    public void AVmgInvoiceForOneEngineeringFeeIsOther() =>
+        Assert.Equal(
+            DocumentSemanticRole.Other,
+            IntakeAttachmentTypePolicy.FilingType(
+                VmgPack.FeeInvoice.Replace("Engineering Fees", "Engineering Fee", StringComparison.Ordinal)));
+
+    /// <summary>
+    /// Each type needs all of its evidence: another sender's document, a title
+    /// quoted in prose and an invoice that charges both or neither stay as they
+    /// were.
+    /// </summary>
+    [Theory]
+    [InlineData("estimate-without-gt-estimate")]
+    [InlineData("estimate-title-in-prose")]
+    [InlineData("another-senders-authority-note")]
+    [InlineData("another-senders-invoice")]
+    [InlineData("invoice-for-both")]
+    [InlineData("invoice-for-neither")]
+    public void ADocumentWithoutAllItsVmgEvidenceIsAnInstruction(string kind)
+    {
+        var text = kind switch
+        {
+            "estimate-without-gt-estimate" =>
+                VmgPack.Estimate.Replace("GtEstimate Web", "Estimates", StringComparison.Ordinal),
+            "estimate-title-in-prose" => "The Estimate Report w/o images is attached.\nGtEstimate Web",
+            "another-senders-authority-note" =>
+                VmgPack.Authority.Replace("VMG-", "ABC-", StringComparison.Ordinal),
+            "another-senders-invoice" =>
+                VmgPack.Invoice.Replace("vMobility Group Limited", "EXAMPLE REPAIRER LTD", StringComparison.Ordinal),
+            "invoice-for-both" => VmgPack.Invoice + "\n" + VmgPack.FeeInvoice,
+            "invoice-for-neither" => VmgPack.FeeInvoice.Replace("Engineering Fees", "Storage", StringComparison.Ordinal),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+
+        Assert.Null(IntakeAttachmentTypePolicy.FilingType(text));
+    }
+
+    [Fact]
+    public void AFileThatBindsTheVmgDocumentsTogetherTakesNoneOfTheirTypes()
+    {
+        Assert.Null(IntakeAttachmentTypePolicy.FilingType(VmgPack.Estimate + "\n" + VmgPack.Authority));
+        Assert.Null(IntakeAttachmentTypePolicy.FilingType(VmgPack.EngineerReport + "\n" + VmgPack.Estimate));
+    }
+
+    /// <summary>
+    /// The Collection note is a scan intake keeps no text for: its file name
+    /// says what it is, beside a document that prints a vMobility claim number.
+    /// </summary>
+    [Theory]
+    [InlineData("Collection VMG-100001.pdf")]
+    [InlineData("collection note (1).pdf")]
+    public void AScannedCollectionNoteBesideTheVmgDocumentsIsOther(string fileName) =>
+        Assert.Equal(
+            DocumentSemanticRole.Other,
+            IntakeAttachmentTypePolicy.ScannedFilingType(null, fileName, [null, VmgPack.Invoice, VmgPack.Authority]));
+
+    [Fact]
+    public void AnyOtherScanIsLeftToBeAnInstruction()
+    {
+        const string named = "Collection VMG-100001.pdf";
+
+        // Another claim's note, no vMobility document, another name, and a page with text.
+        Assert.Null(IntakeAttachmentTypePolicy.ScannedFilingType(null, "Collection VMG-100002.pdf", [VmgPack.Authority]));
+        Assert.Null(IntakeAttachmentTypePolicy.ScannedFilingType(null, named, [null, AuditInstruction]));
+        Assert.Null(IntakeAttachmentTypePolicy.ScannedFilingType(null, "Scan VMG-100001.pdf", [VmgPack.Authority]));
+        Assert.Null(IntakeAttachmentTypePolicy.ScannedFilingType(null, "Collection instructions.pdf", [VmgPack.Authority]));
+        Assert.Null(IntakeAttachmentTypePolicy.ScannedFilingType("Collection address", named, [VmgPack.Authority]));
     }
 
     [Fact]

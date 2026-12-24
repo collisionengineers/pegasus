@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
+using Pegasus.Core.Workflow;
 using Pegasus.Web.Intake;
 using Pegasus.Web.Presentation;
 
@@ -162,9 +163,12 @@ public abstract partial class UploadReviewPageModel(
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             LogRegisterImagesFailed(logger, id, exception);
-            TempData["UploadConfirmationError"] = exception is ArgumentException argument
-                ? argument.Message
-                : OperatorLabels.ActionNotApplied;
+            TempData["UploadConfirmationError"] = exception switch
+            {
+                ArgumentException argument => argument.Message,
+                EditScopeConflictException held => RecordEditSession.HeldBySomeone(held.ScopeKind),
+                _ => OperatorLabels.ActionNotApplied
+            };
         }
 
         return RedirectToSurface(id);

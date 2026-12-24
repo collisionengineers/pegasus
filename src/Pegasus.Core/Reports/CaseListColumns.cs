@@ -97,7 +97,7 @@ public static class CaseListColumns
                 (row, labels) => labels.CaseType(row.Record.Type)),
             Column("case.created", "Created date", WorkbookColumnKind.Date, CaseListColumnGroup.Case,
                 (row, _) => row.Record.CreatedDate),
-            Column("case.received", "Instructed date", WorkbookColumnKind.Date, CaseListColumnGroup.Case,
+            Column("case.received", "Instruction date", WorkbookColumnKind.Date, CaseListColumnGroup.Case,
                 (row, _) => row.Record.ReceivedDate),
             Column("case.stage", "Stage", WorkbookColumnKind.Text, CaseListColumnGroup.Case,
                 (row, labels) => CaseListPolicy.Stage(row.Record, labels)),

@@ -1,5 +1,6 @@
 using Pegasus.Core.Intake;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Tests.Intake.ThirdPartyReports;
 
 namespace Pegasus.Core.Tests.Intake.Pch;
 
@@ -367,6 +368,39 @@ public sealed class PchInstructionExtractionPolicyTests
 
         Assert.Null(Field(result, "Repairer name").SuggestedValue);
         Assert.Null(Field(result, "Storage location").SuggestedValue);
+    }
+
+    /// <summary>
+    /// The Repairer is the one PCH's instruction names. The garage vMobility's
+    /// own documents name beside it is not read for it.
+    /// </summary>
+    [Fact]
+    public void TheRepairerIsTheInstructionsAndNotTheGarageInTheVmgDocuments()
+    {
+        var instruction = AuditInstruction.Replace(
+            "Hire Supplied:\tYes\n",
+            "Repairer:\tVMobility Repair Network\n\t1 Example Way\n\tB37 7YS\n\nHire Supplied:\tYes\n",
+            StringComparison.Ordinal);
+        var read = Readable(instruction) with
+        {
+            Content =
+            [
+                new(IntakeEvidenceSource.DocumentContent, "pch.eml, attachment 1: Inspection Request.DOC", instruction),
+                new(IntakeEvidenceSource.PdfContent, "pch.eml, attachment 2: engineer.pdf", VmgPack.EngineerReport),
+                new(IntakeEvidenceSource.PdfContent, "pch.eml, attachment 3: authority.pdf", VmgPack.Authority)
+            ]
+        };
+        var policy = new PchInstructionExtractionPolicy();
+        var selection = new InstructionExtractionPolicySelector([policy])
+            .Select(read, InstructionDocumentSignature.InstructionRole);
+        Assert.Equal(InstructionPolicySelectionOutcome.Selected, selection.Outcome);
+
+        var result = policy.Extract(
+            read with { Content = selection.InstructionContent }, ProcessedAtUtc, PchContext);
+
+        var repairer = Field(result, "Repairer name");
+        Assert.Equal("VMobility Repair Network", repairer.SuggestedValue);
+        Assert.False(repairer.HasConflict);
     }
 
     [Fact]

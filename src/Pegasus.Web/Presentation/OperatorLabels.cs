@@ -294,8 +294,6 @@ public static partial class OperatorLabels
         public const string NoteAdded = "Note added.";
         public const string ResponseLinked = "Response evidence linked.";
         public const string ResponseUnlinked = "Response evidence unlinked.";
-        public const string Changed = "This Triage record changed while you were working. Reload and try again.";
-        public const string Expired = "Editing expired before this change was saved. Reload and try again.";
         public const string ChooseAssignee = "Choose who to assign.";
 
         public const string Assignee = "Assignee";
@@ -979,8 +977,9 @@ public static partial class OperatorLabels
     /// A date in the office's zone, for surfaces where the time of day is not
     /// part of what the operator is deciding.
     /// </summary>
-    public static string OfficeDate(DateTimeOffset value) =>
-        LondonCalendar.DateAt(value).ToString("dd MMM yyyy", CultureInfo.InvariantCulture);
+    public static string OfficeDate(DateTimeOffset value) => OfficeDate(LondonCalendar.DateAt(value));
+
+    public static string OfficeDate(DateOnly value) => value.ToString("dd MMM yyyy", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// The date a due instant falls due. A Due by date's instant is the

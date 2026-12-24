@@ -2091,7 +2091,7 @@ public sealed class CustodyOutboxIntegrationTests
         // archive is still named by the case, asserted above.
         Assert.Equal("AMA/47857/1", json.RootElement.GetProperty("Reference").GetString());
         Assert.Equal(QdosPrincipal.Code, json.RootElement.GetProperty("Work Provider").GetString());
-        // The Case's Received date is its instruction date (operator,
+        // The Case's Instruction date is the day it was received (operator,
         // 24 September 2026), whatever the letter printed.
         Assert.Equal(
             Pegasus.Core.LondonCalendar.DateAt(receipt.ReceivedAtUtc).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
@@ -2412,7 +2412,9 @@ public sealed class CustodyOutboxIntegrationTests
     /// photo sheet as Instructions beside the real one. A new Case's mailed
     /// attachment takes the type what it prints gives it, read from the text
     /// intake kept for it: the costing is an External estimate, the photo
-    /// sheet Other, and the letter stays the Instruction. Only a mailbox receipt keeps that
+    /// sheet Other, and the letter stays the Instruction. The documents of a
+    /// vMobility repair take theirs the same way, and its scanned Collection
+    /// note, which has no text, by its name beside them. Only a mailbox receipt keeps that
     /// text, so the test writes the rows a mailbox receipt carries.
     /// </summary>
     [Fact]
@@ -2440,6 +2442,11 @@ public sealed class CustodyOutboxIntegrationTests
         builder.Attachments.Add(
             "_EHR110660_Engineers Repair Images.pdf", IntakeTestEvidence.CreatePdf("Photographs"),
             MimeKit.ContentType.Parse("application/pdf"));
+        foreach (var name in new[] { "ESTUNI_VMG-100001.pdf", "Invoice INV-100001.pdf", "Collection VMG-100001.pdf" })
+        {
+            builder.Attachments.Add(
+                name, IntakeTestEvidence.CreatePdf(name), MimeKit.ContentType.Parse("application/pdf"));
+        }
         message.Body = builder.ToMessageBody();
         using var output = new MemoryStream();
         message.WriteTo(output);
@@ -2473,6 +2480,17 @@ public sealed class CustodyOutboxIntegrationTests
                 PM000030-4.jpg PM000030-13.jpg
                 """,
             ["53364_1_LtrtoEngineerIn.pdf"] = "Letter to engineer: instruction to inspect.",
+            ["ESTUNI_VMG-100001.pdf"] = """
+                Estimate Report w/o images
+                Claim Number: VMG-100001
+                GtEstimate Web | Estimate ID: CLM3000001
+                """,
+            ["Invoice INV-100001.pdf"] = """
+                Tax Invoice
+                vMobility Group Limited
+                VMG-100001 MEM600001 Example Driver Labour 1 971.00 20% 971.00
+                Amount due £1,165.20
+                """,
         };
         await using (var seed = await services
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
@@ -2497,7 +2515,7 @@ public sealed class CustodyOutboxIntegrationTests
                     Text = retainedTexts[attachment.FileName],
                 });
             }
-            Assert.Equal(3, ordinal);
+            Assert.Equal(5, ordinal);
             await seed.SaveChangesAsync();
         }
 
@@ -2522,6 +2540,9 @@ public sealed class CustodyOutboxIntegrationTests
         Assert.Equal(DocumentSemanticRole.Instruction, filed["53364_1_LtrtoEngineerIn.pdf"]);
         Assert.Equal(DocumentSemanticRole.ExternalEstimate, filed["_EHR110660_Plus_.pdf"]);
         Assert.Equal(DocumentSemanticRole.Other, filed["_EHR110660_Engineers Repair Images.pdf"]);
+        Assert.Equal(DocumentSemanticRole.ExternalEstimate, filed["ESTUNI_VMG-100001.pdf"]);
+        Assert.Equal(DocumentSemanticRole.RepairInvoice, filed["Invoice INV-100001.pdf"]);
+        Assert.Equal(DocumentSemanticRole.Other, filed["Collection VMG-100001.pdf"]);
     }
 
     [Fact]

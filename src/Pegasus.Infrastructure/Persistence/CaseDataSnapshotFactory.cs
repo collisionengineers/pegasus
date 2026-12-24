@@ -17,7 +17,7 @@ internal static class CaseDataSnapshotFactory
     /// </summary>
     private const string InstructionTextSourceLabel = "instruction text";
 
-    /// <summary>The source label of a date taken from the Received date.</summary>
+    /// <summary>The source label of a date taken from the Instruction date.</summary>
     private const string ReceiptDateSourceLabel = "SystemDefault:Receipt date";
 
     public static CaseDataSnapshotEntity CreateManual(
@@ -688,7 +688,7 @@ internal static class CaseDataSnapshotFactory
     }
 
     /// <summary>
-    /// The Received date as a new Case's Inspection date: Pegasus's own value,
+    /// The Instruction date as a new Case's Inspection date: Pegasus's own value,
     /// which a later edit replaces or clears. A receipt-backed Case names its
     /// receipt as the source; a Case created directly names its creator.
     /// </summary>
