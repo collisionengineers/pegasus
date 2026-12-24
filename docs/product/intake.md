@@ -412,7 +412,8 @@ At Case creation, on every route:
    nothing ([contacts-and-access](contacts-and-access.md)).
 2. **Repairer**: the repairer the instruction names, else the Introducer
    when it is a garage held as a Repairer, else the instruction's text;
-   there is no sender step.
+   there is no sender step. A repairer the instruction names is never replaced
+   by another garage, even when it is not in Contacts.
 
 Several matches or none leave it blank. New Cases only; no contact is ever
 created; staff can change the result. Sending rules read the contact, not
