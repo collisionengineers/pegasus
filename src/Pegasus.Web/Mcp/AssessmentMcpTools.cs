@@ -165,7 +165,7 @@ internal sealed record AssessmentCaseOwnedToolData(
     string? MileageUnit,
     string MileageSource,
     string? IncidentDate,
-    // The Case's received date, which the report prints as the date
+    // The Case's Instruction date, which the report prints as the date
     // instructions were received; every Case has one.
     string ReceivedDate,
     string? InspectionDate,
@@ -582,7 +582,7 @@ internal sealed class AssessmentMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Returns the recorded assessment surface for one case: every recorded field value with its provenance, the ordered estimate lines, the case-owned fields the assessment reads (registration, make, model, mileage, incident, received and inspection dates, inspection mode and address; receivedDate is the Case's received date, which the report prints as the date instructions were received), and the readiness list naming what is still outstanding.")]
+    [Description("Returns the recorded assessment surface for one case: every recorded field value with its provenance, the ordered estimate lines, the case-owned fields the assessment reads (registration, make, model, mileage, incident, instruction and inspection dates, inspection mode and address; receivedDate is the Case's Instruction date, which the report prints as the date instructions were received), and the readiness list naming what is still outstanding.")]
     public async Task<AssessmentGetToolResult> GetAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationCaseWork.WorkDescription)] string? work = null,

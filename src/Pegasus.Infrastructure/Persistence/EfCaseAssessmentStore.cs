@@ -341,7 +341,7 @@ public sealed class EfCaseAssessmentStore(
             mileageField is null ? null : EfCaseDataStore.ParseSourceKind(mileageField.SourceKind),
             mileageField is not null,
             mileageField?.PolicyKey);
-        // The Case's Received date (CaseDataPolicy.ReceivedDate); the report
+        // The Case's Instruction date (CaseDataPolicy.ReceivedDate); the report
         // prints it as the date instructions were received.
         var receivedDate = CaseDataPolicy.ReceivedDate(originReceivedAtUtc, caseEntity.CreatedAtUtc);
         return new(

@@ -2626,7 +2626,7 @@ public sealed partial class DetailsModel(
         "vehicleMileageUnit" => "Mileage unit",
         "accidentCircumstances" => "Accident circumstances",
         "incidentDate" => "Incident date",
-        "receivedDate" => FrameLabels.Received,
+        "receivedDate" => FrameLabels.InstructionDate,
         "dueBy" => FrameLabels.Due,
         "vatStatus" => FrameLabels.VatStatus,
         "inHire" => FrameLabels.InHire,

@@ -128,7 +128,7 @@ public sealed class QdosInstructionExtractionPolicyTests
     public void TheLettersOwnDateRowIsNoCaseFactAndLeavesTheAccidentDateAlone()
     {
         // The letters date themselves with a bare "Date:" row, but the
-        // Case's Received date is its instruction date, so the row yields no
+        // Case's Instruction date is the day it was received, so the row yields no
         // field. The regression this risks is the bare label swallowing the
         // accident row instead — "Date of Accident:" also begins with "Date".
         var result = new QdosInstructionExtractionPolicy().Extract(

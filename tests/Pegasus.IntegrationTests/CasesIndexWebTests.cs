@@ -1076,6 +1076,52 @@ public sealed class CasesIndexWebTests
     }
 
     /// <summary>
+    /// Issue 3057: a Case queue shows the Instruction date staff may change and
+    /// beside it the Created date they may not, and sorts by either; the Case
+    /// page shows the same two, the Created date with no control.
+    /// </summary>
+    [Fact]
+    public async Task ACaseWhoseInstructionDateWasChangedKeepsItsCreatedDate()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var first = await ImageIntakeTestData.SeedInstructionCaseAsync(factory, client, "AA11 AAA", "I3057-DATES-01");
+        var second = await ImageIntakeTestData.SeedInstructionCaseAsync(factory, client, "ZZ99 ZZZ", "I3057-DATES-02");
+        await using (var context = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            foreach (var (caseId, day) in new[] { (first, 1), (second, 2) })
+            {
+                var arrived = new DateTimeOffset(2026, 3, day, 12, 0, 0, TimeSpan.Zero);
+                await context.Database.ExecuteSqlInterpolatedAsync(
+                    $"UPDATE IntakeReceipts SET ReceivedAtUtc = {arrived} WHERE Id = (SELECT OriginIntakeReceiptId FROM Cases WHERE Id = {caseId})");
+            }
+            (await context.Cases.SingleAsync(item => item.Id == first)).CorrectedReceivedAtUtc =
+                Pegasus.Core.LondonCalendar.StartOfDay(new DateOnly(2026, 3, 5));
+            await context.SaveChangesAsync();
+        }
+
+        var byCreated = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=review&sort=created&dir=asc");
+        Assert.True(RowAt(byCreated, first) >= 0 && RowAt(byCreated, first) < RowAt(byCreated, second));
+        Assert.Matches(
+            "data-label=\"Instruction date\">05 Mar 2026</td>\\s*<td[^>]*data-label=\"Created date\">01 Mar 2026</td>",
+            byCreated);
+        var newestCreated = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=review&sort=created&dir=desc");
+        Assert.True(RowAt(newestCreated, second) < RowAt(newestCreated, first));
+        var byInstruction = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=review&sort=received&dir=asc");
+        Assert.True(RowAt(byInstruction, second) < RowAt(byInstruction, first));
+        // A first press starts it newest first, as the date beside it.
+        Assert.Contains("sort=created&amp;dir=desc", byInstruction, StringComparison.Ordinal);
+
+        var page = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{first:D}");
+        Assert.Matches("<span class=\"lbl\">Instruction date</span>\\s*<div class=\"fv\">5 Mar 2026</div>", page);
+        Assert.Matches("data-created-date><span class=\"lbl\">Created date</span>\\s*<div class=\"fv\">1 Mar 2026</div></div>", page);
+
+        static int RowAt(string html, Guid caseId) =>
+            html.IndexOf($"data-cases-row=\"{caseId:D}\"", StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Issue 3032: a phone draws the open queue as one line and sorts from a
     /// list of the same columns, which keeps the filters; the arrow beside it
     /// turns the open sort round as its heading does.
@@ -1099,7 +1145,7 @@ public sealed class CasesIndexWebTests
         Assert.Matches("<option value=\"received\" selected=\"selected\">", form);
         Assert.Contains($"<label class=\"sr-only\" for=\"queue-sort\">{Pegasus.Web.Presentation.OperatorLabels.WorkCentre.Sort}</label>", form, StringComparison.Ordinal);
         Assert.DoesNotContain("name=\"dir\"", form, StringComparison.Ordinal);
-        Assert.Contains("<span class=\"sr-only\">Sort Received, descending</span>", form, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"sr-only\">Sort Instruction date, descending</span>", form, StringComparison.Ordinal);
 
         var sorted = SortForm(await IntakeWebDriver.GetHtmlAsync(
             client, "/Cases?tab=review&find=AA11AAA&urgent=true&sort=last-update&dir=asc"));

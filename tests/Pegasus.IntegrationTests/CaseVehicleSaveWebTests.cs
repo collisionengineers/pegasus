@@ -1829,6 +1829,76 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         return html[start..html.IndexOf("<div class=\"ribbon-item\">", start, StringComparison.Ordinal)];
     }
 
+    /// <summary>
+    /// Issue 3057, through the real store: neither a posted Created date nor a
+    /// new Instruction date moves the day the Case arrived, on the page or in
+    /// any row it is read from.
+    /// </summary>
+    [Fact]
+    public async Task NoSaveMovesTheCreatedDateInTheStore()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, useIntegrationTestAuthentication: true);
+        var caseId = await AcceptCaseAsync(factory, "accept-case-created-date", withMileage: false);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        var shown = CreatedDateCell(editing);
+        Assert.DoesNotContain("<input", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"createdDate\"", editing, StringComparison.Ordinal);
+        var before = await ReadDatesAsync();
+        var arrived = Pegasus.Core.LondonCalendar.DateAt(before.Receipt);
+        Assert.Contains(arrived.ToString("d MMM yyyy", CultureInfo.InvariantCulture), shown, StringComparison.Ordinal);
+        Assert.Null(before.Corrected);
+
+        // A post that names a Created date changes no date at all.
+        await SaveAsync(editing, ("createdDate", "2001-01-01"));
+        Assert.Equal(before, await ReadDatesAsync());
+
+        // A new Instruction date is stored beside the arrival, never over it.
+        var instructed = arrived.AddDays(-3);
+        await SaveAsync(
+            await GetHtmlAsync(client, $"/Cases/{caseId:D}"),
+            ("receivedDate", instructed.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+            ("createdDate", "2001-01-01"));
+        Assert.Equal(
+            before with { Corrected = Pegasus.Core.LondonCalendar.StartOfDay(instructed) },
+            await ReadDatesAsync());
+        var saved = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        Assert.Equal(instructed.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), InputValue(saved, "receivedDate"));
+        Assert.Equal(shown, CreatedDateCell(saved));
+
+        async Task SaveAsync(string html, params (string Name, string Value)[] fields)
+        {
+            using var save = await client.PostAsync(
+                $"/Cases/{caseId:D}?handler=Save",
+                Form(AntiforgeryValue(html), [.. CurrentCaseSaveValues(html, caseId), .. fields]));
+            Assert.Equal(HttpStatusCode.Redirect, save.StatusCode);
+        }
+
+        async Task<StoredDates> ReadDatesAsync()
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+            var row = await context.Cases.AsNoTracking().SingleAsync(item => item.Id == caseId);
+            var receipt = await context.IntakeReceipts.AsNoTracking()
+                .Where(item => item.Id == row.OriginIntakeReceiptId)
+                .Select(item => item.ReceivedAtUtc)
+                .SingleAsync();
+            var snapshot = await context.CaseDataSnapshots.AsNoTracking()
+                .Where(item => item.WorkId == caseId)
+                .Select(item => item.OriginReceivedAtUtc)
+                .SingleAsync();
+            return new(row.CreatedAtUtc, receipt, snapshot, row.CorrectedReceivedAtUtc);
+        }
+
+        static string CreatedDateCell(string html) =>
+            Assert.Single(Regex.Matches(html, "<div class=\"fc ro\" data-created-date>.*?</div></div>", RegexOptions.Singleline)).Value;
+    }
+
+    private sealed record StoredDates(
+        DateTimeOffset Created, DateTimeOffset Receipt, DateTimeOffset? Snapshot, DateTimeOffset? Corrected);
+
     private static async Task<Guid> AcceptCaseAsync(
         WebApplicationFactory<Program> factory,
         string operationKey,

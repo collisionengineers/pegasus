@@ -887,7 +887,7 @@ The JSON is deterministic UTF-8 with these keys in this order:
 4. `Claimant Name`
 5. `Reference` (the Principal's reference, not the Case reference)
 6. `Incident Date`
-7. `Instruction Date` (the Case's Received date, `dd/MM/yyyy`)
+7. `Instruction Date` (the Case's Instruction date, `dd/MM/yyyy`)
 8. `Inspection Date` (the export date when blank, as a named system default)
 9. `Inspection Address`
 10. `Accident Circumstances`

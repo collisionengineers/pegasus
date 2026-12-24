@@ -1480,7 +1480,7 @@ public sealed partial class CaseCreateWebTests
         Assert.Equal(CaseTypeCodes.ToCode(CaseType.Audit), created.Type);
         Assert.Equal($"a.{PrincipalCode}31001", created.Reference);
         Assert.Null(created.StandaloneAuditEvidenceId);
-        // A standalone Audit waits for its original report's date: never the Received date.
+        // A standalone Audit waits for its original report's date: never the Instruction date.
         Assert.False(await context.CaseDataFields.AnyAsync(item =>
             item.WorkId == caseId && item.FieldName == CaseDataFieldNames.InspectionDate));
 

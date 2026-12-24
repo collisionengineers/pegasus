@@ -768,7 +768,7 @@ disagree on a field.
 | Claimant name, circumstances, date of incident | From the instruction |
 | Inspection address | [contacts-and-access](contacts-and-access.md) |
 
-- The instruction date is the Received date: the Europe/London date the
+- The Instruction date is the Europe/London date the
   instruction was received, or the date staff created the Case. It is never
   read, typed or stated over the API; the export and the report print it.
 - A one-token QDOS vehicle description is read as the registration in any UK

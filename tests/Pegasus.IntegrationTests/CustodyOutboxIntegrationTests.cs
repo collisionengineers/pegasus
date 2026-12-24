@@ -2091,7 +2091,7 @@ public sealed class CustodyOutboxIntegrationTests
         // archive is still named by the case, asserted above.
         Assert.Equal("AMA/47857/1", json.RootElement.GetProperty("Reference").GetString());
         Assert.Equal(QdosPrincipal.Code, json.RootElement.GetProperty("Work Provider").GetString());
-        // The Case's Received date is its instruction date (operator,
+        // The Case's Instruction date is the day it was received (operator,
         // 24 September 2026), whatever the letter printed.
         Assert.Equal(
             Pegasus.Core.LondonCalendar.DateAt(receipt.ReceivedAtUtc).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),

@@ -6124,6 +6124,23 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.Equal([first, third, second], await ListAsync(CaseSearchOrder.EngineerDesc));
         await AssignThirdAsync(null);
 
+        // Created: the day each Case arrived. The Instruction date staff set
+        // on the first moves it in that order and not in this one.
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var arrived = harness.TimeProvider.GetUtcNow().AddDays(-10);
+            foreach (var (caseId, days) in new[] { (first, 0), (second, 1), (third, 2) })
+            {
+                await context.Database.ExecuteSqlInterpolatedAsync(
+                    $"UPDATE IntakeReceipts SET ReceivedAtUtc = {arrived.AddDays(days)} WHERE Id = (SELECT OriginIntakeReceiptId FROM Cases WHERE Id = {caseId})");
+            }
+            (await context.Cases.SingleAsync(item => item.Id == first)).CorrectedReceivedAtUtc = arrived.AddDays(5);
+            await context.SaveChangesAsync();
+        }
+        Assert.Equal([second, third, first], await ListAsync(CaseSearchOrder.ReceivedAsc));
+        Assert.Equal([first, second, third], await ListAsync(CaseSearchOrder.CreatedAsc));
+        Assert.Equal([third, second, first], await ListAsync(CaseSearchOrder.CreatedDesc));
+
         // Due: a date alone on the first, a chase instant half an hour after
         // that day's UTC 23:00 on the third, nothing on the second.
         async Task SetDueAsync(DateOnly dueBy, DateTimeOffset chaseAt)

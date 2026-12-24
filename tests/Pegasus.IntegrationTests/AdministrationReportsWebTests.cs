@@ -487,7 +487,7 @@ public sealed class AdministrationReportsWebTests
         Assert.Contains("value=\"report\" checked=\"checked\"", html, StringComparison.Ordinal);
         Assert.Contains("value=\"case.created\" checked=\"checked\"", html, StringComparison.Ordinal);
         Assert.Contains("Created date", html, StringComparison.Ordinal);
-        Assert.Contains("Instructed date", html, StringComparison.Ordinal);
+        Assert.Contains("Instruction date", html, StringComparison.Ordinal);
         Assert.Contains("Created from", html, StringComparison.Ordinal);
         Assert.Contains("Created to", html, StringComparison.Ordinal);
         Assert.Contains("value=\"sent\" checked=\"checked\"", html, StringComparison.Ordinal);
@@ -512,7 +512,7 @@ public sealed class AdministrationReportsWebTests
 
         Assert.Equal(HttpStatusCode.OK, csv.StatusCode);
         Assert.Equal("case-list-all-time.csv", csv.Content.Headers.ContentDisposition!.FileName!.Trim('"'));
-        Assert.StartsWith("Case/PO,Report,Case type,Created date,Instructed date,Re-sends\r\n", await csv.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.StartsWith("Case/PO,Report,Case type,Created date,Instruction date,Re-sends\r\n", await csv.Content.ReadAsStringAsync(), StringComparison.Ordinal);
 
         using var workbook = await client.PostAsync($"{Page}?handler=CaseListWorkbook", CaseListForm(
             token, ("CreatedFrom", "2031-04-01"), ("CreatedTo", "2031-04-30"), ("Columns", "case.received")));
