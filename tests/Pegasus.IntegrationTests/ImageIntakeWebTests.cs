@@ -79,7 +79,7 @@ public sealed class ImageIntakeWebTests
         // The received-file page is gone (received file D2): Register images
         // lives on the Unidentified record the image-only receipt raised.
         var unidentifiedId = await OpenUnidentifiedIdAsync(factory, receiptId);
-        var detailsBefore = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{unidentifiedId:D}");
+        var (editToken, detailsBefore) = await RecordEditTestDriver.PressEditAsync(client, $"/Unidentified/{unidentifiedId:D}");
         Assert.Contains("Register images", detailsBefore);
         Assert.Contains("No readable registration", detailsBefore);
 
@@ -90,6 +90,7 @@ public sealed class ImageIntakeWebTests
             {
                 ["__RequestVerificationToken"] = token,
                 ["operationKey"] = Guid.NewGuid().ToString("N"),
+                ["editLeaseToken"] = editToken,
                 ["vehicleRegistration"] = "ab12 cde",
                 ["reason"] = "Staff read the registration from the retained image."
             }));
@@ -373,6 +374,7 @@ public sealed class ImageIntakeWebTests
         {
             ["__RequestVerificationToken"] = await IntakeWebDriver.GetAntiforgeryTokenAsync(client),
             ["operationKey"] = Guid.NewGuid().ToString("N"),
+            ["editLeaseToken"] = (await RecordEditTestDriver.PressEditAsync(client, $"/Unidentified/{unidentifiedId:D}")).Token,
             ["vehicleRegistration"] = registration,
             ["reason"] = "Staff read the registration from the uploaded images."
         };
@@ -439,8 +441,8 @@ public sealed class ImageIntakeWebTests
     }
 
     /// <summary>
-    /// The Unidentified page offers a tick on every picture of an open group
-    /// item. The ticked one becomes a Vehicle images record and the item stays
+    /// The Unidentified page being edited offers a tick on every picture of an
+    /// open group item. The ticked one becomes a Vehicle images record and the item stays
     /// open with the rest; at least one picture must stay.
     /// </summary>
     [Fact]
@@ -451,7 +453,9 @@ public sealed class ImageIntakeWebTests
         using var client = IntakeWebDriver.CreateClient(factory);
         var itemId = await UploadUnreadGroupAsync(factory, client, 2);
         var path = $"/Unidentified/{itemId:D}";
-        var before = await IntakeWebDriver.GetHtmlAsync(client, path);
+        Assert.DoesNotContain("data-gallery-tick",
+            await IntakeWebDriver.GetHtmlAsync(client, path), StringComparison.Ordinal);
+        var (editToken, before) = await RecordEditTestDriver.PressEditAsync(client, path);
         var ticks = Regex.Matches(before, "<input type=\"checkbox\" class=\"gallery-tick\"[^>]*value=\"(?<id>[^\"]+)\" form=\"split-images-form\"");
         Assert.Equal(2, ticks.Count);
         Assert.Contains("data-dialog-open=\"split-images-dialog\"", before, StringComparison.Ordinal);
@@ -464,6 +468,7 @@ public sealed class ImageIntakeWebTests
                 new FormUrlEncodedContent([
                     new("__RequestVerificationToken", await IntakeWebDriver.GetAntiforgeryTokenAsync(client)),
                     new("operationKey", operationKey),
+                    new("editLeaseToken", editToken),
                     new("vehicleRegistration", "xy34 zzz"),
                     new("reason", "Another car."),
                     .. assetIds.Select(id => new KeyValuePair<string, string>("assetIds", id))
@@ -530,7 +535,7 @@ public sealed class ImageIntakeWebTests
                 IntakeWebApplicationFactory.FixedUtcNow, CancellationToken.None);
         }
 
-        var detailsBefore = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{unidentifiedId:D}");
+        var (editToken, detailsBefore) = await RecordEditTestDriver.PressEditAsync(client, $"/Unidentified/{unidentifiedId:D}");
         Assert.Contains("handler=RegisterImages", detailsBefore, StringComparison.Ordinal);
         Assert.Contains(
             "data-dialog-open=\"unidentified-register-dialog\" data-unidentified-action=\"register\"",
@@ -541,6 +546,7 @@ public sealed class ImageIntakeWebTests
         {
             ["__RequestVerificationToken"] = await IntakeWebDriver.GetAntiforgeryTokenAsync(client),
             ["operationKey"] = Guid.NewGuid().ToString("N"),
+            ["editLeaseToken"] = editToken,
             ["vehicleRegistration"] = "ab12 cde",
             ["reason"] = "Staff read the registration from the uploaded images."
         };
@@ -1299,6 +1305,7 @@ public sealed class ImageIntakeWebTests
             Guid.NewGuid().ToString("N"));
         var receiptId = IntakeWebDriver.ReceiptId(upload);
         var unidentifiedId = await OpenUnidentifiedIdAsync(factory, receiptId);
+        var itemEdit = await RecordEditTestDriver.PressEditAsync(client, $"/Unidentified/{unidentifiedId:D}");
         var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
         using var registerResponse = await client.PostAsync(
             $"/Unidentified/{unidentifiedId:D}?handler=RegisterImages",
@@ -1306,6 +1313,7 @@ public sealed class ImageIntakeWebTests
             {
                 ["__RequestVerificationToken"] = token,
                 ["operationKey"] = Guid.NewGuid().ToString("N"),
+                ["editLeaseToken"] = itemEdit.Token,
                 ["vehicleRegistration"] = "ab12 cde",
                 ["reason"] = "Staff read the registration from the retained image."
             }));
@@ -1412,10 +1420,10 @@ public sealed class ImageIntakeWebTests
         await ClaimScopeAsync(factory, imageIntakeId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]));
 
         var held = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{imageIntakeId:D}");
-        Assert.Contains("data-image-ask-to-edit", held, StringComparison.Ordinal);
+        Assert.Contains("data-record-ask-to-edit", held, StringComparison.Ordinal);
         Assert.Contains(">Ask to edit<", held, StringComparison.Ordinal);
         Assert.DoesNotContain("name=\"takeOver\"", held, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-image-edit-watch", held, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-record-edit-watch", held, StringComparison.Ordinal);
 
         using var asked = await PostFetchAsync(client, imageIntakeId, "RequestEdit", new Dictionary<string, string>
         {
@@ -1428,9 +1436,9 @@ public sealed class ImageIntakeWebTests
         var waiting = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{imageIntakeId:D}");
         Assert.Contains("data-edit-request-waiting", waiting, StringComparison.Ordinal);
         Assert.Contains("Waiting for", waiting, StringComparison.Ordinal);
-        Assert.Contains("data-image-edit-watch", waiting, StringComparison.Ordinal);
-        Assert.Contains("data-image-edit-withdraw", waiting, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-image-ask-to-edit", waiting, StringComparison.Ordinal);
+        Assert.Contains("data-record-edit-watch", waiting, StringComparison.Ordinal);
+        Assert.Contains("data-record-edit-withdraw", waiting, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-record-ask-to-edit", waiting, StringComparison.Ordinal);
 
         using var watched = await PostFetchAsync(client, imageIntakeId, "WatchEditRequest", new Dictionary<string, string>());
         Assert.Equal(HttpStatusCode.OK, watched.StatusCode);
@@ -1468,7 +1476,7 @@ public sealed class ImageIntakeWebTests
             ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]), "third-editor-request");
 
         var html = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{imageIntakeId:D}");
-        Assert.DoesNotContain("data-image-ask-to-edit", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-record-ask-to-edit", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Edit record", html, StringComparison.Ordinal);
         Assert.DoesNotContain("name=\"takeOver\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Take over", html, StringComparison.Ordinal);
@@ -1480,7 +1488,7 @@ public sealed class ImageIntakeWebTests
     /// </summary>
     private static string EditRequestDialogTag(string html)
     {
-        var start = html.IndexOf("data-dialog=\"image-intake-edit-request-dialog\"", StringComparison.Ordinal);
+        var start = html.IndexOf("data-dialog=\"record-edit-request-dialog\"", StringComparison.Ordinal);
         Assert.True(start >= 0, "The edit-request popup is not drawn.");
         var end = html.IndexOf('>', start);
         Assert.True(end > start, "The edit-request popup's tag does not close.");
@@ -1502,7 +1510,7 @@ public sealed class ImageIntakeWebTests
         using var client = IntakeWebDriver.CreateClient(factory);
         var imageIntakeId = await RegisterImageIntakeForPrincipalAsync(factory, client);
         var edit = await ClaimEditAsync(factory, client, imageIntakeId);
-        Assert.Contains("data-dialog=\"image-intake-edit-request-dialog\"", edit.Html, StringComparison.Ordinal);
+        Assert.Contains("data-dialog=\"record-edit-request-dialog\"", edit.Html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-dialog-open-on-load", EditRequestDialogTag(edit.Html), StringComparison.Ordinal);
 
         var asker = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
@@ -1531,7 +1539,7 @@ public sealed class ImageIntakeWebTests
         });
         Assert.Equal(HttpStatusCode.NoContent, accepted.StatusCode);
         var after = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{imageIntakeId:D}");
-        Assert.Contains("data-image-ask-to-edit", after, StringComparison.Ordinal);
+        Assert.Contains("data-record-ask-to-edit", after, StringComparison.Ordinal);
         Assert.DoesNotContain("data-edit-heartbeat", after, StringComparison.Ordinal);
     }
 

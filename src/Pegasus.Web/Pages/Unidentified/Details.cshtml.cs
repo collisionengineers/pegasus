@@ -18,6 +18,9 @@ namespace Pegasus.Web.Pages.Unidentified;
 /// Open file, Open message, Request again, Link to Case, Create case, Register
 /// images, Send to AI, Close with reason — plus Open the Triage, registration
 /// readings with Dismiss, and Reopen on a closed item. Nothing here links to a receipt page.
+/// The item opens read only; Edit holds its edit scope for the changes, as Edit on a Case holds
+/// the Case's lease. Opening and answering what was received, a note and Send to AI need none,
+/// and Reopen holds the scope for that one command.
 /// </summary>
 [Authorize(Roles = StaffRoleNames.Administrator + "," + StaffRoleNames.Engineer + "," + StaffRoleNames.User)]
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
@@ -35,14 +38,19 @@ public sealed partial class DetailsModel(
     GetIntakeRecordCorrespondence correspondence,
     ILogger<IntakeRecordPageModel> recordLogger,
     IStaffAccountQueries staffAccounts,
+    RecordEditSession editSession,
     IGetPreCaseImagePreparations getPreparations,
     Pegasus.Core.Documents.IReadImageTagVocabulary tagVocabulary,
     TimeProvider timeProvider,
     IApprovedMailboxStore approvedMailboxes,
     ILogger<DetailsModel> logger,
     IImageIntakeSourceReads? sourceReads = null,
-    Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null) : IntakeRecordPageModel(timeline, correspondence, recordLogger, staffAccounts)
+    Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null) : IntakeRecordPageModel(timeline, correspondence, recordLogger, staffAccounts, editSession)
 {
+    protected override EditScopeKind EditKind => EditScopeKind.Unidentified;
+
+    protected override long EditVersion => Item.Version;
+
     protected override IntakeRecord Owner(Guid id) => IntakeRecord.Unidentified(id);
 
     public const string LinkDialog = "link";
@@ -232,13 +240,14 @@ public sealed partial class DetailsModel(
         await LoadAsync(id, cancellationToken) ?? Page();
 
     /// <summary>
-    /// Link to Case: the chosen Case's lease — or a Triage Case's edit scope —
-    /// is claimed for the link and consumed by it.
+    /// Link to Case, made under the item's edit scope: the chosen Case's lease — or a
+    /// Triage Case's edit scope — is claimed for the link and given back by it.
     /// </summary>
     public async Task<IActionResult> OnPostLinkCaseAsync(
         Guid id,
         Guid caseId,
         string operationKey,
+        string? editLeaseToken,
         CancellationToken cancellationToken)
     {
         if (!TryGetActor(out var actor))
@@ -248,6 +257,7 @@ public sealed partial class DetailsModel(
 
         try
         {
+            await EditSession.RequireAsync(EditKind, id, editLeaseToken, actor, cancellationToken);
             var context = await getContext.ExecuteAsync(actor, id, cancellationToken);
             if (context?.Receipt is not { } receipt || context.Item.State != UnidentifiedState.Open)
             {
@@ -276,6 +286,7 @@ public sealed partial class DetailsModel(
                 cancellationToken);
             // The link commits the association and resolves this item; the
             // Worker files the material on the Case (LinkIntake).
+            await EditSession.ReleaseAsync(EditKind, id, editLeaseToken, actor, CancellationToken.None);
             StatusMessage = $"{context.Item.Reference} was linked to {destination.Reference}. {OperatorLabels.Upload.AppearUnderFiles}";
             return RedirectToPage(new { id });
         }
@@ -286,7 +297,8 @@ public sealed partial class DetailsModel(
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             LogCommandFailed(logger, "link_case", id, exception);
-            ErrorMessage = "The material was not linked because the Case or the item changed, someone is editing the Case, or the link is not permitted.";
+            ErrorMessage = await EditSession.RefusalAsync(EditKind, id, actor, exception, cancellationToken)
+                ?? "The material was not linked because the Case or the item changed, someone is editing the Case, or the link is not permitted.";
             // Return with every dialogue closed so the page alert is readable
             // at once, matching Case, Triage and Vehicle images action dialogues.
             return RedirectToPage(new { id });
@@ -299,10 +311,13 @@ public sealed partial class DetailsModel(
         string? vehicleRegistration,
         string reason,
         string operationKey,
+        string? editLeaseToken,
         CancellationToken cancellationToken) =>
-        ExecuteAsync(
+        ExecuteEditAsync(
             id,
             "register_images",
+            editLeaseToken,
+            resolvesItem: true,
             async (actor, context) =>
             {
                 var record = await intakeActions.RegisterItemImagesAsync(
@@ -318,14 +333,18 @@ public sealed partial class DetailsModel(
         string? vehicleRegistration,
         string? reason,
         string operationKey,
+        string? editLeaseToken,
         CancellationToken cancellationToken) =>
-        ExecuteAsync(
+        ExecuteEditAsync(
             id,
             "split_images",
+            editLeaseToken,
+            resolvesItem: false,
             async (actor, context) =>
             {
                 var split = await intakeActions.SplitItemImagesAsync(
-                    actor, context, assetIds, vehicleRegistration, reason ?? string.Empty, operationKey, cancellationToken);
+                    actor, context, assetIds, vehicleRegistration, reason ?? string.Empty, operationKey,
+                    editLeaseToken!, cancellationToken);
                 return OperatorLabels.RegisterImages.Registered(split.Record.ImageIntakeReference);
             },
             cancellationToken);
@@ -339,10 +358,13 @@ public sealed partial class DetailsModel(
         Guid id,
         string? vehicleRegistration,
         string operationKey,
+        string? editLeaseToken,
         CancellationToken cancellationToken) =>
-        ExecuteAsync(
+        ExecuteEditAsync(
             id,
             "open_triage",
+            editLeaseToken,
+            resolvesItem: true,
             async (actor, context) =>
             {
                 if (!context.CanOpenTriage || context.Receipt is not { } receipt)
@@ -402,6 +424,7 @@ public sealed partial class DetailsModel(
         long expectedVersion,
         string reason,
         string operationKey,
+        string? editLeaseToken,
         CancellationToken cancellationToken) =>
         ExecuteAsync(
             id,
@@ -409,13 +432,19 @@ public sealed partial class DetailsModel(
             async (actor, context) =>
             {
                 await closeUnidentified.ExecuteAsync(
-                    new CloseUnidentifiedRequest(id, expectedVersion, actor, operationKey, reason, timeProvider.GetUtcNow()),
+                    new CloseUnidentifiedRequest(id, expectedVersion, actor, operationKey, reason, timeProvider.GetUtcNow())
+                    {
+                        EditLeaseToken = editLeaseToken ?? string.Empty
+                    },
                     cancellationToken);
                 return $"{context.Item.Reference} was closed.";
             },
             cancellationToken);
 
-    /// <summary>Reopen a resolved item with a reason; it returns to the open list.</summary>
+    /// <summary>
+    /// Reopen a resolved item with a reason; it returns to the open list. The item takes no Edit
+    /// while it is resolved, so the scope is held for this one command, as a closed Case's lease is.
+    /// </summary>
     public Task<IActionResult> OnPostReopenAsync(
         Guid id,
         long expectedVersion,
@@ -427,8 +456,19 @@ public sealed partial class DetailsModel(
             "reopen",
             async (actor, context) =>
             {
-                await reopenUnidentified.ExecuteAsync(
-                    new ReopenUnidentifiedRequest(id, expectedVersion, actor, operationKey, reason, timeProvider.GetUtcNow()),
+                await oneCommandEdit.RunScopeAsync(
+                    EditKind,
+                    id,
+                    expectedVersion,
+                    heldToken: null,
+                    actor,
+                    operationKey,
+                    token => reopenUnidentified.ExecuteAsync(
+                        new ReopenUnidentifiedRequest(id, expectedVersion, actor, operationKey, reason, timeProvider.GetUtcNow())
+                        {
+                            EditLeaseToken = token
+                        },
+                        cancellationToken),
                     cancellationToken);
                 return $"{context.Item.Reference} was reopened.";
             },
@@ -440,10 +480,13 @@ public sealed partial class DetailsModel(
         Guid suggestionId,
         string reason,
         string operationKey,
+        string? editLeaseToken,
         CancellationToken cancellationToken) =>
-        ExecuteAsync(
+        ExecuteEditAsync(
             id,
             "dismiss_reading",
+            editLeaseToken,
+            resolvesItem: false,
             async (actor, context) =>
             {
                 await dismissReading.ExecuteAsync(
@@ -540,7 +583,7 @@ public sealed partial class DetailsModel(
         var preparationsRead = imageAssetIds.Length > 0
             ? reads.Start(token => getPreparations.ExecuteAsync(actor, imageAssetIds, token))
             : null;
-        var tagsRead = IsOpen && imageAssetIds.Length > 0 ? reads.Start(tagVocabulary.ListAsync) : null;
+        var editRead = StartEditRead(reads, id, actor);
         var fromChat = SubmissionGroup?.Channel == IntakeSourceChannel.WhatsApp
             || Receipt?.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp;
         var sourceRead = WhatsAppConfigured && fromChat
@@ -556,8 +599,11 @@ public sealed partial class DetailsModel(
             && Receipt?.SourceIdentity.Channel != IntakeSourceChannel.ManualUpload
             ? reads.Start(token => approvedMailboxes.ListAsync(token))
             : null;
+        await ApplyEditReadAsync(editRead, id, actor, cancellationToken);
+        // What only the edit controls offer is read only while they are drawn.
+        var tagsRead = IsEditing && imageAssetIds.Length > 0 ? reads.Start(tagVocabulary.ListAsync) : null;
         var query = CaseQuery?.Trim();
-        var destinationsRead = CanLinkCase && Receipt is { } receipt
+        var destinationsRead = IsEditing && CanLinkCase && Receipt is { } receipt
             ? reads.Start(token => string.IsNullOrWhiteSpace(query) || query.Length < 2
                 ? destinations.GetSuggestedAsync(receipt, actor, token)
                 : destinations.SearchAsync(receipt, query.Length > 300 ? query[..300] : query, actor, token))
@@ -586,6 +632,32 @@ public sealed partial class DetailsModel(
         CaseResults = destinationsRead is null ? [] : await destinationsRead;
         return null;
     }
+
+    /// <summary>
+    /// A change made of several commands: the page's edit session is proved before the first of
+    /// them, and given back once the change has resolved the item.
+    /// </summary>
+    private Task<IActionResult> ExecuteEditAsync(
+        Guid id,
+        string commandName,
+        string? editLeaseToken,
+        bool resolvesItem,
+        Func<ActionActor, UnidentifiedItemContext, Task<string>> execute,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(
+            id,
+            commandName,
+            async (actor, context) =>
+            {
+                await EditSession.RequireAsync(EditKind, id, editLeaseToken, actor, cancellationToken);
+                var message = await execute(actor, context);
+                if (resolvesItem)
+                {
+                    await EditSession.ReleaseAsync(EditKind, id, editLeaseToken, actor, CancellationToken.None);
+                }
+                return message;
+            },
+            cancellationToken);
 
     private async Task<IActionResult> ExecuteAsync(
         Guid id,
@@ -620,7 +692,8 @@ public sealed partial class DetailsModel(
             {
                 ArgumentException argument => argument.Message,
                 SendToAiRefusedException refused => refused.Message,
-                _ => OperatorLabels.ActionNotApplied
+                _ => await EditSession.RefusalAsync(EditKind, id, actor, exception, cancellationToken)
+                    ?? OperatorLabels.ActionNotApplied
             };
             // Return with every dialogue closed so the page alert is readable
             // at once, matching Case, Triage and Vehicle images action dialogues.

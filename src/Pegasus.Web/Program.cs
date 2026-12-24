@@ -1043,6 +1043,9 @@ builder.Services.AddScoped<Pegasus.Web.Presentation.IUploadCaseDecision,
 // The one helper a command that holds a Case's edit authority for itself
 // claims, runs and releases through, staff page or Automation tool.
 builder.Services.AddScoped<Pegasus.Web.Presentation.OneCommandEdit>();
+// The edit session a Triage Case, a Vehicle images record and an Unidentified
+// item share: Edit, Cancel, the heartbeat and Ask to edit over the record's scope.
+builder.Services.AddScoped<Pegasus.Web.Presentation.RecordEditSession>();
 // A Triage Case's record on /Cases/{id}: its ports, taken by the Case record's
 // Triage handlers, and the filter that keeps the Case workflow sub-routes from
 // answering for it.

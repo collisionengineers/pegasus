@@ -379,15 +379,23 @@ public sealed class UnidentifiedReconciliationTests
         // The last link resolved the item. Reopening it leaves every member on
         // the Case and the item open, the state each member's pass resolves.
         var resolved = await store.GetByOriginAsync(UnidentifiedOrigin.SubmissionGroup(groupId));
-        var reopened = await store.ReopenAsync(
-            new(
-                resolved!.Id,
-                resolved.Version,
-                StaffActor(),
-                "group-parallel-reopen",
-                "Reopened so the members reconcile it together.",
-                scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow()),
-            CancellationToken.None);
+        var reopened = await RecordEditTestDriver.EditOnceAsync(
+            scope.ServiceProvider,
+            EditScopeKind.Unidentified,
+            resolved!.Id,
+            StaffActor(),
+            token => store.ReopenAsync(
+                new(
+                    resolved.Id,
+                    resolved.Version,
+                    StaffActor(),
+                    "group-parallel-reopen",
+                    "Reopened so the members reconcile it together.",
+                    scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow())
+                {
+                    EditLeaseToken = token
+                },
+                CancellationToken.None));
         var historyBefore = (await store.HistoryAsync(reopened.Item.Id)).Count;
 
         var synchronized = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(async () =>

@@ -166,6 +166,8 @@ public sealed class TelemetryFilterTests
     [Theory]
     [InlineData("WatchEditRequest")]
     [InlineData("HeartbeatLease")]
+    [InlineData("TriageWatchEditRequest")]
+    [InlineData("TriageHeartbeatEdit")]
     public void ACasePageLongPollOrHeartbeatIsDroppedUnlessItFailed(string handler)
     {
         var path = $"/Cases/7f3c1f5e-0d7a-4b8e-9c55-2f6d1b7a9e10?handler={handler}";
@@ -174,12 +176,14 @@ public sealed class TelemetryFilterTests
         Assert.Single(Run(Request("POST", path, "500")));
     }
 
-    [Fact]
-    public void AVehicleImagesPageLongPollIsDroppedUnlessItFailedAndItsClaimIsKept()
+    [Theory]
+    [InlineData("VehicleImages")]
+    [InlineData("Unidentified")]
+    public void AReceivedRecordsPageLongPollIsDroppedUnlessItFailedAndItsClaimIsKept(string page)
     {
-        var poll = "/VehicleImages/7f3c1f5e-0d7a-4b8e-9c55-2f6d1b7a9e10?handler=WatchEditRequest";
-        var claim = "/VehicleImages/7f3c1f5e-0d7a-4b8e-9c55-2f6d1b7a9e10?handler=Edit";
-        var beat = "/VehicleImages/7f3c1f5e-0d7a-4b8e-9c55-2f6d1b7a9e10?handler=HeartbeatEdit";
+        var poll = $"/{page}/7f3c1f5e-0d7a-4b8e-9c55-2f6d1b7a9e10?handler=WatchEditRequest";
+        var claim = $"/{page}/7f3c1f5e-0d7a-4b8e-9c55-2f6d1b7a9e10?handler=Edit";
+        var beat = $"/{page}/7f3c1f5e-0d7a-4b8e-9c55-2f6d1b7a9e10?handler=HeartbeatEdit";
 
         Assert.Empty(Run(Request("POST", beat, "200")));
         Assert.Single(Run(Request("POST", beat, "409")));

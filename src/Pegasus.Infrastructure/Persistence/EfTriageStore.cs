@@ -864,38 +864,59 @@ public sealed class EfTriageStore(
     /// </summary>
     /// <remarks>
     /// The note changes no state, so the entry carries the current state,
-    /// assignee and case link forward unchanged; it still takes the next
-    /// version, because the history's before/after versions are what make a
-    /// retry recognisable and an entry's place in the sequence unambiguous.
-    /// The note text is the entry's reason: there is no second note store and
-    /// no editable note record.
+    /// assignee and case link forward unchanged. As a Case note, it takes no
+    /// edit scope and leaves the Triage's version alone, as an edit-scope
+    /// takeover's entry does, so a colleague's open edit stands. The
+    /// operation key makes a retry recognisable. The note text is the
+    /// entry's reason: there is no second note store and no editable note
+    /// record.
     /// </remarks>
-    public Task<TriageRecord> AddNoteAsync(
+    public async Task<TriageRecord> AddNoteAsync(
         AddTriageNoteRequest request,
         CancellationToken cancellationToken)
     {
         TriageLifecycleRules.ValidateNote(request);
-        return MutateAsync(
-            request.CaseId,
-            request.ExpectedVersion,
-            request.Actor,
-            request.OperationKey,
-            request.Note,
-            request.EditLeaseToken,
+        var operationKey = request.OperationKey.Trim();
+        var requestHash = NoteRequestHash(request);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await LockTriageAsync(context, request.CaseId, cancellationToken);
+        if (await FindReplayAsync(context, operationKey, cancellationToken) is { } replay)
+        {
+            EnsureReplay(replay, TriageNotes.EventType, requestHash, request.CaseId);
+            return await MapReplayAsync(context, replay, cancellationToken);
+        }
+
+        var triage = await context.Triage.Include(item => item.Case)
+            .SingleOrDefaultAsync(item => item.CaseId == request.CaseId, cancellationToken)
+            ?? throw new KeyNotFoundException($"Triage '{request.CaseId}' does not exist.");
+        TriageLifecycleRules.RequireMutable(Map(triage), "note");
+        AppendHistory(
+            context,
+            triage,
             TriageNotes.EventType,
-            NoteRequestHash(request),
-            static _ => { },
-            cancellationToken);
+            request.Actor,
+            operationKey,
+            request.Note.Trim(),
+            requestHash,
+            beforeVersion: triage.Version);
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return Map(triage);
     }
+
+    private static Task LockTriageAsync(
+        PegasusDbContext context, Guid triageCaseId, CancellationToken cancellationToken) =>
+        context.Database.ExecuteSqlAsync(
+            $"SELECT 1 FROM [Triage] WITH (UPDLOCK, HOLDLOCK) WHERE [CaseId] = {triageCaseId}",
+            cancellationToken);
 
     /// <summary>
     /// A note system work writes (<see
     /// cref="AddTriageNote.ExecuteForSystemAsync"/>): the same note entry <see
-    /// cref="AddNoteAsync"/> appends, with no edit scope, and at the Triage's
-    /// current version, as an edit-scope takeover's entry is, so a member of staff's
-    /// open edit stands. The Triage row is locked first, so a completion or
-    /// cancellation committing at the same moment is seen and the note is not
-    /// written to it.
+    /// cref="AddNoteAsync"/> appends. The Triage row is locked first, so a
+    /// completion or cancellation committing at the same moment is seen and
+    /// the note is not written to it.
     /// </summary>
     public async Task<bool> AddSystemNoteAsync(
         Guid triageCaseId,
@@ -909,9 +930,7 @@ public sealed class EfTriageStore(
         var requestHash = Hash($"system-note|{triageCaseId:N}|{actor.Kind}|{actor.SubjectId}|{note}");
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await context.Database.ExecuteSqlAsync(
-            $"SELECT 1 FROM [Triage] WITH (UPDLOCK, HOLDLOCK) WHERE [CaseId] = {triageCaseId}",
-            cancellationToken);
+        await LockTriageAsync(context, triageCaseId, cancellationToken);
         if (await FindReplayAsync(context, operationKey, cancellationToken) is { } replay)
         {
             EnsureReplay(replay, TriageNotes.EventType, requestHash, triageCaseId);
@@ -1065,7 +1084,7 @@ public sealed class EfTriageStore(
             operationKey,
             request.Reason.Trim(),
             requestHash);
-        EfEditScopeStore.Complete(context, EditScopeKind.Triage, triage.CaseId, triage.Version);
+        CompleteEditScope(context, triage);
         try
         {
             await context.SaveChangesAsync(cancellationToken);
@@ -1138,7 +1157,7 @@ public sealed class EfTriageStore(
             operationKey,
             request.Reason.Trim(),
             requestHash);
-        EfEditScopeStore.Complete(context, EditScopeKind.Triage, triage.CaseId, triage.Version);
+        CompleteEditScope(context, triage);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -1619,7 +1638,7 @@ public sealed class EfTriageStore(
         }
         triage.State = ToCode(TriageState.FindingRecorded);
         AppendHistory(context, triage, eventType, request.Actor, request.OperationKey.Trim(), request.Reason.Trim(), requestHash);
-        EfEditScopeStore.Complete(context, EditScopeKind.Triage, triage.CaseId, triage.Version);
+        CompleteEditScope(context, triage);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Map(triage);
@@ -1680,7 +1699,7 @@ public sealed class EfTriageStore(
         }
         mutation(triage);
         AppendHistory(context, triage, eventType, actor, operationKey, reason.Trim(), requestHash);
-        EfEditScopeStore.Complete(context, EditScopeKind.Triage, triage.CaseId, triage.Version);
+        CompleteEditScope(context, triage);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Map(triage);
@@ -1806,7 +1825,7 @@ public sealed class EfTriageStore(
             await CombineWithInstructionCaseAsync(
                 context, triage, workflow.CaseId, request.Actor, requestHash, cancellationToken);
         }
-        EfEditScopeStore.Complete(context, EditScopeKind.Triage, triage.CaseId, triage.Version);
+        CompleteEditScope(context, triage);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -1824,6 +1843,15 @@ public sealed class EfTriageStore(
         EnsureVersion(triage, expectedVersion);
         return triage;
     }
+
+    /// <summary>
+    /// The Triage's edit scope once a write is made: it stands at the new version, and the write
+    /// that leaves the Triage completed or cancelled ends it (<see cref="EfEditScopeStore.Complete"/>).
+    /// </summary>
+    internal static void CompleteEditScope(PegasusDbContext context, TriageEntity triage) =>
+        EfEditScopeStore.Complete(
+            context, EditScopeKind.Triage, triage.CaseId, triage.Version,
+            closesRecord: !TriageLifecycleRules.ActiveStates.Contains(ParseState(triage.State)));
 
     private async Task RequireEditScopeAsync(
         PegasusDbContext context,

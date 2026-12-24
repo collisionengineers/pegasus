@@ -4,16 +4,19 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
+using Pegasus.Core.Triage;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
-/// The one persistence owner for Triage and Image Intake edit scopes. Individual record
-/// stores call <see cref="RequireAsync"/> and <see cref="Complete"/> inside
+/// The one persistence owner for Triage, Image Intake and Unidentified edit scopes. Individual
+/// record stores call <see cref="RequireAsync"/> and <see cref="Complete"/> inside
 /// their existing mutation transaction; that makes the version, ownership and
-/// mutation decision inseparable. An Image Intake record's scope also holds the one
-/// request to edit standing against it, raised and answered here as a Case lease's is.
+/// mutation decision inseparable. A scope also holds the one request to edit standing
+/// against it, raised and answered here as a Case lease's is.
 /// </summary>
 public sealed class EfEditScopeStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
@@ -95,8 +98,12 @@ public sealed class EfEditScopeStore(
         // Only a scope taken from a colleague is history; the holder resuming their own is not.
         if (claim == EditScopeClaim.TakeOver)
         {
-            await AddTakeoverHistoryAsync(
-                context, request, holderKind, scope!.Holder, now, cancellationToken);
+            var reason = await TakeOverHistoryReasonAsync(
+                context, holderKind, scope!.Holder, cancellationToken);
+            await AddHolderHistoryAsync(
+                context, request.ScopeKind, request.RecordId, request.Actor, reason, request.OperationKey,
+                Hash($"{request.ScopeKind}|{request.RecordId:D}|{request.ExpectedVersion}|{request.Actor.SubjectId}|{request.OperationKey}"),
+                now, cancellationToken);
         }
 
         // A request is addressed to one holder's session: only the holder resuming their own
@@ -143,7 +150,7 @@ public sealed class EfEditScopeStore(
     }
 
     /// <summary>
-    /// Asks the member of staff holding the Image Intake record's scope to hand it over, as a
+    /// Asks the member of staff holding the record's scope to hand it over, as a
     /// Case lease's holder is asked. The caller's own request sent again answers its state:
     /// the scope it was handed, the request still being asked, or the refusal.
     /// </summary>
@@ -152,7 +159,7 @@ public sealed class EfEditScopeStore(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        ValidateRequestScope(request.ScopeKind, request.RecordId, request.Actor);
+        ValidateScope(request.ScopeKind, request.RecordId, request.Actor);
         ArgumentOutOfRangeException.ThrowIfNegative(request.ExpectedVersion);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.OperationKey);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -233,15 +240,8 @@ public sealed class EfEditScopeStore(
         }
 
         // The hand-over is history under the request's own key, which the record holds once.
-        if (await context.ImageIntakeLifecycleEvents.AsNoTracking().AnyAsync(
-                item => item.OperationKey == operationKey, cancellationToken))
-        {
-            var originReceiptId = await context.ImageIntakes.AsNoTracking()
-                .Where(item => item.Id == request.RecordId)
-                .Select(item => item.OriginReceiptId)
-                .SingleAsync(cancellationToken);
-            throw new ImageIntakeOperationConflictException(originReceiptId, operationKey);
-        }
+        await RequireUnusedHistoryKeyAsync(
+            context, request.ScopeKind, request.RecordId, operationKey, cancellationToken);
 
         scope.EditRequestId = Guid.NewGuid();
         scope.EditRequesterKind = request.Actor.Kind.ToString();
@@ -266,7 +266,7 @@ public sealed class EfEditScopeStore(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        ValidateRequestScope(request.ScopeKind, request.RecordId, request.Actor);
+        ValidateScope(request.ScopeKind, request.RecordId, request.Actor);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         var scope = await FindForUpdateAsync(context, request.ScopeKind, request.RecordId, cancellationToken);
@@ -325,23 +325,9 @@ public sealed class EfEditScopeStore(
             retained.Requester,
             Holder = request.Actor.SubjectId
         }));
-        var image = await context.ImageIntakes.SingleAsync(item => item.Id == request.RecordId, cancellationToken);
-        ImageIntakeLifecycleRules.RequireTransitionable(EfImageIntakeStore.ParseState(image.LifecycleState));
-        context.ImageIntakeLifecycleEvents.Add(new ImageIntakeLifecycleEventEntity
-        {
-            Id = Guid.NewGuid(),
-            ImageIntakeId = image.Id,
-            EventType = CaseEditAuthority.LeaseTakenOverEventType,
-            ActorKind = request.Actor.Kind.ToString(),
-            ActorSubjectId = request.Actor.SubjectId,
-            ActorRolesJson = JsonSerializer.Serialize(request.Actor.Roles.OrderBy(role => role)),
-            Reason = requester.HandOverHistoryReason,
-            OperationKey = requestOperationKey,
-            RequestFingerprint = requestHash,
-            OccurredAtUtc = now,
-            BeforeVersion = image.LifecycleVersion,
-            AfterVersion = image.LifecycleVersion
-        });
+        var recordVersion = await AddHolderHistoryAsync(
+            context, request.ScopeKind, request.RecordId, request.Actor, requester.HandOverHistoryReason,
+            requestOperationKey, requestHash, now, cancellationToken);
         var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         scope.HolderKind = requesterKind.ToString();
         scope.Holder = retained.Requester;
@@ -349,7 +335,7 @@ public sealed class EfEditScopeStore(
         scope.TokenHash = Hash(token);
         scope.ClaimRequestHash = requestHash;
         scope.Generation = checked(scope.Generation + 1);
-        scope.ExpectedVersion = image.LifecycleVersion;
+        scope.ExpectedVersion = recordVersion;
         scope.ExpiresAtUtc = now.Add(EditScopeAuthority.Duration);
         scope.EditRequestAnswer = CaseMutationGuard.AnswerCode(CaseEditRequestAnswer.Accepted);
         await context.SaveChangesAsync(cancellationToken);
@@ -363,7 +349,7 @@ public sealed class EfEditScopeStore(
         ActionActor actor,
         CancellationToken cancellationToken)
     {
-        ValidateRequestScope(scopeKind, recordId, actor);
+        ValidateScope(scopeKind, recordId, actor);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var version = await GetCurrentVersionAsync(context, scopeKind, recordId, cancellationToken)
             ?? throw new KeyNotFoundException($"{scopeKind} '{recordId}' was not found.");
@@ -401,16 +387,6 @@ public sealed class EfEditScopeStore(
             request,
             pending,
             ownLease);
-    }
-
-    private static void ValidateRequestScope(EditScopeKind scopeKind, Guid recordId, ActionActor actor)
-    {
-        ValidateScope(scopeKind, recordId, actor);
-        if (scopeKind != EditScopeKind.ImageIntake)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(scopeKind), "Only an Image Intake record's edit scope takes requests.");
-        }
     }
 
     private static CaseEditRequestSnapshot? RetainedRequest(EditScopeEntity scope)
@@ -495,6 +471,47 @@ public sealed class EfEditScopeStore(
         signal.Raise(request.RecordId);
     }
 
+    public async Task RequireMaterialFreeAsync(
+        Guid receiptId,
+        ActionActor actor,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var now = timeProvider.GetUtcNow();
+        var itemKind = ToCode(EditScopeKind.Unidentified);
+        var imagesKind = ToCode(EditScopeKind.ImageIntake);
+        var awaiting = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.AwaitingInstruction);
+        var open = nameof(UnidentifiedState.Open);
+        var receiptOrigin = nameof(UnidentifiedOriginKind.Receipt);
+        var groupOrigin = nameof(UnidentifiedOriginKind.SubmissionGroup);
+        var actorKind = actor.Kind.ToString();
+        var groups =
+            from work in context.IntakeWorkItems
+            join member in context.IntakeSubmissionGroupMembers on work.StagedReceiptId equals member.StagedReceiptId
+            where work.ProcessedReceiptId == (Guid?)receiptId
+            select member.GroupId;
+        var held = await context.Set<EditScopeEntity>().AsNoTracking()
+            .Where(scope => scope.ExpiresAtUtc > now
+                && (scope.HolderKind != actorKind || scope.Holder != actor.SubjectId)
+                && ((scope.ScopeKind == itemKind
+                        && context.UnidentifiedItems.Any(item => item.Id == scope.RecordId
+                            && item.State == open
+                            && ((item.OriginKind == receiptOrigin && item.OriginId == receiptId)
+                                || (item.OriginKind == groupOrigin && groups.Contains(item.OriginId)))))
+                    || (scope.ScopeKind == imagesKind
+                        && context.ImageIntakes.Any(images => images.Id == scope.RecordId
+                            && images.LifecycleState == awaiting
+                            && images.OriginReceiptId == receiptId))))
+            .Select(scope => new { scope.ScopeKind, scope.RecordId })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (held is not null)
+        {
+            throw new EditScopeConflictException(
+                held.ScopeKind == itemKind ? EditScopeKind.Unidentified : EditScopeKind.ImageIntake, held.RecordId);
+        }
+    }
+
     /// <summary>
     /// Lets an account-administration transaction clear scopes before its own
     /// <c>SaveChanges</c>, so disabling or revoking a staff account cannot
@@ -529,7 +546,8 @@ public sealed class EfEditScopeStore(
     /// <summary>
     /// The scope a write is made under, proven inside the write's transaction: a version newer
     /// than the record's or the scope's is refused, and the presented token must be the
-    /// holder's, live or lapsed with nobody having claimed the record since.
+    /// holder's, live or lapsed with nobody having claimed the record since. The write renews a
+    /// member of staff's scope as a heartbeat does, so the edit carries on past it.
     /// </summary>
     internal static async Task RequireAsync(
         PegasusDbContext context,
@@ -549,16 +567,56 @@ public sealed class EfEditScopeStore(
         Require(scope, scopeKind, recordId, actor, leaseToken, now);
         EditScopeAuthority.RequireVersion(scopeKind, recordId, scope!.ExpectedVersion, expectedVersion);
         scope.ProvenThroughAssistant = actor.ThroughAssistant;
+        if (actor.Kind == ActorKind.Staff)
+        {
+            scope.ExpiresAtUtc = now.Add(EditScopeAuthority.Duration);
+        }
+    }
+
+    /// <summary>
+    /// A change to a received record that leaves its version alone, proven inside the change's
+    /// transaction: a member of staff's page presents the scope it holds, as for a write that
+    /// moves the version. The connector's one-off change may present none and is refused while
+    /// somebody else holds the record.
+    /// </summary>
+    internal static async Task RequireUnversionedAsync(
+        PegasusDbContext context,
+        IntakeRecord record,
+        ActionActor actor,
+        string? leaseToken,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var (scopeKind, recordId) = record.ImageIntakeId is { } imageIntakeId
+            ? (EditScopeKind.ImageIntake, imageIntakeId)
+            : (EditScopeKind.Unidentified, record.UnidentifiedItemId!.Value);
+        if (!string.IsNullOrWhiteSpace(leaseToken) || (actor.Kind == ActorKind.Staff && !actor.ThroughAssistant))
+        {
+            await RequireAsync(
+                context, scopeKind, recordId, currentVersion: 0, expectedVersion: 0, actor, leaseToken, now, cancellationToken);
+            return;
+        }
+
+        var scope = await FindForUpdateAsync(context, scopeKind, recordId, cancellationToken);
+        if (scope is not null
+            && EditScopeAuthority.IsHeld(scope.ExpiresAtUtc, now)
+            && !EditScopeAuthority.IsHolder(ParseHolderKind(scope.HolderKind), scope.Holder, actor))
+        {
+            throw new EditScopeConflictException(scopeKind, recordId);
+        }
     }
 
     /// <summary>
     /// The scope a write was made under, once the write is made at <paramref name="recordVersion"/>.
-    /// A staff scope ends. A scope a connector's or the Automation actor's write was made under
-    /// stands at the new version until pegasus_edit_end releases it or it lapses, so one token
-    /// carries multi-step work (operator, 8 October 2026).
+    /// It stands at the new version with its token and any request to edit, as a Case's edit
+    /// carries on past its save, until it is released or lapses. A record store refuses a write
+    /// that read an older version, so a second window of the same holder never overwrites one.
+    /// A write that closes the record (<paramref name="closesRecord"/>) ends a member of staff's
+    /// scope, as closing a Case ends its lease; one the holder's connector, Pegasus Desktop or the
+    /// Automation actor wrote under stands until it is released (operator, 8 October 2026).
     /// </summary>
     internal static void Complete(
-        PegasusDbContext context, EditScopeKind scopeKind, Guid recordId, long recordVersion)
+        PegasusDbContext context, EditScopeKind scopeKind, Guid recordId, long recordVersion, bool closesRecord = false)
     {
         ArgumentNullException.ThrowIfNull(context);
         var scope = context.Set<EditScopeEntity>().Local.SingleOrDefault(item =>
@@ -569,7 +627,7 @@ public sealed class EfEditScopeStore(
         }
 
         if (CaseEditAuthority.WriteEndsLease(
-                ParseHolderKind(scope.HolderKind), keepsLease: false, scope.ProvenThroughAssistant))
+                ParseHolderKind(scope.HolderKind), keepsLease: !closesRecord, scope.ProvenThroughAssistant))
         {
             context.Remove(scope);
             return;
@@ -613,6 +671,13 @@ public sealed class EfEditScopeStore(
             scopes = scopes.Where(scope => context.ImageIntakes.Any(image =>
                 image.Id == scope.RecordId && image.LifecycleState == awaiting));
         }
+        else if (renewing && scopeKind == EditScopeKind.Unidentified)
+        {
+            // System work can give the item its destination during a staff edit.
+            var open = nameof(UnidentifiedState.Open);
+            scopes = scopes.Where(scope => context.UnidentifiedItems.Any(item =>
+                item.Id == scope.RecordId && item.State == open));
+        }
 
         return await scopes.SingleOrDefaultAsync(cancellationToken);
     }
@@ -628,6 +693,13 @@ public sealed class EfEditScopeStore(
         {
             return await context.Triage.AsNoTracking()
                 .Where(item => item.CaseId == recordId).Select(item => (long?)item.Version)
+                .SingleOrDefaultAsync(cancellationToken);
+        }
+        if (scopeKind == EditScopeKind.Unidentified)
+        {
+            // A resolved item is claimed too: Reopen runs under a scope of its own.
+            return await context.UnidentifiedItems.AsNoTracking()
+                .Where(item => item.Id == recordId).Select(item => (long?)item.Version)
                 .SingleOrDefaultAsync(cancellationToken);
         }
         if (scopeKind != EditScopeKind.ImageIntake)
@@ -770,60 +842,105 @@ public sealed class EfEditScopeStore(
 
     private static string ToCode(EditScopeKind scopeKind) => scopeKind.ToString();
 
-    private static async Task AddTakeoverHistoryAsync(
+    /// <summary>
+    /// The history row a change of holder leaves on the record, by takeover or hand-over, at the
+    /// record's unchanged version. Returns that version.
+    /// </summary>
+    private static async Task<long> AddHolderHistoryAsync(
         PegasusDbContext context,
-        ClaimEditScopeRequest request,
-        ActorKind? previousHolderKind,
-        string previousHolder,
+        EditScopeKind scopeKind,
+        Guid recordId,
+        ActionActor actor,
+        string reason,
+        string operationKey,
+        string fingerprint,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var reason = await TakeOverHistoryReasonAsync(
-            context, previousHolderKind, previousHolder, cancellationToken);
-        var fingerprint = Hash(
-            $"{request.ScopeKind}|{request.RecordId:D}|{request.ExpectedVersion}|{request.Actor.SubjectId}|{request.OperationKey}");
-        if (request.ScopeKind == EditScopeKind.Triage)
+        if (scopeKind == EditScopeKind.Triage)
         {
-            var triage = await context.Triage.SingleAsync(
-                item => item.CaseId == request.RecordId, cancellationToken);
-            context.TriageHistory.Add(new TriageHistoryEntity
-            {
-                Id = Guid.NewGuid(),
-                TriageCaseId = triage.CaseId,
-                EventType = CaseEditAuthority.LeaseTakenOverEventType,
-                Actor = request.Actor.SubjectId,
-                ActorKind = request.Actor.Kind.ToString(),
-                ViaConnector = request.Actor.ViaConnector,
-                Reason = reason,
-                OperationKey = request.OperationKey,
-                RequestHash = fingerprint,
-                OccurredAtUtc = now,
-                BeforeVersion = triage.Version,
-                AfterVersion = triage.Version,
-                AfterState = triage.State,
-                AfterAssigneeId = triage.AssigneeId,
-                AfterLinkedInstructionCaseId = triage.LinkedInstructionCaseId
-            });
+            var triage = await context.Triage.SingleAsync(item => item.CaseId == recordId, cancellationToken);
+            EfTriageStore.AppendHistoryAt(
+                context, triage, CaseEditAuthority.LeaseTakenOverEventType, actor, operationKey, reason,
+                fingerprint, now, beforeVersion: triage.Version);
+            return triage.Version;
         }
-        else
+
+        var rolesJson = JsonSerializer.Serialize(actor.Roles.OrderBy(role => role));
+        if (scopeKind == EditScopeKind.Unidentified)
         {
-            var image = await context.ImageIntakes.SingleAsync(
-                item => item.Id == request.RecordId, cancellationToken);
-            context.ImageIntakeLifecycleEvents.Add(new ImageIntakeLifecycleEventEntity
+            var item = await context.UnidentifiedItems.SingleAsync(row => row.Id == recordId, cancellationToken);
+            context.UnidentifiedHistory.Add(new UnidentifiedHistoryEntity
             {
                 Id = Guid.NewGuid(),
-                ImageIntakeId = image.Id,
-                EventType = CaseEditAuthority.LeaseTakenOverEventType,
-                ActorKind = request.Actor.Kind.ToString(),
-                ActorSubjectId = request.Actor.SubjectId,
-                ActorRolesJson = JsonSerializer.Serialize(request.Actor.Roles.OrderBy(role => role)),
-                Reason = reason,
-                OperationKey = request.OperationKey,
-                RequestFingerprint = fingerprint,
+                UnidentifiedItemId = item.Id,
+                PreviousState = item.State,
+                NewState = item.State,
+                ActorKind = actor.Kind.ToString(),
+                ActorSubjectId = actor.SubjectId,
+                ActorRolesJson = rolesJson,
                 OccurredAtUtc = now,
-                BeforeVersion = image.LifecycleVersion,
-                AfterVersion = image.LifecycleVersion
+                Reason = reason,
+                OperationKey = operationKey
             });
+            return item.Version;
+        }
+
+        var image = await context.ImageIntakes.SingleAsync(item => item.Id == recordId, cancellationToken);
+        ImageIntakeLifecycleRules.RequireTransitionable(EfImageIntakeStore.ParseState(image.LifecycleState));
+        context.ImageIntakeLifecycleEvents.Add(new ImageIntakeLifecycleEventEntity
+        {
+            Id = Guid.NewGuid(),
+            ImageIntakeId = image.Id,
+            EventType = CaseEditAuthority.LeaseTakenOverEventType,
+            ActorKind = actor.Kind.ToString(),
+            ActorSubjectId = actor.SubjectId,
+            ActorRolesJson = rolesJson,
+            Reason = reason,
+            OperationKey = operationKey,
+            RequestFingerprint = fingerprint,
+            OccurredAtUtc = now,
+            BeforeVersion = image.LifecycleVersion,
+            AfterVersion = image.LifecycleVersion
+        });
+        return image.LifecycleVersion;
+    }
+
+    /// <summary>Refuses a request whose key a record's history already holds: its hand-over is written under it.</summary>
+    private static async Task RequireUnusedHistoryKeyAsync(
+        PegasusDbContext context,
+        EditScopeKind scopeKind,
+        Guid recordId,
+        string operationKey,
+        CancellationToken cancellationToken)
+    {
+        switch (scopeKind)
+        {
+            case EditScopeKind.Triage:
+                if (await context.TriageHistory.AsNoTracking().AnyAsync(
+                        item => item.OperationKey == operationKey, cancellationToken))
+                {
+                    throw new TriageOperationConflictException(recordId, operationKey);
+                }
+                break;
+            case EditScopeKind.Unidentified:
+                if (await context.UnidentifiedHistory.AsNoTracking().AnyAsync(
+                        item => item.OperationKey == operationKey, cancellationToken))
+                {
+                    throw new UnidentifiedOperationConflictException();
+                }
+                break;
+            default:
+                if (await context.ImageIntakeLifecycleEvents.AsNoTracking().AnyAsync(
+                        item => item.OperationKey == operationKey, cancellationToken))
+                {
+                    var originReceiptId = await context.ImageIntakes.AsNoTracking()
+                        .Where(item => item.Id == recordId)
+                        .Select(item => item.OriginReceiptId)
+                        .SingleAsync(cancellationToken);
+                    throw new ImageIntakeOperationConflictException(originReceiptId, operationKey);
+                }
+                break;
         }
     }
 

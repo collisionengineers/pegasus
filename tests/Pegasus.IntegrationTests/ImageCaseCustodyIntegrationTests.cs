@@ -116,7 +116,7 @@ public sealed class ImageCaseCustodyIntegrationTests
         {
             ExpectedVersion = record.LifecycleVersion,
             EditLeaseToken = (await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
-                new(EditScopeKind.ImageIntake, record.Id, record.LifecycleVersion, StaffActor(), $"lease-{key}"),
+                new(EditScopeKind.ImageIntake, record.Id, record.LifecycleVersion, StaffActor(), $"lease-{key}") { TakeOver = true },
                 CancellationToken.None)).Token
         };
 
@@ -849,23 +849,33 @@ public sealed class ImageCaseCustodyIntegrationTests
 
         // Staff crop and tag the first photograph on the record, before any
         // Case has it.
-        await services.GetRequiredService<ISavePreCaseImageCrop>().ExecuteAsync(
-            new(
-                sourceAssetIds[0],
-                0,
-                CaseAssetRotation.Clockwise90,
-                new CaseAssetCrop(0.1m, 0.2m, 0.5m, 0.6m),
-                StaffActor(),
-                $"record-crop:{Guid.NewGuid():N}"),
-            CancellationToken.None);
-        await services.GetRequiredService<ITagPreCaseImage>().ExecuteAsync(
-            new(
-                sourceAssetIds[0],
-                ImageTagVocabulary.OverviewId,
-                true,
-                StaffActor(),
-                $"record-tag:{Guid.NewGuid():N}"),
-            CancellationToken.None);
+        await RecordEditTestDriver.EditOnceAsync(
+            services, EditScopeKind.ImageIntake, record.Id, StaffActor(),
+            token => services.GetRequiredService<ISavePreCaseImageCrop>().ExecuteAsync(
+                new(
+                    sourceAssetIds[0],
+                    0,
+                    CaseAssetRotation.Clockwise90,
+                    new CaseAssetCrop(0.1m, 0.2m, 0.5m, 0.6m),
+                    StaffActor(),
+                    $"record-crop:{Guid.NewGuid():N}")
+                {
+                    EditLeaseToken = token
+                },
+                CancellationToken.None));
+        await RecordEditTestDriver.EditOnceAsync(
+            services, EditScopeKind.ImageIntake, record.Id, StaffActor(),
+            token => services.GetRequiredService<ITagPreCaseImage>().ExecuteAsync(
+                new(
+                    sourceAssetIds[0],
+                    ImageTagVocabulary.OverviewId,
+                    true,
+                    StaffActor(),
+                    $"record-tag:{Guid.NewGuid():N}")
+                {
+                    EditLeaseToken = token
+                },
+                CancellationToken.None));
 
         // Merge into a formal case: the transition enqueues the fold and
         // commits regardless of external storage availability. The Case is a
@@ -1731,14 +1741,19 @@ public sealed class ImageCaseCustodyIntegrationTests
         await processor.ExecuteAsync(
             await WorkIdAsync(services, record.Id, ExternalWorkKinds.CreateImageCaseCustody),
             CancellationToken.None);
-        await services.GetRequiredService<ITagPreCaseImage>().ExecuteAsync(
-            new(
-                photographIds[0],
-                ImageTagVocabulary.ThirdPartyId,
-                true,
-                StaffActor(),
-                $"record-third-party:{Guid.NewGuid():N}"),
-            CancellationToken.None);
+        await RecordEditTestDriver.EditOnceAsync(
+            services, EditScopeKind.ImageIntake, record.Id, StaffActor(),
+            token => services.GetRequiredService<ITagPreCaseImage>().ExecuteAsync(
+                new(
+                    photographIds[0],
+                    ImageTagVocabulary.ThirdPartyId,
+                    true,
+                    StaffActor(),
+                    $"record-third-party:{Guid.NewGuid():N}")
+                {
+                    EditLeaseToken = token
+                },
+                CancellationToken.None));
 
         var (caseId, _) = await SeedCaseWithFolderAsync(services, memberReceiptIds[0], "IMG26006");
         var generationId = Guid.NewGuid();
@@ -1842,14 +1857,19 @@ public sealed class ImageCaseCustodyIntegrationTests
                     memberReceiptIds[1], photographIds[1], now));
             await context.SaveChangesAsync();
         }
-        await services.GetRequiredService<ITagPreCaseImage>().ExecuteAsync(
-            new(
-                photographIds[0],
-                ImageTagVocabulary.CloseUpId,
-                true,
-                StaffActor(),
-                $"record-close-up:{Guid.NewGuid():N}"),
-            CancellationToken.None);
+        await RecordEditTestDriver.EditOnceAsync(
+            services, EditScopeKind.ImageIntake, record.Id, StaffActor(),
+            token => services.GetRequiredService<ITagPreCaseImage>().ExecuteAsync(
+                new(
+                    photographIds[0],
+                    ImageTagVocabulary.CloseUpId,
+                    true,
+                    StaffActor(),
+                    $"record-close-up:{Guid.NewGuid():N}")
+                {
+                    EditLeaseToken = token
+                },
+                CancellationToken.None));
 
         var (caseId, _) = await SeedCaseWithFolderAsync(services, memberReceiptIds[0], "IMG26010");
         var mergeWorkId = await LinkAndMergeAsync(services, record, memberReceiptIds, caseId);

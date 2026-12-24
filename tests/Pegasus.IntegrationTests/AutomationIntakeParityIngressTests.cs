@@ -596,13 +596,24 @@ public sealed class AutomationIntakeParityIngressTests
         {
             Assert.Contains("with different inputs", await ReadErrorTextAsync(changed), StringComparison.Ordinal);
         }
-        using (var neverLanded = await PostMcpAsync(client, token, ToolCallPayload(47, "pegasus_triage_note_add", new
+        // A note takes no edit scope and leaves the version alone, so one lands while somebody edits.
+        Assert.Equal(noteVersion, version);
+        var colleague = ActionActor.Staff(assigneeId, [StaffRole.Engineer]);
+        var editing = await RecordEditTestDriver.ClaimAsAsync(
+            mcpFactory, EditScopeKind.Triage, triageId, colleague, version);
+        detail = await MutateAsync(client, token, 47, "pegasus_triage_note_add", new
         {
             caseId = triageId, expectedVersion = noteVersion,
-            note = "New note.", operationKey = "mcp:triage-new-stale"
-        })))
+            note = "New note.", operationKey = "mcp:triage-note-while-edited"
+        });
+        Assert.Equal(version, Version(detail));
+        Assert.Contains(detail.GetProperty("history").EnumerateArray(),
+            entry => entry.GetProperty("reason").GetString() == "New note.");
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
         {
-            Assert.Contains("version", await ReadErrorTextAsync(neverLanded), StringComparison.OrdinalIgnoreCase);
+            await scope.ServiceProvider.GetRequiredService<IEditScopeLeases>().ReleaseAsync(
+                new(EditScopeKind.Triage, triageId, colleague, "colleague-triage-release", editing.Token),
+                CancellationToken.None);
         }
 
         var completeVersion = version;

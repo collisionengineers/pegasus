@@ -325,8 +325,8 @@ page and its confirmation are [administration](administration.md)'s.
   Case. History keeps the account as it was. Delete never deletes a Case.
 - Disable, Enable, a role change, Reset password, Force logout and Delete each
   move the account's security stamp, end its sessions and tokens, and clear
-  its Triage and Image Intake edit scopes, so an old token cannot change
-  either record ([case-workspace](case-workspace.md)).
+  its Triage, Vehicle images and Unidentified edit scopes, so an old token
+  cannot change those records ([case-workspace](case-workspace.md)).
 - Every request checks the account and its stamp. A change made in Pegasus
   is seen on the next request; one made outside it (direct SQL, the intake
   wipe) within 300 seconds. Document and thumbnail reads rely on that request

@@ -540,13 +540,15 @@ public sealed class SentEvidencePollPersistenceTests
 
         var pollOutcomeId = await (await factory.DatabaseAsync).ScalarAsync<Guid>(
             $"SELECT PollOutcomeId FROM EmailResponseEvidence WHERE SentEvidenceId = '{sentEvidence.Id:D}'");
+        // The page's edit carries on past its save, so each later one resumes it.
         var unlinkLease = await scopedServices.GetRequiredService<IEditScopeLeases>().ClaimAsync(
             new(
                 EditScopeKind.Triage,
                 triageId,
                 2,
                 staffActor,
-                "sent-poll-response-unlink-edit"),
+                "sent-poll-response-unlink-edit")
+            { TakeOver = true },
             default);
         var unlinkRequest = new TriageResponseEvidenceUnlinkRequest(
             triageId,
@@ -585,7 +587,8 @@ public sealed class SentEvidencePollPersistenceTests
                 triageId,
                 3,
                 staffActor,
-                "sent-poll-response-relink-edit"),
+                "sent-poll-response-relink-edit")
+            { TakeOver = true },
             default);
         var relinkRequest = new TriageResponseEvidenceLinkRequest(
             triageId,
@@ -630,7 +633,7 @@ public sealed class SentEvidencePollPersistenceTests
                 $"SELECT COUNT(*) FROM TriageHistory WHERE TriageCaseId = '{triageId:D}' AND EventType = 'triage_response_unlinked'"));
 
         var completionLease = await scopedServices.GetRequiredService<IEditScopeLeases>().ClaimAsync(
-            new(EditScopeKind.Triage, triageId, 4, staffActor, "sent-poll-completion-edit"),
+            new(EditScopeKind.Triage, triageId, 4, staffActor, "sent-poll-completion-edit") { TakeOver = true },
             default);
         var completed = await scopedServices.GetRequiredService<ICompleteTriage>().ExecuteAsync(
             new(

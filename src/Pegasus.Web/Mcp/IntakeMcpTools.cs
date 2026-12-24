@@ -153,6 +153,7 @@ internal sealed class IntakeMcpTools(
     ITriageQueries triages,
     StaffIntakeActions intakeActions,
     IImageIntakeStore imageIntakes,
+    Pegasus.Core.Workflow.IEditScopeLeases editScopes,
     TimeProvider timeProvider,
     AutomationMcpAuditor auditor)
 {
@@ -837,6 +838,7 @@ internal sealed class IntakeMcpTools(
                 $"{string.Join(", ", missing)} is needed before this item can become a case.");
         }
 
+        await editScopes.RequireMaterialFreeAsync(receipt.Id, actor, cancellationToken);
         _ = await resolveIntake.ExecuteAsync(
             new(
                 receipt.Id,

@@ -208,14 +208,17 @@ public sealed class EmailImageSplitTests
         var items = services.GetRequiredService<IUnidentifiedStore>();
         var split = services.GetRequiredService<SplitImageIntake>();
         var item = Assert.IsType<UnidentifiedItem>(await items.GetByOriginAsync(UnidentifiedOrigin.Receipt(emailId), default));
-        Assert.Equal(3, Regex.Count(
-            await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{item.Id:D}"), "class=\"gallery-tick\""));
+        var edit = await RecordEditTestDriver.PressEditAsync(client, $"/Unidentified/{item.Id:D}");
+        Assert.Equal(3, Regex.Count(edit.Html, "class=\"gallery-tick\""));
 
         var pictures = InstructionEvidenceImages.Select((await receipts.GetAsync(emailId, default))!.AssetRecords);
         Assert.Equal(["front.jpg", "side.jpg", "below.jpg"], pictures.Select(picture => picture.FileName));
         var request = new SplitImageIntakeRequest(
             IntakeRecord.Unidentified(item.Id), [.. pictures.Select(picture => picture.Id)],
-            "XY34ZZZ", Staff(), "email-item-all", "Another car.");
+            "XY34ZZZ", Staff(), "email-item-all", "Another car.")
+        {
+            EditLeaseToken = edit.Token
+        };
         Assert.Equal(ImageIntakeSplitRules.NothingLeft,
             (await Assert.ThrowsAsync<ArgumentException>(() => split.ExecuteAsync(request, default))).Message);
         var made = (await split.ExecuteAsync(

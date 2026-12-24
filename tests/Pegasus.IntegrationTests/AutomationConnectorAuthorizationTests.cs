@@ -1176,26 +1176,26 @@ public sealed class AutomationConnectorAuthorizationTests
         }
 
         var current = version;
-        foreach (var note in new[] { "First from the connector.", "Second from the connector." })
+        foreach (var (action, assigneeId) in new (string, string?)[] { ("Assign", person.SubjectId), ("Unassign", null) })
         {
-            using var noted = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_triage_note_add", new
+            using var written = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_triage_assign", new
             {
                 caseId = triageId,
                 expectedVersion = current,
-                note,
+                action,
+                assigneeId,
                 editLeaseToken = personsToken,
                 operationKey = "mcp:" + Guid.NewGuid().ToString("N")
             }));
-            current = (await ReadStructuredContentAsync(noted))
+            current = (await ReadStructuredContentAsync(written))
                 .GetProperty("detail").GetProperty("record").GetProperty("version").GetInt64();
         }
-        Assert.True(current > version, "The connector's notes must move the Triage version.");
+        Assert.True(current > version, "The connector's writes must move the Triage version.");
 
-        using (var stale = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_triage_note_add", new
+        using (var stale = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_triage_await_information", new
         {
             caseId = triageId,
             expectedVersion = version,
-            note = "From the version read before.",
             editLeaseToken = personsToken,
             operationKey = "mcp:connector-triage-stale"
         })))
@@ -1205,8 +1205,8 @@ public sealed class AutomationConnectorAuthorizationTests
         await using (var scope = host.Services.CreateAsyncScope())
         {
             await Assert.ThrowsAsync<TriageVersionConflictException>(() =>
-                scope.ServiceProvider.GetRequiredService<AddTriageNote>().ExecuteAsync(
-                    new(triageId, version, person, "browser-triage-stale", "From the version read before.")
+                scope.ServiceProvider.GetRequiredService<IAwaitTriageInformation>().ExecuteAsync(
+                    new(triageId, version, person, "browser-triage-stale")
                     {
                         EditLeaseToken = personsToken
                     },

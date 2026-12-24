@@ -4,17 +4,19 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.WhatsApp;
+using Pegasus.Core.Workflow;
 using Pegasus.Web.Pages.Cases;
 using Pegasus.Web.Presentation;
 
 namespace Pegasus.Web.Pages;
 
-/// <summary>The page tabs, note command and timeline shared by Vehicle images and Unidentified.</summary>
+/// <summary>The page tabs, edit session, note command and timeline shared by Vehicle images and Unidentified.</summary>
 public abstract partial class IntakeRecordPageModel(
     IIntakeRecordTimelineStore timeline,
     GetIntakeRecordCorrespondence correspondence,
     ILogger<IntakeRecordPageModel> logger,
-    IStaffAccountQueries staffAccounts) : StaffPageModel
+    IStaffAccountQueries staffAccounts,
+    RecordEditSession editSession) : StaffPageModel
 {
     [BindProperty(SupportsGet = true)]
     public int NotesPage { get; set; }
@@ -43,6 +45,24 @@ public abstract partial class IntakeRecordPageModel(
     public string? NoteDraft { get; private set; }
     public string? NoteError { get; private set; }
 
+    /// <summary>
+    /// The record's edit controls: it opens read only, and the changes that need its scope are
+    /// drawn while the viewer holds it. Null once the record takes no change.
+    /// </summary>
+    public RecordEditState? Editing { get; private set; }
+
+    public bool IsEditing => Editing?.IsEditing == true;
+
+    /// <summary>The token every save the page draws presents.</summary>
+    public string EditLeaseToken => Editing?.Token ?? string.Empty;
+
+    protected RecordEditSession EditSession { get; } = editSession;
+
+    protected abstract EditScopeKind EditKind { get; }
+
+    /// <summary>The version the record's edit controls present.</summary>
+    protected abstract long EditVersion { get; }
+
     protected abstract IntakeRecord Owner(Guid id);
     public abstract Task<IActionResult> OnGetAsync(Guid id, CancellationToken cancellationToken);
 
@@ -57,6 +77,148 @@ public abstract partial class IntakeRecordPageModel(
         {
             LogFailed(logger, id, exception);
             return (null, true);
+        }
+    }
+
+    /// <summary>Starts the edit scope's read beside the page's others; null when the record offers no edit.</summary>
+    private protected Task<EditScopeRequestView>? StartEditRead(BoundedReads reads, Guid id, ActionActor? actor) =>
+        IsOpen && actor is not null && StaffAuthorization.IsAuthorized(actor, StaffAccessRight.PerformCasework)
+            ? reads.Start(token => EditSession.ReadAsync(EditKind, id, actor, token))
+            : null;
+
+    private protected async Task ApplyEditReadAsync(
+        Task<EditScopeRequestView>? read, Guid id, ActionActor? actor, CancellationToken token) =>
+        Editing = read is null
+            ? null
+            : await EditSession.DescribeAsync(EditKind, id, EditVersion, await read, actor!, token);
+
+    /// <summary>Edit, and Take over: the page then draws the record in edit mode, or why it was refused.</summary>
+    public async Task<IActionResult> OnPostEditAsync(
+        Guid id, long expectedVersion, bool takeOver, CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        EditScopeLease? claimed = null;
+        try
+        {
+            claimed = await EditSession.ClaimAsync(EditKind, id, expectedVersion, takeOver, actor, cancellationToken);
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound();
+        }
+        catch (InvalidOperationException exception)
+        {
+            ModelState.AddModelError(
+                string.Empty,
+                await EditSession.RefusalAsync(EditKind, id, actor, exception, cancellationToken) ?? exception.Message);
+        }
+
+        var page = await OnGetAsync(id, cancellationToken);
+        if (claimed is not null && Editing is null)
+        {
+            // The record stopped taking changes as Edit was pressed.
+            await EditSession.ReleaseAsync(EditKind, id, claimed.Token, actor, CancellationToken.None);
+        }
+        return page;
+    }
+
+    public async Task<IActionResult> OnPostCancelEditAsync(
+        Guid id, string? editLeaseToken, CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        await EditSession.ReleaseAsync(EditKind, id, editLeaseToken, actor, cancellationToken);
+        return RedirectToPage(new { id });
+    }
+
+    /// <summary>The release a leaving page beacons: 204 whether or not a scope was still there.</summary>
+    public async Task<IActionResult> OnPostReleaseScopeBeaconAsync(
+        Guid id, string? editLeaseToken, CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        await EditSession.ReleaseAsync(EditKind, id, editLeaseToken, actor, cancellationToken);
+        return new NoContentResult();
+    }
+
+    public async Task<IActionResult> OnPostHeartbeatEditAsync(
+        Guid id, string? editLeaseToken, CancellationToken cancellationToken) =>
+        TryGetActor(out var actor)
+            ? await EditSession.HeartbeatAsync(EditKind, id, editLeaseToken, actor, cancellationToken)
+            : Forbid();
+
+    /// <summary>Ask to edit: a script post answers the state as JSON; a plain post redraws the page.</summary>
+    public async Task<IActionResult> OnPostRequestEditAsync(
+        Guid id, long expectedVersion, string? operationKey, CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        try
+        {
+            var state = await EditSession.AskAsync(
+                EditKind, id, expectedVersion, operationKey, actor, cancellationToken);
+            return state is null
+                ? NotFound()
+                : IsScriptRequest ? new JsonResult(new { state }) : RedirectToPage(new { id });
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+    }
+
+    public async Task<IActionResult> OnPostAnswerEditRequestAsync(
+        Guid id, Guid requestId, string? answer, string? editLeaseToken, CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        try
+        {
+            return await EditSession.AnswerAsync(
+                EditKind, id, requestId, answer, editLeaseToken, IsScriptRequest, actor, cancellationToken)
+                ?? RedirectToPage(new { id });
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+    }
+
+    public async Task<IActionResult> OnPostWatchEditRequestAsync(
+        Guid id, string? stamp, CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        try
+        {
+            return await EditSession.WatchAsync(EditKind, id, stamp, actor, cancellationToken);
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
         }
     }
 

@@ -227,7 +227,7 @@ internal sealed class CaseMutationGuard
 
     /// <summary>
     /// Completes a write: the workflow version advances and its lease ends, or
-    /// the Triage version advances and its edit scope ends — the same
+    /// the Triage version advances and its edit scope stands at it — the same
     /// completion every Triage mutation makes. A lease or scope a connector's
     /// or the Automation actor's write is made under stands until it is released.
     /// </summary>
@@ -241,7 +241,7 @@ internal sealed class CaseMutationGuard
             return;
         }
 
-        EfEditScopeStore.Complete(context, EditScopeKind.Triage, Triage!.CaseId, Triage.Version);
+        EfTriageStore.CompleteEditScope(context, Triage!);
     }
 
     /// <summary>Advance an intermediate event of one staff command without ending its authority.</summary>

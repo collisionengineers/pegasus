@@ -3,19 +3,19 @@ using Pegasus.Core.Identity;
 namespace Pegasus.Core.Workflow;
 
 /// <summary>
-/// The mutable Triage and Image Intake records which use the common edit
-/// ownership boundary. A scope is always one record, never a page or a
-/// collection.
+/// The records other than a Case which use the common edit ownership boundary:
+/// a Triage Case, an Image Intake record and an Unidentified item. A scope is
+/// always one record, never a page or a collection.
 /// </summary>
 public enum EditScopeKind
 {
     Triage = 0,
-    ImageIntake = 1
+    ImageIntake = 1,
+    Unidentified = 2
 }
 
 /// <summary>
-/// A short-lived authorised claim on one mutable Triage or Image Intake
-/// record. The opaque token is returned only to its holder: persistence
+/// A short-lived authorised claim on one mutable record. The opaque token is returned only to its holder: persistence
 /// retains it, as the Case lease does, so the holder's own claim resumes it and
 /// a replayed claim returns it, and proves every presented token
 /// against its retained digest.
@@ -55,13 +55,11 @@ public sealed record ClaimEditScopeRequest(
     /// <summary>
     /// An authorised editor explicitly asks for a live scope. Their own resumes
     /// with the same token and nothing recorded; a colleague's is taken
-    /// over, its old token invalidated atomically and the takeover recorded.
-    /// An Image Intake record's is taken over as a Case lease is
-    /// (<see cref="CaseEditAuthority.CanTakeOver"/>): a member of staff takes an
-    /// Automation Actor's at once, and a member of staff's only after asking its
-    /// holder and getting no answer. A Triage Case's scope is taken over at once
-    /// (<see cref="CaseEditAuthority.CanTakeOverRecordScope"/>). The Automation
-    /// Actor never takes over an Automation holder. Without
+    /// over as a Case lease is (<see cref="CaseEditAuthority.CanTakeOver"/>), its
+    /// old token invalidated atomically and the takeover recorded: a member of
+    /// staff takes an Automation Actor's at once, and a member of staff's only
+    /// after asking its holder and getting no answer. The Automation Actor never
+    /// takes over. Without
     /// it, any live scope refuses the claim (<see cref="EditScopeAuthority.RequireClaim"/>).
     /// </summary>
     public bool TakeOver { get; init; }
@@ -129,19 +127,19 @@ public enum EditScopeClaim
 }
 
 /// <summary>
-/// The policy shared by Triage and Image intake edit scopes. Case persistence
-/// remains its own owner.
+/// The policy every record edit scope shares, whatever its kind: the Case lease's own rules.
+/// Case persistence remains its own owner.
 /// </summary>
 public static class EditScopeAuthority
 {
     public static void RequireActor(EditScopeKind scopeKind, ActionActor actor)
     {
-        var right = scopeKind switch
+        if (!Enum.IsDefined(scopeKind))
         {
-            EditScopeKind.Triage or EditScopeKind.ImageIntake => StaffAccessRight.PerformCasework,
-            _ => throw new ArgumentOutOfRangeException(nameof(scopeKind))
-        };
-        StaffAuthorization.Require(actor, right);
+            throw new ArgumentOutOfRangeException(nameof(scopeKind));
+        }
+
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
     }
 
     public static readonly TimeSpan Duration = CaseEditAuthority.LeaseDuration;
@@ -158,7 +156,7 @@ public static class EditScopeAuthority
         CaseEditAuthority.IsHolder(retainedHolderKind, retainedHolder, actor);
 
     /// <summary>
-    /// The Case rule for both: a scope is claimed at the record's current
+    /// The Case rule: a scope is claimed at the record's current
     /// version, and a claim or a write under the scope is refused only when it expects a version
     /// newer than the one the record or the scope stands at
     /// (<see cref="CaseEditAuthority.RequireVersionUnderLease"/>). An older expectation is not the
@@ -183,10 +181,9 @@ public static class EditScopeAuthority
     /// one-off claim included, so a one-off command never ends the holder's open window. Asked, the
     /// staff holder's own live scope resumes with the same token and nothing recorded,
     /// (<see cref="CaseEditAuthority.CanResume"/>), and a colleague's is taken
-    /// over where <see cref="CaseEditAuthority.CanTakeOver"/> (an Image Intake record, with the
-    /// <paramref name="request"/> its scope retains) or <see cref="CaseEditAuthority.CanTakeOverRecordScope"/>
-    /// (a Triage Case) allows it: the Automation Actor never takes over an Automation holder, itself
-    /// included, and a holder whose kind was never recorded is taken over by nobody.
+    /// over where <see cref="CaseEditAuthority.CanTakeOver"/>, with the <paramref name="request"/>
+    /// its scope retains, allows it: the Automation Actor never takes over, and a holder whose kind
+    /// was never recorded is taken over by nobody.
     /// </summary>
     public static EditScopeClaim RequireClaim(
         EditScopeKind scopeKind,
@@ -222,10 +219,8 @@ public static class EditScopeAuthority
             }
 
             if (!IsHolder(retainedHolderKind, retainedHolder, actor)
-                && (scopeKind == EditScopeKind.ImageIntake
-                    ? CaseEditAuthority.CanTakeOver(
-                        retainedHolderKind, retainedHolder, expiresAtUtc, actor, request, nowUtc)
-                    : CaseEditAuthority.CanTakeOverRecordScope(retainedHolderKind, actor)))
+                && CaseEditAuthority.CanTakeOver(
+                    retainedHolderKind, retainedHolder, expiresAtUtc, actor, request, nowUtc))
             {
                 return EditScopeClaim.TakeOver;
             }
@@ -309,7 +304,7 @@ public static class EditScopeAuthority
 }
 
 /// <summary>
-/// Asks the member of staff who holds an Image Intake record's edit scope to hand it over, as
+/// Asks the member of staff who holds a record's edit scope to hand it over, as
 /// <see cref="RaiseCaseEditRequestRequest"/> does for a Case. The request, its answers, its
 /// outcomes and its refusals are the Case's (<see cref="CaseEditRequestSnapshot"/>,
 /// <see cref="CaseEditRequestAnswer"/>, <see cref="CaseEditRequestOutcome"/>,
@@ -374,9 +369,8 @@ public sealed class EditScopeRequestRefusedException(
 }
 
 /// <summary>
-/// The request flow of an Image Intake record's edit scope, the Case lease's flow
-/// (<see cref="ILeaseCaseForEdit"/>) over the record. Only an Image Intake scope takes requests: a
-/// Triage Case's scope is held for one save and is never asked for.
+/// The request flow of a record's edit scope, the Case lease's flow
+/// (<see cref="ILeaseCaseForEdit"/>) over the record, whatever its kind.
 /// </summary>
 public interface IEditScopeRequests
 {
@@ -396,7 +390,7 @@ public interface IEditScopeRequests
 }
 
 /// <summary>
-/// The long poll behind the Image Intake page and the Automation Actor's waiting call, the Case's
+/// The long poll behind each record's page and the Automation Actor's waiting call, the Case's
 /// (<see cref="CaseEditRequestWatch"/>) over a record scope: it answers at once when the scope or
 /// its request differs from what the caller last saw, and otherwise holds until the next change,
 /// until a pending request's answer window closes, or until the hold runs out. The record's
@@ -480,5 +474,17 @@ public interface IEditScopeLeases
 
     Task ReleaseAsync(
         ReleaseEditScopeRequest request,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Refuses, with <see cref="EditScopeConflictException"/>, a staff or connector change to
+    /// received material from elsewhere in Pegasus (the Inbox, an upload, a Case's own page, a
+    /// connector tool) while somebody else is editing the open Unidentified item or Vehicle images
+    /// record the material stands on. Material no open record holds, and a record the actor is
+    /// editing, pass.
+    /// </summary>
+    Task RequireMaterialFreeAsync(
+        Guid receiptId,
+        ActionActor actor,
         CancellationToken cancellationToken);
 }

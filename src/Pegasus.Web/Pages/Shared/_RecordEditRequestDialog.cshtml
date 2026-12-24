@@ -1,0 +1,38 @@
+@* A request to edit addressed to the holder: Accept hands the scope to the one asking, Deny closes
+   the popup and editing carries on. It is a decision, not a notice, so it has no close control and
+   Escape does nothing. Drawn while editing so the page's long poll can open it when a request
+   arrives, and drawn open with its sentence when one was already waiting. *@
+@model Pegasus.Web.Presentation.RecordEditState?
+@using Pegasus.Web.Pages
+@using Pegasus.Web.Presentation
+@using Frame = Pegasus.Web.Presentation.CaseWorkspaceLabels.Frame
+@if (Model is { IsEditing: true } state)
+{
+    var request = state.RequestToAnswer;
+    @* A data- attribute is drawn even when its value is null, so the open-on-load flag is written only when a request waits. *@
+    <div id="record-edit-request-dialog" class="dialog-backdrop" data-dialog="record-edit-request-dialog"
+         @(request is not null ? Html.Raw("data-dialog-open-on-load=\"true\"") : null)
+         data-edit-request-asks="@Frame.AsksToEditRecord("{name}", state.RecordName)" data-edit-request-flash="@Frame.TitleFlash("{name}")" hidden>
+        <section class="dialog dialog--compact" role="dialog" aria-modal="true" aria-labelledby="record-edit-request-dialog-title">
+            <div class="dialog-head">
+                <h2 id="record-edit-request-dialog-title" tabindex="-1" data-dialog-initial-focus>@Frame.RequestToEdit</h2>
+            </div>
+            <div class="dialog-body stack">
+                <p data-edit-request-text>@(request is not null && state.Requester is { } requester ? Frame.AsksToEditRecord(EditModeDisplay.HolderName(requester), state.RecordName) : null)</p>
+            </div>
+            @foreach (var (formAnswer, formId) in new[] { ("decline", "record-edit-request-decline-form"), ("accept", "record-edit-request-accept-form") })
+            {
+                <form method="post" asp-page-handler="@state.Handler("AnswerEditRequest")" asp-route-id="@state.RecordId"
+                      id="@formId" data-edit-request-form="@formAnswer">
+                    <input type="hidden" name="requestId" value="@(request?.Id)" data-edit-request-id />
+                    <input type="hidden" name="answer" value="@formAnswer" />
+                    <input type="hidden" name="editLeaseToken" value="@state.Token" />
+                </form>
+            }
+            <div class="dialog-foot">
+                <button type="submit" form="record-edit-request-decline-form" data-busy-label="@OperatorLabels.Busy.Refusing" class="btn" data-edit-request-deny>@Frame.Deny</button>
+                <button type="submit" form="record-edit-request-accept-form" data-busy-label="@OperatorLabels.Busy.Releasing" class="btn btn--primary" data-edit-request-accept>@Frame.Accept</button>
+            </div>
+        </section>
+    </div>
+}

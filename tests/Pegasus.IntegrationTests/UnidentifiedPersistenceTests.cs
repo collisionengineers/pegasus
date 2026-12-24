@@ -7,6 +7,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
+using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.IntegrationTests;
@@ -21,6 +22,8 @@ public sealed class UnidentifiedPersistenceTests
 {
     private static readonly DateTimeOffset CreatedAtUtc =
         new(2031, 8, 9, 10, 0, 0, TimeSpan.Zero);
+
+    private static readonly ActionActor Editor = ActionActor.Automation("test-worker");
 
     [Fact]
     public async Task ResolutionStopsNotesUntilReopenAndKeepsEarlierPagesAndAuthors()
@@ -169,7 +172,7 @@ public sealed class UnidentifiedPersistenceTests
         var actor = ActionActor.Automation("test-worker");
 
         // Resolve once as an ExternalReference.
-        await resolveStore.ResolveAsync(
+        await ResolveOnceAsync(scope.ServiceProvider,
             new(
                 registered.Item.Id,
                 registered.Item.Version,
@@ -217,8 +220,14 @@ public sealed class UnidentifiedPersistenceTests
             Guid.NewGuid());
         if (transition == "reopen")
         {
-            item = (await TransitionAsync(store, "resolve", item, "unidentified-resolve-test:first")).Item;
+            item = (await RecordEditTestDriver.EditOnceAsync(
+                scope.ServiceProvider,
+                EditScopeKind.Unidentified,
+                item.Id,
+                Editor,
+                held => TransitionAsync(store, "resolve", item, "unidentified-resolve-test:first", held))).Item;
         }
+        var token = await ClaimAsync(scope.ServiceProvider, item);
 
         // A held item lock stops both transitions at their first statement,
         // so they meet the key probe together once it is released.
@@ -235,8 +244,8 @@ public sealed class UnidentifiedPersistenceTests
         var operationKey = $"unidentified-{transition}-test:{Guid.NewGuid():N}";
         var transitions = new[]
         {
-            Task.Run(() => TransitionAsync(gated, transition, item, operationKey)),
-            Task.Run(() => TransitionAsync(gated, transition, item, operationKey))
+            Task.Run(() => TransitionAsync(gated, transition, item, operationKey, token)),
+            Task.Run(() => TransitionAsync(gated, transition, item, operationKey, token))
         };
         var first = await Task.WhenAny(gate.Reached.Task, Task.WhenAny(transitions), Task.Delay(TimeSpan.FromMinutes(2)));
         if (first != gate.Reached.Task)
@@ -255,7 +264,7 @@ public sealed class UnidentifiedPersistenceTests
         Assert.All(results, result => Assert.Equal(item.Version + 1, result.Item.Version));
         Assert.Single(await store.HistoryAsync(item.Id), entry => entry.OperationKey == operationKey);
         await Assert.ThrowsAsync<UnidentifiedVersionConflictException>(() =>
-            TransitionAsync(store, transition, item, $"unidentified-{transition}-test:stale"));
+            TransitionAsync(store, transition, item, $"unidentified-{transition}-test:stale", token));
     }
 
     /// <summary>
@@ -273,9 +282,10 @@ public sealed class UnidentifiedPersistenceTests
             scope.ServiceProvider.GetRequiredService<IRegisterUnidentified>(),
             Guid.NewGuid());
         var operationKey = $"unidentified-resolve-test:{Guid.NewGuid():N}";
+        var token = await ClaimAsync(scope.ServiceProvider, item);
 
         var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ =>
-            Task.Run(() => TransitionAsync(store, "resolve", item, operationKey))));
+            Task.Run(() => TransitionAsync(store, "resolve", item, operationKey, token))));
 
         Assert.Single(results, result => !result.IsReplay);
         Assert.All(results, result => Assert.Equal(item.Version + 1, result.Item.Version));
@@ -285,35 +295,54 @@ public sealed class UnidentifiedPersistenceTests
     /// <summary>
     /// One resolve to an external reference, or one reopen, of
     /// <paramref name="item"/> at its version under
-    /// <paramref name="operationKey"/>.
+    /// <paramref name="operationKey"/>, made under the edit scope <paramref name="token"/> proves.
     /// </summary>
     private static async Task<(UnidentifiedItem Item, bool IsReplay)> TransitionAsync(
         IUnidentifiedStore store,
         string transition,
         UnidentifiedItem item,
-        string operationKey)
+        string operationKey,
+        string token)
     {
-        var actor = ActionActor.Automation("test-worker");
         if (transition == "resolve")
         {
             var resolved = await store.ResolveAsync(
                 new(
                     item.Id,
                     item.Version,
-                    actor,
+                    Editor,
                     operationKey,
                     "resolved",
                     UnidentifiedResolutionTargetKind.ExternalReference,
                     "target-1",
                     null,
-                    CreatedAtUtc));
+                    CreatedAtUtc)
+                {
+                    EditLeaseToken = token
+                });
             return (resolved.Item, resolved.IsReplay);
         }
 
         var reopened = await store.ReopenAsync(
-            new(item.Id, item.Version, actor, operationKey, "reopened", CreatedAtUtc));
+            new(item.Id, item.Version, Editor, operationKey, "reopened", CreatedAtUtc) { EditLeaseToken = token });
         return (reopened.Item, reopened.IsReplay);
     }
+
+    private static async Task<string> ClaimAsync(IServiceProvider services, UnidentifiedItem item) =>
+        (await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
+            new(EditScopeKind.Unidentified, item.Id, item.Version, Editor, $"unidentified-edit:{Guid.NewGuid():N}"),
+            CancellationToken.None)).Token;
+
+    /// <summary>One resolution made under an edit scope of its own.</summary>
+    private static Task<UnidentifiedResolveResult> ResolveOnceAsync(
+        IServiceProvider services, ResolveUnidentifiedRequest request) =>
+        RecordEditTestDriver.EditOnceAsync(
+            services,
+            EditScopeKind.Unidentified,
+            request.UnidentifiedItemId,
+            request.Actor,
+            token => services.GetRequiredService<IUnidentifiedStore>()
+                .ResolveAsync(request with { EditLeaseToken = token }));
 
     [Fact]
     public async Task AClosedQueueRowCarriesItsClosingReasonAndAnOpenRowNone()
@@ -334,7 +363,7 @@ public sealed class UnidentifiedPersistenceTests
         var open = await RegisterAsync();
         var closed = await RegisterAsync();
 
-        await store.ResolveAsync(
+        await ResolveOnceAsync(scope.ServiceProvider,
             new(
                 closed.Id,
                 closed.Version,
@@ -644,7 +673,7 @@ public sealed class UnidentifiedPersistenceTests
                 index == 3 ? "message/rfc822" : "image/jpeg",
                 $"closed-{index}.jpg");
             var item = await RegisterAsync(register, receiptId);
-            await store.ResolveAsync(
+            await ResolveOnceAsync(scope.ServiceProvider,
                 new(
                     item.Id,
                     item.Version,
@@ -790,7 +819,7 @@ public sealed class UnidentifiedPersistenceTests
         var closed = await RegisterAtAsync(CreatedAtUtc.AddHours(-1));
         await RegisterAtAsync(CreatedAtUtc);
         await RegisterAtAsync(CreatedAtUtc.AddHours(1));
-        await store.ResolveAsync(
+        await ResolveOnceAsync(scope.ServiceProvider,
             new(
                 closed.Id,
                 closed.Version,

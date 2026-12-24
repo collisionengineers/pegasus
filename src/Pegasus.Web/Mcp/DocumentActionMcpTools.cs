@@ -197,8 +197,8 @@ internal sealed class DocumentActionMcpTools(
                 // edit scope, at the Triage version; it has no Case lease.
                 var retry = verb == "retry_custody"
                     && await getCaseKind.ExecuteAsync(caseId, cancellationToken) == CaseType.Triage
-                        ? await leases.RunTriageAsync(
-                            caseId, version, editLeaseToken, actor, key, run, cancellationToken)
+                        ? await leases.RunScopeAsync(
+                            EditScopeKind.Triage, caseId, version, editLeaseToken, actor, key, run, cancellationToken)
                         : await leases.RunCaseAsync(
                             caseId, version, editLeaseToken, actor, key, run, cancellationToken);
                 var workflow = await workflowQueries.GetAsync(caseId, cancellationToken);

@@ -344,7 +344,8 @@ internal sealed class ImageIntakeMcpTools(
 
                 try
                 {
-                    await leases.RunImageIntakeAsync(
+                    await leases.RunScopeAsync(
+                        EditScopeKind.ImageIntake,
                         id,
                         expectedVersion,
                         editLeaseToken,

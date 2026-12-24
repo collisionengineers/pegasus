@@ -308,6 +308,9 @@ internal sealed class UnusedEditScopes : IEditScopeLeases
     public Task<EditScopeLease> HeartbeatAsync(HeartbeatEditScopeRequest request, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
+    public Task RequireMaterialFreeAsync(Guid receiptId, ActionActor actor, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
     public Task ReleaseAsync(ReleaseEditScopeRequest request, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 }

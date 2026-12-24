@@ -8,14 +8,15 @@
 @using TagLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.ImageTags
 @using FilesLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Files
 @{
-    // The Triage Case's record on /Cases/{id} (v31 C, Contact sheet). There
-    // is no Edit step: each control posts once and the save claims and
-    // releases the Triage edit scope itself (OneCommandEdit).
+    // The Triage Case's record on /Cases/{id} (v31 C, Contact sheet). It
+    // opens read only: a control that changes the record is drawn while the
+    // viewer edits it, under the token its save presents.
     var view = Model.TriageCase!;
     var record = view.Record;
     var reference = record.Reference;
 
     var mutable = record.State is not (TriageState.Completed or TriageState.Cancelled);
+    var changing = mutable && view.IsEditing;
     var activeFindings = view.ActiveFindings;
     var currentFinding = view.CurrentFinding;
     // Record finding records a new finding when there is none and supersedes
@@ -23,15 +24,17 @@
     // On a Completed record Record correction opens the same fields. Cancelled
     // triage must be reopened first (Core). Multiple active findings need
     // reconciliation first.
-    var correction = record.State == TriageState.Completed && currentFinding is not null;
-    var offersFinding = mutable && (currentFinding is not null || activeFindings.Count == 0);
-    var canLinkCase = mutable && view.CaseAssociationUnavailableReason is null;
-    var canAssign = mutable && view.EngineerChoices.Count > 0;
+    var correction = record.State == TriageState.Completed && currentFinding is not null && view.IsEditing;
+    var reconciles = currentFinding is not null || activeFindings.Count == 0;
+    var offersFinding = changing && reconciles;
+    var canLinkCase = changing && view.CaseAssociationUnavailableReason is null;
+    var canAssign = changing && view.EngineerChoices.Count > 0;
     var offersOpenFile = !view.SourceIsEmail && view.OpenFileHref is not null;
     var hiddenBase = new Dictionary<string, string?>
     {
         ["expectedVersion"] = record.Version.ToString(System.Globalization.CultureInfo.InvariantCulture),
-        ["operationKey"] = view.OperationKey
+        ["operationKey"] = view.OperationKey,
+        ["editLeaseToken"] = view.EditLeaseToken
     };
     var actionUrl = Url.Page("/Cases/Details", "TriageAction", new { id = record.CaseId });
     var replyLabel = view.IsOutcomeReply ? Labels.ReplyWithFinding : Labels.SendChaser;
@@ -41,7 +44,7 @@
     var lead = record.State switch
     {
         TriageState.Open or TriageState.AwaitingInformation when offersFinding => "finding",
-        TriageState.FindingRecorded => "complete",
+        TriageState.FindingRecorded when changing => "complete",
         TriageState.Completed when view.OffersReply => "compose",
         TriageState.Cancelled => "reopen",
         _ => null
@@ -50,13 +53,14 @@
     if (canAssign) { menu.Add("assign"); }
     if (offersFinding) { menu.Add("finding"); }
     if (correction) { menu.Add("correction"); }
-    if (record.State == TriageState.FindingRecorded) { menu.Add("complete"); }
+    if (changing && record.State == TriageState.FindingRecorded) { menu.Add("complete"); }
     if (view.OffersComposer) { menu.Add("compose"); }
     if (offersOpenFile) { menu.Add("open-file"); }
     if (canLinkCase) { menu.Add(record.LinkedInstructionCaseId is null ? "link" : "unlink"); }
     menu.Remove(lead ?? string.Empty);
-    var end = mutable ? "cancel" : "reopen";
-    var endInMenu = end != lead;
+    // Reopen stands without Edit, as a closed Case's does.
+    var end = changing ? "cancel" : mutable ? null : "reopen";
+    var endInMenu = end is not null && end != lead;
 
     var custodyState = view.Triage.CustodyState;
     var custodyFolderRemoteId = view.Triage.CustodyFolderRemoteId;
@@ -64,7 +68,7 @@
         && !string.IsNullOrWhiteSpace(custodyFolderRemoteId);
     var files = view.Files;
     var correspondence = view.Triage.Correspondence;
-    var showsResponse = view.Triage.ResponseEvidence.Count > 0 || (mutable && view.Triage.ResponseEvidenceCandidates.Count > 0);
+    var showsResponse = view.Triage.ResponseEvidence.Count > 0 || (changing && view.Triage.ResponseEvidenceCandidates.Count > 0);
     var history = view.Triage.History.OrderByDescending(entry => entry.OccurredAtUtc).ToArray();
     IReadOnlyList<Pegasus.Core.Intake.IntakeAssetRecord> requestImages = record.Origin is null ? [] : view.EvidenceImages;
     var imageFiles = view.ImageFiles;
@@ -102,6 +106,7 @@
                 <form method="post" asp-page-handler="TriageAction" asp-route-id="@record.CaseId">
                     <input type="hidden" name="expectedVersion" value="@record.Version" />
                     <input type="hidden" name="operationKey" value="@view.OperationKey" />
+                    <input type="hidden" name="editLeaseToken" value="@view.EditLeaseToken" />
                     <button type="submit" data-busy-label="@OperatorLabels.Busy.Completing" name="actionName" value="complete" class="@ControlClass(primary)" data-triage-complete>
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-check")" /></svg>
                         <span>@Labels.CompleteTriage</span>
@@ -186,7 +191,7 @@
         <span>@unavailableReason</span>
     </div>
 }
-@if (mutable && !offersFinding)
+@if (mutable && !reconciles)
 {
     <div class="notice notice--warning mb-2" role="alert">
         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
@@ -235,8 +240,15 @@
                         </span>
                     </div>
                 </div>
-                <div class="ribbon-chips"><partial name="Shared/_StatusChip" model="@TriageCaseView.StateLabel(record.State)" /></div>
+                <div class="ribbon-chips">
+                    <partial name="Shared/_StatusChip" model="@TriageCaseView.StateLabel(record.State)" />
+                    <partial name="Shared/_RecordEditChip" model="view.Editing" />
+                </div>
                 <div class="ribbon-actions">
+                    @if (view.Editing is { } editing)
+                    {
+                        <partial name="Shared/_RecordEditBar" model="editing" />
+                    }
                     @if (lead is not null)
                     {
                         await ActionControl(lead, primary: true);
@@ -256,7 +268,7 @@
                                     {
                                         <div class="menu-sep"></div>
                                     }
-                                    await ActionControl(end, primary: false);
+                                    await ActionControl(end!, primary: false);
                                 }
                             </div>
                         </details>
@@ -484,12 +496,13 @@
                                                     </div>
                                                 }
                                             </div>
-                                            @if (mutable)
+                                            @if (changing)
                                             {
                                                 var linkedResponse = view.Triage.ResponseEvidence[0];
                                                 <form method="post" asp-page-handler="TriageAction" asp-route-id="@record.CaseId" class="stack">
                                                     <input type="hidden" name="expectedVersion" value="@record.Version" />
                                                     <input type="hidden" name="operationKey" value="@view.OperationKey" />
+                                                    <input type="hidden" name="editLeaseToken" value="@view.EditLeaseToken" />
                                                     <input type="hidden" name="sentEvidenceId" value="@linkedResponse.SentEvidenceId" />
                                                     <div class="field">
                                                         <label class="req" for="triage-unlink-response-reason">Reason</label>
@@ -504,11 +517,12 @@
                                                 </form>
                                             }
                                         }
-                                        @if (mutable && view.Triage.ResponseEvidenceCandidates.Count > 0)
+                                        @if (changing && view.Triage.ResponseEvidenceCandidates.Count > 0)
                                         {
                                             <form method="post" asp-page-handler="TriageAction" asp-route-id="@record.CaseId" class="stack">
                                                 <input type="hidden" name="expectedVersion" value="@record.Version" />
                                                 <input type="hidden" name="operationKey" value="@view.OperationKey" />
+                                                <input type="hidden" name="editLeaseToken" value="@view.EditLeaseToken" />
                                                 <div class="field">
                                                     <label class="req" for="triage-response-candidate">Approved-mailbox reply</label>
                                                     <select id="triage-response-candidate" name="responseCandidate" required>
@@ -601,6 +615,7 @@
 </article>
 
 <partial name="Shared/_EvidenceViewer" />
+<partial name="Shared/_RecordEditRequestDialog" model="view.Editing" />
 
 @if (canAssign)
 {
@@ -618,6 +633,7 @@
             <form method="post" asp-page-handler="TriageAction" asp-route-id="@record.CaseId">
                 <input type="hidden" name="expectedVersion" value="@record.Version" />
                 <input type="hidden" name="operationKey" value="@view.OperationKey" />
+                <input type="hidden" name="editLeaseToken" value="@view.EditLeaseToken" />
                 <div class="dialog-body">
                     <div class="field">
                         <label class="req" for="triage-assignee">@Labels.Assignee</label>
@@ -660,6 +676,7 @@
             <form method="post" asp-page-handler="TriageAction" asp-route-id="@record.CaseId" data-triage-determinations>
                 <input type="hidden" name="expectedVersion" value="@record.Version" />
                 <input type="hidden" name="operationKey" value="@view.OperationKey" />
+                <input type="hidden" name="editLeaseToken" value="@view.EditLeaseToken" />
                 @if (currentFinding is not null)
                 {
                     <input type="hidden" name="supersedesFindingId" value="@currentFinding.Id" />
@@ -702,6 +719,7 @@
             <form method="post" asp-page-handler="TriageAction" asp-route-id="@record.CaseId" data-triage-determinations>
                 <input type="hidden" name="expectedVersion" value="@record.Version" />
                 <input type="hidden" name="operationKey" value="@view.OperationKey" />
+                <input type="hidden" name="editLeaseToken" value="@view.EditLeaseToken" />
                 <input type="hidden" name="supersedesFindingId" value="@currentFinding!.Id" />
                 <div class="dialog-body stack">
                     <partial name="Cases/Shared/_TriageDeterminationFields" model="view" />
@@ -773,7 +791,7 @@
     <partial name="/Pages/Shared/_MailComposer.cshtml" model="composer" />
 }
 
-@if (mutable)
+@if (changing)
 {
     <partial name="Shared/_ReasonDialog" view-data="@(new ViewDataDictionary(ViewData)
     {
@@ -797,6 +815,7 @@
                 <form method="post" asp-page-handler="TriageAction" asp-route-id="@record.CaseId">
                     <input type="hidden" name="expectedVersion" value="@record.Version" />
                     <input type="hidden" name="operationKey" value="@view.OperationKey" />
+                    <input type="hidden" name="editLeaseToken" value="@view.EditLeaseToken" />
                     <input type="hidden" name="actionName" value="link_case" />
                     <div class="dialog-body stack">
                         @* Case / PO searches as staff type: choosing an option
@@ -838,7 +857,7 @@
         })" />
     }
 }
-else
+else if (!mutable)
 {
     <partial name="Shared/_ReasonDialog" view-data="@(new ViewDataDictionary(ViewData)
     {

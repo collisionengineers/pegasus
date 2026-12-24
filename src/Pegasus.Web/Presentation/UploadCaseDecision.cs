@@ -382,6 +382,11 @@ public sealed class UploadCaseDecision(
                     operationKey,
                     Reason: null),
                 cancellationToken);
+            await oneCommandEdit.ReleaseCompletedAsync(lease, actor);
+        }
+        catch (EditScopeConflictException held)
+        {
+            return new(false, RecordEditSession.HeldBySomeone(held.ScopeKind));
         }
         catch (Exception exception) when (
             exception is not StaffAuthorizationException
@@ -471,6 +476,10 @@ public sealed class UploadCaseDecision(
                     new(groupId, targetCaseId, expectedCaseVersion, claim.Token, actor, members), cancellationToken),
                 cancellationToken);
             return new(true, OperatorLabels.AssociatedWithCase(destination.Reference, byStaffDecision: true), targetCaseId);
+        }
+        catch (EditScopeConflictException held)
+        {
+            return new(false, RecordEditSession.HeldBySomeone(held.ScopeKind));
         }
         catch (Exception exception) when (exception is not StaffAuthorizationException
             && IntakeExceptionPolicy.IsRecoverable(exception))

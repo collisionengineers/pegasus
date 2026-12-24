@@ -11,7 +11,8 @@ namespace Pegasus.Core.ImageIntake;
 /// <paramref name="NormalizedVehicleRegistration"/>. Each picture is named by
 /// the retained asset its record shows. A record is guarded by
 /// <see cref="ExpectedVersion"/> and its edit scope, as a corrected
-/// registration is; an Unidentified item has neither.
+/// registration is; an Unidentified item, whose version a split leaves alone,
+/// by its edit scope.
 /// </summary>
 public sealed record SplitImageIntakeRequest(
     IntakeRecord Source,
