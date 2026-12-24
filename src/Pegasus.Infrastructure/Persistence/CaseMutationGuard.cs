@@ -561,6 +561,29 @@ internal sealed class CaseMutationGuard
     }
 
     /// <summary>
+    /// The lease a repeated session write hands back: the caller's own live
+    /// lease as it stands, token and expiry, while they still hold it; null
+    /// when they do not, and the page then reads. Nothing is written.
+    /// </summary>
+    public static CaseSessionLease? RetainedSessionLease(
+        CaseWorkflowEntity workflow,
+        ActionActor actor,
+        DateTimeOffset nowUtc)
+    {
+        ArgumentNullException.ThrowIfNull(workflow);
+        return CaseEditAuthority.CanResume(
+                RetainedHolderKind(workflow.EditLeaseHolderKind),
+                workflow.EditLeaseHolder,
+                workflow.EditLeaseExpiresAtUtc,
+                actor,
+                nowUtc)
+            && RetainedLeaseToken(workflow) is { } token
+            && workflow.EditLeaseExpiresAtUtc is { } expiresAtUtc
+                ? new CaseSessionLease(token, expiresAtUtc)
+                : null;
+    }
+
+    /// <summary>
     /// System work: the version advances and whoever is editing keeps their lease. A system write
     /// never ends a member of staff's edit session (operator, 6 October 2026).
     /// </summary>
