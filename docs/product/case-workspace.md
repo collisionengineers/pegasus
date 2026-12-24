@@ -897,9 +897,9 @@ scope, and the page then offers the record's changes.
 
 - Reopen is offered on the closed record without Edit and holds the scope for
   that one command, as a closed Case's reopen holds its lease.
-- A one-off change from elsewhere (Assign to me on the Work Centre, a link
-  from the Inbox or an upload, Create case, a connector write) claims the scope
-  for that command and releases it, so it is refused while somebody holds it.
+- A one-off change from elsewhere (a link from the Inbox or an upload, Create
+  case, a connector write) claims the scope for that command and releases it,
+  so it is refused while somebody holds it.
   A change to the received material behind an Unidentified item or a Vehicle
   images record (linking it, registering it, creating a Case or a Triage from
   it) is refused while somebody else edits that record. A connector or Desktop

@@ -523,9 +523,9 @@ finding, Open file, Add evidence, a note and Reopen need no Edit.
   both saves. With more than one active finding Record finding is withheld
   and the page names the reconciliation needed.
 - **Record correction** on a `Completed` Triage supersedes its finding. It is
-  the one change Edit offers there, and saving it ends the edit; a
-  `Completed` Triage without one finding to correct, and a `Cancelled` one,
-  offer no Edit.
+  the one change Edit offers there. Saving it returns the Triage to
+  `FindingRecorded` and the edit carries on. A `Completed` Triage without one
+  finding to correct, and a `Cancelled` one, offer no Edit.
 - Complete asks no reason; Cancel Triage, Reopen, Link case and Unlink case
   each ask one.
 - **Assign** lists the staff who may be chosen, the signed-in person first
