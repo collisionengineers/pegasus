@@ -281,9 +281,7 @@ public sealed partial class TriageCaseWebTests
         var triage = await CreateManualTriageAsync(factory.Services, "link-picker-triage");
         var inspection = await CreateManualInspectionAsync(factory.Services, "link-picker-inspection");
 
-        using var page = await client.GetAsync($"/Cases/{triage.CaseId:D}");
-        var html = await page.Content.ReadAsStringAsync();
-        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        var html = (await RecordEditTestDriver.PressEditAsync(client, $"/Cases/{triage.CaseId:D}")).Html;
         Assert.Contains("for=\"triage-link-case-id\">Case / PO</label>", html, StringComparison.Ordinal);
         Assert.Contains(
             $"data-case-picker-url=\"/Cases/{triage.CaseId:D}?handler=TriageLinkCaseOptions\"",

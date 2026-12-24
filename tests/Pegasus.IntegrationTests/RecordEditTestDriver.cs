@@ -105,9 +105,16 @@ internal static class RecordEditTestDriver
         var lease = await scopes.ClaimAsync(
             new(kind, recordId, 0, actor, $"record-edit-once:{Guid.NewGuid():N}"), CancellationToken.None);
         var result = await change(lease.Token);
-        await scopes.ReleaseAsync(
-            new(kind, recordId, actor, $"record-edit-once-release:{Guid.NewGuid():N}", lease.Token),
-            CancellationToken.None);
+        try
+        {
+            await scopes.ReleaseAsync(
+                new(kind, recordId, actor, $"record-edit-once-release:{Guid.NewGuid():N}", lease.Token),
+                CancellationToken.None);
+        }
+        catch (EditScopeExpiredException)
+        {
+            // The change closed the record, which ended the edit with it.
+        }
         return result;
     }
 
