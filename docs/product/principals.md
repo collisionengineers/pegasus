@@ -614,7 +614,7 @@ the operative report-sending SOP; the supplied SOP files are evidence. These
 facts are fixed for particular Principals:
 
 - **AX.** Send to engineersreports@ax-uk.com and
-  engineersinspections@ax-uk.com. If the Repairer is Easdons Bodyshop and the
+  engineersinspections@ax-uk.com. If the Repairer is Easdons Bodyshop, or the
   Claim Source is Guardian Accident Claims or James Claims, Paul Mandy is taken
   off the Cc.
 - **OAK, ALS and AX.** Paul Mandy (p.mandy@oakwoodscotland.co.uk) is copied on
