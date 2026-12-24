@@ -873,7 +873,7 @@ scope, and the page then offers the record's changes.
 
 - A scope follows the Case lease rules above: five minutes with a one-minute
   heartbeat; a lapsed matching token carries on; opening the record again or
-  pressing Edit resumes your own with the same token; a claim or write is
+  pressing Edit resumes your own with the same token; a claim is
   refused only for a newer expected version; a claim replayed with the same
   operation key and details returns the same token while live and expired
   after. Cancel and leaving by a link release it and change nothing. Nothing
@@ -904,8 +904,10 @@ scope, and the page then offers the record's changes.
   the item, so it runs whoever is editing.
 - A one-off change from elsewhere (a link from the Inbox or an upload, Create
   case, a connector write) claims the scope for that command and releases it,
-  whether or not the change went through, so it is refused while somebody
-  holds it.
+  also when the change is refused, so it is refused while somebody holds it.
+  The one exception is an Inbox link whose failure leaves the outcome unknown:
+  it keeps its claim, so the same confirmation can be retried, and the claim
+  lapses within five minutes.
   A change to any of the received material behind an Unidentified item or a Vehicle
   images record (linking it, registering it, creating a Case or a Triage from
   it) is refused while somebody else edits that record. A connector or Desktop
