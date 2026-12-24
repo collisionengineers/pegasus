@@ -905,7 +905,7 @@ public sealed class EfTriageStore(
         return Map(triage);
     }
 
-    private static Task LockTriageAsync(
+    private static Task<int> LockTriageAsync(
         PegasusDbContext context, Guid triageCaseId, CancellationToken cancellationToken) =>
         context.Database.ExecuteSqlAsync(
             $"SELECT 1 FROM [Triage] WITH (UPDLOCK, HOLDLOCK) WHERE [CaseId] = {triageCaseId}",
