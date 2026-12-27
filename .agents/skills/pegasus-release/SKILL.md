@@ -126,7 +126,8 @@ that provision will not drop or replace, any missing/disabled secret or any
 missing secret-scope grant, refuses
 a deployable candidate whose azd environment lacks a key the provision needs
 (every key `infra/main.parameters.json` references without a default and every
-key PreProvision requires; the runbook's deployment inputs table names them)
+key PreProvision requires; the runbook's deployment inputs table describes the
+ones the release operator supplies)
 or whose `PEGASUS_CLASSIFIER_ACTIVATION` would delete the existing classifier,
 so the approval is given on a complete environment, reads
 the test instance's `/diagnostics/version` over the tailnet and refuses a
@@ -154,15 +155,14 @@ the version, the route, the targets, whether provision runs and, for a
 destructive route, the old Web source SHA and the window. That message grants the Azure writes for exactly those values
 and the promotion and tag of `main` that follow the smoke;
 nothing else is a grant. The script refuses if `origin/dev` moved
-after the message, and a moved head needs a fresh message. The agent never
+after the message, and a moved head needs a fresh message; a resumed run
+requires only that `dev` still contains the approved SHA. The agent never
 retries a refused promotion with a rebase, a reset, an unleased push or a
 different SHA.
 
-The first release installing the countdown cannot warn through the old Web app:
-use `-SkipCountdown` and record that skip in the release entry. Thereafter each
-Normal or Destructive deployment explicitly supplies `-CountdownMinutes` from
-1 to 15, or `-SkipCountdown`; promotion-only takes neither. The countdown runs
-before any deployment or estate change. A 75-second lead-in lets each open shell
+Each Normal or Destructive deployment explicitly supplies `-CountdownMinutes`
+from 1 to 15, or `-SkipCountdown`; promotion-only takes neither. The countdown
+runs before any deployment or estate change. A 75-second lead-in lets each open shell
 learn the schedule before the chosen countdown begins; allow the lead-in plus
 the chosen minutes. Staff receive the applicable 15, 10,
 5, 4, 3, 2 and 1 minute warnings. At the end of the countdown, open staff tabs
@@ -200,7 +200,7 @@ the manifest was built with, refreshes the worktree's copy of the azd
 environment from the primary checkout so a key repaired with `azd env set`
 between the two runs is what it reads, re-validates the worktree and
 the manifest against the approved values, reads `dev` and the test instance
-again, requires the same complete environment and candidate Key Vault secret
+again (a resumed run does not read the instance again), requires the same complete environment and candidate Key Vault secret
 resources and exact-scope `Key Vault Secrets User` grants the preflight did, runs
 the route to a passing full smoke, then promotes `main` to the released SHA
 and tags it `v<version>` in one leased push and reads both back: `main` records what is live, so a failed release leaves it at the SHA
