@@ -11,10 +11,12 @@ behaviour. A green row is local evidence for that flow, not acceptance.
 headless Chromium (`scripts/Test-LocalVerificationBrowser.mjs`) and writes
 `artifacts/local-verification/<run-id>/<role>-<timestamp>/result.json` with
 one screenshot per step. It signs in as the Administrator automatically, or
-as the account given by `-User` and `-Password` with `-Role`. A step whose
-flag or input is missing is recorded `skipped`, never `passed`. Manual rows
-are walked in a browser on the same machine and recorded in the same folder
-by the operator.
+as the account given by `-User` and `-Password` with `-Role`; a run with
+`Features__PasswordSignIn` has no automatic sign-in, so it needs `-User` and
+`-Password` for the Administrator too. A step whose flag or input is missing is
+recorded `skipped`, never `passed`, except `documents` and `glass-control`,
+which run either way and check what their rows say. Manual rows are walked in a
+browser on the same machine and recorded in the same folder by the operator.
 
 ## Scripted steps
 
@@ -42,13 +44,13 @@ A `sign-out` step ends a named account's walk.
 | Estimates | Glass's launch, estimator, return and import | the export lands on the Case as the current repair spec and the file is filed in the Case folder in Box | needs the staff member's own browser on this machine with the dev certificate trusted; cannot run headless |
 | Estimates | Estimate PDF or XML import | the parsed estimate matches the source | needs real estimate files from the supplied corpus |
 | Mailbox | Mailbox-folder ingestion and Unidentified routing | `.eml` files seeded into `<run>/mailbox/inbox` become Received items, matched Cases or Unidentified items | folder adapter, not Graph; see seeding in the runbook |
-| Mailbox | Graph ingestion, webhook and recovery poll from the test mailbox, or a production mailbox the operator enables | with `Features__LiveGraphMail` and a mailbox enabled in Administration > Mailboxes, the Worker log shows the `subscriptions` POST within five minutes, a webhook wake follows new mail, and the recovery poll turns it into Received items, matched Cases or Unidentified items | the instance's app registration and its own subscription under the Funnelled webhook; without the two webhook keys the poll alone carries mail; mail before the activation time is never re-ingested |
+| Mailbox | Graph ingestion, webhook and recovery poll from the test mailbox, or a production mailbox the operator enables | with `Features__LiveGraphMail` and a mailbox enabled in Administration > Mail settings, the Worker log shows the `subscriptions` POST within five minutes, a webhook wake follows new mail, and the recovery poll turns it into Received items, matched Cases or Unidentified items | the instance's app registration and its own subscription under the Funnelled webhook; without the two webhook keys the poll alone carries mail; mail before the activation time is never re-ingested |
 | Reports and sending | Sent-item evidence | `*.sent.json` seeded into `<run>/mailbox/sent` attach as report-sent evidence; with `Features__LiveGraphMail`, the enabled mailbox's Sent Items are polled | folder adapter, or Graph |
 | Reports and sending | Staff send and report send | with `Features__LiveGraphMail`, a send to an address the operator names leaves the enabled mailbox, and the Sent-evidence poll settles it to Sent | a real e-mail; send only to addresses the operator names; production remains the proof of record |
 | Mailbox | Answered-instruction move, and the Delete case correspondence move | after a report send on the instance, the Worker moves the answered instruction to Deleted Items and the log shows the `/move` request; after a send ticked Delete case correspondence, it moves the Case's received e-mails, and the Case's Notes tab shows **Case e-mails moved to Deleted Items** | a real move in the shared mailbox; a production copy closes production's pending tidies first |
 | Documents | OCR of a scanned PDF | with `Features__LiveOcr`, the Worker's `intake_ocr` work for a scanned page completes instead of ending `queue_poisoned`, and the scanned report is read and re-filed as in production | a charged call to production's Document Intelligence account over the instance's Graph app registration; production remains the proof of record |
 | Image intake | Image intake and plate reading | uploaded vehicle photos read their registration and group | in-process ONNX |
-| Cases | Triage Case lifecycle | a Triage Case walks its states | the outcome reply cannot send |
+| Cases | Triage Case lifecycle | a Triage Case walks its states | the outcome reply cannot send without `Features__LiveGraphMail` |
 | Reports and sending | Report rendering | the Inspection and Audit PDFs render and download | in-process renderer |
 | Findings | Assessment findings and repair spec | the Engineer sections save and the report reflects them | — |
 | Administration | Administration workspace | accounts, Contacts, the mailbox allowlist and configuration save | the local mailbox resolver stands in for Graph unless `Features__LiveGraphMail` is on, when the Graph resolver and access check answer |

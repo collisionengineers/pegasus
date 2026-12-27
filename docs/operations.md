@@ -29,7 +29,7 @@ earlier dated record is one row in [operations history](operations-history.md).
 | Origin | `https://cemattypc-1.tail432b53.ts.net/`, Funnelled whole on 443, behind password sign-in |
 | Funnel on 8443 | `/hooks/microsoft-graph/mail`, and `/c`, `/s` and `/capture` while photo capture is on there. It is on, and `PhotoCapture__PublicOrigin` is the 8443 origin |
 | Opt-ins on | Live DVLA/DVSA, Box custody, Glass's, the Glass's, Cazana and Brego guide valuations, Experian, Graph mail, OCR, the Principal API, password sign-in, photo capture, and the Automation MCP with development keys, its own client secret, the claude.ai connector redirect and the Pegasus Desktop loopback redirect; and the live classifier's runs on the Mail classifier page |
-| Box | Custody under the local-test root `425169015650`; folder-name search only under the old-system folder `3220448509` |
+| Box | Custody under the local-test root `425169015650`; only a read-only search (folder names, and the names and text of what is filed in them) under the old-system folder `3220448509` |
 | Graph identity | The `CollisionSpike Graph Intake` registration, client id `5d37a155-2af8-4878-b96a-6faad5207137`, with its own secret `pegasus-test-instance (2026-11-03)`, which expires on 3 November 2027. Exchange RBAC grants it `Application Mail.Read`, `Mail.ReadWrite` and `Mail.Send` on scope `CollisionSpike-Intake-Prod`, whose filter is instructions@, desk@, engineers@, info@ and pegasustest@. Its other scope, `CS-Intake-EngDigital`, covers engineers@ and digital@ |
 | Azure roles | The registration's service principal (`e25ca6f2-3eb2-4ea8-9953-229efcfd8893`) holds `Cognitive Services User` on production's Document Intelligence account `pegasus-prod-ocr-252ow37gij`, for OCR, and `Storage Table Data Reader` on the live classifier's storage account `pegclass252ow37gij` |
 | Mailboxes | Its own `pegasustest@collisionengineers.co.uk`, Receiving and Sending, never approved on production. A production mailbox is used only while the operator enables it there |
@@ -52,7 +52,7 @@ earlier dated record is one row in [operations history](operations-history.md).
 | Folder | Use |
 | --- | --- |
 | `405543781910` ("pegasus") | Production custody root. Case folders are created only beneath it, and both production hosts carry it |
-| `3220448509` | Old-system case folders: a folder-name search only, by production's Web and the test instance |
+| `3220448509` | Old-system case folders: only a read-only search (folder names, and the names and text of what is filed in them), by production's Web and the test instance |
 | `392761581105` | The only eligible controlled integration-test boundary, confined to an approved disposable test subtree |
 | `445395263790` ("Holding") | Production holding folder, a child of the custody root, for intake whose destination is not settled automatically; `BOX_HOLDING_FOLDER_ID` in the azd environment (since Release 1.20.0; `415928884118` before it no longer exists) |
 | `425169015650` | Local-test custody root for a hosted `DevelopmentOffline` run with `Features:LiveBoxCustody`; its holding folder is a child the operator creates |
@@ -86,7 +86,7 @@ The Case-folder rule uses an unsampled metric for each active hold, split by
 Case. The Worker repeats it while the durable hold exists; the alert uses the
 existing operations action group. Delivery is best effort: the daily telemetry
 cap or an outage can prevent e-mail, while the hold remains visible on Files
-and Health. Provisioning the rule requires a provisioning release.
+and Service health. Provisioning the rule requires a provisioning release.
 
 Log Analytics keeps 31 days, and the portal's own 90 % cap warning e-mail
 stays. The budget `pegasus-prod-monthly` is 75 a month on the resource group,
@@ -150,7 +150,7 @@ Handlers: the 1.5.1 column is from the unsampled `AppServiceHTTPLogs`
 | Handler | 1.5.1 (unsampled) | Week (sampled rows) | 9 Nov p95 | 5 Nov p95 | Budget |
 | --- | --- | --- | --- | --- | --- |
 | `Save` | 110 / 0.21 s / 0.58 s | 119 / 0.28 s / 0.78 s | 1.0 s | 3.4 s | 0.3 s |
-| `GenerateReport` | 6 / 9.1 s / 12.1 s | 11 / 6.7 s / 15.8 s | 11.4 s | 42 s | 3 s |
+| `GenerateReport` | 6 / 9.1 s / 12.1 s | 11 / 6.7 s / 15.8 s | 11.4 s | 42 s | 2 s |
 | `SendReport` | 3 / 2.0 s / 5.5 s | 8 / 1.7 s / 3.7 s | 7.3 s | 22 s | 3 s |
 
 In the week every page and handler above is over its budget. The reading's

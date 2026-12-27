@@ -181,8 +181,8 @@ is committed, renamed or modified.
 
 ### Page budgets
 
-Server time at p95 over a week of real use, read from the request timing
-filter's rows in Application Insights with one query a week and recorded in
+Server time at p95 over a week of real use, read from `AppRequests` in
+Application Insights with one query a week and recorded in
 [operations](operations.md):
 
 | Page | Budget |
