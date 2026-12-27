@@ -21,15 +21,17 @@ Each of these cost an earlier combination run time or correctness.
   tree is skipped and counts as passed, so a docs-only follow-up commit, a child
   merged into its parent, and the push to the target after the merge repeat no
   lane whose own inputs did not change. Any change to a lane's own inputs runs
-  that lane.
+  that lane, and the infrastructure lane also runs while the PR changes a
+  migration.
 - **Some repos run no CI on pushes** to the integration or target branch, only on
   PRs. The combined PR's run is then the only union evidence. Do not plan on
   "CI will run after the merge".
 - **Stack-aware CI** may defer heavy jobs on a PR in the middle of a stack. A
   deferred or skipped job is not evidence. Read which jobs actually ran.
-  Pegasus defers nothing: a lane is skipped there only because no changed path
-  needs it or because it passed on its identical input tree, and the `changes`
-  job's log says which and names the earlier run.
+  Pegasus defers nothing: a lane is skipped there because no changed path
+  needs it or because it passed on its identical input tree (the `changes`
+  job's log says which and names the earlier run), or because the `invariants`
+  job failed, which skips every heavy lane and is not a pass.
 
 ## Watching checks
 
@@ -72,10 +74,12 @@ ref, then let the new run start.
 - **Closing keywords** (`Closes #12`) only fire when the PR merges into the
   repository's **default branch**. For any other target, list the issues and close
   them after landing, with the evidence (Landing step 4).
-- **`closingIssuesReferences` is populated by the keyword, on any base branch.**
-  A PR body that merely mentions `#12` ("raised from #12", "see #12") links
-  nothing, so the inventory shows "none linked" even though the PR fixes it.
-  Grep such bodies for `#\d+` and ask the user which of those the PR resolves.
+- **`closingIssuesReferences` is filled only on a pull request into the default
+  branch.** On any other target it is empty whatever the body says, so the
+  inventory shows "none linked" for every PR. Read each body's `Closes #N`
+  lines. A body that merely mentions `#12` ("raised from #12", "see #12")
+  closes nothing: grep such bodies for `#\d+` and ask the user which of those
+  the PR resolves.
 - **Branch protection / required reviews** on the target may block the combined
   PR even when every constituent was approved. Check
   `gh pr view M --json reviewDecision,mergeStateStatus` and tell the user what is
