@@ -206,11 +206,10 @@ What every screen shows for a Case in any of its four closed dispositions:
 
 **Associated**:
 The settled outcome for an Image intake whose evidence has been linked to
-one Case. Automatic pairing reaches only an eligible pre-report instructed
-Case or an open Triage Case; a staff link reaches any Case in any state and
-any Triage Case, refusing only an archived Case, and authorised staff may
-reverse it with a reason. The intake reference, Case identity, source evidence
-and relationship history remain permanent.
+one eligible instructed Case before its report. It becomes final at report
+delivery; before then authorised staff may reverse it with a reason. The
+intake reference, Case identity, source evidence and relationship history
+remain permanent.
 _Avoid_: Merged, delete, erase
 
 **Report sent**:
