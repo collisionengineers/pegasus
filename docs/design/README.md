@@ -197,17 +197,17 @@ edit states are owned by [case workspace](../product/case-workspace.md) and
 the guardrails' Case workspace reference; change them only on an explicit
 design instruction.
 
-The **Unidentified record** and the **Vehicle images record** use the same
-frame with a short ribbon and, in place of the section row, four tabs with
-counts: Files, Correspondence, Notes and History
-([image intake](../product/image-intake.md#the-two-record-pages)). The
-Unidentified ribbon holds the reference under "Unidentified", Received, Kind,
-Source, Needs attention, the state chip, Edit, Back to Cases and Refresh. Its
-Files tab holds panels for the retained e-mail or files and the Extracted
-photographs; registration readings are History entries. The aside's one card is Resolve while the item is open (while it is
-edited, Link to Case first, Close with reason set apart at the bottom) or the outcome with
-Reopen; below 1441px it folds above the column and its actions run in a
-row.
+The **Unidentified record** and the **Vehicle images record** use the same frame
+with a short ribbon and, in place of the section row, four tabs with counts:
+Files, Correspondence, Notes and History ([image
+intake](../product/image-intake.md#the-two-record-pages)). The Unidentified
+ribbon holds the reference under "Unidentified", Received, Kind, Source, Needs
+attention, the state chip, Edit, Back to Cases and Refresh. Its Files tab holds
+panels for the retained e-mail or files and the Extracted photographs;
+registration readings are History entries. The aside's one card is Resolve while
+the item is open (while it is edited, Link to Case first, Close with reason set
+apart at the bottom) or the outcome with Reopen; below 1441px it folds above the
+column and its actions run in a row.
 
 ## Dialogs, menus and feedback
 
