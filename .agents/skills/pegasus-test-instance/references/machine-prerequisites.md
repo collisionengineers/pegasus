@@ -2,8 +2,10 @@
 
 The [runbook](../../../../docs/runbook.md)'s Offline development profile
 owns the pinned versions; `scripts/Invoke-Doctor.ps1 -Profile Offline` checks
-them and prints the exact repair command for each gap. This page is the order
-to do them in on a fresh WSL distribution, and why each is there.
+many of them and prints the exact repair command for each gap. It does not
+check the WSL memory, the Azure CLI, SqlPackage, Tailscale or the deploy key:
+check those with the commands below. This page is the order to do them in on a
+fresh WSL distribution, and why each is there.
 
 | Need | Why | Check |
 | --- | --- | --- |
@@ -15,13 +17,13 @@ to do them in on a fresh WSL distribution, and why each is there.
 | Docker Engine, user in the `docker` group | the per-run SQL Server container; Initialize pulls the pinned image once | `docker info`; `id -nG` lists `docker` |
 | Azure CLI, signed in as the operator | Key Vault secret reads and the production extract | `az account show` names subscription `e6076573-23a5-46a8-acef-7e22d264e5db` |
 | SqlPackage | the production copy | `dotnet tool install --global microsoft.sqlpackage`; `sqlpackage /version`. The tool runs on the exact runtime its package targets (170.5.96 wants 10.0.11): when `/version` says that framework is missing, add it beside the SDK with `dotnet-install.sh --runtime dotnet --version <v> --install-dir ~/.dotnet` |
-| Tailscale on the node that will own the name | `tailscale serve` in front of the run | `tailscale status` |
+| Tailscale on the node that will own the name | `tailscale funnel` in front of the run | `tailscale status` |
 | Git with the operator's deploy key | the clone and later checkouts | `git ls-remote git@github.com:collisionengineers/pegasus.git HEAD` |
 
 Notes:
 
 - Trusting the development certificate is not needed: the browser sees the
-  tailnet certificate, and `tailscale serve` is told the backend is
+  tailnet certificate, and `tailscale funnel` is told the backend is
   `https+insecure`. `Initialize-LocalDevelopment.ps1` still creates the
   certificate so Kestrel can bind HTTPS.
 - Docker group membership is root-equivalent on the machine, and the
