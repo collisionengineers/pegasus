@@ -266,9 +266,9 @@ _Avoid_: Service account, staff impersonation, background task
 The handoff of work to an AI client through the AI job list, its one
 transport. Staff create jobs from the pages, and the Automation Actor and a
 connector create any kind with the same checks. The AI client may return
-proposals and make the attributed casework writes staff make
-through Core, professional findings included, each the Case's value shown with
-its AI source tag. Outward correspondence and report sending stay with staff
+proposals and make the attributed casework writes staff make through Core,
+professional findings included, each the Case's value shown with its AI source
+tag. Outward correspondence and report sending stay with staff
 or the Automation Actor.
 _Avoid_: Send to Claude, AI assessment, automatic report
 
@@ -295,9 +295,9 @@ _Avoid_: In today, Due today, received today
 **Reports sent**:
 The count of reports first sent, on the Work Centre and in Management
 Reports alike: each report once, at its earliest send, whether a Pegasus
-report e-mail or a staff report-sent mark. Both reports of an Inspection + Audit Case or a paired
-standalone Audit Case are two reports, even when one e-mail carried both.
-Generating a report is never counted, and an Initial report's send is not
+report e-mail or a staff report-sent mark. Both reports of an Inspection +
+Audit Case or a paired standalone Audit Case are two reports, even when one
+e-mail carried both. Generating a report is never counted, and an Initial report's send is not
 counted at all.
 _Avoid_: Reports produced, Cases sent, report e-mails, Report sent (the Case
 stage)
