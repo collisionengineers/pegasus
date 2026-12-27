@@ -16,4 +16,4 @@
 
 ## How verified
 
-<!-- Commands run and their results, e.g. dotnet test output, a manual check in the running app. -->
+<!-- What CI proves on this head (lanes and test classes), new tests, and anything checked by hand. Local builds and tests that CI runs are not repeated. -->
