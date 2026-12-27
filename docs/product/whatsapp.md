@@ -494,13 +494,14 @@ and the Automation actor.
   and to messages sent before an exclusive time; a configured own-number sender
   is outbound. Its standalone undecided queue keeps its own eligibility rules.
 - The **chat list** is the chats by latest activity, with each chat's message
-  count, how many of its messages need a Case (not revoked, no Case link in
-  any state), its latest message and its suggested and confirmed contacts. It
-  can be limited to groups, to direct chats, to chats with unread messages or
-  marked unread, to chats with a suggested contact or to chats with messages
-  that need a Case; to chats with a confirmed Principal, Claim Source or Repairer
-  contact, with a suggested contact and no confirmed one, or with none; and to
-  an audit category; and searched by chat name, by the words of a message, a
+  count, how many of its messages need a Case (not revoked, undecided and no
+  Case link in any state), its latest message and its suggested and confirmed
+  contacts. It can be limited to groups, to direct chats, to chats with unread
+  messages or marked unread, to chats with a suggested contact or to chats with
+  messages that need a Case; to chats with a confirmed Principal, Claim Source
+  or Repairer contact, with a suggested contact and no confirmed one, or with
+  none; and to an audit category; and searched by chat name, by the words of a
+  message, a
   caption or a file name, by a registration recorded on a message (read without
   spaces or hyphens), by the name of a suggested or confirmed contact, or, with
   a text of digits, by any part of a phone number of the chat or of a group member (a
@@ -552,7 +553,8 @@ and the Automation actor.
   unknown type); only those retained for longer than a burst waits for a file
   (one hour) and the rule's three-minute look-back together, so no burst among
   them is still settling; and, for a photograph, only once its burst was set
-  aside as unfileable, or its intake is finished: no Image Intake record of its
+  aside as unfileable or as [already held](#files-into-image-intake), or its
+  intake is finished: no Image Intake record of its
   receipt, or of a submission group it belongs to, awaits a Case, no
   Unidentified item of either is open, and every intake work item of its
   staged receipt and of its groups' members' completed or failed for good (a
