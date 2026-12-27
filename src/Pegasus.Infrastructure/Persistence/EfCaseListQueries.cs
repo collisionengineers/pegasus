@@ -90,9 +90,9 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
                 row.AuditReference,
                 row.PrincipalCode,
                 type,
-                // The Instruction date is the staff correction when present; Created is the original receipt or manual creation.
+                // The Instruction date is the staff correction when present; Created is the Case creation day.
                 CaseDataPolicy.ReceivedDate(row.CorrectedReceivedAtUtc ?? row.OriginReceivedAtUtc, row.CreatedAtUtc),
-                CaseDataPolicy.CreatedDate(row.OriginReceivedAtUtc, row.CreatedAtUtc),
+                LondonCalendar.DateAt(row.CreatedAtUtc),
                 row.WorkflowState is null ? null : Enum.Parse<CaseLifecycleState>(row.WorkflowState),
                 row.TriageState is null ? null : EfTriageStore.ParseState(row.TriageState),
                 row.AssignedEngineerId,
@@ -117,18 +117,7 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
         {
             var start = LondonCalendar.StartOfDay(from);
             var end = LondonCalendar.StartOfDay(to.AddDays(1));
-            cases =
-                from @case in cases
-                join receipt in db.IntakeReceipts.AsNoTracking() on @case.OriginIntakeReceiptId equals (Guid?)receipt.Id into receipts
-                from receipt in receipts.DefaultIfEmpty()
-                let created = db.CaseDataSnapshots
-                        .Where(snapshot => snapshot.WorkId == @case.Id)
-                        .Select(snapshot => snapshot.OriginReceivedAtUtc)
-                        .FirstOrDefault()
-                    ?? (receipt == null ? (DateTimeOffset?)null : receipt.ReceivedAtUtc)
-                    ?? @case.CreatedAtUtc
-                where created >= start && created < end
-                select @case;
+            cases = cases.Where(@case => @case.CreatedAtUtc >= start && @case.CreatedAtUtc < end);
         }
 
         return cases;

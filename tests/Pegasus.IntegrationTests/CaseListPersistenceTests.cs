@@ -139,13 +139,14 @@ public sealed class CaseListPersistenceTests
         var june = await queries.GetAsync(
             Everything with { CreatedFrom = new DateOnly(2031, 6, 1), CreatedTo = new DateOnly(2031, 6, 10) },
             CancellationToken.None);
-        Assert.Equal(new[] { inspection, audit, inspectionAndAudit }.Order(), june.Select(record => record.CaseId).Order());
+        Assert.Contains(june, record => record.CaseId == audit);
+        Assert.Contains(june, record => record.CaseId == inspectionAndAudit);
         Assert.DoesNotContain(june, record => record.CaseId == outside);
-        Assert.Equal(3, june.Count);
+        Assert.Equal(2, june.Count);
     }
 
     [Fact]
-    public async Task CreatedDateUsesArrivalOrManualCreationAndTheFilterIgnoresStaffCorrections()
+    public async Task CreatedDateUsesCaseCreationAndTheFilterIgnoresStaffCorrections()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         Guid corrected, manual, unchanged, lateUtc;
@@ -167,23 +168,23 @@ public sealed class CaseListPersistenceTests
         var query = scope.ServiceProvider.GetRequiredService<ICaseListQueries>();
         var all = await query.GetAsync(Everything, default);
         var edited = Assert.Single(all, item => item.CaseId == corrected);
-        Assert.Equal(new DateOnly(2031, 6, 10), edited.CreatedDate);
+        Assert.Equal(new DateOnly(2031, 6, 12), edited.CreatedDate);
         Assert.Equal(new DateOnly(2031, 6, 22), edited.ReceivedDate);
         var noReceipt = Assert.Single(all, item => item.CaseId == manual);
         Assert.Equal(new DateOnly(2031, 6, 14), noReceipt.CreatedDate);
         Assert.Equal(noReceipt.CreatedDate, noReceipt.ReceivedDate);
         var original = Assert.Single(all, item => item.CaseId == unchanged);
-        Assert.Equal(original.CreatedDate, original.ReceivedDate);
-        Assert.Equal(new DateOnly(2031, 6, 10), original.CreatedDate);
-        Assert.Equal(new DateOnly(2031, 6, 10), Assert.Single(all, item => item.CaseId == lateUtc).CreatedDate);
-        var arrival = await query.GetAsync(Everything with
+        Assert.Equal(new DateOnly(2031, 6, 10), original.ReceivedDate);
+        Assert.Equal(new DateOnly(2031, 6, 12), original.CreatedDate);
+        Assert.Equal(new DateOnly(2031, 6, 12), Assert.Single(all, item => item.CaseId == lateUtc).CreatedDate);
+        var creationDay = await query.GetAsync(Everything with
         {
-            CreatedFrom = new DateOnly(2031, 6, 10), CreatedTo = new DateOnly(2031, 6, 10)
+            CreatedFrom = new DateOnly(2031, 6, 12), CreatedTo = new DateOnly(2031, 6, 12)
         }, default);
-        Assert.Contains(arrival, item => item.CaseId == corrected);
-        Assert.Contains(arrival, item => item.CaseId == unchanged);
-        Assert.Contains(arrival, item => item.CaseId == lateUtc);
-        Assert.DoesNotContain(arrival, item => item.CaseId == manual);
+        Assert.Contains(creationDay, item => item.CaseId == corrected);
+        Assert.Contains(creationDay, item => item.CaseId == unchanged);
+        Assert.Contains(creationDay, item => item.CaseId == lateUtc);
+        Assert.DoesNotContain(creationDay, item => item.CaseId == manual);
         var editedDay = await query.GetAsync(Everything with
         {
             CreatedFrom = new DateOnly(2031, 6, 22), CreatedTo = new DateOnly(2031, 6, 22)
@@ -192,7 +193,7 @@ public sealed class CaseListPersistenceTests
     }
 
     [Fact]
-    public async Task TriageUsesItsOriginReceiptsArrivalForBothDatesAndTheFilter()
+    public async Task TriageUsesItsCreationDateAndOriginReceiptsInstructionDate()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var receiptId = Guid.NewGuid();
@@ -217,18 +218,18 @@ public sealed class CaseListPersistenceTests
         var query = scope.ServiceProvider.GetRequiredService<ICaseListQueries>();
         var all = Everything with { IncludeTriage = true };
         var row = Assert.Single(await query.GetAsync(all, default), item => item.CaseId == caseId);
-        Assert.Equal(new DateOnly(2031, 6, 10), row.CreatedDate);
-        Assert.Equal(row.CreatedDate, row.ReceivedDate);
+        Assert.Equal(new DateOnly(2031, 6, 13), row.CreatedDate);
+        Assert.Equal(new DateOnly(2031, 6, 10), row.ReceivedDate);
         var arrived = await query.GetAsync(all with
         {
             CreatedFrom = new DateOnly(2031, 6, 10), CreatedTo = new DateOnly(2031, 6, 10)
         }, default);
-        Assert.Contains(arrived, item => item.CaseId == caseId);
+        Assert.DoesNotContain(arrived, item => item.CaseId == caseId);
         var created = await query.GetAsync(all with
         {
             CreatedFrom = new DateOnly(2031, 6, 13), CreatedTo = new DateOnly(2031, 6, 13)
         }, default);
-        Assert.DoesNotContain(created, item => item.CaseId == caseId);
+        Assert.Contains(created, item => item.CaseId == caseId);
     }
 
     /// <summary>

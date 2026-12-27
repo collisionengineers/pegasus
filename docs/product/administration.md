@@ -619,8 +619,7 @@ One row per report, open or closed, as a CSV or a one-sheet workbook.
   Engineers, Claim and vehicle, Money, Parties and activity), Case ticked by
   default, and come out in the list's own order. No column or an unknown
   one is refused; a failed read refuses the download.
-- **Created date** is the London date the instruction arrived, or the Case's
-  creation date for a Case made by hand. **Instruction date** is the editable
+- **Created date** is the London date the Case was created on Pegasus. **Instruction date** is the editable
   one on the Case; changing it does not change Created date.
 - An Inspection + Audit Case has two rows, Inspection then Audit, named by
   **Report**; the Audit's row is listed before Create audit, its report
