@@ -35,7 +35,7 @@ one mailbox means the account lacks Full Access there; say so rather than
 looking for another route.
 
 Pegasus's own managed identities are not an option: they only work inside
-Azure and Exchange RBAC scopes them to instructions@.
+Azure.
 
 The sign-in opens a browser. If you cannot complete it from your shell, ask
 the operator to run the command themselves with the `!` prefix so its output
@@ -106,8 +106,9 @@ overlapping filters are therefore safe. Each download is written to a
 `.partial` file first, so an interrupted run never leaves a cut-off `.eml`.
 
 `index-<utc>.csv` holds one row per listed message: mailbox, folder,
-received, from, subject, attachments, Message-ID, file and status (`copied`,
-`skipped`, or `would copy` under `-WhatIf`).
+received, from, subject, attachments, Message-ID, file and status (`copied`
+or `skipped`). A `-WhatIf` run writes no CSV; its rows, `would copy` ones
+included, are only returned to the console.
 
 ## Handling the material
 
