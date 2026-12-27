@@ -344,7 +344,7 @@ filed by the Worker's minute step as one submission per burst, channel
   none, by its plates, and pairs with the Case that carries that
   registration. The exception is a system link to the Case that carries the
   burst's typed registration. A merge's own links cannot send a record to
-  the Case. Neighbour links made before this release stand until staff end or
+  the Case. Neighbour links made before release 1.26.0 stand until staff end or
   confirm them. Staff confirm an old neighbour or album link, a system link
   or a merge's nearby chat link by linking that message to the same Case.
 - Before anything is created for it (no plate read, no claim, no Vehicle
