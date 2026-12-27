@@ -67,10 +67,10 @@ Every authenticated page is built in this order:
    consequential action;
 5. provenance, external identity, permanent history and limitations.
 
-The Case record and the Unidentified record have no page header: their
-sticky identity ribbon carries the reference as the page's H1 (see
-[record frames](#record-frames)). Other single-record pages (a message, a
-Vehicle images record, a photo link) keep the page header.
+The Case record, the Unidentified record and the Vehicle images record have
+no page header: their sticky identity ribbon carries the reference as the
+page's H1 (see [record frames](#record-frames)). Other single-record pages (a
+message, a photo link) keep the page header.
 
 ## Shell
 
@@ -163,8 +163,8 @@ Report a problem and Change password in its body; and Close and the danger
 ### Navless frame
 
 `_LayoutAuth` is the frame for pages that are not places in the
-application: sign-in, password change, access denied, the connector consent
-and Pegasus Desktop sign-in page, the error and status pages, and the
+application: sign-in, the forced password change, access denied, the connector
+consent and Pegasus Desktop sign-in page, the error and status pages, and the
 Glass's window. It is two planes on one centre line:
 
 - `auth-identity`: the charcoal `--nav` panel with the 3px `--red` top
@@ -197,11 +197,14 @@ edit states are owned by [case workspace](../product/case-workspace.md) and
 the guardrails' Case workspace reference; change them only on an explicit
 design instruction.
 
-The **Unidentified record** uses the same frame with the ribbon alone:
-the reference under "Unidentified", Received, Kind, Source, Needs attention,
-the state chip, Edit, Back to Cases and Refresh. The column holds panels for the
-retained e-mail or files, Extracted photographs, Registration readings and
-History. The aside's one card is Resolve while the item is open (while it is
+The **Unidentified record** and the **Vehicle images record** use the same
+frame with a short ribbon and, in place of the section row, four tabs with
+counts: Files, Correspondence, Notes and History
+([image intake](../product/image-intake.md#the-two-record-pages)). The
+Unidentified ribbon holds the reference under "Unidentified", Received, Kind,
+Source, Needs attention, the state chip, Edit, Back to Cases and Refresh. Its
+Files tab holds panels for the retained e-mail or files and the Extracted
+photographs; registration readings are History entries. The aside's one card is Resolve while the item is open (while it is
 edited, Link to Case first, Close with reason set apart at the bottom) or the outcome with
 Reopen; below 1441px it folds above the column and its actions run in a
 row.
@@ -355,11 +358,11 @@ Layouts are desktop-first and reflow at these widths:
 | --- | --- |
 | 1460, 1300, 1180px | The Photo capture lists drop their less essential columns in three steps |
 | 1440px | Record frames fold the aside above the column |
-| 1360px | `case-context` hides; admin grids drop to two columns |
-| 1180px | `queue-layout`'s first pane narrows to 170px; the advanced search grid takes three columns; `case-overview-grid` stacks |
-| 1100px | `pane-layout--3` drops its first pane; the identity ribbon wraps three items to a row; a composer's conversation moves under its form |
+| 1360px | Admin grids drop to two columns |
+| 1180px | `queue-layout`'s first pane narrows to 170px; the advanced search grid takes three columns |
+| 1100px | The identity ribbon wraps three items to a row; a composer's conversation moves under its form |
 | 980px | The rail lies down; `admin-nav` wraps into rows; `--content-max` is released; the Work Centre ledgers fold Owner and Received into the task cell |
-| 900px | The repair spec form takes two columns |
+| 900px | The repair spec's work lists take one column |
 | 760px | Single column: panes stack with a top border, fact grids take one column and metric strips two, page actions wrap, dialogs pad 10px |
 | 599px | The rail is a bar at the foot of the screen with More, and the utility bar one row; buttons, tabs, chips, boxes and the labels of ticks are at least 44px high; a dialog fills the screen: its body scrolls, its head and foot stay, and the foot's buttons share its width at 48px (a staff account's settings and Compare estimates, with two bodies, scroll whole); typed text, selects and text areas are 16px, which a phone does not zoom; an Inbox row is a card and its list scrolls with the page; the send-e-mail dialogue scrolls as one page; the repair spec grid being edited scrolls inside its own box; a row of the Cases list and of every Work Centre tab is a card, its headings beside the values as captions (`data-label`); the Cases queues are one line that opens the list (`cases-queue-fold`) and sort from a list (`cases-sort`); the Work Centre folds its kind chips behind Kinds (`wc-kinds`) and draws Activity under the list; a Case's section row stays in view as one button that names the section and opens the list, Next action leads its aside, facts read two to a line, and its tasks, e-mails, queries and repair spec lines (while reading) are cards; the image viewer has its tools at the foot; Upload leads with Choose files and keeps its buttons above the bar |
 
@@ -638,9 +641,10 @@ page needs:
 
 `site.css` holds the shared class vocabulary below; a page composes these
 classes before adding its own. A page's own classes live in its
-[page stylesheet](#page-stylesheets). The end of `site.css` keeps a
-delimited `LEGACY` block of earlier page rules for pages not yet ported; it
-is not vocabulary for new work.
+[page stylesheet](#page-stylesheets). `site.css` also keeps earlier page
+rules for pages not yet ported, from its `LEGACY` comment on; later shared
+rules follow them with no closing marker. The earlier rules are not
+vocabulary for new work.
 
 ### Shell classes
 
@@ -665,12 +669,12 @@ is not vocabulary for new work.
 | `btn`, `btn--primary`, `btn--dark`, `btn--danger`, `btn--danger-solid`, `btn--small`, `btn--icon` | The one button family: `--primary` is `--red`, `--dark` is `--nav` (`--nav-2` on hover), `--danger` the danger outline and `--danger-solid` its filled form for a final destructive confirm, `--icon` a compact icon-only button |
 | `freshness`, `freshness-status`, `health-dot`, `refresh-button` | The freshness line and the one Refresh control, whose label reads "Refreshing" and icon spins while it runs |
 | `busy-spin`, `busy-done`, `[data-busy]` and its `data-busy-*` attributes | Action feedback ([dialogs, menus and feedback](#dialogs-menus-and-feedback)) |
-| `metric-strip`, `metric-strip--2`, `metric-strip--3`, `metric-strip--5`, `metric` | Count buttons |
+| `metric-strip`, `metric-strip--2`, `metric-strip--3`, `metric` | Count buttons |
 | `panel`, `panel-head`, `panel-body`, `panel-body--compact`, `sub-panel` | Bordered sections |
 | `notice`, `notice--info`, `notice--success`, `notice--warning`, `notice--danger` | Inline notice with a left rule |
 | `status`, its tone modifiers and `status--plain` | State chip ([state chips](#state-chips)) |
 | `tabs`, `tab` | `tablist` and `tab` with `aria-selected`; where each tab is its own address (`?tab=`), a `nav` of links with `aria-current="page"` |
-| `pane-layout`, `pane-layout--2`, `pane-layout--3`, `pane`, `pane-head`, `pane-body`, `pane-scroll`, `queue-layout` | Multi-pane workspaces; `queue-layout` is the Cases form: the queue rail beside its list |
+| `pane-layout`, `pane-layout--2`, `pane`, `pane-head`, `pane-body`, `pane-scroll`, `queue-layout` | Multi-pane workspaces; `queue-layout` is the Cases form: the queue rail beside its list |
 | `scope-list`, `scope-button`, `row-button` | Left-pane scopes with icon well and count; selectable rows with arrow-key movement |
 | `fact-grid`, `fact`, `definition-list`, `definition` | Label and value cells |
 | `pagination`, `empty`, `table-wrap` | Bounded pagination; an empty result, shown only where an action exists; the table scroll container |
@@ -690,7 +694,7 @@ is not vocabulary for new work.
 | `src-tag`, `src-tag--lookup`, `src-tag--ai`, `src-tag--warn` | The [source tag](#source-tags); the same pill names other short origins |
 | `gated`, `avail` | The dashed availability label, once per section head |
 | `figures`, `figure`, `blocker-list`, `blocker` | Aside figures, and outstanding requirements as links to what clears them |
-| `case-overview-grid`, `decision-card`, `estimate-tabs`, `estimate-editor`, `estimate-form-grid`, `estimate-table`, `estimate-totals`, `viewer-stage`, `gallery` | Overview layout, a message decision, the Repair Spec editor, the viewer stage and the image gallery |
+| `estimate-tabs`, `viewer-stage`, `gallery` | The Repair Spec tabs, the evidence viewer stage and the image gallery |
 
 ### Dialogs and feedback classes
 
@@ -699,7 +703,7 @@ is not vocabulary for new work.
 | `dialog-backdrop`, `dialog`, `dialog-head`, `dialog-body`, `dialog-foot` | Modal dialog |
 | `mail-compose-dialog` and its `mail-compose-*` parts, `dialog--send`, `send-files`, `send-file`, `recip-box` | The one send-e-mail dialogue, drawn by `_MailComposer` from a `MailComposerView` at 880px: fields that scroll above a pinned footer; From, To and Cc (and Case / PO where offered) in two columns, then Subject, Message and attachments or Files rows; Cancel and the one primary Send. A composer's own fields are its slots; without script, or after a refused send, it renders as a page card. Under 600px a label and its box share a line, Add To and Add Cc show a plus with their words read aloud, a hint shows while its box is in use, and the body is the one thing that scrolls |
 | `mail-compose-dialog--conversation`, `mail-compose-conversation` | The send-e-mail dialogue when it answers a message: up to 1320px, the form at the left and the conversation (`_MailConversation`) at the right in equal columns, each scrolling on its own above the one footer. At 1100px and below it is 880px and the window's height, with the conversation under the form. Under 600px the conversation has no scroll of its own, so `site.js` has nothing to place until the window is 600px or more |
-| `command-dialog`, `report-preview` | Command palette; report draft preview |
+| `command-dialog` | Command palette |
 | `toast-region`, `toast` | Toasts |
 
 ### Utility classes
@@ -727,6 +731,7 @@ record of those classes.
 | `image-record.css`, `pre-case-images.css` | Vehicle images record | the image record |
 | `photo-capture.css` | Photo capture pages and photo link parts of other pages | `pc-*`, `photo-link-*`, `photo-capture-*` |
 | `admin.css`, `logs.css` | Administration pages and the consent page | administration panels and logs |
+| `tools.css` | Tools | `tools-*` |
 
 ### Shared partials
 
