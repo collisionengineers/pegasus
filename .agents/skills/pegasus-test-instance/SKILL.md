@@ -169,8 +169,8 @@ also append:
 
 ```text
 Features__LiveExperian=true
-Experian__BaseUri=https://uat-uk-api.experian.com/ukci/automotive
-Experian__TokenUri=https://uat-uk-api.experian.com/oauth2/v1/token
+Experian__BaseUri=<Experian's API root for the UAT accounts>
+Experian__TokenUri=<Experian's token endpoint for the UAT accounts>
 ```
 
 For photo capture, when the operator turns it on there, also append:
@@ -317,7 +317,7 @@ test instance's Graph identity, with the Exchange and Funnel commands in
 The operator runs the tenant steps; the agent prepares the exact commands and
 the update to the instance's facts in operations. Then add the Graph lines to the settings file, restart
 the run (`Stop`, then `Start -RunId <id>`), and add
-`pegasustest@collisionengineers.co.uk` in Administration > Mailboxes on the
+`pegasustest@collisionengineers.co.uk` in Administration > Mail settings on the
 instance, Receiving and Sending; a production mailbox the operator
 enables is added the same way, as production has it. The Worker log
 (`artifacts/local-development/<run>/logs/worker-*.stdout.log`) shows the
@@ -421,7 +421,7 @@ SHA-256, the migration head, the Case count, each step's count
 false` in it means the publish replaced the database but those statements did
 not run, and Start refuses the run until the copy is re-run. The copy carries
 production's mailbox rows and not the instance's, so `pegasustest@` is added
-again in Administration > Mailboxes after the next Start, and
+again in Administration > Mail settings after the next Start, and
 Glass's logins are re-entered in Administration > Accounts. The
 rehearsal is then the next Start: the checked-out revision's migrations run
 against production's schema and data. The rehearsal runs at the candidate's
