@@ -122,7 +122,8 @@ is read when the bell opens, and `?notifications=1` opens a page with it.
 A notification is raised for exactly these causes:
 
 - an AI draft is ready on a Case: to the Case's Engineer, otherwise to
-  whoever started the job; Market research never raises one;
+  whoever started the job; on an Unidentified item, to whoever started it;
+  Market research never raises one;
 - a Case is assigned to an Engineer: to that Engineer;
 - a Case an Engineer is assigned to is edited by someone else, receives an
   e-mail, receives a query, receives a cancellation (or has a linked message
@@ -407,10 +408,11 @@ excluded.
 
 ### Dismiss
 
-A staff connector can list the four Work Centre tabs through
-`pegasus_work_centre_list`, using the page's rows, names and paging. The
-service Automation Actor is refused the staff page's access right. The tool
-reads without marking the person's New cases visit.
+A staff connector can list the New cases, System Actions, AI Actions and
+Needs attention tabs through `pegasus_work_centre_list`, using the page's
+rows, names and paging. The service Automation Actor is refused the staff
+page's access right. The tool reads without marking the person's New cases
+visit.
 
 Dismiss takes a row off the Work Centre without changing its record. A
 dismissal belongs to the record behind the row and applies to everyone:
@@ -457,9 +459,10 @@ filters." States and their meaning are owned by [cases](cases.md).
 Held) filter by **Find** (`find=`), which takes the
 [Case or reference](#search) match and applies after typing stops;
 **Principal** (`principal=`); and in With Engineer **Engineer** (`engineer=`),
-whose choices are Search's and Unassigned. A filter in use is highlighted, and
-**Clear** removes all of them. Results update in place and keep the Find field
-mounted, preserving its current text and selection while staff type.
+whose choices are Search's and Unassigned; and an **Urgent** toggle
+(`urgent=`), which its own button turns off. A filter in use is highlighted,
+and **Clear** removes all of them. Results update in place and keep the Find
+field mounted, preserving its current text and selection while staff type.
 
 **Order.** Case queues start newest Created date first; other lists start newest received first. In the Case queues each
 heading sorts its column (`sort=`, `dir=`), both ways; only the sorted heading
@@ -481,9 +484,9 @@ the column and the order the list is in ("Sort Created date, descending"). Both 
 the queue and its filters and, like a heading, start at page 1. A press on a card
 opens the row and its reference opens the Case, as in the table.
 
-The rail keeps Principal and, where the next queue has that column, the sort.
-Find and Engineer stay with their queue. Sorting, filtering and paging close
-the open row.
+The rail keeps Principal, Urgent and, where the next queue has that column,
+the sort. Find and Engineer stay with their queue. Sorting, filtering and
+paging close the open row.
 
 - **Not ready** holds formal instructed Cases only. Its **Missing** column
   uses the Case page's words. It shows "Document storage failed" first,
@@ -577,17 +580,17 @@ Clear.
 - Case stage offers Not ready, Review, With Engineer, Report sent (no open
   query), Query (any open Case with an open query), Held and Closed.
 - Results are one table, 25 Cases a page: Case/PO with the claim reference
-  beneath, vehicle, claimant, Principal, type, state and due. The Case/PO
-  keeps one line and a long claim reference wraps onto further lines inside
-  its column, so nothing is hidden; State fits "With Engineer" on one line.
-  The column widths are the
+  beneath, vehicle, claimant, Principal, type, state, due and Editing. The
+  Case/PO keeps one line and a long claim reference wraps onto further lines
+  inside its column, so nothing is hidden; State fits "With Engineer" on one
+  line. The column widths are the
   [stylesheet's](../../src/Pegasus.Web/wwwroot/css/site.css).
 - Pointer or keyboard intent on a row shows a preview beside the table:
-  type, state, accident circumstances, claim reference, Engineer, due, next
-  action, outstanding requirements, Open Case and copy Case/PO. Each
-  missing item has the same name and order as on the Case. The
-  circumstances are read for the selected Case only; while they load the
-  preview shows the shared busy word, and a failed read shows
+  type, state, accident circumstances, claim reference, Engineer, Editing
+  while the Case is being edited, due, next action, outstanding requirements,
+  Open Case and copy Case/PO. Each missing item has the same name and order as
+  on the Case. The circumstances are read for the selected Case only; while
+  they load the preview shows the shared busy word, and a failed read shows
   "Circumstances unavailable." (never "Not recorded").
 - A matching Case that has its Audit, Inspection + Audit or standalone
   Audit, is listed as two entries: `{Case/PO}`, opening its
@@ -600,7 +603,7 @@ Clear.
 - An exact Image reference or a registration also lists the matching
   vehicle-images records in their own table with their own states
   ("Awaiting instruction", "Merged into Instruction-initiated
-  Case", "Staff-closed").
+  Case", "Closed").
 - Search finds Cases and vehicle-images records only; Unidentified items
   are reached through Unassigned Images.
 - A failed search says "Cases are unavailable" and shows no result count.

@@ -320,16 +320,18 @@ follows the existing gates; an e-mail left without a Case waits in No Case Found
   new Case.”
 - The pipeline's own association files only while the Case is `Not ready`,
   `Held`, `Review` or `Report preparation` with no report sent, and never on a
-  Triage Case except paperwork following a photo link's merged record
-  ([photo-capture](photo-capture.md)). No filing waits for an edit lease
-  ([documents](documents.md)).
+  Triage Case. The exception is files that follow a photo link's record or a
+  WhatsApp set to the Case chosen for it, which file as a member of staff's
+  association does ([photo-capture](photo-capture.md),
+  [image-intake](image-intake.md#whatsapp-bursts)). No filing waits for an
+  edit lease ([documents](documents.md)).
 - A failed filing is replayed up to five times, from 30 seconds out to two
   hours; a non-transient fault stops at once. Then `replay_exhausted` is
   recorded and the work item stays completed, or Failed when its intake work
   failed, so a later replay, a staff link's included, still runs.
 - A pipeline association is replayed only within two hours of being made; a
-  staff one has no window. An e-mail whose Case becomes eligible later stays
-  No Case Found for a person.
+  staff one, or one under that exception, has no window. An e-mail whose Case
+  becomes eligible later stays No Case Found for a person.
 - One Core rule owns the two-hour window
   ([IntakeEscapeWindow](../../src/Pegasus.Core/Intake/IntakeEscapeWindow.cs))
   and measures it on the SQL server's clock, read through one port: the
@@ -460,6 +462,7 @@ ways:
 | `Open`, `Finding recorded` | `Awaiting information` | Automation only, no reason |
 | `Open`, `Awaiting information` | `Finding recorded` | A finding is recorded |
 | `Finding recorded` | `Completed` | The outcome is recorded, no reason |
+| `Completed` | `Finding recorded` | Record correction |
 | any open state | `Completed` | Linked to its instruction Case with a finding |
 | any open state | `Cancelled` | Cancel with a reason, or linked with no finding |
 | `Completed`, `Cancelled` | `Open` | Reopen with a reason |
@@ -477,7 +480,9 @@ or completion evidence.
   the Automation Actor are append-only, never edited or deleted. Case Notes
   do not apply.
 - A `Completed` or `Cancelled` Triage takes no note, assignment or new
-  finding until reopened. Reopen keeps the earlier finding, reply and history.
+  finding until reopened, except that a `Completed` one takes a
+  [Record correction](#the-triage-case-page). Reopen keeps the earlier
+  finding, reply and history.
 - **Assign** sets or removes the assignee with no reason: any enabled staff
   role, or the Automation Actor naming an enabled member of staff, never
   itself.
@@ -591,8 +596,8 @@ others.
 
 - `IntakeEnvelopeLimits` in Core owns these figures; host limits may tighten,
   never raise them. Actual bytes are counted, and the page checks the same
-  limits before posting. WhatsApp bursts and Principal API submissions each
-  have their own 20-file limits.
+  limits before posting. Principal API submissions have their own 20-file
+  limit; a WhatsApp set has no count limit, and only its size cuts it.
 - A video's extension, declared type and header must agree.
 - While files transfer from the browser, Upload shows byte progress
   (`Uploading · …`), switches to `Saving upload…` once the bytes are sent

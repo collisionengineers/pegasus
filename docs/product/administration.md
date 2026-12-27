@@ -414,11 +414,12 @@ has no row.
 
 - Rows, in order: each approved mailbox's Inbox poll and Sent evidence poll
   (Microsoft Graph); Receiving dispatch (Worker); External work, one row per
-  retryable failed item named by its kind and its Case, or one row for the
-  queue when nothing has failed (Box or Worker); AI jobs; Automation clients;
-  and, only where WhatsApp readers are configured, one WhatsApp row per
-  configured reader (named by its configured id and last reported host machine
-  name).
+  retryable failed item named by its kind and its Case, and one per Case whose
+  filing is paused because its Box folder is missing
+  ([documents](documents.md#missing-case-folder)), or one row for the queue
+  when there is neither (Box or Worker); AI jobs; Automation clients; and,
+  only where WhatsApp readers are configured, one WhatsApp row per configured
+  reader (named by its configured id and last reported host machine name).
 - A failed vehicle lookup leaves the page once a later vehicle lookup on the
   same Case has completed. Other failed items stay until they are resolved.
 - A failed item sits under the service it uses: a failed vehicle lookup's row
@@ -703,9 +704,9 @@ One page in every deployment; the behaviour is in
 - Where the Automation client is composed, the **Automation** panel shows
   its state (Enabled or Stopped), the registered client, its client
   identifier and its granted scopes in words (Cases, Received files,
-  Documents, Assessment, Mail, AI jobs, "Sending", "Glass's"), each key as a hover
-  title. Elsewhere the page says "This deployment does not have Automation
-  or AI configuration available."
+  Documents, Assessment, Mail, AI jobs, "Sending", "Glass's", "WhatsApp"), each
+  key as a hover title. Elsewhere the page says "This deployment does not have
+  Automation or AI configuration available."
 - **Stop automation** and **Start automation** act on the click; Stop refuses
   the Automation Actor and every connector, and releases every lease Automation
   holds. Switch, release and history commit

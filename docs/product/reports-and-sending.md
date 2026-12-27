@@ -25,8 +25,9 @@ names and sending rules.
   Automation registration) at every provider step, or the send fails. A
   staff send always opens a dialogue first; no button sends on its own.
 - Staff choose **Immediately** (the default) or **At a specific time** for
-  Send report, new messages, replies, reply-all and forwards. Automation
-  and chasers remain immediate-only. Due chaser drafts never send themselves.
+  Send report, replies, reply-all and forwards. Automation, chasers and
+  rejection e-mails remain immediate-only. Due chaser drafts never send
+  themselves.
   With script, the date and time box appears for **At a specific time**;
   without script it remains visible and optional, so staff can clear it when
   choosing **Immediately**. The dialogue and **Scheduled e-mails** show no
@@ -427,7 +428,7 @@ switches' commentary and unrelated damage.
 - Empty Inspect at reads "Inspection address — No inspection address is
   recorded for the report to print. Choose Inspect at on the Inspection
   details section."
-- The Engineer blocker alone names no section, because the Engineer's
+- The Engineer blocker names no section, because the Engineer's
   signature and qualifications print: Requirement "Engineer", Source "Case
   record", "Report preparation requires an assigned Engineer.", cleared by
   "Assign Engineer", linking the ribbon's action here and in the Report not
@@ -653,9 +654,9 @@ numbered rules, each "If … Then …". Send from,
   figures to the garage." (as If Outcome is Repairable) and "Check the
   report's estimate against the Connexus Repair Rate Card.".
 - **Changes.** A send carries the rules and facts its dialogue showed
-  (instruction, sender, Claim Source, Repairer, outcome); if any changed it is
-  refused. The Automation tool plans from the rules as they are, ticks no
-  Hold and overrides no Stop.
+  (instruction, sender, Claim Source, Repairer, outcome, and In hire where a
+  rule names it); if any changed it is refused. The Automation tool plans from
+  the rules as they are, ticks no Hold and overrides no Stop.
 
 ## The From mailbox
 
@@ -712,9 +713,10 @@ composer, and a send that answers no e-mail shows none.
   instruction's, or registration and claimant; Message the Case chaser
   template. Sent, it records the chase on a Not ready Case.
 - **Triage reply** answers the e-mail the Triage came from (a staff forward
-  anywhere to its original sender, without "FW:"): the chaser until a finding
-  is recorded, then Reply with finding on the Triage outcome template. Its
-  Sent item is the Triage's response evidence, never a completion condition.
+  anywhere to its original sender, without "FW:"): the chaser while the Triage
+  is open, then, once it is `Completed`, Reply with finding on the Triage
+  outcome template. Its Sent item is the Triage's response evidence, never a
+  completion condition.
 - **Rejection e-mail.** Close case as Collision Engineers rejected offers a
   tick that starts ticked; unticking it closes without opening the e-mail.
   When ticked, the page reopens with the dialogue: a Reply to the instruction

@@ -433,12 +433,15 @@ against the version's hash and length, while their filing is pending
 
 - Every Case has a Box folder named by its permanent reference, directly
   under the approved custody root. A Triage Case has one too.
-- A Case folder is flat, with two exceptions. An Inspection + Audit Case's
-  Audit has an `a.{Case/PO}` subfolder inside the Case folder, made by Create
-  audit, which holds the Audit's reports. A `market-research` subfolder
-  holds the Advert Evidence Pack and advert screenshots of market research
-  submitted from Pegasus Desktop; it is made when a submission first needs
-  it, and a Case with no Box folder yet is refused a submission's files.
+- A Case folder is flat, with two exceptions. The Audit that Create audit
+  adds to an Inspection + Audit or standalone Audit Case has a subfolder
+  inside the Case folder, named by its
+  [Audit reference](cases.md#create-audit) (`a.{Case/PO}`, or `ap.{base}` on a
+  standalone Audit Case), which holds the Audit's reports. A
+  `market-research` subfolder holds the Advert Evidence Pack and advert
+  screenshots of market research submitted from Pegasus Desktop; it is made
+  when a submission first needs it, and a Case with no Box folder yet is
+  refused a submission's files.
 - Every other file, images included, sits in the Case folder. An
   Inspection + Audit Case has one set of documents that its Inspection and
   Audit share; nothing is copied.
@@ -629,14 +632,14 @@ Every change is inside the approved custody root; the holding folder sits
 below it. Nothing outside the root is written.
 
 - **Creates folders.** A Case folder and a Vehicle images folder directly
-  under the root, and an Audit's `a.{Case/PO}` folder inside its Case
+  under the root, and an Audit's `a.` or `ap.` folder inside its Case
   folder, are each made under a temporary name (`.pegasus-create-` and a
   token) in their parent, then renamed to their final name against the
   folder's ETag. A folder already carrying the final name is used once its
   name and place are checked; a final name held by another folder fails
   closed. The `market-research` subfolder is made directly, and an existing
   one is reused.
-- **Uploads.** New files into a Case folder, an `a.` folder, the
+- **Uploads.** New files into a Case folder, an `a.` or `ap.` folder, the
   `market-research` subfolder, the holding folder or a Vehicle images
   folder, and new versions of a series file
   ([Regenerated documents](#regenerated-documents)).
@@ -908,8 +911,10 @@ The JSON is deterministic UTF-8 with these keys in this order:
   hashes). It changes no state, version or lease and is not a hand-off to an
   Engineer. A replay returns the stored record and writes nothing new.
 - Any failure (a Box read, an image failing its hash check) refuses the
-  export with "The case could not be exported." Nothing is recorded and the
-  Case is unchanged.
+  export with "The case could not be exported.", except a version Box no
+  longer holds, which is refused with
+  [the sentence that says so](#regenerated-documents). Nothing is recorded and
+  the Case is unchanged.
 - The export is a download for staff to use as they choose. Pegasus never
   claims anyone received it.
 
