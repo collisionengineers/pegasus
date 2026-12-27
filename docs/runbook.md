@@ -793,8 +793,8 @@ dotnet run --project ./scripts/reference-data-loader -- apply `
 ## Case folder missing in Box
 
 A Case-folder hold means Box confirmed that the recorded Case folder is
-missing or trashed and the approved custody root remains readable. The
-Case's Files section and Health show it; the operations action group receives
+missing or trashed and the approved custody root remains readable. The Case's
+Files section and Service health show it; the operations action group receives
 an alert. A 403, timeout, throttling or service error alone is not that proof.
 The hold's committed Case read requires the database's read-committed snapshot
 setting; verify it with the database check in this runbook.
