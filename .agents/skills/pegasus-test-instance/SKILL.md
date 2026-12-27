@@ -13,9 +13,9 @@ commands and the approvals between them.
 [Architecture](../../../docs/architecture.md) says why it is the only
 non-production runtime; this skill invents none of its shape.
 
-What it is for: the operator's and agents' QA walks, staff UAT rounds,
-and rehearsing a release (migrations included) on a copy of production. Its
-data is people's, not a disposable estate's.
+What it is for: the operator's and agents' QA walks, and rehearsing a release
+(migrations included) on a copy of production. Its data is people's, not a
+disposable estate's.
 
 ## Where it runs, and nowhere else
 
@@ -83,8 +83,8 @@ change together in one PR, whose body quotes the operator's words.
 
 | Step | Needs | Why |
 | --- | --- | --- |
-| `New-LocalLiveSettings.ps1 -Approve` | the operator's `az` sign-in and their word | reads eight Key Vault secrets from `pegasusprodkv252ow37g`, nine with `-IncludeProblemReports` (names printed first) |
-| Graph identity | a Microsoft 365 administrator (the operator) | the existing `CollisionSpike Graph Intake` registration and scope `CollisionSpike-Intake-Prod`; adds the one role it lacks (`Application Mail.Send`) and the secret; recorded in operations |
+| `New-LocalLiveSettings.ps1 -Approve` | the operator's `az` sign-in and their word | reads six Key Vault secrets from `pegasusprodkv252ow37g`, seven with `-IncludeProblemReports` (names printed first) |
+| Graph identity | a Microsoft 365 administrator (the operator) | the existing `CollisionSpike Graph Intake` registration and scope `CollisionSpike-Intake-Prod`; its three mail roles and the instance's own secret are in place, recorded in operations |
 | `tailscale funnel` of the webhook path | the operator | the webhook's public path on the machine |
 | OCR role assignment, once | the operator; given | `Cognitive Services User` on production's Document Intelligence resource `pegasus-prod-ocr-252ow37gij` for the `CollisionSpike Graph Intake` registration, the one Azure write OCR needs; recorded in operations |
 | `tailscale funnel` of `/c`, `/s` and `/capture` | the operator, with `Features__PhotoCapture` on | the photo capture paths, public while photo capture is on |
@@ -106,7 +106,9 @@ when something on the host is missing or stale. The short form: PowerShell
 7.6.3+, .NET SDK 10.0.302, Node 24, Functions Core Tools 4.12.1, Docker (the
 operator's user in the `docker` group), the Azure CLI, SqlPackage, Tailscale
 and at least 8 GB for the WSL VM. `Invoke-Doctor.ps1 -Profile Offline`
-prints the exact repair command for anything missing; it installs nothing.
+prints the exact repair command for what it checks, which does not include
+the Azure CLI, SqlPackage, Tailscale or the VM's memory; it installs
+nothing.
 The checkout the instance runs from is the host's primary clone (named in
 operations); it has been initialized, and Initialize is repeated at
 every move (section 6).
@@ -160,6 +162,16 @@ sign-in in the instance's database, so a Web start reuses it instead of
 signing in again. Brego keeps one web session per account: the instance is
 linked on its own page and production's sign-in is watched, and a result
 that they end each other's session goes to the operator before a release.
+
+For the Experian check and CAP valuations, with the instance's UAT accounts
+([configuration](../../../docs/engineering/configuration.md#experian-accounts)),
+also append:
+
+```text
+Features__LiveExperian=true
+Experian__BaseUri=https://uat-uk-api.experian.com/ukci/automotive
+Experian__TokenUri=https://uat-uk-api.experian.com/oauth2/v1/token
+```
 
 For photo capture, when the operator turns it on there, also append:
 
@@ -255,8 +267,8 @@ pwsh ./scripts/Invoke-LocalDevelopment.ps1 -Action Smoke
 ```
 
 Keep the run id Start prints: it is the instance for as long as it lives. In
-front of it, once, on the Tailscale node that owns the name (the Windows host
-through WSL localhost forwarding, or Tailscale inside WSL):
+front of it, once, on the Tailscale node that owns the name, which is
+Tailscale inside WSL:
 
 ```bash
 tailscale funnel --bg --https=443 https+insecure://localhost:7139
@@ -328,7 +340,7 @@ lines existed holds a local identity: disable it and add the address again.
 
 ```powershell
 pwsh ./scripts/Invoke-LocalSeed.ps1 -CorpusRoot <path outside the repo> -RunId <id> -Email '<pattern>/*.eml' -Limit 20
-pwsh ./scripts/Invoke-LocalVerification.ps1 -RunId <id> -User <administrator account> -UploadFiles <files>
+pwsh ./scripts/Invoke-LocalVerification.ps1 -RunId <id> -User <administrator account> -Password (Read-Host -AsSecureString) -UploadFiles <files>
 ```
 
 The verification matrix
@@ -414,7 +426,9 @@ Glass's logins are re-entered in Administration > Accounts. The
 rehearsal is then the next Start: the checked-out revision's migrations run
 against production's schema and data. The rehearsal runs at the candidate's
 tip, the branch about to land on `dev` (checked out detached at its SHA when
-the branch lives in another worktree) or `dev` itself. Record the rehearsal
+the branch lives in another worktree) or `dev` itself; run
+`Initialize-LocalDevelopment.ps1` after that checkout, because `Start` refuses
+a revision it has not initialized. Record the rehearsal
 as one row in [operations history](../../../docs/operations-history.md):
 the copy record, the Case count, the migration head before and after, and
 the walk's result. The SqlPackage route is proven on this machine; on
