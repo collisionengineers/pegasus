@@ -39,7 +39,7 @@ table, and a Status section naming which decisions await sign-off.
 1. What changed from the previous version and why: a table of
    previous problem → change → screenshot numbers.
 2. Live rules the mockup mirrors, with the source symbol for each
-   (`CanLaunchGlass`, `GlassLabels.StateLabel`, `PendingEstimateSources`).
+   (`CanLaunchGlass`, `GlassLabels.StateLabel`).
 3. Frame rules as numbers.
 4. Decisions taken and their authority (design README, area doc under
    `docs/product/`, operator issue number).
