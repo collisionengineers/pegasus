@@ -7,6 +7,8 @@ states the wording rules and when each screen and sentence appears.
 
 ## Files
 
+The static files are in [`wwwroot/capture`](../wwwroot/capture/):
+
 - `shell.html`: the markup the Razor page emits inside `<body>`, with the element
   ids `capture.js` needs and the placeholders the page fills.
 - `capture.css`: the prototype's stylesheet, then one class for each former
@@ -41,7 +43,7 @@ states the wording rules and when each screen and sentence appears.
 
 ## Asset manifest
 
-Keys are the path under `img/` without the extension. `asset()` also accepts keys that keep the extension (`d/fd-1-o.jpg`), which is what `PhotoCapture/CaptureAssets.cs` emits:
+Keys are the path under `img/` with the extension (`d/fd-1-o.jpg`), which is what `PhotoCapture/CaptureAssets.cs` emits. `asset()` also accepts a name without it:
 
 - `logo`, `guide`, `car-top`: `logo.webp` is the header logo, `guide.webp` the
   graphic of the eight overview angles and `car-top.webp` the top-down car.
