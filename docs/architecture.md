@@ -16,7 +16,8 @@ procedures in the [runbook](runbook.md) and skills; estate facts in
   Consumption apps (Worker, classifier agent), one Azure SQL S1 database,
   Storage, Key Vault, Document Intelligence and Communication Services.
 - SQL holds state and history, Box holds files, and Blob holds only
-  transient bytes and rebuildable caches.
+  transient bytes, rebuildable caches, the Web's Data Protection key ring and
+  the Functions apps' deployment packages.
 - Releases go out from an authorised workstation with azd and Bicep; CI
   tests and never deploys.
 
@@ -41,10 +42,10 @@ All in `rg-pegasus-prod`; names and identities are in
 | Azure SQL database `pegasus` | Standard S1 (20 DTU), Entra-only authentication, not zone redundant, firewall admits Azure services. The Web keeps 64 connections to it open and ready (`Min Pool Size=64` in its connection string); the Worker keeps none |
 | Transport storage | Queues `intake-work` and `intake-work-poison`; Worker host storage and package |
 | Custody storage | `transient-intake` (intake staging, staged MCP uploads under `uploads/`, read cache under `cache/`); `authentication-ring` (the Web's Data Protection key ring) |
-| Classifier storage | Host storage and package; tables `reviewed` and `runs` (the test instance reads `runs` live) |
+| Classifier storage | Host storage and package; `classifier-requests` (the Web writes an Administrator's sweep request there, the classifier its last scheduled sweep); tables `reviewed` and `runs` (the test instance reads `runs` live) |
 | Key Vault | Standard, RBAC, purge protection; read by Key Vault references |
 | Managed identities | One user-assigned identity each for Web, Worker and classifier |
-| Document Intelligence | S0, local auth off; only the Worker may call it |
+| Document Intelligence | S0, local auth off; only the Worker and the hosted test instance's registration may call it |
 | Communication Services | SMS for photo-link texts, UK data location; number bought by hand |
 | Log Analytics, Application Insights | Workspace-based component with local auth off, 31-day retention, one 0.5 GB daily cap on both |
 
@@ -88,11 +89,15 @@ off and seven-day blob soft delete; none has a lifecycle rule.
   `wwwroot/` (static assets and the capture app), `Mcp/`, `PrincipalApi/`,
   `PhotoCapture/`, `Health/`, `Authentication/` and `Background/` (the
   Web's hosted provider and automatic-request work).
-- `src/Pegasus.Worker`: the Functions composition root and the five
+- `src/Pegasus.Worker`: the Functions composition root and the six
   functions; a trigger calls a Core use case and holds no rule.
 - `src/pegasus-classifier-agent`: the timer entry and request-marker check, the agent run over
   Pegasus's MCP tools, its `reviewed` and `runs` stores, and a replay
   harness over a fixture.
+- `src/pegasus-whatsapp-classifier-agent`: the test-instance-only WhatsApp
+  classifier: its runtime, guardrails and replay harness.
+- `src/pegasus-classifier-common`: the helpers the two classifier agents
+  share; `classifier.zip` carries it.
 - `tests/`: `Pegasus.Core.Tests` (policy, no database),
   `Pegasus.ArchitectureTests` (dependency and repository contracts),
   `Pegasus.IntegrationTests` (SQL Server, Web host and adapters), `Shared`.
@@ -121,7 +126,7 @@ package carries one version, set when the operator asks for a release.
 | --- | --- | --- |
 | `CollisionEngineers.MotMileage` | The latest MOT mileage, the `mot-mileage-estimate` projection, the figure to fill with its reason, stated-mileage plausibility and the range check of a figure against MOT history | Referenced by `Pegasus.Core`; owns MOT mileage estimation and its fill policy |
 | `CollisionEngineers.Registration` | Normalises a UK registration, checks its shape, writes it as on the vehicle, finds registrations in text | Not referenced; Pegasus keeps its own normalisers |
-| `CollisionEngineers.VehicleLookup` | Lookup contracts, DVLA and DVSA records, MOT defects, the provider merge, compliance checks, odometer conversion | Not referenced; `Core/Vehicle/LookupContracts.cs` and the fill policy are Pegasus's own |
+| `CollisionEngineers.VehicleLookup` | Lookup contracts, DVLA and DVSA records, MOT defects, the provider merge, compliance checks, odometer conversion | No direct reference: its types arrive with MotMileage, and `Pegasus.Core` and `Pegasus.Infrastructure` compile against them; `Core/Vehicle/LookupContracts.cs` and the fill policy are Pegasus's own |
 | `CollisionEngineers.VehicleLookup.DvlaDvsa` | The DVLA VES and DVSA MOT History HTTP clients and fixture replay | Not referenced; `Infrastructure/Vehicle/DvlaDvsaProductionAdapter.cs` is Pegasus's own |
 | `CollisionEngineers.CompoundDocuments` | Legacy Word `.doc` and Outlook `.msg` readers with resource limits | Not referenced; `Infrastructure/Intake/DocumentExtraction` holds Pegasus's own copy |
 | `CollisionEngineers.Money` | Exact GBP rounding, whole-pence checks, `£` formatting and VAT splits | Not referenced; Pegasus rounds in its own policies |
@@ -207,19 +212,20 @@ Where a change belongs:
   **Why.** Bounded cost, and a photo link's path and a Glass's editor key are
   credentials.
 - **Decision.** Alerts mail one action group: Web 5xx above one in five
-  minutes, three failed readiness probes in 15 minutes and three failed
-  `PendingWorkRecoveryFunction` runs in 15 minutes, the Inbox poll failing
-  (Sev1);
-  correlated exceptions, or one exception repeated three times, over 30
-  minutes, three matching failures
-  in 15 minutes and one chasing failure in an hour (Sev2, read every 15
-  minutes); telemetry at 80% of the cap (Sev3). A monthly budget of 75 warns
-  at 50, 80 and 100% and at a 100% forecast. **Why.** Availability,
+  minutes, three failed readiness probes in 15 minutes, three failed
+  `PendingWorkRecoveryFunction` runs in 15 minutes (the Inbox poll failing)
+  and a Case's Box folder filing paused (Sev1); a correlated exception on a
+  failed operation, or one exception repeated three times, over 30 minutes,
+  three matching failures in 15 minutes and one chasing failure in an hour
+  (Sev2, read every 15 minutes); telemetry at 80% of the cap (Sev3). A monthly
+  budget of 75 warns at 50, 80 and 100% and at a 100% forecast. **Why.**
+  Availability,
   unexpected faults and the two sweeps staff depend on; a budget is not a cap.
 - **Decision.** Database recovery is Azure SQL point-in-time restore, then
   mail and Box state are reconciled by their stored ids. The 7-day window is
-  declared, and the database and both storage accounts hold a delete lock,
-  which a release lifts by name before deleting a locked resource. **Why.**
+  declared, and the database and the transport and custody storage accounts
+  hold a delete lock, which a release lifts by name before deleting a locked
+  resource. **Why.**
   Managed backups and no restore estate of our own.
 
 ### Data and SQL
@@ -431,7 +437,8 @@ Where a change belongs:
   `.doc`/`.msg` reader sit behind one Core reader contract with fixed bounds
   (8 nested e-mails, 128 MIME parts, 25 MB decoded, DOCX/OpenDocument and PDF budgets, a
   30-second PDF deadline) and record their versions; PDFium renders a page
-  only when PdfPig cannot decode a possible photograph's raster. **Why.**
+  only when PdfPig cannot decode a possible photograph's raster, or when an
+  Automation MCP file download returns a scanned page. **Why.**
   Proven parsers, hostile inputs cannot exhaust the host, and JPEG 2000,
   JBIG2 and CCITT photos are not lost.
 - **Decision.** Reports, fee notes and Estimate documents render in process
@@ -447,9 +454,10 @@ Where a change belongs:
 ### AI and OCR
 
 - **Decision.** Scanned PDF pages go to Document Intelligence
-  `prebuilt-layout` over REST at API version `2024-11-30`, called only by
-  the Worker's identity, one durable operation per PDF that resumes rather
-  than resubmits; text pages are read by PdfPig. **Why.** Readable pages stay
+  `prebuilt-layout` over REST at API version `2024-11-30`, called by the
+  Worker's identity and, for the hosted test instance's OCR, its
+  registration, one durable operation per PDF that resumes rather than
+  resubmits; text pages are read by PdfPig. **Why.** Readable pages stay
   free and deterministic, and no key is stored.
 - **Decision.** Plate reading runs in process on ONNX Runtime with vendored,
   SHA-256-pinned models. **Why.** Plate-specialised, no image leaves
@@ -621,12 +629,14 @@ built.
   EF model is built at each start (about 10 seconds), with no compiled
   model. **Why.** The first request is not cold, and starts happen only at
   deploys and restarts.
-- **Decision.** One `IMemoryCache` per process through
-  `EvictableCacheEntry`; a Web writer evicts after commit, other copies
-  expire. Cached: account reads, names and signatures (300 s; a save
-  re-reads the version it compares), workflow configuration
-  and the Send to AI switch (30 s), the mailbox list and unacknowledged
-  release note (30 s sliding, 300 s ceiling), the unread count (30 s).
+- **Decision.** One `IMemoryCache` per process. The reads listed here go
+  through `EvictableCacheEntry`; a Web writer evicts after commit, other copies
+  expire: account reads, names and signatures (300 s; a save re-reads the
+  version it compares), the image tag vocabulary, labour rate cards, contact
+  choices and unroadworthy reasons (300 s), workflow configuration and the Send
+  to AI switch (30 s), the mailbox list and unacknowledged release note (30 s
+  sliding, 300 s ceiling), the unread count (30 s). Other entries are set
+  directly, such as the shutdown schedule (5 s).
   **Why.** One mechanism, exact eviction on the one Web instance.
 - **Decision.** A request's independent reads run at most four at a time,
   each on its own context. **Why.** A page cannot flood the database.
@@ -665,8 +675,8 @@ built.
   changes job picks lanes from the paths (invariants, infrastructure,
   classifier, unit, six-shard SQL integration with a partition check); a lane
   already green on its identical input tree is skipped; a pull request keeps
-  one live run; a `dev` push is never cancelled; a `main` push runs only the
-  history guard.
+  one live run; a `dev` push is never cancelled; a `main` push runs the
+  history guard and the invariants lane, and no other.
   **Why.** CI on the exact head is release evidence, on the platform Azure
   runs.
 - **Decision.** The invariants lane checks documentation links
