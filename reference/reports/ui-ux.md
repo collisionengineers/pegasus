@@ -7,7 +7,7 @@ what needs attention, and the next safe action.
 
 ## Language
 
-- Use sentence case, active voice, and the business terms recorded in the unavailable historical path `../../CONTEXT.md`.
+- Use sentence case, active voice, and the business terms recorded in [`CONTEXT.md`](../../CONTEXT.md).
 - Say what the handler can see or do, not how the system implements it.
 - Never render cloud products, service layers, routes, schemas, payloads, feature flags, deployment state,
   planning labels, ticket IDs, or internal identifiers.
