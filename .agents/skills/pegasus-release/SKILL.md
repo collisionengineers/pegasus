@@ -160,9 +160,11 @@ requires only that `dev` still contains the approved SHA. The agent never
 retries a refused promotion with a rebase, a reset, an unleased push or a
 different SHA.
 
-Each Normal or Destructive deployment explicitly supplies `-CountdownMinutes`
-from 1 to 15, or `-SkipCountdown`; promotion-only takes neither. The countdown
-runs before any deployment or estate change. A 75-second lead-in lets each open shell
+The first release installing the countdown cannot warn through the old Web app:
+use `-SkipCountdown` and record that skip in the release entry. Thereafter each
+Normal or Destructive deployment explicitly supplies `-CountdownMinutes` from
+1 to 15, or `-SkipCountdown`; promotion-only takes neither. The countdown runs
+before any deployment or estate change. A 75-second lead-in lets each open shell
 learn the schedule before the chosen countdown begins; allow the lead-in plus
 the chosen minutes. Staff receive the applicable 15, 10,
 5, 4, 3, 2 and 1 minute warnings. At the end of the countdown, open staff tabs
