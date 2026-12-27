@@ -362,8 +362,7 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
 - The list shows its last successful update with a manual refresh, and
   separate stale and unavailable states. It is stale a fixed 15 minutes after
   the newest successful poll, and unavailable when nothing has polled or
-  every mailbox is waiting to retry after a failure. It never refreshes by
-  itself.
+  every mailbox sits on a failure. It never refreshes by itself.
 - A count or list whose query has not run shows nothing, never `0`.
 - Search reads message bodies, attachment file names and searchable
   attachment text within the current filters, and says for each result
