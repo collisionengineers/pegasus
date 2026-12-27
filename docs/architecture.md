@@ -16,8 +16,9 @@ procedures in the [runbook](runbook.md) and skills; estate facts in
   Consumption apps (Worker, classifier agent), one Azure SQL S1 database,
   Storage, Key Vault, Document Intelligence and Communication Services.
 - SQL holds state and history, Box holds files, and Blob holds only
-  transient bytes, rebuildable caches, the Web's Data Protection key ring and
-  the Functions apps' deployment packages.
+  transient bytes, rebuildable caches, the Web's Data Protection key ring, the
+  classifier's sweep request and last-sweep markers, and the Functions apps'
+  host storage and deployment packages.
 - Releases go out from an authorised workstation with azd and Bicep; CI
   tests and never deploys.
 
