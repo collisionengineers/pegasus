@@ -129,9 +129,11 @@ wake-up endpoint, not a mail reader.
   reason.
 - A new-message notification for a mailbox with neither box ticked is not
   queued. Its lifecycle events are.
-- A matched notification queues only the subscription and mailbox ids and is
-  acknowledged promptly. The endpoint never downloads, classifies, extracts,
-  associates, allocates or changes a message.
+- A matched notification queues only the mailbox and subscription ids, the
+  subscription generation, the kind of wake and, for a new message, its
+  immutable message id, and is acknowledged promptly. The endpoint never
+  downloads, classifies, extracts, associates, allocates or changes a
+  message.
 - Once it has read a batch it finishes queuing it within 30 seconds even if
   Graph has hung up; Graph's later resend is a safe duplicate. A failed
   subscription write is logged and recorded on the subscription row.
@@ -360,7 +362,8 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
 - The list shows its last successful update with a manual refresh, and
   separate stale and unavailable states. It is stale a fixed 15 minutes after
   the newest successful poll, and unavailable when nothing has polled or
-  every mailbox sits on a failure. It never refreshes by itself.
+  every mailbox is waiting to retry after a failure. It never refreshes by
+  itself.
 - A count or list whose query has not run shows nothing, never `0`.
 - Search reads message bodies, attachment file names and searchable
   attachment text within the current filters, and says for each result
@@ -466,10 +469,10 @@ classification, association, read state, Case state or custody.
   ([documents](documents.md) owns the viewers). No attachment carries an
   outcome or a note of its own, including a file that could not be read.
 - A message that opened a Triage and is linked to no Case shows that Triage
-  as its Case, with Open Triage and Link to Case. A message that registered a
-  Vehicle images record and is linked to no Case shows that Image reference as
-  its Case and its Type once in the head (with no duplicate Vehicle images
-  outcome chip).
+  as its Case, by its `t.` reference, which opens it, with Link to Case. A
+  message that registered a Vehicle images record and is linked to no Case
+  shows that Image reference as its Case and its Type once in the head (with
+  no duplicate Vehicle images outcome chip).
 - A message that left the list's scope after it was opened stays readable,
   with a note saying so and a way back.
 
@@ -560,7 +563,8 @@ mailbox's Deleted Items, recoverably. Nothing is ever deleted permanently,
 and no staff action moves a chosen message.
 
 - Only the Worker moves mail. Web cannot, and a host without the Worker's
-  mailbox access leaves mail where it is (`mailbox_not_permitted`).
+  mailbox access runs neither tidy, so mail stays where it is and nothing is
+  recorded. A mailbox that refuses a move records `mailbox_not_permitted`.
 - A move runs only in an activated mailbox with at least one box ticked.
 - Both tidies run on the Worker's every-minute timer, so mail moves one to
   two minutes after Send, once the Sent item is confirmed.
@@ -570,9 +574,10 @@ and no staff action moves a chosen message.
 **The answered instruction.** A report send that replied to a retained
 instruction moves that instruction once its Sent item is confirmed. It is
 recorded on the send as moved, already in Deleted Items, missing from the
-mailbox, or failed, and written to the Case's history. When the stored
-identity no longer resolves it is looked up by its retained Message-ID as the
-correspondence tidy's messages are; the Sent Items copy is left. Nothing else moves:
+mailbox, or failed; all but a missing one is also written to the Case's
+history. When the stored identity no longer resolves it is looked up by its
+retained Message-ID as the correspondence tidy's messages are; the Sent Items
+copy is left. Nothing else moves:
 not for a send that is not a report, not for one never confirmed Sent, and
 not for a report sent without a retained instruction.
 
@@ -614,4 +619,6 @@ also ends the run for every mailbox; a server error leaves only the mailbox
 that answered it alone for the rest of the run, and the other mailboxes'
 moves go on. Permission refusals and other errors count. Each outcome is
 written to the Case's (or Triage Case's) history and shown in its Notes
-([case-workspace](case-workspace.md)); it takes no Case version.
+([case-workspace](case-workspace.md)), except one that finds only messages
+missing from the mailbox, which is recorded on the send alone; history takes
+no Case version.
