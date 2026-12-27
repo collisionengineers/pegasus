@@ -1,7 +1,6 @@
-using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Pegasus.Core.Intake;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Workflow;
@@ -14,8 +13,7 @@ namespace Pegasus.IntegrationTests;
 /// The send journal lists a confirmed send that carried the Delete
 /// case correspondence tick, names the Case's received e-mails as they stand
 /// linked now (Inbox scope, Approved and activated mailboxes, held when the
-/// send was prepared) with the one original of a staff forward held in
-/// instructions@ or pegasustest@, records each run
+/// send was prepared), records each run
 /// under the operation's version guard where the Notes tab reads it,
 /// and stops listing after three failed runs.
 /// </summary>
@@ -33,8 +31,6 @@ public sealed class SentCaseCorrespondenceTidyPersistenceTests
     private static readonly DateTimeOffset SentAtUtc = new(2026, 11, 10, 8, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset PreparedAtUtc = SentAtUtc.AddMinutes(-5);
     private static readonly DateTimeOffset NowUtc = new(2026, 11, 10, 9, 0, 0, TimeSpan.Zero);
-    private static readonly Guid InstructionsMailboxId =
-        AdministrationPolicyModelConfiguration.InitialInstructionsMailboxId;
     private const long WorkflowVersion = 4;
 
     private enum Linking
@@ -86,14 +82,79 @@ public sealed class SentCaseCorrespondenceTidyPersistenceTests
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var estate = await SeedEstateAsync(database);
-        await EnableInstructionsMailboxAsync(database);
         var before = await ReceiveAsync(database, estate.CaseId, Linking.AcceptedLink, estate.MailboxId,
             retainedAtUtc: PreparedAtUtc.AddMinutes(-1));
         var unlinked = await ReceiveAsync(database, estate.CaseId, Linking.ActiveAssociation, estate.MailboxId,
             retainedAtUtc: PreparedAtUtc.AddMinutes(-1));
-        var originalAtBooking = Guid.NewGuid();
-        var forwardAtBooking = await ReceiveForwardAsync(database, estate.CaseId, InstructionsMailboxId,
-            EngineersAddress, originalAtBooking, PreparedAtUtc.AddMinutes(-1));
+        var command = await BookTidyingReplyAsync(database, estate, before);
+        await using (var db = await database.CreateContextAsync())
+        {
+            var receipt = await db.RetainedMailboxMessages.Where(row => row.Id == unlinked)
+                .Select(row => row.ExternalReceiptToken).SingleAsync();
+            await db.IntakeManualAssociations.Where(association => db.IntakeReceipts.Any(row =>
+                    row.Id == association.IntakeReceiptId && row.ExternalReceiptToken == receipt))
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.IsActive, false));
+        }
+        var linkedLater = await ReceiveAsync(database, estate.CaseId, Linking.AcceptedLink, estate.MailboxId,
+            retainedAtUtc: PreparedAtUtc.AddMinutes(-2));
+        var arrivedLater = await ReceiveAsync(database, estate.CaseId, Linking.AcceptedLink, estate.MailboxId,
+            retainedAtUtc: PreparedAtUtc.AddMinutes(1));
+        await AddSentReplyAsync(database, estate, command);
+        var store = Store(database);
+        var candidate = Assert.Single(await store.ListDueAsync(10, CancellationToken.None));
+        Assert.Equal(PreparedAtUtc, candidate.PreparedAtUtc);
+        Assert.IsType<ScheduledTidyEligibility>(candidate.BookingEligibility);
+        var mover = new RecordingMover();
+        var result = await new TidySentCaseCorrespondence(store, mover, TimeProvider.System)
+            .ExecuteAsync(10, ActionActor.SystemWorker(Actor), CancellationToken.None);
+        Assert.Equal(1, result.MovedCount);
+        Assert.Contains(mover.Moves, move => move.ImmutableMessageId == ImmutableId(before));
+        Assert.DoesNotContain(mover.Moves, move => move.ImmutableMessageId == ImmutableId(linkedLater)
+            || move.ImmutableMessageId == ImmutableId(arrivedLater) || move.ImmutableMessageId == ImmutableId(unlinked));
+    }
+
+    /// <summary>
+    /// A send booked while the eligibility record also listed forwarded
+    /// originals still tidies the messages it named.
+    /// </summary>
+    [Fact]
+    public async Task ABookedSendWithAnOldEligibilityRecordStillTidiesItsMessages()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var estate = await SeedEstateAsync(database);
+        var held = await ReceiveAsync(database, estate.CaseId, Linking.AcceptedLink, estate.MailboxId,
+            retainedAtUtc: PreparedAtUtc.AddMinutes(-1));
+        var command = await BookTidyingReplyAsync(database, estate, held);
+        await using (var db = await database.CreateContextAsync())
+        {
+            var scheduled = await db.Set<ScheduledMailEntity>().SingleAsync();
+            var record = JsonNode.Parse(scheduled.TidyEligibilityJson!)!.AsObject();
+            record["UnretainedOriginals"] = new JsonArray(new JsonObject
+            {
+                ["MailboxIdentity"] = "engineers-mailbox",
+                ["SentFolderIdentity"] = "sent",
+                ["InternetMessageId"] = "original@example.invalid"
+            });
+            scheduled.TidyEligibilityJson = record.ToJsonString();
+            await db.SaveChangesAsync();
+        }
+        await AddSentReplyAsync(database, estate, command);
+        var mover = new RecordingMover();
+
+        var result = await new TidySentCaseCorrespondence(Store(database), mover, TimeProvider.System)
+            .ExecuteAsync(10, ActionActor.SystemWorker(Actor), CancellationToken.None);
+
+        Assert.Equal(1, result.MovedCount);
+        Assert.Equal(ImmutableId(held), Assert.Single(mover.Moves).ImmutableMessageId);
+    }
+
+    /// <summary>
+    /// Books, at <see cref="PreparedAtUtc"/>, a reply to <paramref name="replyTo"/>
+    /// that carries the tick, as a member of staff schedules it.
+    /// </summary>
+    private static async Task<StaffMailSendCommand> BookTidyingReplyAsync(
+        LocalDbTestDatabase database, Estate estate, Guid replyTo)
+    {
         await using var scope = database.CreateAsyncScope();
         var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
@@ -108,7 +169,7 @@ public sealed class SentCaseCorrespondenceTidyPersistenceTests
         }
         var command = new StaffMailSendCommand(actor, estate.MailboxId, 1, StaffMailPurpose.GeneralCorrespondence,
             estate.CaseId, WorkflowVersion, StaffMailComposeMode.Reply,
-            new(before, estate.MailboxId, ImmutableId(before), $"<{before:N}@example.invalid>", "conversation"),
+            new(replyTo, estate.MailboxId, ImmutableId(replyTo), $"<{replyTo:N}@example.invalid>", "conversation"),
             [new("recipient@example.invalid", null)], [], "Subject", "Body", [], "scheduled-tidy",
             TidiesCaseCorrespondence: true);
         var schedule = new ScheduledMail(Guid.NewGuid(), estate.CaseId, WorkflowVersion, SentAtUtc, 1,
@@ -116,42 +177,17 @@ public sealed class SentCaseCorrespondenceTidyPersistenceTests
         var schedules = new EfScheduledMailStore(factory, new TidyClock(PreparedAtUtc));
         await schedules.BookAsync(schedule, CancellationToken.None);
         Assert.True(await schedules.ChangeAsync(estate.CaseId, schedule.Id, 1, SentAtUtc.AddMinutes(10), CancellationToken.None));
-        await using (var db = await factory.CreateDbContextAsync())
-        {
-            var receipt = await db.RetainedMailboxMessages.Where(row => row.Id == unlinked)
-                .Select(row => row.ExternalReceiptToken).SingleAsync();
-            await db.IntakeManualAssociations.Where(association => db.IntakeReceipts.Any(row =>
-                    row.Id == association.IntakeReceiptId && row.ExternalReceiptToken == receipt))
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.IsActive, false));
-        }
-        var linkedLater = await ReceiveAsync(database, estate.CaseId, Linking.AcceptedLink, estate.MailboxId,
-            retainedAtUtc: PreparedAtUtc.AddMinutes(-2));
-        var arrivedLater = await ReceiveAsync(database, estate.CaseId, Linking.AcceptedLink, estate.MailboxId,
-            retainedAtUtc: PreparedAtUtc.AddMinutes(1));
-        var originalLinkedLater = Guid.NewGuid();
-        var forwardLinkedLater = await ReceiveForwardAsync(database, estate.CaseId, InstructionsMailboxId,
-            EngineersAddress, originalLinkedLater, PreparedAtUtc.AddMinutes(-2));
+        return command;
+    }
+
+    /// <summary>The confirmed send of the booked <paramref name="command"/>.</summary>
+    private static async Task AddSentReplyAsync(
+        LocalDbTestDatabase database, Estate estate, StaffMailSendCommand command)
+    {
         var operation = Operation(estate, SentAtUtc, StaffMailPurpose.GeneralCorrespondence, contextId: estate.CaseId);
-        operation.ActorSubjectId = actor.SubjectId;
+        operation.ActorSubjectId = command.Actor.SubjectId;
         operation.OperationKey = command.OperationKey;
         await AddAsync(database, operation);
-        var store = Store(database);
-        var candidate = Assert.Single(await store.ListDueAsync(10, CancellationToken.None));
-        Assert.Equal(PreparedAtUtc, candidate.PreparedAtUtc);
-        var eligibility = Assert.IsType<ScheduledTidyEligibility>(candidate.BookingEligibility);
-        Assert.Contains(new UnretainedForwardOriginal("engineers-mailbox", "sent", ForwardedIdentity(originalAtBooking)),
-            eligibility.UnretainedOriginals);
-        Assert.DoesNotContain(new UnretainedForwardOriginal("engineers-mailbox", "sent", ForwardedIdentity(originalLinkedLater)),
-            eligibility.UnretainedOriginals);
-        var mover = new RecordingMover();
-        var result = await new TidySentCaseCorrespondence(store, mover, TimeProvider.System)
-            .ExecuteAsync(10, ActionActor.SystemWorker(Actor), CancellationToken.None);
-        Assert.Equal(2, result.MovedCount);
-        Assert.Contains(mover.Moves, move => move.ImmutableMessageId == ImmutableId(before));
-        Assert.Contains(mover.Moves, move => move.ImmutableMessageId == ImmutableId(forwardAtBooking));
-        Assert.DoesNotContain(mover.Moves, move => move.ImmutableMessageId == ImmutableId(linkedLater)
-            || move.ImmutableMessageId == ImmutableId(arrivedLater) || move.ImmutableMessageId == ImmutableId(forwardLinkedLater)
-            || move.ImmutableMessageId == ImmutableId(unlinked));
     }
 
     private sealed class TidyClock(DateTimeOffset now) : TimeProvider
@@ -267,248 +303,6 @@ public sealed class SentCaseCorrespondenceTidyPersistenceTests
         var messages = await Store(database).ListMessagesAsync(estate.CaseId, PreparedAtUtc, CancellationToken.None);
 
         Assert.Equal(approved, Assert.Single(messages).RetainedMessageId);
-    }
-
-    /// <summary>
-    /// A staff forward held in instructions@ takes its original with it,
-    /// from the mailbox that forwarded it, though the forward is the only
-    /// e-mail linked to the Case. An original that is linked too is named once.
-    /// </summary>
-    [Fact]
-    public async Task TheOriginalOfAStaffForwardHeldInInstructionsIsNamedThoughItHoldsNoCase()
-    {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
-        var estate = await SeedEstateAsync(database);
-        await EnableInstructionsMailboxAsync(database);
-        var unlinked = await ReceiveOriginalAsync(
-            database, estate.CaseId, Linking.None, estate.MailboxId, PreparedAtUtc.AddHours(-6));
-        var linked = await ReceiveOriginalAsync(
-            database, estate.CaseId, Linking.AcceptedLink, estate.MailboxId, PreparedAtUtc.AddHours(-5));
-        var forward = await ReceiveForwardAsync(
-            database, estate.CaseId, InstructionsMailboxId, "Engineers@Example.invalid", unlinked, PreparedAtUtc.AddHours(-4));
-        var second = await ReceiveForwardAsync(
-            database, estate.CaseId, InstructionsMailboxId, EngineersAddress, linked, PreparedAtUtc.AddHours(-3));
-
-        var messages = await Store(database).ListMessagesAsync(estate.CaseId, PreparedAtUtc, CancellationToken.None);
-
-        Assert.Equal([unlinked, linked, forward, second], messages.Select(item => item.RetainedMessageId));
-        Assert.Equal(
-            ["engineers-mailbox", "engineers-mailbox", "instructions-mailbox", "instructions-mailbox"],
-            messages.Select(item => item.MailboxIdentity));
-        Assert.Equal(ImmutableId(unlinked), messages[0].ImmutableMessageId);
-    }
-
-    /// <summary>
-    /// A staff message only copied to instructions@ is our own reply, not a
-    /// forward: it moves no original, retained or not, out of the sender's
-    /// mailbox.
-    /// </summary>
-    [Fact]
-    public async Task AStaffMessageOnlyCopiedToInstructionsMovesNoOriginal()
-    {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
-        var estate = await SeedEstateAsync(database);
-        await EnableInstructionsMailboxAsync(database);
-        var answered = await ReceiveOriginalAsync(
-            database, estate.CaseId, Linking.None, estate.MailboxId, PreparedAtUtc.AddHours(-6));
-        var copy = await ReceiveForwardAsync(
-            database, estate.CaseId, InstructionsMailboxId, EngineersAddress, answered, PreparedAtUtc.AddHours(-4));
-        var neverRetained = await ReceiveForwardAsync(
-            database, estate.CaseId, InstructionsMailboxId, EngineersAddress, Guid.NewGuid(), PreparedAtUtc.AddHours(-3));
-        await using (var db = await database.CreateContextAsync())
-        {
-            foreach (var row in await db.RetainedMailboxMessages
-                .Where(item => item.Id == copy || item.Id == neverRetained)
-                .ToArrayAsync())
-            {
-                row.CcAddressesJson = row.ToAddressesJson;
-                row.ToAddressesJson = """["handler@example.invalid"]""";
-            }
-
-            await db.SaveChangesAsync();
-        }
-        var store = Store(database);
-
-        var messages = await store.ListMessagesAsync(estate.CaseId, PreparedAtUtc, CancellationToken.None);
-
-        Assert.Equal([copy, neverRetained], messages.Select(item => item.RetainedMessageId));
-        Assert.Empty(await store.ListUnretainedForwardOriginalsAsync(
-            estate.CaseId, PreparedAtUtc, CancellationToken.None));
-    }
-
-    /// <summary>
-    /// A forward held in the test instance's own mailbox, pegasustest@, names
-    /// its original as one held in instructions@ does.
-    /// </summary>
-    [Fact]
-    public async Task TheOriginalOfAStaffForwardHeldInTheTestInstanceMailboxIsNamed()
-    {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
-        var estate = await SeedEstateAsync(database);
-        var original = await ReceiveOriginalAsync(
-            database, estate.CaseId, Linking.None, estate.MailboxId, PreparedAtUtc.AddHours(-6));
-        var forward = await ReceiveForwardAsync(
-            database, estate.CaseId, estate.TestInstanceMailboxId, EngineersAddress, original, PreparedAtUtc.AddHours(-4));
-
-        var messages = await Store(database).ListMessagesAsync(estate.CaseId, PreparedAtUtc, CancellationToken.None);
-
-        Assert.Equal([original, forward], messages.Select(item => item.RetainedMessageId));
-        Assert.Equal(["engineers-mailbox", "pegasustest-mailbox"], messages.Select(item => item.MailboxIdentity));
-    }
-
-    /// <summary>
-    /// One original for each forward: the forward of a later message of
-    /// a thread names the earlier ones too, and those stay in the forwarding
-    /// mailbox unless they are themselves linked to the Case.
-    /// </summary>
-    [Fact]
-    public async Task OnlyTheForwardedMessageGoesWithAForwardNotTheEarlierMessagesOfItsThread()
-    {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
-        var estate = await SeedEstateAsync(database);
-        await EnableInstructionsMailboxAsync(database);
-        var root = await ReceiveOriginalAsync(
-            database, estate.CaseId, Linking.None, estate.MailboxId, PreparedAtUtc.AddHours(-9));
-        var linkedEarlier = await ReceiveOriginalAsync(
-            database, estate.CaseId, Linking.AcceptedLink, estate.MailboxId, PreparedAtUtc.AddHours(-8));
-        var forwarded = await ReceiveOriginalAsync(
-            database, estate.CaseId, Linking.None, estate.MailboxId, PreparedAtUtc.AddHours(-7));
-        var forward = await ReceiveForwardAsync(
-            database, estate.CaseId, InstructionsMailboxId, EngineersAddress, forwarded, PreparedAtUtc.AddHours(-4),
-            root, linkedEarlier);
-
-        var messages = await Store(database).ListMessagesAsync(estate.CaseId, PreparedAtUtc, CancellationToken.None);
-
-        Assert.DoesNotContain(root, messages.Select(item => item.RetainedMessageId));
-        Assert.Equal([linkedEarlier, forwarded, forward], messages.Select(item => item.RetainedMessageId));
-    }
-
-    /// <summary>
-    /// The bounds: an original that holds another Case is left, as is
-    /// one in a mailbox that is not activated or that did not send the forward,
-    /// and only a forward held in instructions@ or pegasustest@ names an
-    /// original at all.
-    /// </summary>
-    [Fact]
-    public async Task AnOriginalThatHoldsAnotherCaseOrSitsOutsideTheForwardingMailboxIsLeft()
-    {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
-        var estate = await SeedEstateAsync(database);
-        await EnableInstructionsMailboxAsync(database);
-        var heldElsewhere = await ReceiveOriginalAsync(
-            database, estate.OtherCaseId, Linking.AcceptedLink, estate.MailboxId, PreparedAtUtc.AddHours(-9));
-        var notActivated = await ReceiveOriginalAsync(
-            database, estate.CaseId, Linking.None, estate.DeactivatedMailboxId, PreparedAtUtc.AddHours(-9));
-        var notTheForwarder = await ReceiveOriginalAsync(
-            database, estate.CaseId, Linking.None, estate.MailboxId, PreparedAtUtc.AddHours(-9));
-        var notInstructions = await ReceiveOriginalAsync(
-            database, estate.CaseId, Linking.None, estate.MailboxId, PreparedAtUtc.AddHours(-9));
-        var first = await ReceiveForwardAsync(
-            database, estate.CaseId, InstructionsMailboxId, EngineersAddress, heldElsewhere, PreparedAtUtc.AddHours(-4));
-        var second = await ReceiveForwardAsync(
-            database, estate.CaseId, InstructionsMailboxId, DeactivatedAddress, notActivated, PreparedAtUtc.AddHours(-3));
-        var third = await ReceiveForwardAsync(
-            database, estate.CaseId, InstructionsMailboxId, DeactivatedAddress, notTheForwarder, PreparedAtUtc.AddHours(-2));
-        // Held in engineers@, not instructions@ or pegasustest@: a forward there names no original.
-        var fourth = await ReceiveForwardAsync(
-            database, estate.CaseId, estate.MailboxId, EngineersAddress, notInstructions, PreparedAtUtc.AddHours(-1));
-
-        var messages = await Store(database).ListMessagesAsync(estate.CaseId, PreparedAtUtc, CancellationToken.None);
-
-        Assert.Equal([first, second, third, fourth], messages.Select(item => item.RetainedMessageId));
-    }
-
-    /// <summary>
-    /// A staff forward's original that Pegasus holds no copy of, as
-    /// when the mailbox that forwarded it is not read for Incoming mail, is
-    /// named by that mailbox and the Message-ID the forward answers, so the
-    /// tidy finds it in the mailbox itself. Only the forwarded message is
-    /// named, not the earlier messages of its thread.
-    /// </summary>
-    [Fact]
-    public async Task AStaffForwardsOriginalPegasusNeverRetainedIsNamedInTheMailboxThatForwardedIt()
-    {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
-        var estate = await SeedEstateAsync(database);
-        await EnableInstructionsMailboxAsync(database);
-        var neverRetained = Guid.NewGuid();
-        var earlierNeverRetained = Guid.NewGuid();
-        var forward = await ReceiveForwardAsync(
-            database, estate.CaseId, InstructionsMailboxId, "Engineers@Example.invalid", neverRetained,
-            PreparedAtUtc.AddHours(-4), earlierNeverRetained);
-        var store = Store(database);
-
-        var originals = await store.ListUnretainedForwardOriginalsAsync(estate.CaseId, PreparedAtUtc, CancellationToken.None);
-
-        Assert.Equal(
-            new UnretainedForwardOriginal("engineers-mailbox", "sent", ForwardedIdentity(neverRetained)),
-            Assert.Single(originals));
-        // The forward itself is still the retained path's.
-        Assert.Equal(
-            forward,
-            Assert.Single(await store.ListMessagesAsync(estate.CaseId, PreparedAtUtc, CancellationToken.None)).RetainedMessageId);
-    }
-
-    /// <summary>
-    /// An original Pegasus retained is never looked for in the mailbox: it is
-    /// moved by its own identity, or left because it holds another Case,
-    /// whichever the retained path decides.
-    /// </summary>
-    [Fact]
-    public async Task ARetainedOriginalIsNeverNamedAsUnretained()
-    {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
-        var estate = await SeedEstateAsync(database);
-        await EnableInstructionsMailboxAsync(database);
-        var retained = await ReceiveOriginalAsync(
-            database, estate.CaseId, Linking.None, estate.MailboxId, PreparedAtUtc.AddHours(-6));
-        var heldElsewhere = await ReceiveOriginalAsync(
-            database, estate.OtherCaseId, Linking.AcceptedLink, estate.MailboxId, PreparedAtUtc.AddHours(-6));
-        await ReceiveForwardAsync(
-            database, estate.CaseId, InstructionsMailboxId, EngineersAddress, retained, PreparedAtUtc.AddHours(-4));
-        await ReceiveForwardAsync(
-            database, estate.CaseId, InstructionsMailboxId, EngineersAddress, heldElsewhere, PreparedAtUtc.AddHours(-3));
-
-        var originals = await Store(database).ListUnretainedForwardOriginalsAsync(
-            estate.CaseId, PreparedAtUtc, CancellationToken.None);
-
-        Assert.Empty(originals);
-    }
-
-    /// <summary>
-    /// The bounds of an unretained original are the retained one's: only a
-    /// mailbox that is Approved, identified and activated is written to,
-    /// the forwarder must be an approved mailbox, only a forward held
-    /// in instructions@ or pegasustest@ names an original, and only mail held
-    /// when the send was prepared counts.
-    /// </summary>
-    [Fact]
-    public async Task AnUnretainedOriginalIsNamedOnlyForAWritableForwardingMailboxAndAForwardHeldInInstructions()
-    {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
-        var estate = await SeedEstateAsync(database);
-        await EnableInstructionsMailboxAsync(database);
-        var viaTestInstance = Guid.NewGuid();
-        await ReceiveForwardAsync(
-            database, estate.CaseId, InstructionsMailboxId, DeactivatedAddress, Guid.NewGuid(), PreparedAtUtc.AddHours(-6));
-        await ReceiveForwardAsync(
-            database, estate.CaseId, InstructionsMailboxId, "withdrawn@example.invalid", Guid.NewGuid(), PreparedAtUtc.AddHours(-5));
-        await ReceiveForwardAsync(
-            database, estate.CaseId, InstructionsMailboxId, "someone@elsewhere.invalid", Guid.NewGuid(), PreparedAtUtc.AddHours(-4));
-        // Held in engineers@, not instructions@ or pegasustest@: a forward there names no original.
-        await ReceiveForwardAsync(
-            database, estate.CaseId, estate.MailboxId, EngineersAddress, Guid.NewGuid(), PreparedAtUtc.AddHours(-3));
-        await ReceiveForwardAsync(
-            database, estate.CaseId, InstructionsMailboxId, EngineersAddress, Guid.NewGuid(), PreparedAtUtc.AddMinutes(1));
-        await ReceiveForwardAsync(
-            database, estate.CaseId, estate.TestInstanceMailboxId, EngineersAddress, viaTestInstance, PreparedAtUtc.AddHours(-2));
-
-        var originals = await Store(database).ListUnretainedForwardOriginalsAsync(
-            estate.CaseId, PreparedAtUtc, CancellationToken.None);
-
-        Assert.Equal(
-            new UnretainedForwardOriginal("engineers-mailbox", "sent", ForwardedIdentity(viaTestInstance)),
-            Assert.Single(originals));
     }
 
     [Fact]
@@ -943,72 +737,6 @@ public sealed class SentCaseCorrespondenceTidyPersistenceTests
 
     private static string ImmutableId(Guid retainedMessageId) => $"immutable-{retainedMessageId:N}";
 
-    /// <summary>The Message-ID a forward retains for the original <see cref="ReceiveForwardAsync"/> names.</summary>
-    private static string ForwardedIdentity(Guid original) =>
-        MailboxMessageIdentity.CanonicalizeInternetMessageIdentity($"{original:N}@example.invalid");
-
-    /// <summary>The seeded instructions@ row with its Graph identities saved and activated.</summary>
-    private static async Task EnableInstructionsMailboxAsync(LocalDbTestDatabase database)
-    {
-        await using var db = await database.CreateContextAsync();
-        var mailbox = await db.ApprovedMailboxes.SingleAsync(item => item.Id == InstructionsMailboxId);
-        mailbox.MailboxIdentity = "instructions-mailbox";
-        mailbox.InboxFolderIdentity = "inbox";
-        mailbox.SentFolderIdentity = "sent";
-        mailbox.ActivatedAtUtc = SentAtUtc.AddDays(-1);
-        await db.SaveChangesAsync();
-    }
-
-    /// <summary>
-    /// A received e-mail whose Message-ID is retained in its comparison form,
-    /// as the Inbox poll retains it, so a forward can name it.
-    /// </summary>
-    private static Task<Guid> ReceiveOriginalAsync(
-        LocalDbTestDatabase database,
-        Guid caseId,
-        Linking linking,
-        Guid mailboxId,
-        DateTimeOffset receivedAtUtc) =>
-        ReceiveAsync(
-            database, caseId, linking, mailboxId, receivedAtUtc: receivedAtUtc,
-            shape: message => message.CanonicalInternetMessageIdentity =
-                MailboxMessageIdentity.CanonicalizeInternetMessageIdentity(message.InternetMessageIdentity!));
-
-    /// <summary>
-    /// A message linked to the Case that <paramref name="forwardedFrom"/> sent
-    /// and whose In-Reply-To names <paramref name="original"/>, without angle
-    /// brackets, as the MIME reader retains a reply identity.
-    /// </summary>
-    private static async Task<Guid> ReceiveForwardAsync(
-        LocalDbTestDatabase database,
-        Guid caseId,
-        Guid holdingMailboxId,
-        string forwardedFrom,
-        Guid original,
-        DateTimeOffset receivedAtUtc,
-        params Guid[] earlierInThread)
-    {
-        // A forward names the mailbox holding it in its own To.
-        string holdingAddress;
-        await using (var db = await database.CreateContextAsync())
-        {
-            holdingAddress = (await db.ApprovedMailboxes.SingleAsync(item => item.Id == holdingMailboxId)).Address;
-        }
-
-        return await ReceiveAsync(
-            database, caseId, Linking.AcceptedLink, holdingMailboxId, receivedAtUtc: receivedAtUtc,
-            shape: message =>
-            {
-                message.SenderAddress = forwardedFrom;
-                message.ToAddressesJson = JsonSerializer.Serialize(new[] { holdingAddress });
-                // The message answered first, then the rest of its thread, as the reader retains them.
-                message.InReplyToIdentitiesJson = JsonSerializer.Serialize(earlierInThread
-                    .Prepend(original)
-                    .Select(id => MailboxMessageIdentity.CanonicalizeInternetMessageIdentity($"{id:N}@example.invalid"))
-                    .ToArray());
-            });
-    }
-
     /// <summary>A ticked send, prepared five minutes before its Sent item was seen.</summary>
     private static StaffMailSendOperationEntity Operation(
         Estate estate,
@@ -1257,8 +985,7 @@ public sealed class SentCaseCorrespondenceTidyPersistenceTests
         Guid GenerationId,
         Guid MailboxId,
         Guid WithdrawnMailboxId,
-        Guid DeactivatedMailboxId,
-        Guid TestInstanceMailboxId);
+        Guid DeactivatedMailboxId);
 
     private static async Task<Estate> SeedEstateAsync(LocalDbTestDatabase database)
     {
@@ -1271,7 +998,6 @@ public sealed class SentCaseCorrespondenceTidyPersistenceTests
         var mailboxId = Guid.NewGuid();
         var withdrawnMailboxId = Guid.NewGuid();
         var deactivatedMailboxId = Guid.NewGuid();
-        var testInstanceMailboxId = Guid.NewGuid();
         await using var db = await database.CreateContextAsync();
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"INSERT INTO Organizations (Role, Id, Name, Version) VALUES (N'principal', {organizationId}, {"Correspondence tidy test organization"}, {0L})");
@@ -1342,24 +1068,10 @@ public sealed class SentCaseCorrespondenceTidyPersistenceTests
                 SentFolderIdentity = "sent",
                 ActivatedAtUtc = null,
                 Version = 1
-            },
-            // The hosted test instance's own mailbox, which staff forward into there.
-            new ApprovedMailboxEntity
-            {
-                Id = testInstanceMailboxId,
-                Address = PrincipalMailRoutePolicy.TestInstanceMailboxAddress,
-                AllowIncoming = true,
-                AllowOutgoing = true,
-                MailboxGeneration = 1,
-                MailboxIdentity = "pegasustest-mailbox",
-                InboxFolderIdentity = "inbox",
-                SentFolderIdentity = "sent",
-                ActivatedAtUtc = SentAtUtc.AddDays(-1),
-                Version = 1
             });
         await db.SaveChangesAsync();
         return new(
             principalId, lineageId, caseId, otherCaseId, generationId, mailboxId, withdrawnMailboxId,
-            deactivatedMailboxId, testInstanceMailboxId);
+            deactivatedMailboxId);
     }
 }

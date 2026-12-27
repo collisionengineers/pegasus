@@ -6,14 +6,10 @@ namespace Pegasus.Core.Operations;
 /// <summary>
 /// The retained email a Case was instructed by: the mailbox message its
 /// origin receipt came from, with what a reply to it needs.
-/// <paramref name="ApprovedMailboxAddress"/> is the address of the mailbox
-/// holding it, which decides whether a staff forward is answered as though
-/// the original had arrived directly (<see cref="StaffMailAnswer"/>).
 /// </summary>
 public sealed record CaseInstructionEmail(
     Guid RetainedMessageId,
     Guid ApprovedMailboxId,
-    string ApprovedMailboxAddress,
     string ImmutableMessageId,
     string? InternetMessageId,
     string? ConversationId,
@@ -40,11 +36,8 @@ public interface ICaseInstructionEmailQueries
 /// Which mailbox a reply to one retained message leaves from: any send-ready
 /// mailbox staff choose, starting on a default ("The SOP/autopopulate should
 /// be changeable not enforced", the operator). The default
-/// is the mailbox the message arrived in (operator, 12 October 2026). A
-/// Collision Engineers staff forward held in instructions@ defaults to the
-/// mailbox that forwarded it ("Pretend instructions IS desk"; "Only
-/// instructions@"); a staff forward held in any other mailbox defaults
-/// as any message does. With no default that can send, the Principal's Send
+/// is the mailbox the message arrived in (operator, 12 October 2026), a staff
+/// forward's included. With no default that can send, the Principal's Send
 /// from is the default (<see cref="OrSendFromAsync"/>). A reply that leaves
 /// another mailbox than the one holding the message goes as a new message,
 /// since only the holding mailbox has a copy to reply in.
@@ -84,24 +77,16 @@ public sealed record StaffMailAnswer(ApprovedMailbox? Default, IReadOnlyList<App
     }
 
     /// <summary>
-    /// The answer to the message held in <paramref name="holdingMailboxId"/>
-    /// at <paramref name="holdingMailboxAddress"/>, sent by
-    /// <paramref name="senderAddress"/>, among <paramref name="mailboxes"/>.
+    /// The answer to the message held in <paramref name="holdingMailboxId"/>,
+    /// among <paramref name="mailboxes"/>.
     /// </summary>
     public static StaffMailAnswer For(
         Guid holdingMailboxId,
-        string? holdingMailboxAddress,
-        string? senderAddress,
-        string? effectiveSenderAddress,
         IReadOnlyList<ApprovedMailbox> mailboxes)
     {
         ArgumentNullException.ThrowIfNull(mailboxes);
         ApprovedMailbox[] sending = [.. mailboxes.Where(mailbox => mailbox.CanSend)];
-        return new(
-            OriginalSender(holdingMailboxAddress, senderAddress, effectiveSenderAddress) is null
-                ? sending.Sender(holdingMailboxId)
-                : Named(sending, senderAddress),
-            sending);
+        return new(sending.Sender(holdingMailboxId), sending);
     }
 
     /// <summary>
@@ -126,9 +111,6 @@ public sealed record StaffMailAnswer(ApprovedMailbox? Default, IReadOnlyList<App
         }
         var answer = For(
             detail.Summary.MailboxId,
-            detail.Summary.MailboxAddress,
-            detail.Summary.SenderAddress,
-            detail.Summary.EffectiveSenderAddress,
             await mailboxes.ListAsync(cancellationToken).ConfigureAwait(false));
         return (answer.Choices.Sender(detail.Summary.MailboxId), answer);
     }
@@ -139,25 +121,6 @@ public sealed record StaffMailAnswer(ApprovedMailbox? Default, IReadOnlyList<App
             ? null
             : sending.FirstOrDefault(mailbox =>
                 string.Equals(mailbox.Address.Trim(), address.Trim(), StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>
-    /// The original sender a message is answered to as though it had arrived
-    /// directly: a Collision Engineers staff forward's
-    /// (<see cref="PrincipalMailRoutePolicy.StaffForwardOriginalSender"/>)
-    /// while instructions@ holds it. Null for every other
-    /// message, a staff forward held in another mailbox included, which is
-    /// answered as itself.
-    /// </summary>
-    public static string? OriginalSender(
-        string? holdingMailboxAddress,
-        string? senderAddress,
-        string? effectiveSenderAddress) =>
-        string.Equals(
-            holdingMailboxAddress?.Trim(),
-            PrincipalMailRoutePolicy.StaffForwardMailboxAddress,
-            StringComparison.OrdinalIgnoreCase)
-            ? PrincipalMailRoutePolicy.StaffForwardOriginalSender(senderAddress, effectiveSenderAddress)
-            : null;
 }
 
 /// <summary>
@@ -189,12 +152,7 @@ public sealed class ResolveCaseMailSender(
         var instruction = await instructions.GetAsync(caseId, cancellationToken).ConfigureAwait(false);
         var answer = await (instruction is null
                 ? new StaffMailAnswer(null, [.. approved.Where(mailbox => mailbox.CanSend)])
-                : StaffMailAnswer.For(
-                    instruction.ApprovedMailboxId,
-                    instruction.ApprovedMailboxAddress,
-                    instruction.SenderAddress,
-                    instruction.EffectiveSenderAddress,
-                    approved))
+                : StaffMailAnswer.For(instruction.ApprovedMailboxId, approved))
             .OrSendFromAsync(instructions, caseId, cancellationToken)
             .ConfigureAwait(false);
         return new(

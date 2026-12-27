@@ -525,11 +525,7 @@ internal sealed class SendPreparationMcpTools(
             from,
             mayReadMail ? [.. to.Select(recipient => new SendRecipientToolItem(recipient.Address, null))] : null,
             mayReadMail ? [.. cc.Select(recipient => new SendRecipientToolItem(recipient.Address, null))] : null,
-            mayReadMail
-                ? StaffMailAnswer.OriginalSender(detail.Summary.MailboxAddress, detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress) is not null
-                    ? StaffMailReplySubject.For(detail.Summary.Subject, detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress)
-                    : StaffMailReplySubject.For(detail.Summary.Subject, null, null)
-                : null,
+            mayReadMail ? StaffMailReplySubject.For(detail.Summary.Subject, null, null) : null,
             null,
             attachments,
             false,

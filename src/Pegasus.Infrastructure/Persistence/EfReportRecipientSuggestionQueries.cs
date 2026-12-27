@@ -2,7 +2,6 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
-using Pegasus.Core.Intake;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 
@@ -109,22 +108,12 @@ public sealed class EfReportRecipientSuggestionQueries(
                     message.ConversationIdentity,
                     message.CcAddressesJson,
                     message.Subject,
-                    message.SenderAddress,
-                    message.BodyPlainText
+                    message.SenderAddress
                 })
                 .FirstOrDefaultAsync(cancellationToken);
             if (retained is not null && row.ReceiptChannel == "mailbox" && retained.MailboxId is { } mailboxId)
             {
-                // A staff forward held in instructions@ is answered as
-                // though the original had arrived directly, so its Cc is
-                // the original's own, less the mailbox that forwarded it.
-                var cc = StaffMailAnswer.OriginalSender(
-                        retained.MailboxAddress, retained.SenderAddress, row.EffectiveSender) is null
-                    ? JsonSerializer.Deserialize<string[]>(retained.CcAddressesJson, RetainedJsonOptions) ?? []
-                    : StaffForwardBodyCleaner.ForwardedRecipients(retained.BodyPlainText ?? string.Empty, row.EffectiveSender).Cc
-                        .Where(address => !string.Equals(
-                            address, retained.SenderAddress?.Trim(), StringComparison.OrdinalIgnoreCase))
-                        .ToArray();
+                var cc = JsonSerializer.Deserialize<string[]>(retained.CcAddressesJson, RetainedJsonOptions) ?? [];
                 instruction = new ReportInstructionMessage(
                     retained.Id,
                     mailboxId,

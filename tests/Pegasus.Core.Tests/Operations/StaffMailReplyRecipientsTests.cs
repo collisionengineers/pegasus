@@ -11,7 +11,6 @@ public sealed class StaffMailReplyRecipientsTests
 
     private static readonly string[] DeskOnly = [Desk];
     private static readonly string[] HandlerOnly = [Handler];
-    private static readonly string[] InstructionsOnly = [Instructions];
     private static readonly string[] CopyOnly = ["copy@principal.example"];
 
     private static readonly string[] ReplyToWithNoise =
@@ -23,19 +22,8 @@ public sealed class StaffMailReplyRecipientsTests
     private static readonly string[] OrdinaryCc = ["other@principal.example", "HANDLER@principal.example", "copy@principal.example"];
     private static readonly string[] OrdinaryReplyAllTo = [Handler, "Other@principal.example"];
 
-    private static readonly string[] ForwardedReplyAllTo = [Handler, "colleague@principal.example"];
-
     private static readonly string[] SplitUnchecked = ["a@x.example", "not an address", "b@x.example"];
     private static readonly string[] SplitValid = ["a@x.example", "b@x.example"];
-
-    private const string ForwardBody =
-        "Please see below.\n\n"
-        + "From: Handler <handler@principal.example>\n"
-        + "Sent: 3 November 2026 09:00\n"
-        + "To: desk@collisionengineers.co.uk; colleague@principal.example\n"
-        + "Cc: copy@principal.example\n"
-        + "Subject: New instruction\n\n"
-        + "Instruction body";
 
     [Fact]
     public void ReplyToAnOrdinaryMessageAnswersItsReplyToMailboxAddressesOnce()
@@ -47,17 +35,16 @@ public sealed class StaffMailReplyRecipientsTests
     }
 
     /// <summary>
-    /// A staff forward held in instructions@ is answered to its original
-    /// sender; the same forward held in another mailbox is
-    /// answered as itself.
+    /// A staff forward is answered as itself, to the member of staff who
+    /// forwarded it, whichever mailbox holds it.
     /// </summary>
     [Fact]
-    public void ReplyToAStaffForwardHeldInInstructionsAnswersTheOriginalSender()
+    public void ReplyToAStaffForwardAnswersItsForwarderInAnyMailbox()
     {
-        var held = StaffMailReplyRecipients.Reply(Message(Instructions, Desk, Handler, replyTo: DeskOnly));
+        var inInstructions = StaffMailReplyRecipients.Reply(Message(Instructions, Desk, Handler, replyTo: DeskOnly));
         var elsewhere = StaffMailReplyRecipients.Reply(Message(Desk, Desk, Handler, replyTo: DeskOnly));
 
-        Assert.Equal(HandlerOnly, Addresses(held.To));
+        Assert.Equal(DeskOnly, Addresses(inInstructions.To));
         Assert.Equal(DeskOnly, Addresses(elsewhere.To));
     }
 
@@ -73,36 +60,9 @@ public sealed class StaffMailReplyRecipientsTests
     }
 
     /// <summary>
-    /// Reply all to a staff forward held in instructions@ adds the original
-    /// message's To and Cc read from the forwarded header, less the mailbox
-    /// that forwarded it; the forward's own To is not read.
-    /// </summary>
-    [Fact]
-    public void ReplyAllToAStaffForwardReadsTheForwardedToAndCc()
-    {
-        var detail = Message(Instructions, Desk, Handler, replyTo: DeskOnly, to: InstructionsOnly, body: ForwardBody);
-
-        var (to, cc) = StaffMailReplyRecipients.ReplyAll(detail, Instructions);
-
-        Assert.Equal(ForwardedReplyAllTo, Addresses(to));
-        Assert.Equal(CopyOnly, Addresses(cc));
-    }
-
-    [Fact]
-    public void ReplyAllUsesTheMatchedSendersHeaderWhenItIsNotFirst()
-    {
-        const string body = "From: broker@other.example\nSent: now\nTo: unrelated@other.example\nCc: wrong@other.example\nSubject: Fwd\n\nOther.\n\n"
-            + "From: handler@principal.example\nSent: before\nTo: colleague@principal.example\nCc: copy@principal.example\nSubject: Request\n\nRequest.";
-        var detail = Message(Instructions, Desk, Handler, replyTo: DeskOnly, body: body);
-        var (to, cc) = StaffMailReplyRecipients.ReplyAll(detail, Instructions);
-        Assert.Equal(ForwardedReplyAllTo, Addresses(to));
-        Assert.Equal(CopyOnly, Addresses(cc));
-    }
-
-    /// <summary>
     /// The Triage Case's reply answers a staff forward's original sender
-    /// whichever mailbox holds it, where the message page's Reply answers it
-    /// only in instructions@.
+    /// whichever mailbox holds it, where the message page's Reply answers the
+    /// member of staff who forwarded it.
     /// </summary>
     [Fact]
     public void TheTriageReplyAnswersAStaffForwardsOriginalSenderInAnyMailbox()
