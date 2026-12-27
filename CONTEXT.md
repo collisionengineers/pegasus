@@ -58,9 +58,9 @@ _Avoid_: Received date
 **Image intake**:
 A durable Image-initiated Case record for image-only material with a usable
 normalised registration. It carries an Image Intake Reference, may merge
-into one eligible instructed Case, and otherwise awaits a definitive
-instruction or is closed by staff with a reason. It never becomes a formal
-Case/PO.
+into one eligible instructed Case or Triage Case, and otherwise awaits a
+definitive instruction or is closed by staff with a reason. It never becomes a
+formal Case/PO.
 _Avoid_: Image Case, temporary Case
 
 **Image Intake Reference**:
@@ -75,9 +75,9 @@ An organisation that routes work without thereby becoming the Principal.
 _Avoid_: Principal, client
 
 **Repairer**:
-A reusable organisation with a name, full address and contacts that may
-relate to several Principals and is deliberately associated with a Case as
-its vehicle holder or repair organisation.
+A reusable organisation with a name and optional e-mail, phone and address
+that may relate to several Principals and is deliberately associated with a
+Case as its vehicle holder or repair organisation.
 _Avoid_: Principal, image sender
 
 **Image Source**:
@@ -114,18 +114,20 @@ _Avoid_: folders
 
 **Third-party vehicle evidence**:
 Source evidence of a vehicle other than the Case vehicle, identified from
-reliable image detail and recorded by staff as the Third party image tag. It
-stays in the Case but is excluded from Case-vehicle selection and the Case
-export's images.
+reliable image detail and recorded by staff as the Third party image tag; a
+photo link's other-vehicle photos arrive already tagged. It stays in the Case
+but is excluded from Case-vehicle selection and the Case export's images.
 _Avoid_: Wrong image, unrelated evidence
 
 **Audit**:
 An Audit Case is instructed work to review another engineering firm's
 original report. A standalone Audit Case's Case/PO is `a.` plus its own
 number from the Principal's sequence (`a.QDOS26002`). It is created with or
-without that report; until a filed document is recorded as the original
-report it shows **Original report missing**. Its assessment outcome is
-recorded on the Case, not in its identity. On an Original engineer report
+without that report; on the Original engineer report workflow, while no
+original report is filed and no standalone-Audit evidence was kept at intake,
+it shows **Original report missing** until a filed document is recorded as the
+original report. Its assessment outcome is recorded on the Case, not in its
+identity. On an Original engineer report
 standalone Audit, **Create audit** may add a second Audit work to the same
 Case reviewing Collision Engineers' first Audit, with its own report under
 `ap.` (`ap.PCH26012-p`), its own fee note and an `ap.` Box subfolder. A
@@ -154,8 +156,8 @@ stay, and creating the Audit again gives it the same reference
 **Triage**:
 A Case type for an assessment request that is not a definitive instruction.
 Its Case/PO is `t.` plus the next number from the Principal's sequence
-(`t.QDOS26003`). It follows its own Triage states and ends with a decided
-outcome; a later definitive instruction is a separate Case with its own
+(`t.QDOS26003`). It follows its own Triage states and ends Completed or
+Cancelled; a later definitive instruction is a separate Case with its own
 number. Generic sorting of mail or files is never called Triage.
 _Avoid_: pre-Case Triage record, T-reference, Triage (for generic sorting)
 
@@ -204,17 +206,18 @@ What every screen shows for a Case in any of its four closed dispositions:
 
 **Associated**:
 The settled outcome for an Image intake whose evidence has been linked to
-one eligible instructed Case before its report. It becomes final at report
-delivery; before then authorised staff may reverse it with a reason. The
-intake reference, Case identity, source evidence and relationship history
-remain permanent.
+one Case. Automatic pairing reaches only an eligible pre-report instructed
+Case or an open Triage Case; a staff link reaches any Case in any state and
+any Triage Case, refusing only an archived Case, and authorised staff may
+reverse it with a reason. The intake reference, Case identity, source evidence
+and relationship history remain permanent.
 _Avoid_: Merged, delete, erase
 
 **Report sent**:
-The Case's last stage, entered when the report's Sent evidence is linked
-(for an Inspection + Audit Case with no Audit included, the Inspection
-report's). The Case stays editable; Report sent is never a closure, and
-there is no Completed state.
+The Case's last stage, entered when the report's Sent evidence is linked or
+staff mark the report sent (for an Inspection + Audit Case with no Audit
+included, the Inspection report's). The Case stays editable; Report sent is
+never a closure, and there is no Completed state.
 _Avoid_: Completed, Complete, Post-report, Closed
 
 **Query**:
@@ -243,9 +246,9 @@ for the repair it carried out.
 _Avoid_: Estimate (as a document type), garage estimate, garage invoice
 
 **AI Proposal**:
-An immutable model-generated candidate repair specification, never a report
-document, kept apart from the Case until an authorised staff member
-explicitly accepts or applies it.
+A model-generated candidate repair specification, never a report document.
+It is held on the Case as an AI draft: it stays a Draft, editable like any
+live spec, until a member of staff presses **Use repair spec**.
 _Avoid_: AI assessment, automatic repair specification
 
 **Estimate document**:
@@ -260,11 +263,13 @@ Pegasus actions through Core use cases, with its own permanent history.
 _Avoid_: Service account, staff impersonation, background task
 
 **Send to AI**:
-The staff-triggered handoff of work on a Case to an AI client through the AI
-job list, its one transport. It may return proposals and make the attributed
-casework writes staff make through Core, professional findings included,
-each the Case's value shown with its AI source tag. Outward correspondence
-and report sending stay with staff or the Automation Actor.
+The handoff of work to an AI client through the AI job list, its one
+transport. A job names one record. Staff create jobs from the pages, and the
+Automation Actor and a connector create any kind with the same checks. The AI
+client may return proposals and make the attributed casework writes staff make
+through Core, professional findings included, each the Case's value shown with
+its AI source tag. Outward correspondence and report sending stay with staff
+or the Automation Actor.
 _Avoid_: Send to Claude, AI assessment, automatic report
 
 **First sent to Engineer**:
@@ -289,8 +294,8 @@ _Avoid_: In today, Due today, received today
 
 **Reports sent**:
 The count of reports first sent, on the Work Centre and in Management
-Reports alike: each report once, at the first Pegasus report e-mail that
-carried it. Both reports of an Inspection + Audit Case or a paired
+Reports alike: each report once, at its earliest send, whether a Pegasus
+report e-mail or a staff report-sent mark. Both reports of an Inspection + Audit Case or a paired
 standalone Audit Case are two reports, even when one e-mail carried both.
 Generating a report is never counted, and an Initial report's send is not
 counted at all.
@@ -305,8 +310,9 @@ _Avoid_: Second report, duplicate
 **Initial report**:
 The report a Garage authorisation & invoice Audit generates once its garage
 is authorised and before its repair invoice is filed: the ordinary Audit
-report with its fee note and no ULA Invoice, named with "initial" before
-"report". Its send is counted nowhere and proves no Report sent; the real
+report with its fee note and no ULA Invoice. Its standard name has "initial"
+before "report"; a Principal's own Initial name replaces it. Its send is
+counted nowhere and proves no Report sent; the real
 report after the repair invoice is the Audit's report, named and counted as
 its first send. The initial report can be changed and regenerated after its
 first send, before the repair invoice is filed.
@@ -351,8 +357,8 @@ _Avoid_: Salvage table, salvage rates
 
 **Report sending rules**:
 A Principal's standing instructions for sending a Case's report: where it
-goes and from, who is copied or never copied, what goes with it, what holds
-or stops it, and which Case tasks follow it. They are an "On every Case"
+goes, who is copied or never copied, what goes with it, what holds or stops
+it, and which Case tasks follow it. They are an "On every Case"
 list of actions and numbered "If … Then …" rules. In dispatch, a **Hold** is
 a text staff tick as done before Send, and a **Stop** refuses Send until
 staff with casework override it with a recorded reason; neither is the Held
@@ -360,8 +366,9 @@ Case state.
 _Avoid_: Sending SOP, dispatch rules, Held (for a dispatch hold)
 
 **Vehicle enrichment**:
-Vehicle observations from external sources gathered after intake to enhance,
-but never silently replace, Case data.
+Vehicle observations from external sources gathered after intake to enhance
+Case data. A lookup's make or model replaces a value extracted from the
+instruction; a value a person recorded is never replaced.
 _Avoid_: Vehicle-data integration, automatic correction
 
 ## Interface vocabulary
