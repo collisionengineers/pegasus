@@ -20,8 +20,8 @@ The tenant already holds an app registration admitted to the production
 mailboxes through Exchange RBAC: **CollisionSpike Graph Intake**, application
 (client) id `5d37a155-2af8-4878-b96a-6faad5207137`, with no API permissions
 in its manifest and one client secret (expiry 26 June 2027). Its service
-principal holds `Application Mail.Read` and
-`Application Mail.ReadWrite` on the management scope
+principal holds `Application Mail.Read`, `Application Mail.ReadWrite` and
+`Application Mail.Send` on the management scope
 `CollisionSpike-Intake-Prod`, which covers
 `instructions@collisionengineers.co.uk` (`InScope True`); a second scope,
 `CS-Intake-EngDigital`, does not. The filter also admits the test mailbox
@@ -37,22 +37,17 @@ registration, `pegasus-test-instance (2026-11-03)`, added with
 `az ad app credential reset --append` so the orchestrator's secret stays; the
 value went straight into the settings file and is recorded nowhere else.
 
-## 2. The one missing role assignment
+## 2. The role assignments and their proof
 
-The identity lacks `Application Mail.Send`. Production's Web identity holds
-it; the instance's staff and report send cannot work without it.
+The identity holds all three roles; the instance's staff and report send
+cannot work without `Application Mail.Send`.
+
+Prove them, and keep both answers for an operations update:
 
 ```powershell
 Import-Module ExchangeOnlineManagement
 Connect-ExchangeOnline -Device
 
-New-ManagementRoleAssignment -App 5d37a155-2af8-4878-b96a-6faad5207137 `
-    -Role 'Application Mail.Send' -CustomResourceScope 'CollisionSpike-Intake-Prod'
-```
-
-Prove it, and keep both answers for the operations update:
-
-```powershell
 Get-ManagementScope CollisionSpike-Intake-Prod | Format-List Name, RecipientFilter
 Test-ServicePrincipalAuthorization -Identity 5d37a155-2af8-4878-b96a-6faad5207137 -Resource instructions@collisionengineers.co.uk
 Test-ServicePrincipalAuthorization -Identity 5d37a155-2af8-4878-b96a-6faad5207137 -Resource <a mailbox outside the filter>
