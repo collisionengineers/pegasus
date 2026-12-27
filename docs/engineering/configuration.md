@@ -17,11 +17,12 @@ that change them.
 Tool availability does not authorize external action.
 
 Use managed identity and scoped RBAC. General application secrets live in
-Key Vault. The one exception is per-staff-account vendor credentials and
-session material, protected with Data Protection in the existing SQL
-database under the matching key-ring recovery contract. Never commit secret
-values, connection strings, readable passwords, generated credentials, or
-data not approved for public source control.
+Key Vault. The exceptions are per-staff-account vendor credentials and session
+material, and the [integration logins](#integration-logins), protected with
+Data Protection in the existing SQL database under the matching key-ring
+recovery contract. Never commit secret values, connection strings, readable
+passwords, generated credentials, or data not approved for public source
+control.
 
 ## Document intelligence configuration
 
@@ -75,7 +76,8 @@ Pegasus.
 
 ## Photo capture
 
-Guided photo capture has four settings.
+Guided photo capture has four settings. `Features:DashboardReader`, listed
+with them, gates the dashboard photograph reader.
 
 | Setting | Effect |
 | --- | --- |
