@@ -381,7 +381,7 @@ pwsh ./scripts/New-LocalLiveSettings.ps1 -BoxHoldingFolderId <id> -Administrator
 pwsh ./scripts/Invoke-LocalDevelopment.ps1 -Action Start -WebPort 7139
 pwsh ./scripts/Invoke-LocalDevelopment.ps1 -Action Status
 pwsh ./scripts/Invoke-LocalSeed.ps1 -CorpusRoot <path> -RunId <run-id> -Email '*.eml'
-pwsh ./scripts/Invoke-LocalVerification.ps1 -RunId <run-id> -User development-offline-administrator
+pwsh ./scripts/Invoke-LocalVerification.ps1 -RunId <run-id> -User development-offline-administrator -Password (Read-Host -AsSecureString)
 ```
 
 Without `-Approve` the first command prints the exact Key Vault secret names
