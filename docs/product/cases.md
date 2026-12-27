@@ -210,8 +210,8 @@ received item; creation from a received item is [intake](intake.md)'s.
 - The principal code box offers active Principals' codes, except `PRIVATE`,
   as browser completions; any code may be typed and is checked on create.
 - The tick **Private customer** makes a one-off: it hides the principal
-  code, withdraws Triage and makes the claim number optional. The name field
-  stays **Claimant** and a **Claimant address** box appears.
+  code and withdraws Triage. The name field stays **Claimant** and a
+  **Claimant address** box appears.
 - A hand-made standalone Audit starts with Original report missing; the
   files chosen may include the report. Create case on a received item offers
   Audit only for an item classified as one.
@@ -511,9 +511,9 @@ classification correction neither opens nor withdraws one.
   may change the category of any open or Done (non-withdrawn) query on a
   Case that is not archived, with no edit lease, expected version or reason;
   the change is recorded in the Case's history.
-- While any query is open the Case reads Query and the Next action is
-  **Answer query** ([case-workspace](case-workspace.md)), whatever the
-  state, including after the Case leaves Report sent.
+- While any query is open a Case that is not closed reads Query, including
+  after it leaves Report sent. Its Next action is **Answer query** once no
+  earlier step stands ([case-workspace](case-workspace.md#next-action)).
 - Each open query is marked done on its own: **Mark done** on its row
   (`pegasus_case_query` mark_done), or a **Reply** with **Mark query done**
   ticked (`pegasus_mail_send` markQueryDone), which marks that message's
