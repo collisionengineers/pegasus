@@ -60,8 +60,9 @@ valuations from providers) is in
 - Roadworthiness is Roadworthy or Unroadworthy. Assessment (the outcome) is
   Total loss, Repairable, Cash in lieu or Contract repair. Outcome meanings
   on the report are in [reports-and-sending](reports-and-sending.md).
-- Each save of a finding is recorded in Case history
-  (`case_assessment_saved`) with its before and after values.
+- Each save of a finding is recorded in Case history with its before and after
+  values: `case_workspace_saved` from the Case save, `case_assessment_saved`
+  from the assessment command.
 - A report already issued is never edited. A correction is an ordinary edit
   of the finding, and the next report generation supersedes the earlier one
   ([reports-and-sending](reports-and-sending.md)). Report sent stays
@@ -194,8 +195,8 @@ the calculation and the Engineer's Value box. Guide cards and Get valuation are 
   same edit can be chosen the same way.
 - Only a card with a retail value can be the basis. A card with no retail
   answers the click with "Enter the retail value on this card to use it.",
-  and a Save asked to use it is refused with that reason. A cleared retail
-  box is no retail.
+  and a Save asked to use it is refused with "Enter the retail value on the
+  card you chose to use." A cleared retail box is no retail.
 - A Get valuation answer with a retail figure is the same decision on its
   card ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md)).
   The last decision wins.
@@ -368,7 +369,7 @@ Rules for a submission:
   one naming another registration than the work's completes none.
 - The same submission sent again changes nothing and answers as the first
   did.
-- A Case with no Box folder yet cannot take one.
+- A Case with no Box folder yet cannot take one that carries a file.
 
 **The market research space.** The Valuation section lists the Case's
 submissions, newest first, under the calculation, and shows nothing while

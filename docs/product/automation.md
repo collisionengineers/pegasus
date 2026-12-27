@@ -241,7 +241,8 @@ and other Case work.
   login. Glass's has its own scope, so a grant can hold casework without acting
   in Glass's. Get valuation uses Pegasus's own valuation account and is not a
   session.
-- `pegasus_work_centre_list` reads the four Work Centre tabs for a staff
+- `pegasus_work_centre_list` reads the New cases, System Actions, AI Actions
+  and Needs attention tabs for a staff
   connector, using the page's ordering, columns, record ids and paging.
   It does not mark the person's New cases visit. The service Automation Actor
   does not have the staff application's access right and is refused.
@@ -595,7 +596,9 @@ content is read. A download returns native MCP content:
   Items are charged in request order; a whole file fits or is withheld with
   its reason, and the walk stops at the first that does not fit, except an
   undecodable or oversized image, which is withheld while the walk goes on.
-  Only inline file content is charged. Up to three blob reads run ahead.
+  Each item is charged its summary, captions, page headings and content, and
+  a withheld item its line; the item that does not fit and those after it
+  are not charged. Up to three blob reads run ahead.
 - A `document_downloaded` row is written only for content handed back
   inline.
 - Every result but a WhatsApp download's ([WhatsApp](#whatsapp)) or a report
@@ -1184,8 +1187,8 @@ other.
   Value.
 - Jobs appear on the Work Centre ([work-centre](work-centre.md)) and on
   Administration › Automation & AI ([administration](administration.md)).
-  A Draft ready job's action opens where it is reviewed: **Review
-  estimate** (Repair Spec section), **Reply with AI draft** (the reply
+  A Draft ready job's action opens where it is reviewed: **Review AI
+  Proposal** (Repair Spec section), **Reply with AI draft** (the reply
   composer on the draft, or the Case's correspondence when no message is
   named), **Review** (the Unidentified item), and **Complete job** for a
   Query response or queue pass.

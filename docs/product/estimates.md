@@ -40,7 +40,8 @@ Drafts.
 - An AI draft only proposes. It stays a Draft until a member of staff presses
   **Use repair spec**, whoever it is recorded under: what a connector or the
   Pegasus Desktop assistant types in or imports for a member of staff is
-  recorded as theirs, typed as an AI draft. Any import through MCP stays a Draft.
+  recorded as theirs; what it types in is typed as an AI draft, and an import
+  keeps its document's route. Any import through MCP stays a Draft.
 - The Automation Actor and a connector may edit any live spec in place, the
   Current one included, but never put a spec in use.
 - The Current spec stays editable while the Case is writable. Each change to
@@ -405,7 +406,7 @@ Both routes land the same spec.
 | New paint | `I`, `K1R`, `K1N`, `K1G` | B 3, K 2, K 3, K 4 |
 | Blend | `B` | B 4, K 5 |
 | Paint repair | `II` (inner surface), `III`, `IV`, `SP`, `K2`, `K3`, plastic `SP` | B 0, B 1, B 2, B 6, K 0, K 1, K 6 |
-| Preparation | no level, for the listed preparation rows only (preparation, spot-repair preparation, colour mixing, sample, clear-coat surcharge); any other paint row with no level refuses the import | no level |
+| Preparation | no level, for the listed preparation rows only (preparation, spot-repair preparation, colour mixing, sample, clear-coat surcharge, first colour); any other paint row with no level refuses the import | no level |
 
 - Glass's marked-up paint material (the sheet's `Z`, the XML's
   `PaintMatExtraAppl`) is the note "Markup material".
@@ -428,8 +429,10 @@ file is newly recognised as an Audatex estimate, the Worker records what it
 states on its Case, on a Case of any type:
 
 - the document type its header gives ([documents](documents.md));
-- its odometer reading as a document mileage, with its unit (miles when none
-  is printed), which the [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage) places;
+- its odometer reading, with its unit (miles when none is printed), which the
+  [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage)
+  places: a document mileage, or our own estimate where the file is typed CE
+  estimate;
 - its VIN in the Case's empty VIN.
 
 Rules:
@@ -965,4 +968,4 @@ Pegasus forgets the window's key.
 | Failed | Failed | Stopped; frees the account. Fetch again where the export alone failed |
 | Unknown | Unknown | An answer was lost; holds the account until continued or closed |
 | Expired | Expired | A return under a disabled credential |
-| Cancelled | Cancelled | Closed by its owner, ended by a colleague's reopen, or cancelled by a credential change |
+| Cancelled | Cancelled | Closed by its owner (a connector's session also by any member of staff who can open the Case's assessment), ended by a colleague's reopen, or cancelled by a credential change |

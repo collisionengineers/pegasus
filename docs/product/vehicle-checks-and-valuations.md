@@ -101,9 +101,10 @@ checks the figures already kept for the mileage again
   has no such vehicle also clears a lookup-only fact it no longer carries, so
   a DVSA not-found clears MOT expiry and a DVLA not-found clears tax expiry.
   An answer with a failed provider leaves what it did not carry.
-- A changed Engine or Fuel marks a generated report stale, because the
-  report prints them. Colour, Tax expiry, MOT expiry and Vehicle type print
-  nowhere, so a change to them leaves the report current.
+- A changed Engine, Fuel or Vehicle type marks a generated report stale: the
+  report prints Engine and Fuel, and the Vehicle type picks the drawing the
+  damage is marked on. Colour, Tax expiry and MOT expiry print nowhere, so a
+  change to them leaves the report current.
 - A fill that supplies the last missing instruction item, or the mileage a
   Not ready Case waits for, moves the Case on as any completion does
   ([cases](cases.md)).
@@ -660,8 +661,8 @@ neither reads the other's. The logins are kept on Integrations
 
 DVLA and DVSA supply no VIN. Glass's (from the vehicle a valuation saves to
 its stock list, and from every Glass's estimate export or calculation sheet
-imported, see [estimates](estimates.md)), Cazana and Brego name one; CAP
-does not.
+imported, see [estimates](estimates.md)), an Audatex report, Cazana and Brego
+name one; CAP does not.
 
 - A named VIN fills the work's VIN only where it holds none, whoever would
   have recorded one, and never replaces a VIN on the Case.
@@ -688,7 +689,7 @@ typed on the Manual side of its card is a source of its own, never fetched
 ([findings-and-settlement](findings-and-settlement.md#market-research)).
 
 Glass's, Brego, Cazana and CAP are connected. Super CAP is not. **Get
-valuation** in a connected card's head asks that source's provider for the
+valuation** at a connected card's foot asks that source's provider for the
 Case's accepted registration and accepted mileage (in whole miles) for the
 card's month, and fills the card's boxes for the Save to record. A card that
 holds no month is asked in the month of the work's accepted accident date,
@@ -758,9 +759,9 @@ stored answer, with no second call to the provider.
   the ledger and its report is filed as usual; it fills no VIN or guide card.
 - Only an answer with figures uses the ask. A source that cannot answer, or
   cannot value the vehicle, may be asked again.
-- Two presses at once ask once: a work's source and month holds one claim at a
-  time, taken before the provider is called and lapsing after ten minutes if
-  its host stops.
+- Two presses at once ask once: a Case, source, guide month, registration and
+  mileage holds one claim at a time, taken before the provider is called and
+  lapsing after ten minutes if its host stops.
 - Get valuation stays on the card; a press for an ask already answered asks
   nothing and, unless it fills a card a registration change blanked, the card
   says "{Source} has already been asked for this Case."
