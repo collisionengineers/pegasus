@@ -4,10 +4,9 @@ Reference notes and live protocol observations recorded on 21 October 2026
 alongside the supplied [OpenAPI specification](cazana-api-spec.json) (version
 `1.0.0`, host `https://api.cazana.com`).
 
-Pegasus's Companion cutover and background Companion Report filing are
-recorded in
-[ADR-0079](../../adr/0079-cazana-companion-account-and-companion-report.md)
-(superseding [ADR-0066](../../adr/superseded/0066-cazana-valuation-through-a-key-vault-held-api-key.md))
+Pegasus's use of Cazana Companion and its background Companion Report filing
+are recorded in [architecture](../../architecture.md#integrations) and
+[vehicle checks and valuations](../../product/vehicle-checks-and-valuations.md#cazana)
 and implemented in
 [`CazanaGuideValuationProvider`](../../../src/Pegasus.Infrastructure/Cazana/CazanaGuideValuationProvider.cs),
 [`CazanaCompanionClient`](../../../src/Pegasus.Infrastructure/Cazana/CazanaCompanionClient.cs)
