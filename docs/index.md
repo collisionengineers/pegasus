@@ -61,6 +61,6 @@ history too.
 - Hard-wrap ordinary prose near 78 columns; tables, code and link-dense
   lines may run longer. Readability matters more than a line-count target.
 - Use relative links to the owning doc; repair inbound links when moving or
-  retiring a heading. CI checks that every relative link resolves, bar those
-  in `docs/external-component-documents/`. Immutable supplied evidence is not
-  reformatted merely to satisfy prose conventions.
+  retiring a heading. CI checks that every relative link in tracked Markdown
+  resolves, bar those in `docs/external-component-documents/`. Immutable
+  supplied evidence is not reformatted merely to satisfy prose conventions.
