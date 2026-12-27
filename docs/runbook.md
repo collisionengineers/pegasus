@@ -827,8 +827,10 @@ the test instance use, and the grants they hold, are in
    - `Mail.ReadWrite` for the Worker on every approved mailbox: it moves an
      answered instruction and a ticked send's Case correspondence to Deleted
      Items. Without it the move records `mailbox_not_permitted`;
-   - `Mail.ReadWrite` and `Mail.Send` for the Web on an Outgoing mailbox, and
-     `Mail.Send` for the Worker on it too, which sends scheduled mail.
+   - `Mail.ReadWrite` and `Mail.Send` for the Web on an Outgoing mailbox.
+     Before releasing scheduled mail, the Worker also needs `Mail.Send`
+     on each Outgoing mailbox. Verify both identities on existing mailboxes
+     before enabling the scheduled mail timer.
 
    RBAC and unscoped application grants are additive: remove unintended
    tenant-wide mail grants, and record a permitted-mailbox check and a
@@ -1873,12 +1875,14 @@ Read the current target and Worker activation before choosing any write.
 1. Web: the gate, the preview and the provision below take the `infra/` of the
    checkout they run in, so run all three from a worktree at the retained
    release's source (`git worktree add`, above) with the primary checkout's
-   ignored `.azure/<environment>` folder copied into it. The
-   `./artifacts/releases/release-…` package paths below are the primary
-   checkout's.
+   ignored `.azure/<environment>` folder copied into it. `<retained-folder>`
+   below is the full path of the folder that holds the release's packages and
+   `release-manifest.json`: the primary checkout's
+   `artifacts/releases/release-<version>-<sha8>`, or the rebuild's
+   `artifacts/releases/<version>` in its worktree.
 
    Run `pwsh ./scripts/Test-AzureDeploymentPlan.ps1 -Mode PreProvision
-   -Environment <environment> -ManifestPath <retained-manifest>
+   -Environment <environment> -ManifestPath <retained-folder>/release-manifest.json
    -WorkerActivation <desired-activation>
    -ExpectedLiveWorkerActivation <observed-activation>` and require exit 0.
    Activation values come from the approved recovery plan and live read-back,
@@ -1888,7 +1892,7 @@ Read the current target and Worker activation before choosing any write.
    the retained release's template or settings differ from the deployed ones.
    Then deploy the retained package: `az webapp deploy --resource-group
    rg-pegasus-prod --name pegasus-prod-web-252ow37gij --src-path
-   ./artifacts/releases/release-<version>-<sha8>/web.zip --type zip --clean true
+   <retained-folder>/web.zip --type zip --clean true
    --restart true`, and verify `/diagnostics/version` reports the retained
    source revision and version.
 
@@ -1910,7 +1914,7 @@ Read the current target and Worker activation before choosing any write.
    read-back, and the approval names it.
 2. Worker: `az functionapp deployment source config-zip --resource-group
    rg-pegasus-prod --name pegasus-prod-worker-252ow37gij --src
-   ./artifacts/releases/release-<version>-<sha8>/worker.zip`.
+   <retained-folder>/worker.zip`.
 3. Database: establish the intended current schema with the normal migration
    mechanism. A schema change names its effect on the running and retained
    artifacts. Roll forward where a prior artifact is incompatible, and never
