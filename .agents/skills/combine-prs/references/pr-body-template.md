@@ -37,6 +37,20 @@ carries it. Name any change one PR made that another deliberately replaced. Writ
 merged automatically" if there were no conflicts, and say whether the PRs shared
 any files.
 
+## Docs updated
+
+The owning doc each PR changed with the behaviour or structure:
+docs/product/<area>.md, docs/architecture.md, or "None".
+
+## Operator decisions quoted
+
+Each operator decision the PRs apply, in the operator's own words, and the doc
+that now states it. "None" if none.
+
+## Migration
+
+<!-- None, or: additive / non-additive (list the operations) and the destructive route (docs/engineering.md#migrations) -->
+
 ## Fixes added here
 
 Commits on this branch that belong to no PR: the SHA, what it fixes, and which PRs'
@@ -53,7 +67,7 @@ added here".
 ## Verification
 
 - [x] Simulation: <clean | conflicts in …, resolved above>
-- [x] Build of the combined tip: <command> → <result>
+- [ ] Build of the combined tip: CI on this PR, or in a team run the lead's one compile check (<command> → <result>)
 - [x] <any other local check the repo requires>
 - [ ] CI on this PR (union evidence)
 
@@ -73,7 +87,7 @@ PRs the user asked to hold or that were excluded, and why. Write "None" if there
 
 Closing keywords do not fire on `<target>` (not the default branch); the
 Landing step closes each "yes" row with a comment citing the PR, this PR and
-the merge SHA. Write "None" if no PR links an issue. The combined body keeps every member's `Closes #N` line: the release's version proposal reads them, and a range closing only `type:bug` issues proposes a PATCH.
+the merge SHA. Write "None" if no PR links an issue. The combined body keeps every member's `Closes #N` line: the release's version proposal reads them, and a range closing only `type:bug` issues and adding no migration proposes a PATCH.
 
 ## Landing
 
@@ -82,5 +96,4 @@ squash or rebase, or the constituent PRs will not show as merged. Do not close t
 constituent PRs before this lands.
 ```
 
-Use the attribution line your environment specifies. The one above is the
-default for Claude Code.
+Use the attribution line your environment specifies.

@@ -69,7 +69,7 @@ References, read when the step points to them:
 
 ```bash
 git fetch <remote>
-python <skill>/scripts/inventory.py --target <target> <PR numbers…>
+python3 <skill>/scripts/inventory.py --target <target> <PR numbers…>
 ```
 
 The pinned SHAs it prints are the identity of the work from here on. Every later
@@ -102,7 +102,7 @@ make small edits to it usually gives smaller, clearer conflicts.
 ### 3. Simulate
 
 ```bash
-python <skill>/scripts/simulate_merge.py --target <target-sha> --pairwise <N=sha …in order>
+python3 <skill>/scripts/simulate_merge.py --target <target-sha> --pairwise <N=sha …in order>
 ```
 
 This merges in memory only, touching no worktree, index or ref. It shows the
@@ -164,7 +164,7 @@ one PR deleted an interface member the other had started using.
 ### 7. Audit for lost work
 
 ```bash
-python <skill>/scripts/audit_combined.py --target <target-sha> --tip HEAD <N=sha …>
+python3 <skill>/scripts/audit_combined.py --target <target-sha> --tip HEAD <N=sha …>
 ```
 
 It checks:
@@ -263,10 +263,12 @@ Do not merge without an explicit instruction.
    Record the merge SHA; step 4's comments cite it.
 4. Close the issues the landed PRs link. Closing keywords only fire on the
    default branch, so on any other target this step is the only thing that
-   closes them. For each constituent PR, re-read its links at landing time:
+   closes them. For each constituent PR, re-read its links at landing time.
+   GitHub fills `closingIssuesReferences` only on a pull request into the
+   default branch, so the body's `Closes #N` lines are read as well:
 
    ```bash
-   gh pr view N --json closingIssuesReferences --jq '.closingIssuesReferences[].number'
+   gh pr view N --json closingIssuesReferences,body --jq '[(.closingIssuesReferences[].number), (.body | scan("(?im)^[ \\t]*(?:[-*][ \\t]+)?(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)[ \\t]*:?[ \\t]+#([0-9]+)") | .[0] | tonumber)] | unique[]'
    ```
 
    For each issue: confirm the PR reads MERGED and its head is an ancestor of
@@ -279,10 +281,11 @@ Do not merge without an explicit instruction.
    ```
 
    Skip, and report, an issue that is already closed or that another open PR
-   still claims; it is not this landing's to settle. A PR whose body has an
-   issue number but no closing keyword links nothing: list those from the
-   body (`#\d+`) and ask the user before closing them. Leave branch and
-   worktree cleanup for a separate, approved pass.
+   still claims; it is not this landing's to settle. An issue number in a body
+   that the command does not return, a second one on the same line included, is
+   not linked: list those from the body (`#\d+`) and ask the user before
+   closing them. Leave branch and worktree cleanup for a separate, approved
+   pass.
 
 Never close a constituent PR before the combined PR has landed. Until then it
 is the fallback.

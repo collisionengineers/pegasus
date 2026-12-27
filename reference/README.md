@@ -28,7 +28,8 @@ authority.
   sources. Its logo and three signature files are byte-identical to the four
   same-named governed assets under `docs/design/brand/`. Both placements remain:
   `reference/` preserves the supplied evidence grouping while `docs/design/` owns
-  runtime use, so byte equality does not make either role or path redundant.
+  the governed brand assets, of which only the logo has a runtime use, so byte
+  equality does not make either role or path redundant.
 
 ## Retained reviewed reports
 

@@ -9,7 +9,7 @@ HTML.
   Case record and the shell (every other rail destination, hash-routed) were two
   files that share tokens and hand the Case route to each other.
 - Tokens, rail, utility bar, Lucide glyphs and real geometry
-  (the `DamageDiagramGeometry` SVG) are pulled from `origin/dev`, so the mockup
+  (the `DamagePlanGeometry` SVG) are pulled from `origin/dev`, so the mockup
   is the live shell with the proposal inside it, not a new design system.
 - Fixtures are synthetic (the v24 MA59BDY / QDOS26214 case). Images are
   generated scenes; there are no files behind a mockup.
@@ -48,8 +48,9 @@ State them as numbers in the notes and keep them:
 - no working-set strip: the sticky block starts under the 48px utility bar;
 - ribbon 56px, section row 40px, the sticky block measured at runtime, not assumed;
 - 12-column content grid with 36px cells; aside 285px at 1441px and above,
-  folded into a strip above the sections below that; the aside's first card is
-  the Views card only on an Inspection + Audit Case whose Audit exists;
+  folded into a strip above the sections below that; pinned notes sit first in
+  the aside, then the Views card once an Inspection + Audit or standalone Audit
+  Case has its Audit;
 - 13.5px body text and 36px controls per the design authority;
 - one primary plus one More menu per panel head, with any exception named;
 - no control in a head that the section's state does not allow; availability
@@ -93,8 +94,8 @@ lane that adds a page adds its checks.
 
 ## Screenshots
 
-- Headless Chromium at 1580×1000, 1440×900 and 760×1000 (the design
-  authority's capture rule), driven by the query-string presets.
+- Headless Chromium at 1580×1000, 1440×900 and 760×1000, driven by the
+  query-string presets.
 - `NN-name.png` in `vNN-shots/`, `sNN-name.png` for shell routes, one
   whole-page scroll shot of the record.
 - Each row of the notes' change table cites its shot numbers; each page README

@@ -42,4 +42,4 @@ Read [references/razor-patterns.md](references/razor-patterns.md) when choosing 
 
 ## Verify proportionately
 
-Run the repository's focused tests and build checks. Exercise the changed journey with realistic states and validate generated HTML, form behavior, keyboard use, responsive layout, and asset loading where relevant. Do not treat a successful build as proof of usable UI.
+Tests and build checks run in CI on the pull request's head: do not run them locally (`AGENTS.md`). Exercise the changed journey with realistic states and validate generated HTML, form behavior, keyboard use, responsive layout, and asset loading where relevant. Do not treat a successful build as proof of usable UI.

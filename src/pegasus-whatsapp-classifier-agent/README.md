@@ -1,6 +1,6 @@
 # Pegasus WhatsApp Classifier Agent (Replay Harness & Test-Instance Runtime)
 
-Sibling package to `src/pegasus-classifier-agent` for `#2507`. **Test-instance-only** (`#2382` keeps production WhatsApp disabled; production/Azure URLs are rejected at startup, and no Azure Functions timer or production package is defined here).
+Sibling package to `src/pegasus-classifier-agent` for `#2507`. **Test-instance-only** (`#2382`; production/Azure URLs are rejected at startup, and no Azure Functions timer or production package is defined here).
 
 ## Shared components
 

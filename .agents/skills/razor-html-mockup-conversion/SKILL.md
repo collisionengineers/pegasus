@@ -38,7 +38,7 @@ a rule needs a Core change, Core owns it and Web consumes it.
 ## Policy stays in Core
 
 The mockup mirrors Core shapes it read from `origin/dev`
-(`ValuationCalculations`, `GlassLabels`, `PendingEstimateSources`,
+(`ValuationCalculations`, `GlassLabels`,
 `CanLaunchGlass`). Implement against those symbols; do not re-derive a rule from
 the mockup's JavaScript. Where the mockup and Core disagree, the sign-off list
 says which wins; if it does not, stop and ask.

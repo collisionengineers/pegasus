@@ -59,7 +59,7 @@ describes code that no longer exists, and its plan is wrong before it starts.
 ### 2. Gather what GitHub knows
 
 ```bash
-python <skill>/scripts/issue_context.py <N> --base <base>
+python3 <skill>/scripts/issue_context.py <N> --base <base>
 ```
 
 Read the whole output. The last section matters most: commits on the base
