@@ -1088,7 +1088,7 @@ public sealed class CasesIndexWebTests
         var second = await ImageIntakeTestData.SeedInstructionCaseAsync(factory, client, "ZZ99 ZZZ", "I3057-DATES-02");
         await using (var context = await (await factory.DatabaseAsync).CreateContextAsync())
         {
-            foreach (var (caseId, day) in new[] { (first, 1), (second, 2) })
+            foreach (var (caseId, day) in new[] { (first, 2), (second, 1) })
             {
                 var arrived = new DateTimeOffset(2026, 3, day, 12, 0, 0, TimeSpan.Zero);
                 await context.Database.ExecuteSqlInterpolatedAsync(
@@ -1097,12 +1097,12 @@ public sealed class CasesIndexWebTests
             var firstCase = await context.Cases.SingleAsync(item => item.Id == first);
             firstCase.CorrectedReceivedAtUtc = Pegasus.Core.LondonCalendar.StartOfDay(new DateOnly(2026, 3, 5));
             firstCase.CreatedAtUtc = new DateTimeOffset(2026, 6, 30, 23, 30, 0, TimeSpan.Zero);
-            (await context.Cases.SingleAsync(item => item.Id == second)).CreatedAtUtc = new DateTimeOffset(2026, 6, 29, 12, 0, 0, TimeSpan.Zero);
+            (await context.Cases.SingleAsync(item => item.Id == second)).CreatedAtUtc = new DateTimeOffset(2026, 7, 2, 12, 0, 0, TimeSpan.Zero);
             await context.SaveChangesAsync();
         }
 
         var queue = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=review");
-        Assert.True(RowAt(queue, first) >= 0 && RowAt(queue, first) < RowAt(queue, second));
+        Assert.True(RowAt(queue, second) >= 0 && RowAt(queue, second) < RowAt(queue, first));
         Assert.DoesNotContain("data-label=\"Instruction date\"", queue, StringComparison.Ordinal);
         Assert.Contains("data-label=\"Created date\">01 Jul 2026</td>", queue, StringComparison.Ordinal);
         using var refused = await client.GetAsync("/Cases?tab=review&sort=received");

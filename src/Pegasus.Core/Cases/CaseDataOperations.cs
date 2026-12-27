@@ -87,7 +87,14 @@ public static class CaseDataPolicy
     public static void ValidateCompleteness(CaseCompleteness completeness) =>
         ArgumentNullException.ThrowIfNull(completeness);
 
-    /// <summary>The Case's Instruction date, from its instruction or creation when made by hand.</summary>
+    /// <summary>
+    /// The Case's Instruction date, as its cell on the Case shows it: the London
+    /// day its instruction arrived, or its creation day for a Case made by hand,
+    /// unless staff set another day (<see cref="CorrectedReceivedAt"/>), which
+    /// the caller passes in the receipt's place. It is the Case's one instruction
+    /// date (operator, 24 September 2026): the report prints it as the date
+    /// instructions were received and the case export writes it as Instruction Date.
+    /// </summary>
     public static DateOnly ReceivedDate(DateTimeOffset? originReceivedAtUtc, DateTimeOffset caseCreatedAtUtc) =>
         LondonCalendar.DateAt(originReceivedAtUtc ?? caseCreatedAtUtc);
 
