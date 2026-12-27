@@ -265,10 +265,10 @@ Do not merge without an explicit instruction.
    default branch, so on any other target this step is the only thing that
    closes them. For each constituent PR, re-read its links at landing time.
    GitHub fills `closingIssuesReferences` only on a pull request into the
-   default branch, so the body's closing keyword lines are read as well:
+   default branch, so the body's `Closes #N` lines are read as well:
 
    ```bash
-   gh pr view N --json closingIssuesReferences,body --jq '[(.closingIssuesReferences[].number), (.body | scan("(?i)\\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\\s*:?\\s+#([0-9]+)") | .[0] | tonumber)] | unique[]'
+   gh pr view N --json closingIssuesReferences,body --jq '[(.closingIssuesReferences[].number), (.body | scan("(?im)^[ \\t]*(?:[-*][ \\t]+)?(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)[ \\t]*:?[ \\t]+#([0-9]+)") | .[0] | tonumber)] | unique[]'
    ```
 
    For each issue: confirm the PR reads MERGED and its head is an ancestor of
@@ -282,7 +282,7 @@ Do not merge without an explicit instruction.
 
    Skip, and report, an issue that is already closed or that another open PR
    still claims; it is not this landing's to settle. A PR whose body has an
-   issue number but no closing keyword links nothing: list those from the
+   issue number but no closing line of its own links nothing: list those from the
    body (`#\d+`) and ask the user before closing them. Leave branch and
    worktree cleanup for a separate, approved pass.
 
