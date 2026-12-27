@@ -619,6 +619,6 @@ also ends the run for every mailbox; a server error leaves only the mailbox
 that answered it alone for the rest of the run, and the other mailboxes'
 moves go on. Permission refusals and other errors count. Each outcome is
 written to the Case's (or Triage Case's) history and shown in its Notes
-([case-workspace](case-workspace.md)), except one that finds only messages
-missing from the mailbox, which is recorded on the send alone; history takes
-no Case version.
+([case-workspace](case-workspace.md)); history takes no Case version. Where
+the messages are all gone from the mailbox, or the Case has no received
+e-mail, nothing changed on the Case and it is recorded on the send alone.
