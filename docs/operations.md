@@ -86,7 +86,7 @@ The Case-folder rule uses an unsampled metric for each active hold, split by
 Case. The Worker repeats it while the durable hold exists; the alert uses the
 existing operations action group. Delivery is best effort: the daily telemetry
 cap or an outage can prevent e-mail, while the hold remains visible on Files
-and Health. Provisioning the rule requires a provisioning release.
+and Service health. Provisioning the rule requires a provisioning release.
 
 Log Analytics keeps 31 days, and the portal's own 90 % cap warning e-mail
 stays. The budget `pegasus-prod-monthly` is 75 a month on the resource group,
