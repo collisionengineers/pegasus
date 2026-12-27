@@ -109,13 +109,15 @@ record the platform actually exercised. CI's runner choices are owned by
 
 A release runs from an authorised Windows x64 or Linux x64 terminal with
 PowerShell 7 and that platform's tools throughout, one platform per release.
-The release script builds `web.zip` and `worker.zip` for Linux x64 from one
-clean release SHA, and the self-contained migration bundle for the
-workstation: `win-x64`/`efbundle.exe` on Windows, `linux-x64`/`efbundle` on
-Linux, with a manifest that matches. The Web deploys as that zip to the Linux
-App Service Web App (`DOTNETCORE|10.0`) and the Worker to its Flex Consumption
-Function App. No container image or registry is part of a release; the order
-and approvals are the release skill's. Normal and Destructive deployment requires a shutdown countdown of 1–15
+The release script builds `web.zip`, `worker.zip` and `classifier.zip` for
+Linux x64 from one clean release SHA, and the self-contained migration bundle
+for the workstation: `win-x64`/`efbundle.exe` on Windows,
+`linux-x64`/`efbundle` on Linux, with a manifest that matches. The Web deploys
+as that zip to the Linux App Service Web App (`DOTNETCORE|10.0`), and the
+Worker and the classifier each to its own Flex Consumption Function App. No
+container image or registry is part of a release; the order and approvals are
+the release skill's. Normal and Destructive deployment requires a shutdown
+countdown of 1–15
 minutes or an explicit skip; Promotion-only does not restart and has neither.
 A 75-second lead-in precedes the selected countdown so the shell's 60-second
 polling interval can discover it; the wait is the lead-in plus the selected
@@ -142,9 +144,7 @@ silence all other background requests until the release clears; navless
 windows (Glass's windows, pop-out images) and a tab hidden through the entire
 lead-in and countdown do not swap at zero. A release running longer than the
 60-minute ceiling loses the maintenance page before its smoke finishes (a
-resumed run keeps the original ceiling and does not extend it). The
-first release carrying the server gate cannot show the server page before its
-own restart.
+resumed run keeps the original ceiling and does not extend it).
 
 ### Platform capability differences
 
@@ -158,8 +158,8 @@ What Linux gives this project that Windows does not:
 | Runtime parity with production | Web and Worker deploy to Linux, so a Linux workstation runs the same runtime as the deployed application. |
 | A container runtime without Docker Desktop | The local database needs containers. |
 | `poppler-utils` (`pdftoppm`) | Optional local PDF raster inspection. |
-| `perf` and `lldb` beside `dotnet-trace`, `dotnet-counters`, `dotnet-dump` and `dotnet-gcdump` | Deeper diagnosis for the `Performance` evidence profile. |
-| No long-path constraint | The longest tracked relative path (about 110 characters) needs no configuration. |
+| `perf` and `lldb` beside `dotnet-trace`, `dotnet-counters`, `dotnet-dump` and `dotnet-gcdump` | Deeper performance diagnosis. |
+| No long-path constraint | The longest tracked relative path (about 117 characters) needs no configuration. |
 
 What Windows gives this project that Linux does not:
 
@@ -167,7 +167,7 @@ What Windows gives this project that Linux does not:
 | --- | --- |
 | SQL Server Express LocalDB | Zero-configuration local database with integrated security and no container. |
 | `dotnet dev-certs https --trust` | Trust works directly. On Linux it populates per-user NSS and OpenSSL stores and needs `libnss3-tools` plus `SSL_CERT_DIR`. |
-| The Entra interactive authentication broker, and the `SqlServer` and `ExchangeOnlineManagement` modules | Used by the approved live-work profile. |
+| The Entra interactive authentication broker | Used by the approved live-work profile. |
 
 Vendor support facts (.NET LTS dates, Functions host support, Worker package
 minimums) drift: check them again before changing the SDK, target framework,
@@ -175,7 +175,7 @@ Functions host or release platform.
 
 ### Checkout path
 
-The longest tracked relative path is about 122 characters, and build output
+The longest tracked relative path is about 117 characters, and build output
 nests further beneath project directories.
 
 #### On Windows
@@ -267,10 +267,10 @@ a failed check prints its exact repair command. Initialization restores the
 committed tool and package locks, checks the Offline profile, starts the
 database and creates only ignored local state.
 
-`Cloud` is a separate static prerequisite profile for an already-approved live
-operation: `pwsh ./scripts/Invoke-Doctor.ps1 -Profile Cloud` checks the pinned
-CLI and module versions only. Passing it neither signs in nor authorizes a
-read, write, deployment or SQL bootstrap.
+`Cloud` is a static prerequisite profile for an already-approved live
+operation: `pwsh ./scripts/Invoke-Doctor.ps1 -Profile Cloud` runs the Offline
+checks and also checks the pinned cloud CLI and module versions. Passing it
+neither signs in nor authorizes a read, write, deployment or SQL bootstrap.
 
 Python creates no virtual environment and installs no package. The report
 renderer is a .NET library with its fonts embedded; it needs no browser,
@@ -385,14 +385,17 @@ pwsh ./scripts/Invoke-LocalVerification.ps1 -RunId <run-id> -User development-of
 ```
 
 Without `-Approve` the first command prints the exact Key Vault secret names
-it would read and stops. With it, the operator's own `az` sign-in reads twelve
-secrets from `pegasusprodkv252ow37g` (Box, DVLA, DVSA, and the Glass's, Cazana
-and Brego guide-valuation accounts) into the file, beside the non-secret
-literals `infra/modules/platform.bicep` owns, with the Box root fixed to the
-local-test folder `425169015650` and the old-system folder `3220448509` for
-folder-name search ([operations](operations.md#box-roots)). The read is a live
-operation under [operational authority](#operational-authority): the current
-task names it. The operator creates the holding folder beneath that root; the
+it would read and stops. With it, the operator's own `az` sign-in reads six
+secrets from `pegasusprodkv252ow37g` (Box, DVLA and DVSA) into the file, beside
+the non-secret literals `infra/modules/platform.bicep` owns, with the Box root
+fixed to the local-test folder `425169015650` and the old-system folder
+`3220448509` for the read-only old-system search of folder names and of the
+names and text of what is filed in them
+([operations](operations.md#box-roots)). The file carries no guide-valuation
+account: the Glass's, Cazana and Brego logins are entered on the run's
+Administration > Integrations page. The read is a live operation under
+[operational authority](#operational-authority): the current task names it.
+The operator creates the holding folder beneath that root; the
 script's read-only preflight proves the app's service account sees both
 folders before any Case folder is written (`-SkipBoxPreflight` skips it).
 `-AdministratorPassword` turns on password sign-in. `-IncludeProblemReports`
@@ -484,9 +487,12 @@ private package.
 <a id="ci-runner-and-image"></a>CI runs on GitHub-hosted runners, and CI on
 the exact head is the evidence: nothing it runs is repeated here.
 `.github/workflows/ci.yml` decides the lanes from the paths a change set
-touches (prose paths run only the `invariants` checks; a push to `dev`, or a
-file list the workflow cannot trust, runs every lane), and the SQL lane is
-always its six shards.
+touches, by the path lists in `scripts/Get-CiLanePlan.ps1`: a prose path runs
+only the `invariants` checks unless the `infrastructure` or `classifier` list
+names it, as `classifier` names `docs/product/principals.md` and the classifier
+agents' folders. A push to `dev`, or a file list the workflow cannot trust,
+needs every lane, less those already green on the same input tree. The SQL lane
+is always its six shards.
 
 A lane runs once for its input tree. Each lane that passes uploads a marker
 artifact named `green-<lane>-<tree>`, where `<tree>` is the 40-hex Git blob
@@ -747,11 +753,11 @@ operator-run loader, `scripts/reference-data-loader/`, which writes through
 `IContactDirectoryAdministration.SaveAsync` and the inspection-location
 writers as an enabled Administrator. A production run needs its own
 authorisation. It reads the reviewed load CSVs, which the operator holds
-outside the repository (`principals.csv`, `claim-sources.csv`,
-`repairers.csv`, `inspection-locations.csv` and `links.csv`; no storage or
-engineers file and no `contact_person` column), and loads only rows whose
-`review` is `approved`. Its plan hash holds no clock: `apply` recomputes it
-from the stored state and the files, and writes nothing unless it equals the
+under the git-ignored `artifacts/` folder (`principals.csv`,
+`claim-sources.csv`, `repairers.csv`, `inspection-locations.csv` and
+`links.csv`; no storage or engineers file and no `contact_person` column), and
+loads only rows whose `review` is `approved`. Its plan hash holds no clock:
+`apply` recomputes it from the stored state and the files, and writes nothing unless it equals the
 approved one and `--target` names the connection string's server and
 database. `--reviewed-at` is the review date each inspection location is
 stored with; a stored location reviewed no earlier is kept as it is.
@@ -759,7 +765,7 @@ stored with; a stored location reviewed no earlier is kept as it is.
 ```powershell
 $env:ConnectionStrings__Pegasus = "<connection string>"
 dotnet run --project ./scripts/reference-data-loader -- dry-run `
-  --data <folder holding the reviewed load CSVs> `
+  --data artifacts/<folder holding the reviewed load CSVs> `
   --actor-staff-id <administrator staff id> --batch <batch> `
   --reviewed-at <yyyy-MM-dd> `
   --report artifacts/reference-data-load/<batch>-dry-run.json
@@ -821,10 +827,8 @@ the test instance use, and the grants they hold, are in
    - `Mail.ReadWrite` for the Worker on every approved mailbox: it moves an
      answered instruction and a ticked send's Case correspondence to Deleted
      Items. Without it the move records `mailbox_not_permitted`;
-   - `Mail.ReadWrite` and `Mail.Send` for the Web on an Outgoing mailbox.
-     Before releasing scheduled mail, the Worker also needs `Mail.Send`
-     on each Outgoing mailbox. Verify both identities on existing mailboxes
-     before enabling the scheduled mail timer.
+   - `Mail.ReadWrite` and `Mail.Send` for the Web on an Outgoing mailbox, and
+     `Mail.Send` for the Worker on it too, which sends scheduled mail.
 
    RBAC and unscoped application grants are additive: remove unintended
    tenant-wide mail grants, and record a permitted-mailbox check and a
@@ -843,7 +847,7 @@ the test instance use, and the grants they hold, are in
 4. Save the mailbox. Pegasus records its own UTC start boundary and
    generation; earlier mail does not become a backlog. Check the capability
    state, last successful poll, last error, activation time and subscription
-   expiry in Mailboxes; the freshness threshold is 15 minutes.
+   expiry in Mail settings; the freshness threshold is 15 minutes.
 5. Prove a post-activation Inbox and Sent read in a separately authorized
    operator acceptance run. An access check alone proves neither continuing
    polling nor a real send. Staff start any send; Graph acceptance is
@@ -988,14 +992,14 @@ add each office PC's production reader task (`PegasusWhatsAppSyncProduction`)
 beside its existing test task. Chats and text flow from the first load; files
 come only for a chat enabled by itself and for a message linked to a Case,
 until the box is ticked ([WhatsApp](product/whatsapp.md#retention)). The test
-instance keeps automatic image intake on and keeps both of its readers
+instance keeps automatic image intake on and keeps all three of its readers
 running.
 
 ### Production readers
 
-Four readers run in all: each office PC (`CEALEX-MAY25` and `CE-LISA-OCT2025`)
-keeps its existing `PegasusWhatsAppSync` task feeding the test instance
-untouched and adds a second task, `PegasusWhatsAppSyncProduction`, for
+Six readers run in all: each office PC (`CEALEX-MAY25`, `CE-LISA-OCT2025` and
+`PGUSER`) keeps its existing `PegasusWhatsAppSync` task feeding the test
+instance untouched and adds a second task, `PegasusWhatsAppSyncProduction`, for
 production (operator, 14 December 2026: *"Second task per PC, keep test fed
 (Recommended)"*). Two readers on one PC use roughly 600 MiB instead of 300;
 both read the same WhatsApp Desktop database read-only with separate cursors.
@@ -1034,7 +1038,7 @@ Ordered steps to enable production readers (on operator approval):
    (`<vaultId>/secrets/whatsapp-reader-<id-with-hyphens>-token`).
 3. **[Local azd config]** In the primary checkout, set the reader list (and own
    numbers if configured) before the deployable release:
-   `azd env set PEGASUS_WHATSAPP_READERS "cealex_may25,ce_lisa_oct2025" -e pegasus-prod`
+   `azd env set PEGASUS_WHATSAPP_READERS "cealex_may25,ce_lisa_oct2025,ce_ben" -e pegasus-prod`
    (and optionally `azd env set PEGASUS_WHATSAPP_OWN_NUMBERS "<numbers>" -e pegasus-prod`).
 4. **[Read-only]** Run `pwsh ./scripts/Invoke-Release.ps1` against a deployable
    candidate on `dev`. Confirm preflight plans `-Provision`, validates each
@@ -1046,25 +1050,26 @@ Ordered steps to enable production readers (on operator approval):
 6. **[Production check]** Before touching any office PC:
    - Open production **Administration › Configuration → WhatsApp** and confirm
      **Automatic image intake** is unticked (if ticked, untick and save).
-   - Open **Administration › Health** and confirm each configured reader row
-     appears (*No recorded activity*).
+   - Open **Administration › Service health** and confirm each configured
+     reader row appears (*No recorded activity*).
    - Call `GET https://pegasus-prod-web-252ow37gij.azurewebsites.net/api/whatsapp/state`
      with each reader's bearer token and confirm HTTP `200` with both
      `mediaEligibleChatJids` and `requestedMedia` empty (`[]`).
 7. **[PC write]** Add `PegasusWhatsAppSyncProduction` on one office PC at a
-   time (`CEALEX-MAY25`, then `CE-LISA-OCT2025`) with the commands below; leave
+   time (`CEALEX-MAY25`, then `CE-LISA-OCT2025`, then `PGUSER`) with the
+   commands below; leave
    each PC's `PegasusWhatsAppSync` test task untouched. After each PC, read
    back:
    - `%LOCALAPPDATA%\Pegasus\WhatsApp-Production\sync.log` lines after the last
      `started` entry (`took in and protected: token`, `sent N parts, M
      messages`, no `failed:` lines) and confirm `bridge-token.txt` is deleted
      after 60 seconds.
-   - Production **Administration › Health** (that PC's row healthy, zero
-     decrypt failures), `/WhatsApp` chats populated, and **Image Intake**
+   - Production **Administration › Service health** (that PC's row healthy,
+     zero decrypt failures), `/WhatsApp` chats populated, and **Image Intake**
      showing no unwanted bursts.
    - The existing `PegasusWhatsAppSync` test task still `Running` on that PC
-     and the test instance's **Administration › Health** still showing that
-     PC's row current and receiving.
+     and the test instance's **Administration › Service health** still showing
+     that PC's row current and receiving.
 8. **[Docs]** Update [operations](operations.md) with the active production and
    test-instance readers.
 
@@ -1216,11 +1221,11 @@ Wait 60 seconds and check:
 - In `%LOCALAPPDATA%\Pegasus\WhatsApp-Production\sync.log`, inspect the lines
   after the last `started` entry: expect `took in and protected: token`,
   `sent N parts, M messages`, and no `failed:` lines.
-- On production **Administration › Health**, confirm that PC's row is healthy
-  with zero decrypt failures.
+- On production **Administration › Service health**, confirm that PC's row is
+  healthy with zero decrypt failures.
 - Confirm `PegasusWhatsAppSync` is still `Running` on the PC and the test
-  instance's **Administration › Health** still shows that PC's row current and
-  receiving.
+  instance's **Administration › Service health** still shows that PC's row
+  current and receiving.
 
 Roll back production on one PC (disables and stops
 `PegasusWhatsAppSyncProduction` only, removes both token files from
@@ -1349,8 +1354,8 @@ which holds counts and outcomes only.
   is is decided when the message arrives, so an older message Pegasus still
   holds keeps what was decided then.
 
-Each configured reader reports to Administration › Health on its own row. A row
-that reads "No recorded activity" means nothing has reached Pegasus for that
+Each configured reader reports to Administration › Service health on its own
+row. A row that reads "No recorded activity" means nothing has reached Pegasus for that
 reader since it was configured; "Needs attention" names its reason: decrypt or
 undecoded faults, WhatsApp Desktop closed on that office PC, the store not
 changed for two working hours, or the reader silent for five minutes. No
@@ -1420,6 +1425,7 @@ running classifier to be `Resolved`.
 | `ClassifierSweep__ContainerUri` | Derived by Bicep when the classifier is approved: the private request container in its storage account; it holds the request marker and the last-started scheduled sweep slot. The Web identity has Blob Data Contributor on the container; the classifier has Blob Data Owner on the account. |
 | `CLASSIFIER_TICK_CRON`, `CLASSIFIER_SWEEP_INTERVAL_MINUTES` | Classifier app settings derived by Bicep: `0 * * * * *` and `15`. Its timer checks for requests every minute and runs scheduled sweeps on quarter-hours. |
 | `PEGASUS_CLASSIFIER_DRY_RUN` | `true` makes every classifier tick log its proposals and change no mail; its run is still recorded. Default `false`. It changes only by a provision: `azd env set PEGASUS_CLASSIFIER_DRY_RUN true -e pegasus-prod`. |
+| `AZURE_PRINCIPAL_ID`, `AZURE_PRINCIPAL_NAME` | The object id, and the display name or UPN, of the Microsoft Entra administrator of the Azure SQL logical server. No default. |
 | `PEGASUS_ALERT_EMAIL` | The address alerts and budget notices go to. No default. |
 | `PEGASUS_ALERT_EMAIL_SECOND` | The second alert address, outside Exchange. Default empty, which adds no second receiver. |
 | `BOX_HOLDING_FOLDER_ID` | Operator-created holding folder below the production Box root for intake whose destination is not settled automatically (Unidentified, Triage, manual upload); Case-bound and Vehicle image intake never goes there. No default. |
@@ -1508,17 +1514,17 @@ holds no usable sign-in: saving the account with a password signs in at once,
 and a host whose stored sign-in is refused signs in with the password at the
 next Get valuation. A refused password shows as `stage=password`; a device
 Brego wants a code for, where the mailbox cannot be read, as
-`stage=device_approval`, and the code is then entered on the page (Refresh
-login, save the password again, or link the account, to have Brego send one).
+`stage=device_approval`, and the code is then entered on the page (save the
+password again, or link the account, to have Brego send one).
 
 Brego keeps one web session per account, so production and the test instance,
 each linked on its own page with the same account, may end each other's
 session, and a browser sign-in with the same account can end a host's
 session. The host mints a new one itself while its device stays approved; when
 Brego asks for a code instead, the host reads it from the mailbox where it
-can, and otherwise press Refresh login or link the account again. If the two
-hosts are seen ending each other's session, tell the operator before the next
-release.
+can, and otherwise save the password again or link the account again. If the
+two hosts are seen ending each other's session, tell the operator before the
+next release.
 
 ## Monitoring and diagnosis
 
@@ -1623,7 +1629,8 @@ current it only connects, and a failing probe remembers nothing.
   lines in `AppTraces`, none of which is filtered.
 - In `AppTraces`, read both `Properties.Category` (the host) and
   `Properties.CategoryName` (the worker process).
-- To see a dropped category again, set it back in `host.json` and release.
+- To see a dropped category again, set it back and release: the Functions
+  host's in `host.json`, the worker process's two in `WorkerLogFilters.cs`.
 
 ### The Worker's slow SQL
 
@@ -1725,8 +1732,8 @@ Microsoft Graph failing while `login.microsoftonline.com` stays healthy is an
 Exchange Online outage. The tells: Worker `AppDependencies` rows for
 `GET /v1.0/users/.../mailFolders('...')/messages/delta` failing with 500, 502,
 503 or 504, and failed `PendingWorkRecoveryFunction` runs. Staff see it on the Inbox
-page's freshness header, Administration > Mailboxes (Last success, Freshness,
-Last error) and Administration > Service health.
+page's freshness header, Administration > Mail settings (Last success,
+Freshness, Last error) and Administration > Service health.
 
 During the outage: do nothing to the mailboxes. Inbound mail catches up by
 itself from the stored delta cursor when Exchange answers. Unticking and
@@ -1746,10 +1753,11 @@ After Exchange answers, check:
   `intake-work-poison` queue for anything it could not read;
 - in `StaffMailSendOperations`, sends left `Unknown`, and moves left `Failed`
   (`InstructionMoveState`, `CorrespondenceMoveState`);
-- each subscription's expiry and last failure: Administration > Mailboxes.
+- each subscription's expiry and last failure: Administration > Mail settings.
 
-The read-only SQL in `scripts/Invoke-ProductionSmoke.ps1` checks only the
-newest completed Inbox poll over all mailboxes and that an unexpired Active
+The read-only SQL in `scripts/Invoke-ProductionSmoke.ps1` checks only that
+every Incoming mailbox has been activated, that the newest completed Inbox poll
+over all mailboxes is at most 15 minutes old and that an unexpired Active
 subscription exists.
 
 ## Web start
@@ -1862,7 +1870,14 @@ checks. Nothing is copied off the workstation. A release before 1.0.0
 ("Release N") has no tag, so rolling back to one needs its retained folder.
 Read the current target and Worker activation before choosing any write.
 
-1. Web: run `pwsh ./scripts/Test-AzureDeploymentPlan.ps1 -Mode PreProvision
+1. Web: the gate, the preview and the provision below take the `infra/` of the
+   checkout they run in, so run all three from a worktree at the retained
+   release's source (`git worktree add`, above) with the primary checkout's
+   ignored `.azure/<environment>` folder copied into it. The
+   `./artifacts/releases/release-…` package paths below are the primary
+   checkout's.
+
+   Run `pwsh ./scripts/Test-AzureDeploymentPlan.ps1 -Mode PreProvision
    -Environment <environment> -ManifestPath <retained-manifest>
    -WorkerActivation <desired-activation>
    -ExpectedLiveWorkerActivation <observed-activation>` and require exit 0.
@@ -1903,9 +1918,11 @@ Read the current target and Worker activation before choosing any write.
    the restore point the release recorded before SQL, with the
    [point-in-time restore commands](#point-in-time-restore-commands), never by
    a reset.
-4. Smoke: `pwsh ./scripts/Invoke-ProductionSmoke.ps1` with the previous
-   release's exact `-ExpectedSourceRevision` and `-ExpectedVersion`, and the
-   current `-ExpectedWorkerActivation`.
+4. Smoke: `pwsh ./scripts/Invoke-ProductionSmoke.ps1 -BaseUri
+   https://pegasus-prod-web-252ow37gij.azurewebsites.net/ -ResourceGroupName
+   rg-pegasus-prod -SubscriptionId e6076573-23a5-46a8-acef-7e22d264e5db` with
+   the previous release's exact `-ExpectedSourceRevision` and
+   `-ExpectedVersion`, and the current `-ExpectedWorkerActivation`.
 5. Record the rollback and its reason in operations in the same task.
 
 When data must be preserved, a production recovery exercise must:
@@ -1943,7 +1960,8 @@ which is on the Case as its Original source. To put it on the Case by hand:
    the JPEG or PNG files they are.
 3. On the Case, Add evidence and upload the file with its type: Other for a
    video; a photograph is filed as an Image whatever was chosen. An upload
-   takes PDF, DOCX, DOC, MSG, EML, JPEG, PNG, MP4 and MOV, up to 100 MB each.
+   takes PDF, DOCX, DOC, ODT, MSG, EML, JPEG, PNG, MP4 and MOV, up to 100 MB
+   each.
 
 The Case history names each file the reader passed over, and the Intake log's
 Processing evidence says why ([documents](product/documents.md)).
@@ -1992,7 +2010,7 @@ az sql db restore `
   --dest-name pegasus-restore-drill-<date> `
   --time "<yyyy-MM-ddTHH:mm:ss>" `
   --edition Standard `
-  --capacity 10 `
+  --capacity 20 `
   --backup-storage-redundancy Geo
 ```
 
@@ -2005,7 +2023,7 @@ new database on the same server and never touches `pegasus`.
 ```powershell
 $accessToken = (az account get-access-token --resource https://database.windows.net/ --query accessToken --output tsv).Trim()
 Invoke-Sqlcmd -ServerInstance "tcp:pegasus-prod-sql-252ow37gij.database.windows.net,1433" -Database "pegasus-restore-drill-<date>" -AccessToken $accessToken -Query "SELECT TOP 5 MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId DESC"
-Invoke-Sqlcmd -ServerInstance "tcp:pegasus-prod-sql-252ow37gij.database.windows.net,1433" -Database "pegasus-restore-drill-<date>" -AccessToken $accessToken -Query "SELECT COUNT(*) AS RowCount FROM Cases"
+Invoke-Sqlcmd -ServerInstance "tcp:pegasus-prod-sql-252ow37gij.database.windows.net,1433" -Database "pegasus-restore-drill-<date>" -AccessToken $accessToken -Query "SELECT COUNT(*) AS [RowCount] FROM Cases"
 ```
 
 - The `__EFMigrationsHistory` head matches the migration identity recorded
@@ -2153,9 +2171,17 @@ retries are unaffected. Glass's break-lock at
   engineer's waiting session whether or not it has a linked specification;
   the colleague's history row names them.
 - A launch on a plate Glass's does not know logs stage `Lookup` at
-  `glass.lookup.notfound`, then "launches on a placeholder vehicle" and the
-  stages `InsertPlaceholder` and `RequirePlaceholder`. Glass's publishes no
-  export for such an estimate, so its return logs stage `WaitForExport` at
+  `glass.lookup.notfound`. A staff member's new estimate on a Car or Van Case,
+  or one with no Vehicle type, then reads Glass's vehicle tree (stage `Tree`),
+  logs "waits for its vehicle to be chosen after lookup …" and stays `Active`,
+  holding the account, until the vehicle is chosen
+  ([a plate Glass's does not know](product/estimates.md#a-plate-glasss-does-not-know));
+  a tree Glass's will not answer fails the launch at `glass.tree.request`. A
+  connector's launch, or one on any other Vehicle type, instead logs "launches
+  on a placeholder vehicle". A placeholder launch, and **Open on a blank
+  vehicle** in the picker, run the stages `InsertPlaceholder` and
+  `RequirePlaceholder`. Glass's publishes no export for such an estimate, so
+  its return logs stage `WaitForExport` at
   `glass.export.none` once, then `RequirePlaceholder`, `SelectOnly`,
   `EstimatorUrlIssued` and `CalculationSheet`: the estimate is read from the
   estimator's own calculation sheet. The return logs "returned a placeholder
