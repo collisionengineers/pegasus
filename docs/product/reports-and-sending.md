@@ -713,9 +713,10 @@ composer, and a send that answers no e-mail shows none.
   instruction's, or registration and claimant; Message the Case chaser
   template. Sent, it records the chase on a Not ready Case.
 - **Triage reply** answers the e-mail the Triage came from (a staff forward
-  anywhere to its original sender, without "FW:"): the chaser until the Triage
-  is `Completed`, then Reply with finding on the Triage outcome template. Its
-  Sent item is the Triage's response evidence, never a completion condition.
+  anywhere to its original sender, without "FW:"): the chaser while the Triage
+  is open, then, once it is `Completed`, Reply with finding on the Triage
+  outcome template. Its Sent item is the Triage's response evidence, never a
+  completion condition.
 - **Rejection e-mail.** Close case as Collision Engineers rejected offers a
   tick that starts ticked; unticking it closes without opening the e-mail.
   When ticked, the page reopens with the dialogue: a Reply to the instruction
