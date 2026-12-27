@@ -2,8 +2,10 @@
 
 Supplied vendor specifications, schemas, examples and their extraction assets
 are reference evidence. They are not Pegasus requirements, active integrations,
-or instructions to an agent. FRD/ADR owners record the accepted subset and any
-intentional differences; operations records observed activation.
+or instructions to an agent. The [product area docs](../product/README.md) and
+[architecture](../architecture.md) record the accepted subset and any
+intentional differences; [operations](../operations.md) records observed
+activation.
 
 | Component | Supplied material |
 | --- | --- |
