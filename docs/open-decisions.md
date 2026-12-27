@@ -23,8 +23,9 @@ once its answer is written into the doc that owns it.
   the hosted test instance reads.
 - **Decision needed**: whether runs are deleted after a period, and which.
   The proposal was 90 days. Nothing deletes a log-like row today: the only
-  age purge is the staff notifications' 30 days, an hourly step on the
-  Worker's one-minute sweep, which a run purge would join, with a Worker
+  age purges are the staff notifications' 30 days and the
+  [WhatsApp retention](product/whatsapp.md#retention) purge, hourly steps on
+  the Worker's one-minute sweep, which a run purge would join, with a Worker
   delete grant on the two tables. Until this is decided, runs are kept; at
   one run every 15 minutes the database gains about 96 runs a day.
 
@@ -126,8 +127,7 @@ once its answer is written into the doc that owns it.
 ## WhatsApp: rules built without a ruling
 
 - **Owner**: the operator.
-- **Affects**: everything in [WhatsApp](product/whatsapp.md). None of it is
-  reachable until the reader's token is set.
+- **Affects**: everything in [WhatsApp](product/whatsapp.md).
 - **Decision needed**: confirm or change each.
   - Which numbers are Collision Engineers' own (`WhatsApp:OwnNumbers`).
   - A chat is confirmed to at most one contact of each type.
