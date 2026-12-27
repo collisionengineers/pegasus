@@ -59,10 +59,10 @@ settings ([administration](administration.md)).
   because its Sent copy is the record, and each drop writes one log line. On an
   Incoming-only mailbox that copy goes to intake like any other e-mail. A
   staff forward from one approved mailbox into another is unaffected.
-- desk@, info@ and engineers@ are the ordinary intake mailboxes.
-  instructions@ takes staff forwards of Principal mail from them, a temporary
-  route until those three are fully switched on; copies of replies staff send
-  also arrive there. Its forwards are
+- desk@, info@ and engineers@ are the ordinary intake mailboxes. Staff no
+  longer forward Principal mail from them to instructions@, which stays an
+  approved mailbox; copies of replies staff send also arrive there. A staff
+  forward into any mailbox is
   recognised per message from the message's own recipients: a message from a
   Collision Engineers address is a staff forward only when the mailbox it
   arrived in is in its own To. A staff message that names the mailbox only in

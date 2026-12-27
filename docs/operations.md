@@ -42,7 +42,7 @@ earlier dated record is one row in [operations history](operations-history.md).
 | --- | --- |
 | Production identities | The Worker identity `pegasus-prod-worker-id-252ow37gij` and the Web identity each hold `Application Mail.Read`, `Mail.ReadWrite` and `Mail.Send` on the Exchange scope `Pegasus Production Instructions Mailbox`: instructions@, desk@, engineers@ and info@. The Worker's `Mail.Send`, which scheduled mail needs, dates from 16 December 2026 |
 | digital@ | Neither production identity can read it. It is the Brego account's mailbox, so Brego's sign-in e-mail is read only on the test instance until the operator approves that Exchange change |
-| Approved on production | instructions@ is the intake, with the staff-forward route; desk@, engineers@ and info@ are ticked for Sending only, so only their Sent Items are retained (read back after Release 1.15.0) |
+| Approved on production | desk@, engineers@, info@ and instructions@ are each ticked for Receiving and Sending (read back on 27 December 2026). desk@, engineers@ and info@ have retained Inbox mail since 23 December 2026 |
 
 <a id="approved-box-integration-test-target"></a>
 <a id="approved-box-custody-root"></a>
