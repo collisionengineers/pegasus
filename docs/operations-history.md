@@ -1,13 +1,14 @@
 # Operations history
 
 One line for each dated record that [operations](operations.md) no longer
-holds: Releases 39 to 1.29.0 and the intake wipes, observations, data changes
+holds: Releases 39 to 1.31.0 and the intake wipes, observations, data changes
 and test-instance records between them. Rows from Release 124 onward link to
 their full text at commit `dd1662589` (`docs/operations.md` before it became
-current estate only), Release 1.13.0's to commit `0bc39556c`, Release 1.14.0's to commit `cf712c1ef`, Release 1.15.0's to commit `050ec01f9`, and Releases 1.16.0 and 1.17.0's, written after the fact, to commit `130277870`; earlier rows
-link to commit `5a7c2b75c` (before the split of 28 October 2026). [Operations](operations.md) keeps the current
-estate and the latest release record. Source is the application source SHA
-the record names; route is the word the record uses, and kind names what an
+current estate only), except that each release row from Release 1.13.0 links
+to the commit that held its record; earlier rows link to commit `5a7c2b75c`
+(before the split of 28 October 2026). [Operations](operations.md) keeps the
+current estate and the latest release record. Source is the application source
+SHA the record names; route is the word the record uses, and kind names what an
 observation was.
 
 ## Release number lookup
