@@ -66,8 +66,9 @@ copy `background.js` as well, or the folder does not load.
    - `Key` answers **200** with `"key":"held"`. This settles whether Chrome
      sends the SameSite=Strict staff cookie from the service worker: **401**
      means it did not; **403** means the request carried no extension
-     `Origin` or was not JSON.
-   - `Poll` answers 200 every 10 seconds.
+     `Origin` or was not JSON, or the signed-in person does not own that
+     Glass's session.
+   - `Poll` answers 200 every 2 seconds.
 3. The host log says "The Glass's helper handed over the editor key for
    session … with 2 load balancer cookies." with the session id and nothing
    else.
