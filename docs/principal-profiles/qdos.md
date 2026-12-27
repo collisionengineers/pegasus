@@ -17,11 +17,26 @@ Owner: `src/Pegasus.Core/Intake/PrincipalMailRoutePolicy.cs`
 - **Accepted direct domains** (operator decision 2026-08-03, exact
   whole-domain equality — no suffix or subdomain widening):
   `qdosassist.co.uk`, `qdoslaw.co.uk`, `qdosassists.co.uk`.
-- **Staff forward unwrapping**: when the single transport sender is on
-  `collisionengineers.co.uk` (a desk forward), the effective sender is the
-  single **external** original sender proved from attached-original or
-  inline-forwarded-original evidence. Zero or multiple original senders, or a
-  staff-domain original, yields no effective sender — the route fails closed.
+- **Staff forward unwrapping**: a staff forward is a message from a Collision
+  Engineers address (`collisionengineers.co.uk`) whose own To holds the mailbox
+  it arrived in. A staff message only copied to that mailbox is our own message
+  and is routed by its own sender. A staff forward is routed by its proved
+  original sender: the forwarded-message header in its body names it, and an
+  e-mail it also carried as an attachment is then just an attachment. With
+  several outside senders in the body, an attached original decides instead.
+  With no such header, the e-mail staff attached is the original. A quoted
+  sender header with a name but no address does not discard an outside address
+  an earlier header proved. With no outside address before it, as when the
+  first header has no address or only a staff one, the body proves no inline
+  sender. A malformed sender address, or a sender matching both a direct
+  identity and an intermediary, needs sorting. When a forwarded thread has
+  several outside senders, each is checked against the direct Principal routes.
+  Exactly one matching sender supplies the route; none or more than one
+  matching sender needs sorting, including two senders of the same Principal. A
+  thread with several senders and an intermediary match also needs sorting,
+  including one that also has a direct match. No original sender, or a
+  staff-domain original, yields no effective sender — the route fails closed
+  ([intake](../product/intake.md)).
 - Route identity is a separate fact from classification and case association;
   each has its own policy (below).
 
@@ -47,6 +62,7 @@ being chased, not a new instruction.
 | `subject.reply-prefix` | reply prefix (`RE:` family) | Subject — mirrors the underlying category with reply context |
 | `body.triage-only-request` | `Triage Only Request` | An email body |
 | `subject.engineer-triage` | `Engineer Triage`, opening the subject past any forward or reply prefix | Subject |
+| `attachment.triage-only-request` | `Triage Only Request`, with `Our Ref`, `Our Client`, `Registration`, the line asking for an initial assessment of whether the vehicle is roadworthy and repairable, and `official inspection instruction will follow` | An attached document's text |
 | `attachment.audit-report-notification` | `AUDIT REPORT NOTIFICATION` | An attached document's text |
 | `attachment.engineer-notification` | `ENGINEER NOTIFICATION` (with or without the `REPORT + AUDIT REPORT` marker) | An attached document's text |
 | `body.pav-dispute-letter` | `The client has confirmed that they do not agree with the figure for the pre-accident value of their vehicle.` | The current email body (sets `OpensQuery`; not a category) |
@@ -62,19 +78,21 @@ chase sentence also mark the e-mail as needing a response
 ([the Inbox](../product/mailbox.md#the-inbox)). An automatic reply never does,
 and a reply (`RE:`) is not marked for its `Engineer Triage` subject alone.
 
-An Audit's automatic assessment (Version 2, #864) reads the second attached
-document for exactly one unnegated "repairable" or "total loss". When that
-document prints both words, the third-party report extraction's printed outcome
-decides, as the Original report cells read it
-([Case workspace](../product/case-workspace.md)). If the
-extraction reads no single outcome, the message gets no automatic Audit.
+An Audit's automatic assessment (#864) reads the one other attachment
+that is the original report for exactly one unnegated "repairable" or "total
+loss". When that report prints both words, the third-party report extraction's
+printed outcome decides, as the Original report cells read it
+([Case workspace](../product/case-workspace.md)). With no single outcome no
+assessment is recorded from the mail.
 
 QDOS sends triage requests in two reviewed templates and the templates are
-disjoint in the evaluated corpus. The two tells therefore feed **one** triage
-candidate — a second candidate for the same category would make the message
-Unclassified with the candidates named, so a message carrying both tells would classify worse than one
-carrying either. Both predicates are still recorded separately, so the
-decision says which fired (MAIL-012). Exact current source counts and immutable
+disjoint in the evaluated corpus. The body, subject and first attached Triage
+letter therefore feed **one** triage candidate — a second candidate for the
+same category would make the message Unclassified with the candidates named, so
+a message carrying two of these tells would classify worse than one carrying
+one. A further distinct attached Triage letter is a second candidate. Each
+predicate is still recorded separately, so the decision says which fired
+(MAIL-012). Exact current source counts and immutable
 hashes live in the versioned
 [principal-identification corpus](../../reference/workproviders-and-repairers/principal-identification-corpus.v1.json)
 and the corpus-lane output.
@@ -99,10 +117,10 @@ classification is not an instruction: intake allocates no instructed Case from
 it, and the classification decision is written to the receipt as the accepted
 Triage-match evidence, carrying this policy's key and version. With the QDOS
 Principal established, a known vehicle registration then opens a Triage Case
-with a `t.` Case/PO from the QDOS sequence (for example `t.QDOS26003`); no
-known registration registers the material as Unidentified instead. There is no
-separate triage matcher — that abstraction had only a null implementation and
-was retired; one owner answers the question, and it is this policy.
+with a `t.` Case/PO from the QDOS sequence (for example `t.QDOS26003`); a
+request whose registration intake cannot read waits in No Case Found. There is
+no separate triage matcher — that abstraction had only a null implementation
+and was retired; one owner answers the question, and it is this policy.
 
 Display labels for the mail categories are owned by
 the `OperatorLabels` partial class files under `src/Pegasus.Web/Presentation/`
@@ -115,7 +133,7 @@ correction options by
 The structured corpus adds genuine-message review rows for the following
 shapes. Each remains `observed`, with no shared-taxonomy target, until the
 operator labels positive and confusable-negative examples. None changes
-Version 5 behaviour:
+Version 14 behaviour:
 
 | Candidate shape | Required review |
 | --- | --- |
@@ -125,8 +143,10 @@ Version 5 behaviour:
 | Third-party-insurer comments or query | Prove authorship, direction, and the applicable shared category. |
 | Automatic reply and reply-thread exclusion | Pin automatic-reply handling and exclude quoted/nested tells. |
 
-Report chase, post-inspection repair authorisation and the pre-accident-value dispute
-left this table in Version 3: they are the `body.*` predicates above.
+Report chase and the pre-accident-value dispute left this table in Version 3:
+they are `body.*` predicates above. Repairs authorised and automatic replies
+are plain correspondence, not categories
+([Principals](../product/principals.md#tells)).
 
 ## 3. Case type
 
@@ -169,7 +189,7 @@ Owner: `src/Pegasus.Core/Intake/CaseMatching/PrincipalCaseMatchPolicy.cs`
 Owners: `src/Pegasus.Core/Intake/InstructionFieldExtraction.cs` (the
 Principal-neutral `InstructionFieldEngine`) and
 `src/Pegasus.Core/Intake/DirectPrincipals/Qdos/QdosInstructionExtractionPolicy.cs`
-(the QDOS grammar, `Version 13`). The engine carries no QDOS knowledge; every
+(the QDOS grammar, `Version 17`). The engine carries no QDOS knowledge; every
 QDOS-specific label, guard, and synthesis rule is supplied by the policy.
 
 Mechanics (engine):
@@ -226,7 +246,7 @@ QDOS grammar (policy):
   registration is the registration and any other value is the vehicle
   description (operator, 15 October 2026). The Triage subject template states
   its registration nowhere else, so without this rule every one of those
-  requests fell to Unidentified.
+  requests would wait in No Case Found.
 - **Party blocks**: a flattened `Vehicle Details` column heading and rows
   labelled for other definitions are skipped rather than ending the claimant
   or repairer block. When a titled personal-name row appears, only the rows
@@ -276,7 +296,7 @@ body-display policy; the Mail pages and
 Owner: `src/Pegasus.Core/Intake/InstructionEvidenceImages.cs` (selection) and
 the custody processor
 (`src/Pegasus.Infrastructure/Persistence/EfQueuedCustodyProcessor.cs`,
-promotion beside the source in `Evidence/Original instruction`).
+filing beside the source in the Case folder).
 
 Selection rule: one photograph rule for attached, inline (cid) and embedded
 (PDF- or Word-extracted) images alike — JPEG or PNG, shortest side at least
@@ -287,7 +307,8 @@ of the recurring graphics in
 `src/Pegasus.Core/Intake/KnownGraphics.cs` (among them the MGAA logo every QDOS
 instruction letter carries and the QDOS Assistance signature logo). File size is not a test: QDOS images PDFs carry
 576x768 damage photographs at 22–33 KB. Hash-deduped preferring the attached
-copy. Selected images render on the case Evidence tab and are retained in Box.
+copy. Selected images render on the Case's Files section, Images tab, and are
+retained in Box.
 
 ## 8. Pointer summary
 
@@ -300,4 +321,4 @@ copy. Selected images render on the case Evidence tab and are retained in Box.
 | What fields are extracted, and how? | `src/Pegasus.Core/Intake/DirectPrincipals/Qdos/QdosInstructionExtractionPolicy.cs` + `src/Pegasus.Core/Intake/InstructionFieldExtraction.cs` |
 | What does the operator see? | the `OperatorLabels` partial class files under `src/Pegasus.Web/Presentation/`, `MailClassificationSelection.cs`, `MailBodyPresentation.cs`, `src/Pegasus.Core/Intake/StaffForwardBodyCleaner.cs` |
 | Which images become evidence? | `src/Pegasus.Core/Intake/InstructionEvidenceImages.cs` |
-| Behaviour owners | `docs/frd/frd-02-intake-and-source-identity.md`, `docs/frd/frd-05-documents-extraction-and-custody.md`, `docs/frd/frd-08-email-mailbox-and-background-processing.md` |
+| Behaviour owners | [intake](../product/intake.md), [documents](../product/documents.md), [mailbox](../product/mailbox.md) |
