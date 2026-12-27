@@ -818,12 +818,9 @@ the test instance use, and the grants they hold, are in
 2. Under a separately authorized tenant change, admit the Web and Worker
    identities to the mailbox's Exchange Application RBAC scope:
    - `Mail.Read` for both, for resolution and Inbox and Sent observation;
-   - `Mail.ReadWrite` for the Worker on every approved mailbox, and on every
-     mailbox that forwards instructions to instructions@: it moves an answered
-     instruction and a ticked send's Case correspondence to Deleted Items (in
-     an Incoming mailbox the mail Pegasus retained, in a forwarding mailbox the
-     original of each forward, found by its Message-ID). Without it the move
-     records `mailbox_not_permitted`;
+   - `Mail.ReadWrite` for the Worker on every approved mailbox: it moves an
+     answered instruction and a ticked send's Case correspondence to Deleted
+     Items. Without it the move records `mailbox_not_permitted`;
    - `Mail.ReadWrite` and `Mail.Send` for the Web on an Outgoing mailbox.
      Before releasing scheduled mail, the Worker also needs `Mail.Send`
      on each Outgoing mailbox. Verify both identities on existing mailboxes

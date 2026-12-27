@@ -13,8 +13,7 @@ namespace Pegasus.Core.Reports;
 /// message a report replies to, the approved mailbox that holds it, and who
 /// sent and copied it. <paramref name="SenderAddress"/> is its transport
 /// sender; for a Collision Engineers staff forward that is the forwarding
-/// mailbox, and for one held in instructions@ <paramref name="Cc"/> is the
-/// original message's own Cc list less that mailbox.
+/// mailbox.
 /// </summary>
 public sealed record ReportInstructionMessage(
     Guid RetainedMessageId,

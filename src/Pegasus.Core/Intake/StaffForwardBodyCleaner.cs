@@ -151,34 +151,6 @@ public static partial class StaffForwardBodyCleaner
         return addresses.Count == 1 ? addresses[0] : null;
     }
 
-    /// <summary>
-    /// The addresses on a forwarded body's own "To:" and "Cc:" lines: who the
-    /// original message was sent to and copied, so a staff forward is answered
-    /// as though the original had arrived directly (operator, 3 November
-    /// 2026). Empty when the body has no forwarded header; a part carrying no
-    /// address is skipped.
-    /// </summary>
-    public static (IReadOnlyList<string> To, IReadOnlyList<string> Cc) ForwardedRecipients(
-        string body, string? originalSender = null)
-    {
-        ArgumentNullException.ThrowIfNull(body);
-        var blocks = ForwardedHeaderRegex().Matches(body).Cast<Match>().ToArray();
-        var outsideSenders = blocks.SelectMany(match => HeaderAddresses(match.Groups["from"].Value))
-            .Where(address => !address.EndsWith("@collisionengineers.co.uk", StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).Count();
-        var boundary = outsideSenders < 2 ? blocks.FirstOrDefault() : blocks.FirstOrDefault(match =>
-            originalSender is null || HeaderAddresses(match.Groups["from"].Value)
-                .Any(address => string.Equals(address, originalSender, StringComparison.OrdinalIgnoreCase)));
-        if (boundary is null)
-        {
-            return ([], []);
-        }
-
-        return (
-            HeaderAddresses(boundary.Groups["to"].Value),
-            HeaderAddresses(string.Join(' ', boundary.Groups["cc"].Captures.Select(capture => capture.Value))));
-    }
-
     /// <summary>Whether a sender-like line is outside every readable forwarded header.</summary>
     public static bool HasUnreadForwardedHeader(string body, MatchCollection blocks) =>
         SenderHeaderLineRegex().Matches(body).Any(line =>

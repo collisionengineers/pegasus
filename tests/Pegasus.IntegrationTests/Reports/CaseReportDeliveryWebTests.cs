@@ -1315,7 +1315,7 @@ public sealed partial class AssessmentReportDraftWebTests
         using var factory = WithDispatchFacts(
             baseFactory, caseId, new FakeCurrentGeneration(caseId), facts, history,
             new CaseInstructionEmail(
-                Guid.NewGuid(), engineers.Id, engineers.Address, "immutable-1", null, null,
+                Guid.NewGuid(), engineers.Id, "immutable-1", null, null,
                 "Claim for PK12TMZ", "handler@principal.example", null),
             engineers,
             desk);

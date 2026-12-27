@@ -179,10 +179,7 @@ public sealed class InlineForwardedMailRouteTests
         var current = PrincipalMailRoutePolicy.CurrentInstructionContent(result).ToArray();
         Assert.Contains(current, fragment => fragment.Text.Contains("ADDRESSED REQUEST", StringComparison.Ordinal));
         Assert.DoesNotContain(current, fragment => fragment.Text.Contains("OLDER MESSAGE", StringComparison.Ordinal));
-        var (to, cc) = StaffForwardBodyCleaner.ForwardedRecipients(body, sender);
         Assert.Equal(sender, StaffForwardBodyCleaner.ForwardedSenderAddress(body));
-        Assert.Equal("addressed@example.com", Assert.Single(to));
-        Assert.Equal("copy@example.com", Assert.Single(cc));
         var quoted = QuotedMailSplitter.Split(body).Quoted;
         Assert.Equal(2, quoted.Count);
         Assert.Equal("ADDRESSED REQUEST", Assert.Single(quoted, item => item.SenderAddress == sender).Text);

@@ -587,9 +587,8 @@ what is submitted is sent, less removals.
 1. To is the applying Send to addresses (a later one replaces an earlier),
    else the instruction's original sender: for a staff forward in any
    mailbox, the external sender it forwarded; never a later reply's.
-2. Cc is the instruction's own Cc when Reply all applies (for a staff forward
-   in instructions@, the original's Cc from the forwarded header, less the
-   forwarding mailbox), then On every Case's, then each applying rule's.
+2. Cc is the instruction's own Cc when Reply all applies, then On every
+   Case's, then each applying rule's.
 3. Send to only leaves no Cc.
 4. Never cc addresses are removed wherever they came from, typed ones
    included, and the dialogue says why.
@@ -670,9 +669,8 @@ decides From:
 - The default is the mailbox holding the message replied to; for a Case's
   report, chaser, rejection or photo link e-mail, the mailbox its instruction
   e-mail arrived in.
-- A Collision Engineers staff forward held in instructions@ counts as having
-  arrived in the forwarding mailbox, which is the default. A staff forward
-  held anywhere else is answered from that mailbox like any message.
+- A Collision Engineers staff forward is answered from the mailbox holding
+  it, like any message.
 - With none of these able to send, or no instruction e-mail, the default is
   the Principal's Send from ([principals](principals.md)); else staff must
   choose ("A From mailbox is required.").
@@ -703,9 +701,8 @@ composer, and a send that answers no e-mail shows none.
 
 - **Reply** starts on the Reply-To addresses, else From (an unusable
   Reply-To refuses it); **Reply all** adds the original's To and Cc less the
-  sending mailbox. A staff forward in instructions@ is answered to its
-  external original sender, Reply all adding the forwarded header's To and
-  Cc less both our mailboxes, the subject without "FW:".
+  sending mailbox. A staff forward is answered as itself: to the member of
+  staff who forwarded it, its subject as it came.
 - **Mark query done**, on a Reply or Reply all to a message holding an open
   query, marks that query done when the Sent item is seen
   ([cases](cases.md)). AI-drafted replies: [automation](automation.md).
@@ -860,16 +857,12 @@ sets it).
   prepared (and a Triage's request e-mail), dismissed ones included, in a
   mailbox still activated with at least one use ticked; our Sent items,
   uploaded `.eml` files and later mail stay.
-  For a scheduled send, Pegasus freezes the eligible correspondence and
-  forwarding originals when staff book it. Messages that arrive or are linked
+  For a scheduled send, Pegasus freezes the eligible correspondence when
+  staff book it. Messages that arrive or are linked
   after booking stay where they are; before moving a frozen item, Pegasus
   checks that it is still eligible. Rescheduling does not change the selection.
-- A staff forward in instructions@ (or the test instance's mailbox) takes its
-  original (named by its In-Reply-To, else its last References entry), found
-  in the forwarding mailbox by Message-ID wherever filed, if a move may run in
-  that mailbox; its Sent copy stays. Earlier thread messages go
-  only if linked; an original linked to another Case stays; a forward sent
-  as an attachment goes alone.
+- A staff forward is moved alone: the original it was made from stays in the
+  mailbox that forwarded it, unless it is itself linked to the Case.
 - If the query was resolved before Send, an ordinary Inbox query reply goes
   without either tick and the Automation tool refuses the query-only request.
   A verified rejection reply still takes its correspondence tick.

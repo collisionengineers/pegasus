@@ -86,7 +86,7 @@ public sealed class AutomationSendPreparationIngressTests
     }
 
     [Fact]
-    public async Task ReplyToStaffForwardOutsideInstructionsKeepsItsForwardPrefix()
+    public async Task ReplyToStaffForwardKeepsItsForwardPrefix()
     {
         var mail = new RecordingStaffMailSend();
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
