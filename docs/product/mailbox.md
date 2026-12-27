@@ -130,10 +130,10 @@ wake-up endpoint, not a mail reader.
 - A new-message notification for a mailbox with neither box ticked is not
   queued. Its lifecycle events are.
 - A matched notification queues only the mailbox and subscription ids, the
-  subscription generation, the kind of wake and, for a new message, its
-  immutable message id, and is acknowledged promptly. The endpoint never
-  downloads, classifies, extracts, associates, allocates or changes a
-  message.
+  subscription generation, the kind of wake and, for a new message whose
+  resource names one, its immutable message id, and is acknowledged promptly.
+  The endpoint never downloads, classifies, extracts, associates, allocates or
+  changes a message.
 - Once it has read a batch it finishes queuing it within 30 seconds even if
   Graph has hung up; Graph's later resend is a safe duplicate. A failed
   subscription write is logged and recorded on the subscription row.
