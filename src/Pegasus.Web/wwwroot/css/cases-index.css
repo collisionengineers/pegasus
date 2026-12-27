@@ -73,7 +73,7 @@
 .cases-table col.c-tri { width: 24%; }
 .cases-table col.c-open { width: 48px; }
 
-/* Case queues include Last Update and a second date; other queues keep their
+/* Case queues include Last Update; other queues keep their
    widths. The columns whose words cannot wrap have the width they need: the
    reference its longest form (a standalone Audit of an eight-letter Principal,
    with the temporary -p suffix), which would otherwise run under the
@@ -238,12 +238,10 @@
     .cases-queue--cases .table td:nth-child(2) { font-weight: 600; }
     .cases-queue--cases .cases-table .table td:is(:nth-child(2), :nth-child(3))::before { content: none; }
     .cases-queue--cases .table td:nth-child(4) { grid-area: 3 / 1; }
-    .cases-queue--cases .table td:nth-child(5) { grid-area: 4 / 1; }
-    .cases-queue--cases .table td:nth-child(6) { grid-area: 4 / 2; }
-    .cases-queue--cases .table td:nth-child(7) { grid-area: 5 / 1; }
-    .cases-queue--cases .table td:nth-child(9):not(.cases-open) { grid-area: 3 / 2; }
-    .cases-queue--cases .table td.cases-update { grid-area: 6 / 1 / 7 / 3; }
-    .cases-queue--cases .table td.cases-open { grid-row: 1 / 7; }
+    .cases-queue--cases .table td:nth-child(5) { grid-area: 4 / 2; }
+    .cases-queue--cases .table td:nth-child(6) { grid-area: 4 / 1; }
+    .cases-queue--cases .table td:nth-child(8):not(.cases-open) { grid-area: 3 / 2; }
+    .cases-queue--cases .table td.cases-update { grid-area: 5 / 1 / 6 / 3; }
     .cases-update-stack { display: inline; padding: 0; }
     .cases-update-stack .cases-scheduled-tag { margin: 2px 0; }
     .cases-update-content { display: inline; }

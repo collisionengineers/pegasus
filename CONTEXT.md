@@ -50,9 +50,7 @@ Case. It is the Case's only instruction date: the Case export's
 _Avoid_: Received date, Instructed date, processed date
 
 **Created date**:
-The Europe/London date a Case's instruction arrived, or the Case's creation
-when staff create it directly. No edit changes it; it is the Case's
-Instruction date until staff set another.
+The date and time a Case was created on Pegasus, in Europe/London. No edit changes it.
 _Avoid_: Received date
 
 **Image intake**:

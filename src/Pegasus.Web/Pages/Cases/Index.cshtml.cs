@@ -77,8 +77,6 @@ public sealed class IndexModel(
     private const string RegistrationSort = "registration";
     private const string ClaimantSort = "claimant";
     private const string PrincipalSort = "principal";
-    /// <summary>The Instruction date column; the address keeps the name saved links use.</summary>
-    private const string ReceivedSort = "received";
     private const string CreatedSort = "created";
     private const string DueSort = "due";
     private const string LastUpdateSort = "last-update";
@@ -91,7 +89,7 @@ public sealed class IndexModel(
     /// <summary>Every <c>sort</c> value some Case queue has a column for.</summary>
     private static readonly string[] SortKeys =
     [
-        ReferenceSort, RegistrationSort, ClaimantSort, PrincipalSort, ReceivedSort, CreatedSort, DueSort,
+        ReferenceSort, RegistrationSort, ClaimantSort, PrincipalSort, CreatedSort, DueSort,
         MissingSort, EngineerSort, StateSort, LastUpdateSort
     ];
 
@@ -206,7 +204,7 @@ public sealed class IndexModel(
     [BindProperty(SupportsGet = true, Name = "urgent")]
     public bool UrgentOnly { get; set; }
 
-    /// <summary>The sorted column of a Case queue; unset is newest Instruction date first.</summary>
+    /// <summary>The sorted column of a Case queue; unset is newest Created date first.</summary>
     [BindProperty(SupportsGet = true, Name = "sort")]
     public string? SortColumn { get; set; }
 
@@ -332,7 +330,6 @@ public sealed class IndexModel(
         new("Registration", "c-reg", RegistrationSort),
         new("Claimant", "c-cl", ClaimantSort),
         new("Principal", "c-prin", PrincipalSort),
-        new(CaseWorkspaceLabels.Frame.InstructionDate, "c-date", ReceivedSort),
         new(CaseWorkspaceLabels.Frame.CreatedDate, "c-date", CreatedSort),
         new("Due", "c-date", DueSort),
         new("Last Update", "c-update", LastUpdateSort)
@@ -356,10 +353,10 @@ public sealed class IndexModel(
     };
 
     /// <summary>The column the open queue is sorted by; null where the list has a fixed order.</summary>
-    public string? ActiveSort => ListsCases(Queue) ? SortColumn ?? ReceivedSort : null;
+    public string? ActiveSort => ListsCases(Queue) ? SortColumn ?? CreatedSort : null;
 
     /// <summary>Whether a heading first sorts newest first.</summary>
-    public static bool StartsNewestFirst(string? sort) => sort is ReceivedSort or CreatedSort or LastUpdateSort;
+    public static bool StartsNewestFirst(string? sort) => sort is CreatedSort or LastUpdateSort;
 
     /// <summary>The direction of the active heading.</summary>
     public bool SortsDescending => SortDirection is null ? StartsNewestFirst(ActiveSort) : SortDirection == Descending;
@@ -376,7 +373,7 @@ public sealed class IndexModel(
     public string SortHref(Column column, string? returnTo = null)
     {
         var descending = column.Sort == ActiveSort ? !SortsDescending : StartsNewestFirst(column.Sort);
-        var isDefault = column.Sort == ReceivedSort && descending;
+        var isDefault = column.Sort == CreatedSort && descending;
         var fragment = returnTo ?? $"cases-sort-{column.Sort}";
         return Address(
             Queue,
@@ -796,9 +793,7 @@ public sealed class IndexModel(
         (ClaimantSort, true) => CaseSearchOrder.ClaimantDesc,
         (PrincipalSort, false) => CaseSearchOrder.PrincipalAsc,
         (PrincipalSort, true) => CaseSearchOrder.PrincipalDesc,
-        (ReceivedSort, false) => CaseSearchOrder.ReceivedAsc,
         (CreatedSort, false) => CaseSearchOrder.CreatedAsc,
-        (CreatedSort, true) => CaseSearchOrder.CreatedDesc,
         (LastUpdateSort, false) => CaseSearchOrder.LastUpdateAsc,
         (LastUpdateSort, true) => CaseSearchOrder.LastUpdateDesc,
         (DueSort, false) => CaseSearchOrder.DueAsc,
@@ -807,8 +802,8 @@ public sealed class IndexModel(
         (EngineerSort, true) => CaseSearchOrder.EngineerDesc,
         (StateSort, false) => Queue == "held" ? CaseSearchOrder.HoldReviewAsc : CaseSearchOrder.StageAsc,
         (StateSort, true) => Queue == "held" ? CaseSearchOrder.HoldReviewDesc : CaseSearchOrder.StageDesc,
-        // Instruction date newest first, and Missing, which is ordered after the read.
-        _ => CaseSearchOrder.ReceivedDesc
+        // Created date newest first, and Missing, which is ordered after the read.
+        _ => CaseSearchOrder.CreatedDesc
     };
 
     private async Task<IReadOnlyList<CaseEngineerChoice>> LoadEngineerOptionsAsync(
@@ -1198,8 +1193,7 @@ public sealed class IndexModel(
             item.Registration is { } registration ? new Cell(registration, CellKind.Mono) : Cell.Empty,
             Cell.Of(item.Claimant),
             Cell.Of(item.Principal),
-            new Cell(OperatorLabels.OfficeDate(item.ReceivedAtUtc), CellKind.Received),
-            new Cell(OperatorLabels.OfficeDate(item.CreatedDate), CellKind.Received),
+            new Cell(OperatorLabels.OfficeDate(item.CreatedAtUtc), CellKind.Received),
             item.DueAtUtc is { } due
                 ? new Cell(OperatorLabels.DueDate(due), due <= now ? CellKind.Late : CellKind.Date)
                 : Cell.Empty

@@ -351,7 +351,7 @@ report's own, a Held Case included; otherwise the first that applies:
   Staff change it in the Case form; a Case always has one, so an emptied box
   changes nothing. In the primary view of a Case that has its Audit it only
   reads.
-- [Created date](cases.md#created-date) stands beside it and only ever reads.
+- [Created date](cases.md#created-date) stands beside it, greyed and uneditable, with its date and time.
 - Due by shows staff's date, else the instruction's deadline. Overdue shows
   beside it only on an open Case (Not ready, Review, With Engineer, Held),
   from the persisted due instant under the Work Centre's rule, so it can

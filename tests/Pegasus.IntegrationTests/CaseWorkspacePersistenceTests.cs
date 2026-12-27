@@ -719,11 +719,14 @@ public sealed partial class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase 
 
         Assert.Equal(corrected, saved.Data.Instruction.ReceivedDate);
         Assert.Equal(corrected, (await harness.GetRequiredDataAsync()).Instruction.ReceivedDate);
+        await using var dateContext = await harness.Factory.CreateDbContextAsync();
+        var createdAt = (await dateContext.Cases.AsNoTracking().SingleAsync(item => item.Id == harness.CaseId)).CreatedAtUtc;
+        var createdDay = Pegasus.Core.LondonCalendar.DateAt(createdAt);
         var caseList = new EfCaseListQueries(harness.Factory);
-        var dates = new CaseListQuery(received, received, false, CaseListFacts.None,
+        var dates = new CaseListQuery(createdDay, createdDay, false, CaseListFacts.None,
             new HashSet<string>(), new HashSet<string>());
         var listed = Assert.Single(await caseList.GetAsync(dates, default), item => item.CaseId == harness.CaseId);
-        Assert.Equal(received, listed.CreatedDate);
+        Assert.Equal(createdDay, listed.CreatedDate);
         Assert.Equal(corrected, listed.ReceivedDate);
         Assert.DoesNotContain(await caseList.GetAsync(dates with { CreatedFrom = corrected, CreatedTo = corrected }, default),
             item => item.CaseId == harness.CaseId);
@@ -731,7 +734,7 @@ public sealed partial class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase 
         var frame = Assert.IsType<CasePageFrameData>(
             await store.GetPageFrameAsync(harness.CaseId, CancellationToken.None));
         Assert.Equal(Pegasus.Core.LondonCalendar.StartOfDay(corrected), frame.Frame.Summary.ReceivedAtUtc);
-        Assert.Equal(received, frame.Frame.Summary.CreatedDate);
+        Assert.Equal(createdAt, frame.Frame.Summary.CreatedAtUtc);
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
             var line = await context.CaseHistory.AsNoTracking()

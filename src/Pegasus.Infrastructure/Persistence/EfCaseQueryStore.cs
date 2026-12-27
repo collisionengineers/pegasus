@@ -579,11 +579,11 @@ public sealed class EfCaseQueryStore(
             CaseSearchOrder.HoldReviewDesc => rows
                 .OrderBy(item => item.HoldReviewOn == null)
                 .ThenByDescending(item => item.HoldReviewOn),
-            // CaseSearchItem.ArrivedAtUtc in SQL.
+            // CaseSearchItem.CreatedAtUtc in SQL.
             CaseSearchOrder.CreatedAsc => rows
-                .OrderBy(item => item.ReceivedBeforeChangeAtUtc ?? item.ReceivedAtUtc),
+                .OrderBy(item => item.CreatedAtUtc),
             CaseSearchOrder.CreatedDesc => rows
-                .OrderByDescending(item => item.ReceivedBeforeChangeAtUtc ?? item.ReceivedAtUtc),
+                .OrderByDescending(item => item.CreatedAtUtc),
             _ => OrderRows(rows, order)
         };
     }

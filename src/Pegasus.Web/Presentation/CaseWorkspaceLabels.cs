@@ -149,7 +149,7 @@ public static class CaseWorkspaceLabels
         public const string IncidentDate = "Incident date";
         /// <summary>The Case's one editable instruction date (operator, 24 December 2026); it was labelled Received.</summary>
         public const string InstructionDate = "Instruction date";
-        /// <summary>The day the Case arrived, which no edit changes (operator, 14 and 24 December 2026).</summary>
+        /// <summary>When the Case was created on Pegasus.</summary>
         public const string CreatedDate = "Created date";
         public const string Due = "Due";
         public const string ClaimSource = "Claim source";

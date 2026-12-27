@@ -83,7 +83,7 @@ public enum CaseSearchOrder
     LastUpdateAsc,
     LastUpdateDesc,
 
-    /// <summary>By the <see cref="CaseSearchItem.CreatedDate"/>, which no edit moves.</summary>
+    /// <summary>By the <see cref="CaseSearchItem.CreatedAtUtc"/>, which no edit moves.</summary>
     CreatedAsc,
     CreatedDesc
 }
@@ -140,9 +140,6 @@ public sealed record CaseSearchItem(
     /// set since: its instruction's receipt, or its creation by hand.
     /// </summary>
     public DateTimeOffset ArrivedAtUtc => ReceivedBeforeChangeAtUtc ?? ReceivedAtUtc;
-
-    /// <summary>The Case's Created date (<see cref="CaseDataPolicy.CreatedDate"/>).</summary>
-    public DateOnly CreatedDate => CaseDataPolicy.CreatedDate(ArrivedAtUtc, CreatedAtUtc);
 
     /// <summary>
     /// What a standalone Audit works from, taken from its Principal when the
