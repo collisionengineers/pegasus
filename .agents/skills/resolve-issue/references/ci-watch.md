@@ -48,8 +48,9 @@ moves the head away from what was tested.
 - A green run on this PR's exact head is the evidence. Record the head SHA
   with it.
 - A deferred or skipped job (stack-aware CI) is not evidence. Read which jobs
-  actually ran. In Pegasus a lane is skipped only because no changed path
-  needs it or because it already passed on its identical input tree; the
-  `changes` job's log says which, and names the run that passed it.
+  actually ran. In Pegasus a lane is skipped because no changed path needs
+  it or because it already passed on its identical input tree (the `changes`
+  job's log says which, and names the run that passed it), or because the
+  `invariants` job failed, which skips every heavy lane and is not a pass.
 - Flaky-looking failures: check whether the same test failed on a recent
   integration-branch run (`gh run list --branch <base> --workflow ci.yml`).
