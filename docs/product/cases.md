@@ -155,7 +155,7 @@ creation when staff create it directly.
   ([case-workspace](case-workspace.md#case-details)), and History records the
   change as for other Case data.
 - Everything that gives a Case's Instruction date takes the changed one: the Case
-  record, the lists with their Instruction date filters and order, Work Centre, a
+  record, the lists with their Instruction date filters, Work Centre, a
   Contact's latest Case, the Case list spreadsheet, the Case export's
   `Instruction Date`, the date the report says instructions were received, and
   the Automation tools' Case search and reads.
@@ -169,13 +169,9 @@ creation when staff create it directly.
 
 ### Created date
 
-The day the Case's instruction arrived, Europe/London, or the Case's creation day
-when staff create it directly.
+The date and time the Case was created on Pegasus, Europe/London. No edit changes it.
 
-- No edit changes it: it is the Instruction date until staff set another, and
-  stays when they do.
-- The Case page shows it read-only, the Case queues in a column that sorts, and
-  the Case list spreadsheet beside the Instruction date and as its date filter.
+- The Case page shows the date and time read-only, the Case queues show the date in a column that sorts, and the Case list spreadsheet shows the date and uses it as its date filter.
 
 ### Inspection date
 
@@ -745,7 +741,7 @@ archived, naming an active, different Principal code.
 - In one transaction the original becomes Created in error, linked to a new
   replacement Case under the corrected Principal, same type, own number. The
   original's open tasks are cancelled with the correction's reason. Neither
-  identity changes; neither reference is reused.
+  identity changes; neither reference is reused. The replacement's Created date is when the replacement was created; its Instruction date is copied.
 - The replacement copies the original's primary Case data with provenance,
   recording the corrected Principal as Confirmed by staff correction. It
   starts in the state the original was created in, with no Engineer, no

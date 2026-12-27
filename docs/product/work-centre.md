@@ -461,10 +461,10 @@ whose choices are Search's and Unassigned. A filter in use is highlighted, and
 **Clear** removes all of them. Results update in place and keep the Find field
 mounted, preserving its current text and selection while staff type.
 
-**Order.** Every list starts newest received first, a Case queue by Instruction date. In the Case queues each
+**Order.** Case queues start newest Created date first; other lists start newest received first. In the Case queues each
 heading sorts its column (`sort=`, `dir=`), both ways; only the sorted heading
 shows a direction. A first press sorts text A to Z and Due soonest first;
-Instruction date, Created date and Last Update start newest first. Engineer sorts by the words the row shows, so an
+Created date and Last Update start newest first. Engineer sorts by the words the row shows, so an
 account that no longer resolves sorts as "Former staff". A Case without a value
 for the sorted column comes last either way. Held sorts State by review date; Queries puts the Held
 Cases with a review date before those reading Query, and the other way round.
@@ -477,7 +477,7 @@ An unknown `sort`, `dir` or `engineer` value answers Not found.
 others. A row is a card with its headings as captions, so a list beside the
 filters, spoken as "Sort", offers the same columns: choosing one gives that
 column's first direction, and the arrow turns it round. The arrow is spoken with
-the column and the order the list is in ("Sort Instruction date, descending"). Both keep
+the column and the order the list is in ("Sort Created date, descending"). Both keep
 the queue and its filters and, like a heading, start at page 1. A press on a card
 opens the row and its reference opens the Case, as in the table.
 
@@ -517,8 +517,7 @@ the open row.
 
 **Rows.** Each queue keeps its own row shape:
 
-- a Case row: Case/PO, registration, claimant, Principal, Instruction date,
-  Created date, due,
+- a Case row: Case/PO, registration, claimant, Principal, Created date, due,
   Last Update, the latest stage move, assignment or staff note ([cases](cases.md#last-update)), then Missing (Not ready), the Engineer (With Engineer, "Unassigned" when
   none) or the state (Queries and Held; Review has no State column).
   "Editing · name" stands under the Case/PO while a staff edit lease is

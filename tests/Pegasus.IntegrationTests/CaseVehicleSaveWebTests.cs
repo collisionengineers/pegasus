@@ -1848,7 +1848,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         Assert.DoesNotContain("name=\"createdDate\"", editing, StringComparison.Ordinal);
         var before = await ReadDatesAsync();
         var arrived = Pegasus.Core.LondonCalendar.DateAt(before.Receipt);
-        Assert.Contains(arrived.ToString("d MMM yyyy", CultureInfo.InvariantCulture), shown, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.OfficeTime(before.Created), shown, StringComparison.Ordinal);
         Assert.Null(before.Corrected);
 
         // A post that names a Created date changes no date at all.
