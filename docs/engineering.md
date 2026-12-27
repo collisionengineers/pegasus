@@ -25,8 +25,8 @@ locally.
   rule selects) is not run again: it reports skipped, which counts as passed,
   and its `changes` log names the run that passed it. So a documentation-only
   commit on a code pull request repeats no .NET lane. Checks that read the
-  pull request body always run. A push to `main` runs the history guard
-  alone.
+  pull request body always run. A push to `main` runs the history guard and
+  the `invariants` checks, and no heavier lane.
 - Every lane runs on GitHub's `ubuntu-latest` runners. The SQL integration
   lane runs all six shards whenever code changes; shards are not scoped to
   the changed files.
@@ -181,8 +181,8 @@ is committed, renamed or modified.
 
 ### Page budgets
 
-Server time at p95 over a week of real use, read from the request timing
-filter's rows in Application Insights with one query a week and recorded in
+Server time at p95 over a week of real use, read from `AppRequests` in
+Application Insights with one query a week and recorded in
 [operations](operations.md):
 
 | Page | Budget |
@@ -215,9 +215,9 @@ query would settle is run, not defended.
 - The repository, its issues and its pull requests are on GitHub
   (`collisionengineers/pegasus`); GitLab holds a push mirror. A `!N` in an
   older commit subject is a GitLab merge request.
-- `main` is the live deployment. It moves only once the Web App, Worker and
-  classifier read back the released SHA and the full smoke passes, so a
-  failed release leaves `main` at the live SHA. A range that deploys nothing
+- `main` is the live deployment. It moves only once the Web App reads back the
+  released SHA and the full smoke passes, so a failed release leaves `main` at
+  the live SHA. A range that deploys nothing
   takes the promotion-only route.
 - `dev` is what the hosted test instance runs by default; the operator may
   point it at a branch or pull request, and it is back on `dev`'s tip before
