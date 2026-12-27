@@ -264,9 +264,9 @@ _Avoid_: Service account, staff impersonation, background task
 
 **Send to AI**:
 The handoff of work to an AI client through the AI job list, its one
-transport. A job names one record. Staff create jobs from the pages, and the
-Automation Actor and a connector create any kind with the same checks. The AI
-client may return proposals and make the attributed casework writes staff make
+transport. Staff create jobs from the pages, and the Automation Actor and a
+connector create any kind with the same checks. The AI client may return
+proposals and make the attributed casework writes staff make
 through Core, professional findings included, each the Case's value shown with
 its AI source tag. Outward correspondence and report sending stay with staff
 or the Automation Actor.
@@ -368,7 +368,7 @@ _Avoid_: Sending SOP, dispatch rules, Held (for a dispatch hold)
 **Vehicle enrichment**:
 Vehicle observations from external sources gathered after intake to enhance
 Case data. A lookup's make or model replaces a value extracted from the
-instruction; a value a person recorded is never replaced.
+instruction, never one a person recorded.
 _Avoid_: Vehicle-data integration, automatic correction
 
 ## Interface vocabulary
