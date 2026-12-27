@@ -84,8 +84,8 @@ starting mode, Live camera only and originals, which of 3, 7 and 14 days
 it offers (**Lifetimes offered**) and the one it starts on (**Link
 lasts**); until changed, guided, both on, all three, 7 days. Extend and
 standing link defaults always offer all three. Reminder timings, daily caps
-and every other limit are constants. One settings form serves this, the
-website link and a contact's link defaults.
+and every other limit are constants. One settings form serves the website
+link and a contact's link defaults.
 
 ### Refusals on the staff forms
 
