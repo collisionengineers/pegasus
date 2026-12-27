@@ -281,10 +281,11 @@ Do not merge without an explicit instruction.
    ```
 
    Skip, and report, an issue that is already closed or that another open PR
-   still claims; it is not this landing's to settle. A PR whose body has an
-   issue number but no closing line of its own links nothing: list those from the
-   body (`#\d+`) and ask the user before closing them. Leave branch and
-   worktree cleanup for a separate, approved pass.
+   still claims; it is not this landing's to settle. An issue number in a body
+   that the command does not return, a second one on the same line included, is
+   not linked: list those from the body (`#\d+`) and ask the user before
+   closing them. Leave branch and worktree cleanup for a separate, approved
+   pass.
 
 Never close a constituent PR before the combined PR has landed. Until then it
 is the fallback.
